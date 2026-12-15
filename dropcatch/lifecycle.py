@@ -63,6 +63,40 @@ class DomainState:
     last_changed: datetime | None = None
     estimated_drop: datetime | None = None
     note: str = ""
+    # HIGH: pendingDelete has started, drop date is fixed.
+    # MEDIUM: redemption, the owner can still restore.
+    # LOW: expired, in grace; the owner can still renew.
+    # PROJECTED: not expired yet; drops only if never renewed.
+    confidence: str = ""
+    source: str = "rdap"
+    raw: dict | str | None = None
+
+    def timeline(self) -> list[dict]:
+        """Lifecycle stages with their projected start/end, from the expiry date."""
+        if not self.expires:
+            return []
+        p = policy_for(self.domain)
+        t0 = self.expires
+        g_end = t0 + timedelta(days=p.grace_days)
+        r_end = g_end + timedelta(days=p.redemption_days)
+        if self.stage is Stage.PENDING_DELETE and self.estimated_drop:
+            r_end = self.estimated_drop - timedelta(days=p.pending_delete_days)
+        elif self.stage is Stage.REDEMPTION and self.last_changed:
+            g_end = self.last_changed
+            r_end = g_end + timedelta(days=p.redemption_days)
+        drop = self.estimated_drop or (r_end + timedelta(days=p.pending_delete_days))
+        rows = [
+            ("active", None, t0),
+            ("grace", t0, g_end),
+            ("redemption", g_end, r_end),
+            ("pending_delete", r_end, drop),
+            ("available", drop, None),
+        ]
+        return [
+            {"stage": s, "start": a.isoformat() if a else None, "end": b.isoformat() if b else None,
+             "current": s == self.stage.value}
+            for s, a, b in rows
+        ]
 
 
 def _at_drop_time(day: datetime, policy: TldPolicy) -> datetime:
@@ -91,12 +125,14 @@ def classify(
             drop_day = last_changed + timedelta(days=policy.pending_delete_days)
             state.estimated_drop = _at_drop_time(drop_day, policy)
             state.note = "pendingDelete: drop date is firm"
+            state.confidence = "HIGH"
         elif expires:
             drop_day = expires + timedelta(
                 days=policy.grace_days + policy.redemption_days + policy.pending_delete_days
             )
             state.estimated_drop = _at_drop_time(drop_day, policy)
             state.note = "pendingDelete: no lastChanged, estimated from expiry"
+            state.confidence = "MEDIUM"
         return state
 
     if "redemptionperiod" in norm:
@@ -106,6 +142,7 @@ def classify(
             drop_day = start + timedelta(days=policy.redemption_days + policy.pending_delete_days)
             state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "redemption: owner may still restore"
+        state.confidence = "MEDIUM"
         return state
 
     if expires and expires <= now:
@@ -115,6 +152,7 @@ def classify(
         )
         state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "expired, in grace: drop is a worst-case estimate; owner may renew"
+        state.confidence = "LOW"
         return state
 
     state.stage = Stage.ACTIVE
@@ -124,4 +162,5 @@ def classify(
         )
         state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "active: drops only if not renewed"
+        state.confidence = "PROJECTED"
     return state

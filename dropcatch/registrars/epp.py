@@ -1,0 +1,126 @@
+"""EPP (RFC 5730/5731) over TLS, for registrars that give you direct EPP access
+such as Real Time Registrar. One persistent, logged-in session per adapter."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import secrets
+import ssl
+import string
+import struct
+from xml.sax.saxutils import escape
+
+from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Registrar, RegisterResult
+
+EPP_NS = 'xmlns="urn:ietf:params:xml:ns:epp-1.0"'
+DOM_NS = 'xmlns:domain="urn:ietf:params:xml:ns:domain-1.0"'
+
+
+def frame(xml: str) -> bytes:
+    data = xml.encode()
+    return struct.pack(">I", len(data) + 4) + data
+
+
+def result_code(xml: str) -> tuple[str, str]:
+    m = re.search(r'<result code="(\d+)">\s*<msg[^>]*>(.*?)</msg>', xml, re.S)
+    return (m.group(1), m.group(2).strip()) if m else ("", xml[:200])
+
+
+class EppRegistrar(Registrar):
+    key = "epp"
+    label = "Real Time Registrar (EPP)"
+    protocol = "EPP · :700 · session"
+    rate_note = "set by the server; commands on one session run in order"
+    fields = [
+        Field("host", "EPP host"),
+        Field("port", "EPP port", kind="number", required=False, default=700),
+        Field("client_id", "Client ID (clID)"),
+        Field("password", "Password", secret=True),
+        Field("registrant", "Registrant contact ID"),
+        Field("admin", "Admin contact ID", required=False, default=""),
+        Field("tech", "Tech contact ID", required=False, default=""),
+    ]
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._lock = asyncio.Lock()
+        self._tr = 0
+
+    async def _send(self, xml: str) -> str:
+        assert self._writer and self._reader
+        self._writer.write(frame(xml))
+        await self._writer.drain()
+        head = await self._reader.readexactly(4)
+        (length,) = struct.unpack(">I", head)
+        return (await self._reader.readexactly(length - 4)).decode("utf-8", "replace")
+
+    def _trid(self) -> str:
+        self._tr += 1
+        return f"<clTRID>dc-{self._tr}-{secrets.token_hex(3)}</clTRID>"
+
+    async def _connect(self):
+        if self._writer and not self._writer.is_closing():
+            return
+        ctx = ssl.create_default_context()
+        self._reader, self._writer = await asyncio.wait_for(
+            asyncio.open_connection(self.config["host"], int(self.config["port"]), ssl=ctx), 15)
+        await self._reader.readexactly(4)  # length of greeting
+        await self._reader.read(65536)     # greeting body
+        login = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command><login>'
+                 f'<clID>{escape(self.config["client_id"])}</clID><pw>{escape(self.config["password"])}</pw>'
+                 f'<options><version>1.0</version><lang>en</lang></options><svcs>'
+                 f'<objURI>urn:ietf:params:xml:ns:domain-1.0</objURI>'
+                 f'<objURI>urn:ietf:params:xml:ns:contact-1.0</objURI></svcs>'
+                 f'</login>{self._trid()}</command></epp>')
+        code, msg = result_code(await self._send(login))
+        if code != "1000":
+            self._writer.close()
+            self._writer = None
+            raise RuntimeError(f"EPP login failed: {code} {msg}")
+
+    async def _cmd(self, body: str) -> str:
+        async with self._lock:
+            await self._connect()
+            xml = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command>{body}'
+                   f'{self._trid()}</command></epp>')
+            try:
+                return await asyncio.wait_for(self._send(xml), 15)
+            except (OSError, asyncio.IncompleteReadError):
+                self._writer = None
+                raise
+
+    async def _check(self, domain):
+        xml = await self._cmd(f'<check><domain:check {DOM_NS}><domain:name>{escape(domain)}</domain:name>'
+                              f'</domain:check></check>')
+        m = re.search(r'<domain:name avail="(\w+)"', xml)
+        if not m:
+            return CheckResult(None, message=result_code(xml)[1])
+        return CheckResult(m.group(1) in ("1", "true"))
+
+    async def _register(self, domain, years):
+        c = self.config
+        contacts = "".join(f'<domain:contact type="{t}">{escape(c[t] or c["registrant"])}</domain:contact>'
+                           for t in ("admin", "tech"))
+        pw = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(12)) + "!a1"
+        xml = await self._cmd(
+            f'<create><domain:create {DOM_NS}><domain:name>{escape(domain)}</domain:name>'
+            f'<domain:period unit="y">{years}</domain:period>'
+            f'<domain:registrant>{escape(c["registrant"])}</domain:registrant>{contacts}'
+            f'<domain:authInfo><domain:pw>{pw}</domain:pw></domain:authInfo>'
+            f'</domain:create></create>')
+        code, msg = result_code(xml)
+        if code in ("1000", "1001"):
+            return RegisterResult(CAUGHT, msg or "created", code, 200)
+        if code == "2302":
+            return RegisterResult(TAKEN, msg or "object exists", code, 200)
+        if code in ("2502", "2306"):
+            return RegisterResult(RATE_LIMITED, msg, code, 200)
+        return self.fail(msg, code, 200)
+
+    async def aclose(self):
+        if self._writer:
+            self._writer.close()
+        await super().aclose()

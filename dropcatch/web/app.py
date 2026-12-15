@@ -1,0 +1,415 @@
+"""The DropCatch console: a FastAPI app serving a JSON API and a single-page UI."""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from fastapi import Body, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import __version__, auth
+from ..db import DB, mask, unmask
+from ..engine import RegistrarPool, utcnow
+from ..jobs import RaceService, Scheduler, Watcher
+from ..notify import Notifier
+from ..prices import PriceService
+from ..rdap import RdapClient
+from ..registrars import REGISTRARS
+
+log = logging.getLogger("dropcatch.web")
+STATIC = Path(__file__).parent / "static"
+COOKIE = "dc_session"
+
+
+class Services:
+    def __init__(self, db: DB):
+        self.db = db
+        self.notifier = Notifier(db)
+        self.pool = RegistrarPool(db)
+        self.rdap = RdapClient()
+        self.races = RaceService(db, self.pool, self.notifier)
+        self.scheduler = Scheduler(db, self.pool, self.notifier)
+        self.watcher = Watcher(db, self.pool, self.notifier, self.rdap, self.scheduler)
+        self.prices = PriceService(db, self.pool, self.notifier)
+        self.tasks: list[asyncio.Task] = []
+
+    def start(self):
+        self.races.recover()
+        self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices)]
+
+    async def stop(self):
+        for t in self.tasks:
+            t.cancel()
+        for r in list(self.races.racers.values()) + list(self.scheduler.racers.values()):
+            r.stop()
+        await self.prices.aclose()
+        await self.rdap.aclose()
+        await self.pool.aclose()
+
+
+def lines(text: str | list) -> list[str]:
+    if isinstance(text, list):
+        return [str(t).strip() for t in text if str(t).strip()]
+    return [p.strip() for p in str(text).replace(",", "\n").splitlines() if p.strip()]
+
+
+def parse_window(date: str, start: str, end: str) -> tuple[datetime, datetime]:
+    try:
+        day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        def at(t):
+            parts = [int(x) for x in t.split(":")]
+            return day.replace(hour=parts[0], minute=parts[1], second=parts[2] if len(parts) > 2 else 0)
+        s, e = at(start), at(end)
+    except (ValueError, IndexError) as ex:
+        raise HTTPException(400, f"bad date/time: {ex}") from ex
+    if e <= s:
+        e += timedelta(days=1)  # window crosses midnight UTC
+    return s, e
+
+
+def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> FastAPI:
+    db = DB(db_path)
+    svc = Services(db)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if start_services:
+            svc.start()
+        yield
+        await svc.stop()
+
+    app = FastAPI(title="DropCatch", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.svc = svc
+
+    @app.middleware("http")
+    async def require_login(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api/") and not path.startswith("/api/auth/"):
+            if not auth.session_user(db, request.cookies.get(COOKIE)):
+                return JSONResponse({"detail": "login required"}, status_code=401)
+            if request.method not in ("GET", "HEAD") and request.headers.get("x-requested-with") != "dropcatch":
+                return JSONResponse({"detail": "missing CSRF header"}, status_code=403)
+        return await call_next(request)
+
+    # ------------------------------------------------------------------ auth
+    @app.get("/api/auth/state")
+    def auth_state(request: Request):
+        user = auth.session_user(db, request.cookies.get(COOKIE))
+        return {"setup_needed": not auth.has_admin(db), "user": user, "version": __version__}
+
+    @app.post("/api/auth/setup")
+    def auth_setup(response: Response, body: dict = Body(...)):
+        if auth.has_admin(db):
+            raise HTTPException(403, "admin already exists; reset it with `dropcatch reset-admin`")
+        try:
+            auth.set_admin(db, body.get("username", "admin"), body.get("password", ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return auth_login(response, body)
+
+    @app.post("/api/auth/login")
+    def auth_login(response: Response, body: dict = Body(...)):
+        token = auth.login(db, body.get("username", ""), body.get("password", ""))
+        if not token:
+            raise HTTPException(401, "wrong username or password")
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=auth.SESSION_DAYS * 86400)
+        return {"ok": True}
+
+    @app.post("/api/auth/logout")
+    def auth_logout(request: Request, response: Response):
+        auth.logout(db, request.cookies.get(COOKIE))
+        response.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ summary
+    @app.get("/api/summary")
+    def summary():
+        c = lambda sql, a=(): db.one(sql, a)["n"]  # noqa: E731
+        return {
+            "utc": utcnow().isoformat(),
+            "active_runs": len(svc.races.racers) + len(svc.scheduler.racers),
+            "races_running": len(svc.races.racers),
+            "schedules": {s: c("SELECT COUNT(*) n FROM schedules WHERE status=?", (s,))
+                          for s in ("queued", "armed", "running", "caught", "missed", "paused")},
+            "watches": {s: c("SELECT COUNT(*) n FROM watches WHERE status=?", (s,))
+                        for s in ("queued", "taken", "expired", "redemption", "pending_delete", "available",
+                                  "registering", "secured", "lost", "error")},
+            "prices": {s: c("SELECT COUNT(*) n FROM price_watches WHERE status=?", (s,))
+                       for s in ("queued", "alert", "rising", "falling", "stable", "unlisted", "error")},
+            "alerts_24h": c("SELECT COUNT(*) n FROM alerts WHERE at >= ?",
+                            ((utcnow() - timedelta(days=1)).isoformat(),)),
+            "accounts": len(db.accounts(enabled_only=True)),
+            "switches": {k: db.setting(k) for k in ("schedule_enabled", "watch_enabled", "price_enabled")},
+        }
+
+    # ------------------------------------------------------------------ registrars & accounts
+    @app.get("/api/registrars")
+    def registrars():
+        return [cls.describe() for cls in REGISTRARS.values()]
+
+    @app.get("/api/accounts")
+    def accounts():
+        out = []
+        for a in db.accounts():
+            cls = REGISTRARS.get(a["registrar"])
+            out.append({"registrar": a["registrar"], "label": cls.label if cls else a["registrar"],
+                        "protocol": cls.protocol if cls else "", "rate_note": cls.rate_note if cls else "",
+                        "enabled": bool(a["enabled"]), "position": a["position"], "config": mask(a["config"])})
+        return out
+
+    @app.put("/api/accounts/{key}")
+    async def save_account(key: str, body: dict = Body(...)):
+        cls = REGISTRARS.get(key)
+        if not cls:
+            raise HTTPException(404, "unknown registrar")
+        old = (db.account(key) or {}).get("config", {})
+        cfg = unmask(body.get("config", {}), old)
+        for f in cls.fields:
+            if f.kind == "bool":
+                cfg[f.name] = bool(cfg.get(f.name))
+            elif f.kind == "number" and cfg.get(f.name) not in (None, ""):
+                cfg[f.name] = float(cfg[f.name])
+        try:
+            cls(contact=db.setting("contact"), **dict(cfg))  # validates required fields
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        db.save_account(key, cfg, body.get("enabled", True))
+        svc.pool.invalidate(key)
+        return {"ok": True}
+
+    @app.delete("/api/accounts/{key}")
+    async def delete_account(key: str):
+        db.x("DELETE FROM accounts WHERE registrar=?", (key,))
+        svc.pool.invalidate(key)
+        return {"ok": True}
+
+    @app.post("/api/accounts/order")
+    def order_accounts(body: dict = Body(...)):
+        db.reorder_accounts(body.get("keys", []))
+        return {"ok": True}
+
+    @app.post("/api/accounts/{key}/test")
+    async def test_account(key: str, body: dict = Body(...)):
+        try:
+            reg = svc.pool.get(key)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+        chk = await reg.check(body.get("domain") or "example.com")
+        return {"available": chk.available, "price": chk.price, "currency": chk.currency,
+                "premium": chk.premium, "message": chk.message}
+
+    # ------------------------------------------------------------------ manual race
+    @app.post("/api/races")
+    async def start_race(body: dict = Body(...)):
+        try:
+            rid = svc.races.start(lines(body.get("domains", "")), body.get("registrars", []),
+                                  int(body.get("interval_ms", 500)), int(body.get("max_seconds", 600)))
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {"id": rid}
+
+    @app.get("/api/races")
+    def list_races():
+        rows = db.q("SELECT * FROM races ORDER BY id DESC LIMIT 25")
+        for r in rows:
+            r["domains"], r["registrars"] = json.loads(r["domains"]), json.loads(r["registrars"])
+            r["stats"] = db.attempt_stats("race", r["id"])
+        return rows
+
+    @app.get("/api/races/{rid}")
+    def get_race(rid: int, status: str | None = None, limit: int = 300):
+        r = db.one("SELECT * FROM races WHERE id=?", (rid,))
+        if not r:
+            raise HTTPException(404)
+        r["domains"], r["registrars"] = json.loads(r["domains"]), json.loads(r["registrars"])
+        r["stats"] = db.attempt_stats("race", rid)
+        r["results"] = db.attempts("race", rid, limit, status)
+        return r
+
+    @app.post("/api/races/{rid}/stop")
+    async def stop_race(rid: int):
+        return {"stopped": svc.races.stop(rid)}
+
+    @app.get("/api/attempts/{kind}/{ref_id}.csv")
+    def attempts_csv(kind: str, ref_id: int):
+        rows = list(reversed(db.attempts(kind, ref_id, 1_000_000)))
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["#", "time_utc", "domain", "registrar", "status", "error_code", "response", "message"])
+        for i, r in enumerate(rows, 1):
+            w.writerow([i, r["at"], r["domain"], r["registrar"], r["status"], r["error_code"],
+                        r["http_status"], r["message"]])
+        return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                                 headers={"Content-Disposition": f'attachment; filename="{kind}-{ref_id}.csv"'})
+
+    @app.get("/api/attempts/{kind}/{ref_id}")
+    def attempts_json(kind: str, ref_id: int, limit: int = 200):
+        return {"stats": db.attempt_stats(kind, ref_id), "results": db.attempts(kind, ref_id, limit)}
+
+    # ------------------------------------------------------------------ scheduled windows
+    @app.get("/api/schedules")
+    def list_schedules():
+        rows = db.q("SELECT * FROM schedules ORDER BY start_at")
+        for r in rows:
+            st = db.attempt_stats("schedule", r["id"])
+            r["attempts"] = st["sent"]
+            racer = svc.scheduler.racers.get(r["id"])
+            r["live"] = bool(racer)
+        return rows
+
+    @app.post("/api/schedules")
+    def add_schedule(body: dict = Body(...)):
+        s, e = parse_window(body.get("date", ""), body.get("start", ""), body.get("end", ""))
+        try:
+            sid = svc.scheduler.add(body["domain"], s, e, int(body.get("interval_ms", 500)), body["registrar"])
+        except (KeyError, ValueError) as ex:
+            raise HTTPException(400, str(ex)) from ex
+        return {"id": sid}
+
+    @app.delete("/api/schedules/{sid}")
+    async def del_schedule(sid: int):
+        svc.scheduler.delete(sid)
+        return {"ok": True}
+
+    @app.post("/api/schedules/{sid}/pause")
+    async def pause_schedule(sid: int, body: dict = Body(...)):
+        svc.scheduler.pause(sid, bool(body.get("paused", True)))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ registry watches
+    @app.get("/api/watches")
+    def list_watches():
+        return db.q("SELECT * FROM watches ORDER BY CASE status WHEN 'available' THEN 0 WHEN 'registering' THEN 1 "
+                    "WHEN 'pending_delete' THEN 2 ELSE 3 END, estimated_drop IS NULL, estimated_drop, domain")
+
+    @app.post("/api/watches")
+    def add_watches(body: dict = Body(...)):
+        mp = body.get("max_price")
+        try:
+            n = svc.watcher.add(lines(body.get("domains", "")), int(body.get("every_min", 15)), body["registrar"],
+                                body.get("mode", "auto"), bool(body.get("auto_window", True)),
+                                float(mp) if mp not in (None, "") else None)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {"added": n}
+
+    @app.delete("/api/watches/{wid}")
+    def del_watch(wid: int):
+        db.x("DELETE FROM watches WHERE id=?", (wid,))
+        return {"ok": True}
+
+    @app.post("/api/watches/{wid}/check")
+    async def check_watch(wid: int):
+        await svc.watcher.check(wid)
+        return db.one("SELECT * FROM watches WHERE id=?", (wid,))
+
+    @app.post("/api/watches/{wid}/register")
+    async def register_watch(wid: int):
+        try:
+            return await svc.watcher.register_now(wid)
+        except KeyError as e:
+            raise HTTPException(400, str(e)) from e
+
+    # ------------------------------------------------------------------ prices
+    @app.get("/api/price-sources")
+    def price_sources():
+        return svc.prices.sources()
+
+    @app.get("/api/prices")
+    def list_prices():
+        rows = db.q("SELECT * FROM price_watches ORDER BY CASE status WHEN 'alert' THEN 0 ELSE 1 END, domain")
+        for r in rows:
+            r["trend"] = [h["price"] for h in reversed(db.q(
+                "SELECT price FROM price_history WHERE watch_id=? ORDER BY id DESC LIMIT 30", (r["id"],)))]
+        return rows
+
+    @app.post("/api/prices")
+    def add_prices(body: dict = Body(...)):
+        n = svc.prices.add(lines(body.get("domains", "")), body.get("source", "sedo"),
+                           int(body.get("every_min", 60)), float(body.get("threshold_pct", 10)),
+                           body.get("direction", "both"))
+        return {"added": n}
+
+    @app.delete("/api/prices/{pid}")
+    def del_price(pid: int):
+        db.x("DELETE FROM price_watches WHERE id=?", (pid,))
+        db.x("DELETE FROM price_history WHERE watch_id=?", (pid,))
+        return {"ok": True}
+
+    @app.post("/api/prices/{pid}/check")
+    async def check_price(pid: int):
+        await svc.prices.check(pid)
+        return db.one("SELECT * FROM price_watches WHERE id=?", (pid,))
+
+    @app.get("/api/prices/{pid}/history")
+    def price_history(pid: int):
+        return db.q("SELECT at, price FROM price_history WHERE watch_id=? ORDER BY id", (pid,))
+
+    @app.get("/api/alerts")
+    def alerts():
+        return db.q("SELECT * FROM alerts ORDER BY id DESC LIMIT 50")
+
+    # ------------------------------------------------------------------ availability checker
+    @app.get("/api/check")
+    async def check(domain: str):
+        domain = domain.strip().lower().rstrip(".")
+        if "." not in domain:
+            raise HTTPException(400, "enter a full domain name, e.g. example.com")
+        try:
+            st = await svc.rdap.lookup_any(domain)
+        except Exception as e:  # noqa: BLE001
+            return {"domain": domain, "stage": "error", "note": str(e)}
+        return {
+            "domain": domain, "stage": st.stage.value, "statuses": st.statuses, "note": st.note,
+            "confidence": st.confidence, "source": st.source,
+            "expires": st.expires.isoformat() if st.expires else None,
+            "last_changed": st.last_changed.isoformat() if st.last_changed else None,
+            "estimated_drop": st.estimated_drop.isoformat() if st.estimated_drop else None,
+            "timeline": st.timeline(), "raw": st.raw,
+        }
+
+    # ------------------------------------------------------------------ settings
+    @app.get("/api/settings")
+    def get_settings():
+        s = db.all_settings()
+        for k in ("smtp", "sedo", "godaddy_auctions"):
+            s[k] = mask(s[k])
+        return s
+
+    @app.put("/api/settings")
+    async def put_settings(body: dict = Body(...)):
+        for k, v in body.items():
+            if k not in db.all_settings():
+                continue
+            old = db.setting(k)
+            if isinstance(v, dict) and isinstance(old, dict):
+                v = unmask(v, old)
+            db.set_setting(k, v)
+            if k == "contact":
+                svc.pool.invalidate()
+        return {"ok": True}
+
+    @app.post("/api/settings/test-email")
+    async def test_email():
+        err = await svc.notifier.send("test", "Test email", "Your DropCatch email settings work.", force=True)
+        if err:
+            raise HTTPException(400, err)
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ UI
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/")
+    @app.get("/{page}")
+    def index(page: str = ""):
+        return FileResponse(STATIC / "index.html")
+
+    return app

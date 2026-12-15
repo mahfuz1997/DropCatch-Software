@@ -1,114 +1,198 @@
-"""SQLite-backed watchlist."""
+"""SQLite storage. Every job (races, scheduled windows, registry watches, price
+checks) lives here, so a restart picks up exactly where it left off."""
 
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
-from dataclasses import dataclass
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS watch (
-    domain          TEXT PRIMARY KEY,
-    stage           TEXT NOT NULL DEFAULT 'unknown',
-    estimated_drop  TEXT,
-    max_price       REAL,
-    priority        INTEGER NOT NULL DEFAULT 0,
-    status          TEXT NOT NULL DEFAULT 'watching',  -- watching|caught|lost|error
-    caught_by       TEXT,
-    note            TEXT,
-    updated_at      TEXT
-);
-CREATE TABLE IF NOT EXISTS attempt_log (
-    id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    domain    TEXT NOT NULL,
-    registrar TEXT NOT NULL,
-    ok        INTEGER NOT NULL,
-    message   TEXT,
-    at        TEXT NOT NULL
-);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, created_at TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS accounts (
+    registrar TEXT PRIMARY KEY, config TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS races (
+    id INTEGER PRIMARY KEY, domains TEXT NOT NULL, registrars TEXT NOT NULL,
+    interval_ms INTEGER NOT NULL, max_seconds INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running', started_at TEXT, ended_at TEXT);
+
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+    interval_ms INTEGER NOT NULL, registrar TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',      -- queued|armed|running|caught|missed|paused
+    caught_by TEXT, last_response TEXT, created_at TEXT, source TEXT DEFAULT 'manual');
+
+CREATE TABLE IF NOT EXISTS watches (
+    id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, every_min INTEGER NOT NULL DEFAULT 15,
+    registrar TEXT NOT NULL, mode TEXT NOT NULL DEFAULT 'auto',   -- auto|notify
+    auto_window INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'queued', checks INTEGER NOT NULL DEFAULT 0,
+    last_checked TEXT, next_check TEXT, source TEXT, rejections INTEGER NOT NULL DEFAULT 0,
+    estimated_drop TEXT, confidence TEXT, note TEXT, available_since TEXT, notified INTEGER DEFAULT 0,
+    max_price REAL);
+
+CREATE TABLE IF NOT EXISTS price_watches (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, source TEXT NOT NULL, every_min INTEGER NOT NULL DEFAULT 60,
+    threshold_pct REAL NOT NULL DEFAULT 10, direction TEXT NOT NULL DEFAULT 'both',  -- both|up|down
+    status TEXT NOT NULL DEFAULT 'queued', price REAL, prev_price REAL, currency TEXT,
+    last_checked TEXT, next_check TEXT, error TEXT, UNIQUE(domain, source));
+CREATE TABLE IF NOT EXISTS price_history (
+    id INTEGER PRIMARY KEY, watch_id INTEGER NOT NULL, at TEXT NOT NULL, price REAL);
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY, watch_id INTEGER NOT NULL, at TEXT NOT NULL, domain TEXT, source TEXT,
+    price REAL, prev_price REAL, change_pct REAL);
+
+CREATE TABLE IF NOT EXISTS attempts (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref_id INTEGER, at TEXT NOT NULL, domain TEXT NOT NULL,
+    registrar TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, http_status INTEGER, message TEXT);
+CREATE INDEX IF NOT EXISTS attempts_ref ON attempts(kind, ref_id, id);
 """
 
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "schedule_enabled": True,
+    "watch_enabled": True,
+    "price_enabled": True,
+    "smtp": {"host": "", "port": 587, "username": "", "password": "", "from": "", "to": "", "starttls": True},
+    "contact": {},
+    "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
+    "godaddy_auctions": {"api_key": ""},
+    "notify": {"caught": True, "available": True, "price_change": True, "lost": True},
+    "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
+}
 
-@dataclass
-class WatchItem:
-    domain: str
-    stage: str
-    estimated_drop: datetime | None
-    max_price: float | None
-    priority: int
-    status: str
-    caught_by: str | None
-    note: str | None
-
-
-def _row(r: sqlite3.Row) -> WatchItem:
-    return WatchItem(
-        domain=r["domain"],
-        stage=r["stage"],
-        estimated_drop=datetime.fromisoformat(r["estimated_drop"]) if r["estimated_drop"] else None,
-        max_price=r["max_price"],
-        priority=r["priority"],
-        status=r["status"],
-        caught_by=r["caught_by"],
-        note=r["note"],
-    )
+SECRET_KEYS = {"password", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
+               "secret_access_key", "access_key_secret", "session_token"}
 
 
-class Store:
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def parse_dt(s: str | None) -> datetime | None:
+    if not s:
+        return None
+    d = datetime.fromisoformat(s)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+class DB:
     def __init__(self, path: str | Path = "dropcatch.db"):
-        self.conn = sqlite3.connect(str(path))
+        self.path = str(path)
+        new = not Path(self.path).exists()
+        self.conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        self.lock = threading.RLock()
+        if new and self.path != ":memory:":
+            try:
+                os.chmod(self.path, 0o600)  # holds registrar keys
+            except OSError:
+                pass
 
-    def add(self, domain: str, max_price: float | None = None, priority: int = 0) -> None:
-        self.conn.execute(
-            "INSERT INTO watch(domain, max_price, priority, updated_at) VALUES (?,?,?,?) "
-            "ON CONFLICT(domain) DO UPDATE SET max_price=excluded.max_price, priority=excluded.priority",
-            (domain.lower().strip(), max_price, priority, datetime.now(timezone.utc).isoformat()),
-        )
-        self.conn.commit()
+    # ---- generic helpers ----
+    def q(self, sql: str, args: tuple | list = ()) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.conn.execute(sql, args)]
 
-    def remove(self, domain: str) -> bool:
-        cur = self.conn.execute("DELETE FROM watch WHERE domain=?", (domain.lower(),))
-        self.conn.commit()
-        return cur.rowcount > 0
+    def one(self, sql: str, args: tuple | list = ()) -> dict | None:
+        rows = self.q(sql, args)
+        return rows[0] if rows else None
 
-    def update_state(self, domain: str, stage: str, estimated_drop: datetime | None, note: str) -> None:
-        self.conn.execute(
-            "UPDATE watch SET stage=?, estimated_drop=?, note=?, updated_at=? WHERE domain=?",
-            (stage, estimated_drop.isoformat() if estimated_drop else None, note,
-             datetime.now(timezone.utc).isoformat(), domain),
-        )
-        self.conn.commit()
+    def x(self, sql: str, args: tuple | list = ()) -> int:
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            return cur.lastrowid or cur.rowcount
 
-    def set_status(self, domain: str, status: str, caught_by: str | None = None) -> None:
-        self.conn.execute(
-            "UPDATE watch SET status=?, caught_by=?, updated_at=? WHERE domain=?",
-            (status, caught_by, datetime.now(timezone.utc).isoformat(), domain),
-        )
-        self.conn.commit()
+    def update(self, table: str, row_id: int, **fields) -> None:
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self.x(f"UPDATE {table} SET {cols} WHERE id=?", [*fields.values(), row_id])
 
-    def log_attempt(self, domain: str, registrar: str, ok: bool, message: str) -> None:
-        self.conn.execute(
-            "INSERT INTO attempt_log(domain, registrar, ok, message, at) VALUES (?,?,?,?,?)",
-            (domain, registrar, int(ok), message, datetime.now(timezone.utc).isoformat()),
-        )
-        self.conn.commit()
+    # ---- settings ----
+    def setting(self, key: str):
+        row = self.one("SELECT value FROM settings WHERE key=?", (key,))
+        default = DEFAULT_SETTINGS.get(key)
+        if not row:
+            return json.loads(json.dumps(default))
+        val = json.loads(row["value"])
+        if isinstance(default, dict) and isinstance(val, dict):
+            return {**default, **val}
+        return val
 
-    def get(self, domain: str) -> WatchItem | None:
-        r = self.conn.execute("SELECT * FROM watch WHERE domain=?", (domain.lower(),)).fetchone()
-        return _row(r) if r else None
+    def set_setting(self, key: str, value) -> None:
+        self.x("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (key, json.dumps(value)))
 
-    def all(self, status: str | None = None) -> list[WatchItem]:
-        q = "SELECT * FROM watch"
-        args: tuple = ()
+    def all_settings(self) -> dict:
+        return {k: self.setting(k) for k in DEFAULT_SETTINGS}
+
+    # ---- accounts ----
+    def accounts(self, enabled_only: bool = False) -> list[dict]:
+        sql = "SELECT * FROM accounts" + (" WHERE enabled=1" if enabled_only else "") + " ORDER BY position, registrar"
+        rows = self.q(sql)
+        for r in rows:
+            r["config"] = json.loads(r["config"])
+        return rows
+
+    def account(self, registrar: str) -> dict | None:
+        r = self.one("SELECT * FROM accounts WHERE registrar=?", (registrar,))
+        if r:
+            r["config"] = json.loads(r["config"])
+        return r
+
+    def save_account(self, registrar: str, config: dict, enabled: bool = True) -> None:
+        pos = self.one("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM accounts")["p"]
+        self.x("INSERT INTO accounts(registrar, config, enabled, position) VALUES (?,?,?,?) "
+               "ON CONFLICT(registrar) DO UPDATE SET config=excluded.config, enabled=excluded.enabled",
+               (registrar, json.dumps(config), int(enabled), pos))
+
+    def reorder_accounts(self, keys: list[str]) -> None:
+        for i, k in enumerate(keys):
+            self.x("UPDATE accounts SET position=? WHERE registrar=?", (i, k))
+
+    # ---- attempts ----
+    def log_attempt(self, kind: str, ref_id: int | None, domain: str, registrar: str, status: str,
+                    error_code: str = "", http_status: int | None = None, message: str = "") -> None:
+        self.x("INSERT INTO attempts(kind, ref_id, at, domain, registrar, status, error_code, http_status, message) "
+               "VALUES (?,?,?,?,?,?,?,?,?)",
+               (kind, ref_id, now_iso(), domain, registrar, status, error_code, http_status, message[:500]))
+
+    def attempt_stats(self, kind: str, ref_id: int) -> dict:
+        rows = self.q("SELECT status, COUNT(*) AS n FROM attempts WHERE kind=? AND ref_id=? GROUP BY status",
+                      (kind, ref_id))
+        s = {r["status"]: r["n"] for r in rows}
+        return {"sent": sum(s.values()), "catches": s.get("caught", 0), "taken": s.get("taken", 0),
+                "rate_limited": s.get("rate_limited", 0), "errors": s.get("error", 0),
+                "timeouts": s.get("timeout", 0)}
+
+    def attempts(self, kind: str, ref_id: int, limit: int = 500, status: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM attempts WHERE kind=? AND ref_id=?"
+        args: list = [kind, ref_id]
         if status:
-            q += " WHERE status=?"
-            args = (status,)
-        q += " ORDER BY estimated_drop IS NULL, estimated_drop, priority DESC"
-        return [_row(r) for r in self.conn.execute(q, args)]
+            sql += " AND status=?"
+            args.append(status)
+        return self.q(sql + " ORDER BY id DESC LIMIT ?", [*args, limit])
 
-    def attempts(self, domain: str) -> list[sqlite3.Row]:
-        return list(self.conn.execute(
-            "SELECT * FROM attempt_log WHERE domain=? ORDER BY id", (domain,)))
+
+def mask(config: dict) -> dict:
+    """Hide secrets before sending a config to the browser."""
+    return {k: ("••••••••" if k in SECRET_KEYS and v else v) for k, v in config.items()}
+
+
+def unmask(new: dict, old: dict) -> dict:
+    """Keep stored secrets when the browser sends back the mask."""
+    return {k: (old.get(k, "") if v == "••••••••" else v) for k, v in new.items()}

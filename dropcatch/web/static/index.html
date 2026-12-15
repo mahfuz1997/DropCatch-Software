@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DropCatch</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="login-form" class="card login-card">
+    <h1>DropCatch</h1>
+    <p id="login-hint" class="muted"></p>
+    <label>Username <input name="username" autocomplete="username" required value="admin"></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
+    <button class="btn primary" type="submit" id="login-btn">Sign in</button>
+    <p id="login-err" class="err"></p>
+  </form>
+</div>
+
+<div id="shell" class="shell hidden">
+  <aside class="side">
+    <div class="brand">Drop<b>Catch</b></div>
+    <nav id="nav">
+      <div class="nav-h">Operations</div>
+      <a data-page="race">Manual race <span class="pill live hidden" id="b-race">LIVE</span></a>
+      <a data-page="schedule">Scheduled windows <span class="pill" id="b-sched"></span></a>
+      <a data-page="watch">Auto-register <span class="pill" id="b-watch"></span></a>
+      <div class="nav-h">Data</div>
+      <a data-page="prices">Price alerts <span class="pill alert" id="b-alerts"></span></a>
+      <a data-page="check">Availability checker</a>
+      <div class="nav-h">System</div>
+      <a data-page="accounts">Registrar accounts <span class="pill" id="b-accts"></span></a>
+      <a data-page="settings">Settings</a>
+    </nav>
+    <div class="side-foot">
+      <div class="nav-h">Theme</div>
+      <div class="row gap">
+        <button class="btn sm" id="theme-btn">Dark</button>
+        <div id="accents" class="accents"></div>
+      </div>
+      <button class="btn sm ghost" id="logout-btn">Log out</button>
+    </div>
+  </aside>
+  <main>
+    <header class="top">
+      <h2 id="page-title"></h2>
+      <div class="clock"><span class="muted">UTC</span> <b id="utc">--:--:--</b></div>
+      <div class="muted">Active runs <b id="active-runs">0</b></div>
+    </header>
+    <section id="page"></section>
+  </main>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,81 +1,129 @@
 # DropCatch Software
 
-Track expiring domain names and register them the moment they drop.
+A drop-catching console you run on your own computer or server. Watch expiring
+domains, predict when they'll be released, and race registration requests
+across your own registrar accounts the moment they drop.
 
-DropCatch Software watches a list of domains, reads each one's lifecycle stage
-over **RDAP**, works out when it will be deleted by the registry, and at drop
-time polls availability and fires registration requests through your own
-registrar accounts (Porkbun, Namecheap, GoDaddy), within a price limit you set.
+Runs on your machine with your API keys. A caught domain lands directly in your
+own registrar account.
 
-## How domain drops work
+## What's in it
 
-| Stage | Typical length (.com/.net) | Can the owner save it? |
+| Screen | What it does |
+|---|---|
+| **Manual race** | Paste a list, set the interval in milliseconds, and race every registrar in your pool at once (or one at a time, by tab). Shows the requests per second it adds up to. Every response appears live with its status, error code and HTTP code; filter them, export to CSV. A catch stops that domain instantly. |
+| **Scheduled windows** | Give a domain its drop date, start and end time (UTC), interval and registrar. The window fires on its own, with the browser closed, and keeps going after a restart. Live cards show attempts, rate, time left and the last response. A master switch holds every window. |
+| **Auto-register** | Paste a drop list. Each name is checked every N minutes, RDAP first and WHOIS (port 43) as a fallback, and tracked through expired → redemption → pending delete → available. Registers automatically or just emails you (with a *Register now* button). A failed lookup is never treated as "available". Five rejected attempts mark a name lost. When a name enters pending delete, a race window is armed around its predicted drop automatically. |
+| **Price alerts** | Watch Sedo asking prices, GoDaddy Auctions bids, or the registration price at any of your registrar accounts. Every change is emailed; your threshold (either way, drops only or rises only) decides which are flagged as an alert. Sparklines and a full price chart per listing. |
+| **Availability checker** | A plain verdict (available, taken, expired, redemption, pending delete), an estimated drop date with a confidence label, the lifecycle timeline, the registry record and the raw RDAP/WHOIS answer. |
+| **Registrar accounts** | Credentials per registrar, a *Test* button, on/off switches, and drag-to-reorder. |
+| **Settings** | Registrant contact, SMTP (any server, or Gmail with an app password), which events get emailed, marketplace keys, and the auto-armed window defaults. |
+
+Also: an admin login (created on first run), light and dark themes with five accent colours, and a UTC clock on every screen.
+
+### Supported registrars
+
+| Registrar | API |
+|---|---|
+| Dynadot | REST · api3.json |
+| Spaceship | REST · v1 |
+| GoDaddy | REST · v1 |
+| Namecheap | XML API |
+| NameSilo | REST |
+| Name.com | REST · v4 |
+| Enom | XML · interface.asp |
+| Gandi | REST · v5 |
+| OpenProvider | REST · v1beta |
+| Joker.com | DMAPI (session) |
+| Real Time Registrar, or any EPP server you have access to | EPP over TLS, port 700 |
+| Alibaba Cloud | RPC (signed) |
+| Amazon Route 53 | JSON 1.1 · SigV4 |
+| Porkbun | REST · v3 |
+| Dry run | Simulator: try everything without spending money |
+
+**Not included:** GNAME, ConnectReseller and Above.com (registrars), and Namecheap Market (price source). I couldn't confirm how their APIs work, so I left them out rather than ship guesses. New adapters are one small file each in `dropcatch/registrars/`.
+
+> **Testing status.** Every adapter is tested against simulated API answers
+> (`tests/test_registrars.py`), but none has been run against a live account yet.
+> Before a real drop, add the account and press **Test**, then try a cheap
+> registration (or a sandbox/OTE mode where the registrar has one: Namecheap,
+> GoDaddy, Name.com, Gandi, Enom, Joker). The Sedo and GoDaddy Auctions price
+> sources are in the same position: use **Check now** first.
+
+## Install and run
+
+Needs Python 3.11+.
+
+```bash
+pip install -e .
+dropcatch serve                 # http://127.0.0.1:3000
+```
+
+Open the console in your browser, create the admin login, then:
+
+1. **Registrar accounts**: add your API keys.
+2. **Settings**: add your registrant contact and SMTP details, and send a test email.
+3. Queue your first drop: race a list, schedule a window, or watch the registry.
+
+On a VPS, keep it running with systemd or `tmux`. The console listens on
+localhost by default. To reach it remotely, use an SSH tunnel
+(`ssh -L 3000:localhost:3000 your-vps`) or put HTTPS in front of it. Don't
+expose plain HTTP.
+
+Forgot the password? Run `dropcatch reset-admin` on the server.
+
+### Command line
+
+```bash
+dropcatch check example.com                         # stage, drop estimate, confidence
+dropcatch watch -f pending-delete.txt --registrar dynadot --every 15
+dropcatch watch coolname.com --mode notify          # email only, don't buy
+dropcatch list                                      # watched names + upcoming windows
+dropcatch race a.com b.com -r dynadot -r spaceship --interval 300 --seconds 120
+dropcatch account set dynadot api_key=XXXX          # set up accounts without the browser
+dropcatch account list
+```
+
+## How drops work
+
+| Stage | Typical length (.com/.net) | Owner can still save it? |
 |---|---|---|
 | Active | until expiry | yes |
-| Auto-renew grace | 0–45 days | yes, renew at normal price |
-| Redemption period | 30 days | yes, restore for a fee |
-| **Pending delete** | **5 days** | **no: the drop date is now fixed** |
-| Dropped | at the registry's daily delete batch (~19:00 UTC for Verisign) | first to register wins |
+| Grace | 0–45 days | yes, renew |
+| Redemption | 30 days | yes, restore for a fee |
+| **Pending delete** | **5 days** | **no: the drop date is fixed** |
+| Dropped | in the registry's daily delete batch (~19:00 UTC for Verisign) | first to register wins |
 
-Once a domain shows `pending delete`, its drop day is certain. DropCatch reads the
-RDAP `last changed` event to find when it entered that stage and schedules the
-catch for 5 days later at the TLD's usual drop hour. Per-TLD timings live in
-`dropcatch/lifecycle.py` (`TLD_POLICIES`) and can be tuned.
+The checker's confidence label follows from that: **HIGH** once pending delete
+has started, **MEDIUM** in redemption, **LOW** in grace, **PROJECTED** before
+expiry. Per-TLD timings are in `dropcatch/lifecycle.py`.
 
-## Install
+## Good to know
+
+- **Rate limits.** Each registrar's published limit is shown on its tab. Going over it just gets you `rate limited` answers, or a blocked key. A VPS near the registrar's API can sustain a shorter interval than a home connection.
+- **Double catches.** If several registrars are racing, requests already in flight can each succeed. You could pay twice for the same domain.
+- **No guarantees.** For contested names, the big backorder services (DropCatch.com, SnapNames, NameJet) usually win, because they have hundreds of registrar connections. This tool works best on names nobody else is chasing. For a name that matters, place a backorder with one of those services as well.
+- **Your data.** Everything lives in `dropcatch.db` next to where you run it, including your API keys, so the file is created readable by your user only. Back it up, and keep it private.
+
+## Development
 
 ```bash
 pip install -e ".[dev]"
-cp dropcatch.example.toml dropcatch.toml   # then add registrar keys
+pytest -q
 ```
-
-## Usage
-
-```bash
-dropcatch check example.com               # stage, expiry and estimated drop (no DB)
-dropcatch add coolname.com --max-price 15 # watch a domain
-dropcatch import pending-delete.csv       # bulk add (CSV with a "domain" column, or one per line)
-dropcatch refresh                         # re-read RDAP for everything watched
-dropcatch list                            # watchlist sorted by drop time
-dropcatch run                             # daemon: refreshes and catches automatically
-dropcatch snipe coolname.com --minutes 60 # try to catch one domain right now
-dropcatch log coolname.com                # every registration attempt
-```
-
-Pending-delete lists can be downloaded from your registrar or from drop-list
-services and fed straight into `dropcatch import`.
-
-## Configuration
-
-See `dropcatch.example.toml`. Registrars are tried in the order listed.
-`strategy = "parallel"` fires at every registrar at once: faster, but it can
-buy the same name twice. Keys can be read from the environment with
-`"env:VAR_NAME"`. Start with the `dryrun` registrar, then Namecheap's sandbox
-or GoDaddy's OTE environment, before going live.
-
-## Realistic expectations
-
-For names with competition, the big backorder services (DropCatch.com,
-SnapNames, NameJet, Dynadot backorders) usually win, because they hold
-hundreds of registrar accreditations and dedicated registry connections.
-A retail-API catcher like this one does well on names nobody else is
-chasing, and on names in TLDs with less competition. For a contested name,
-also place a backorder with one of those services.
-
-Keep `poll_interval` within your registrar's API rate limits, and respect
-the RDAP servers' limits too (`refresh_hours`).
-
-## Project layout
 
 ```
 dropcatch/
-  lifecycle.py   stage classification + drop-time estimate
-  rdap.py        RDAP client (IANA bootstrap + fallbacks)
-  db.py          SQLite watchlist and attempt log
-  catcher.py     scheduler and catch engine
-  cli.py         command line
-  registrars/    porkbun, namecheap, godaddy, dryrun
-tests/
+  registrars/     one adapter per registrar (base.py defines the interface)
+  engine.py       registrar pool + the racer
+  jobs.py         manual races, scheduled windows, auto-register watcher
+  prices.py       price sources and alerts
+  lifecycle.py    stage classification, drop estimate, confidence, timeline
+  rdap.py whois.py  registry lookups
+  notify.py       SMTP email
+  auth.py db.py   admin login, SQLite storage
+  web/            FastAPI app + single-page console (static/)
+  cli.py
 ```
 
 ## License

@@ -1,12 +1,10 @@
-"""Namecheap XML API adapter. https://www.namecheap.com/support/api/"""
+"""Namecheap XML API."""
 
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-import httpx
-
-from .base import Registrar, RegisterResult
+from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult
 
 PROD = "https://api.namecheap.com/xml.response"
 SANDBOX = "https://api.sandbox.namecheap.com/xml.response"
@@ -14,37 +12,56 @@ NS = {"nc": "http://api.namecheap.com/xml.response"}
 
 
 class NamecheapRegistrar(Registrar):
-    name = "namecheap"
+    key = "namecheap"
+    label = "Namecheap"
+    protocol = "XML · api"
+    rate_note = "50/min, 700/hour"
+    needs_contact = True
+    fields = [
+        Field("api_user", "API user"),
+        Field("api_key", "API key", secret=True),
+        Field("client_ip", "Whitelisted client IP"),
+        Field("sandbox", "Use sandbox", kind="bool", required=False, default=False),
+    ]
 
-    def __init__(self, api_user: str, api_key: str, client_ip: str, contact: dict,
-                 sandbox: bool = False, client: httpx.AsyncClient | None = None, **_):
-        super().__init__(client)
-        self.url = SANDBOX if sandbox else PROD
-        self.base = {"ApiUser": api_user, "ApiKey": api_key, "UserName": api_user, "ClientIp": client_ip}
-        self.contact = contact  # keys: FirstName, LastName, Address1, City, StateProvince,
-                                # PostalCode, Country, Phone, EmailAddress
-
-    async def _call(self, command: str, params: dict) -> ET.Element:
-        r = await self.client.get(self.url, params={**self.base, "Command": command, **params})
-        return ET.fromstring(r.text)
+    async def _call(self, command, params):
+        c = self.config
+        base = {"ApiUser": c["api_user"], "ApiKey": c["api_key"], "UserName": c["api_user"],
+                "ClientIp": c["client_ip"], "Command": command}
+        r = await self.client.get(SANDBOX if c["sandbox"] else PROD, params={**base, **params})
+        return r, ET.fromstring(r.text)
 
     @staticmethod
-    def _errors(root: ET.Element) -> str:
-        return "; ".join(e.text or "" for e in root.findall(".//nc:Errors/nc:Error", NS))
+    def _errors(root):
+        errs = root.findall(".//nc:Errors/nc:Error", NS)
+        return "; ".join(e.text or "" for e in errs), (errs[0].get("Number", "") if errs else "")
 
-    async def check(self, domain: str):
-        root = await self._call("namecheap.domains.check", {"DomainList": domain})
+    async def _check(self, domain):
+        _, root = await self._call("namecheap.domains.check", {"DomainList": domain})
         node = root.find(".//nc:DomainCheckResult", NS)
-        return (node is not None and node.get("Available") == "true"), None
+        if node is None:
+            return CheckResult(None, message=self._errors(root)[0])
+        price = node.get("PremiumRegistrationPrice")
+        premium = node.get("IsPremiumName") == "true"
+        return CheckResult(node.get("Available") == "true",
+                           float(price) if premium and price else None, premium=premium)
 
-    async def register(self, domain: str, years: int = 1) -> RegisterResult:
-        params = {"DomainName": domain, "Years": years}
+    async def _register(self, domain, years):
+        p = {"DomainName": domain, "Years": years}
+        mapping = {"FirstName": "first_name", "LastName": "last_name", "OrganizationName": "organization",
+                   "Address1": "address1", "City": "city", "StateProvince": "state",
+                   "PostalCode": "postal_code", "Country": "country", "Phone": "phone",
+                   "EmailAddress": "email"}
         for role in ("Registrant", "Tech", "Admin", "AuxBilling"):
-            for k, v in self.contact.items():
-                params[f"{role}{k}"] = v
-        root = await self._call("namecheap.domains.create", params)
+            for nc_key, our in mapping.items():
+                p[f"{role}{nc_key}"] = self.c(our)
+        r, root = await self._call("namecheap.domains.create", p)
         node = root.find(".//nc:DomainCreateResult", NS)
         if node is not None and node.get("Registered") == "true":
             charged = node.get("ChargedAmount")
-            return RegisterResult(True, "registered", float(charged) if charged else None)
-        return RegisterResult(False, self._errors(root) or "registration failed")
+            return RegisterResult(CAUGHT, "registered", "", r.status_code, float(charged) if charged else None)
+        msg, code = self._errors(root)
+        # 3050900 is Namecheap's "unknown error / too many requests" bucket.
+        if code == "3050900":
+            return RegisterResult("rate_limited", msg or "rate limited", code, r.status_code)
+        return self.fail(msg or "registration failed", code, r.status_code)

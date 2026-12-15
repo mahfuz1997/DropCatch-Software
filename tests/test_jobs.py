@@ -1,0 +1,180 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from conftest import FakePool, FakeReg, NullNotifier
+
+from dropcatch.engine import Racer
+from dropcatch.jobs import MAX_REJECTIONS, Scheduler, Watcher
+from dropcatch.lifecycle import DomainState, Stage
+from dropcatch.prices import PriceService, Quote
+from dropcatch.rdap import RdapError
+from dropcatch.registrars.base import CAUGHT, ERROR, TAKEN
+
+now = lambda: datetime.now(timezone.utc)  # noqa: E731
+
+
+@pytest.mark.asyncio
+async def test_racer_stops_domain_after_catch(db):
+    a = FakeReg("a", [TAKEN, TAKEN, CAUGHT])
+    b = FakeReg("b", [TAKEN])
+    racer = Racer(db, "race", 1, ["x.com"], [a, b], 20, now() + timedelta(seconds=5))
+    caught = await racer.run()
+    assert caught == {"x.com": "a"}
+    calls = a.calls + b.calls
+    await asyncio.sleep(0.1)
+    assert a.calls + b.calls == calls  # nothing fired after the catch
+    assert db.attempt_stats("race", 1)["catches"] == 1
+
+
+@pytest.mark.asyncio
+async def test_racer_caps_in_flight(db):
+    slow = FakeReg("slow", [TAKEN], delay=0.3)
+    racer = Racer(db, "race", 2, ["x.com"], [slow], 20, now() + timedelta(seconds=0.25), max_in_flight=2)
+    await racer.run()
+    assert slow.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_scheduler_runs_window_and_marks_caught(db):
+    reg = FakeReg("a", [TAKEN, CAUGHT])
+    n = NullNotifier()
+    sch = Scheduler(db, FakePool([reg]), n)
+    sid = sch.add("win.com", now() - timedelta(seconds=1), now() + timedelta(seconds=5), 20, "a")
+    sch.tick()
+    assert db.one("SELECT status FROM schedules WHERE id=?", (sid,))["status"] == "running"
+    for _ in range(50):
+        await asyncio.sleep(0.05)
+        if db.one("SELECT status FROM schedules WHERE id=?", (sid,))["status"] == "caught":
+            break
+    row = db.one("SELECT * FROM schedules WHERE id=?", (sid,))
+    assert row["status"] == "caught" and row["caught_by"] == "a"
+    assert n.sent and n.sent[0][0] == "caught"
+
+
+def test_scheduler_arms_and_misses(db):
+    sch = Scheduler(db, FakePool([FakeReg("a")]), NullNotifier())
+    soon = sch.add("soon.com", now() + timedelta(minutes=5), now() + timedelta(minutes=10), 100, "a")
+    later = sch.add("later.com", now() + timedelta(hours=5), now() + timedelta(hours=6), 100, "a")
+    gone = sch.add("gone.com", now() - timedelta(hours=2), now() - timedelta(hours=1), 100, "a")
+    sch.tick()
+    st = {r["id"]: r["status"] for r in db.q("SELECT id, status FROM schedules")}
+    assert st == {soon: "armed", later: "queued", gone: "missed"}
+
+
+def test_scheduler_master_switch_holds_fire(db):
+    db.set_setting("schedule_enabled", False)
+    sch = Scheduler(db, FakePool([FakeReg("a")]), NullNotifier())
+    sid = sch.add("x.com", now() - timedelta(seconds=1), now() + timedelta(minutes=1), 100, "a")
+    sch.tick()
+    assert db.one("SELECT status FROM schedules WHERE id=?", (sid,))["status"] != "running"
+
+
+class FakeRdap:
+    def __init__(self, result):
+        self.result = result
+
+    async def lookup_any(self, domain):
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+def watcher(db, reg, rdap_result, notifier=None):
+    pool = FakePool([reg])
+    n = notifier or NullNotifier()
+    return Watcher(db, pool, n, FakeRdap(rdap_result), Scheduler(db, pool, n))
+
+
+@pytest.mark.asyncio
+async def test_watch_failed_lookup_is_not_available(db):
+    reg = FakeReg("a", [CAUGHT])
+    w = watcher(db, reg, RdapError("down"))
+    w.add(["x.com"], 15, "a")
+    wid = db.one("SELECT id FROM watches")["id"]
+    await w.check(wid)
+    row = db.one("SELECT * FROM watches WHERE id=?", (wid,))
+    assert row["status"] == "error" and reg.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_watch_auto_registers_when_free(db):
+    reg = FakeReg("a", [CAUGHT])
+    n = NullNotifier()
+    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE), n)
+    w.add(["x.com"], 15, "a")
+    await w.check(db.one("SELECT id FROM watches")["id"])
+    assert db.one("SELECT status FROM watches")["status"] == "secured"
+    assert ("caught", "Secured x.com") in n.sent
+
+
+@pytest.mark.asyncio
+async def test_watch_notify_only_does_not_register(db):
+    reg = FakeReg("a", [CAUGHT])
+    n = NullNotifier()
+    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE), n)
+    w.add(["x.com"], 15, "a", mode="notify")
+    wid = db.one("SELECT id FROM watches")["id"]
+    await w.check(wid)
+    await w.check(wid)
+    assert reg.calls == 0 and db.one("SELECT status FROM watches")["status"] == "available"
+    assert [e for e, _ in n.sent] == ["available"]  # mailed once
+    assert (await w.register_now(wid))["ok"]
+
+
+@pytest.mark.asyncio
+async def test_watch_five_rejections_mark_lost(db):
+    reg = FakeReg("a", [ERROR])
+    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE))
+    w.add(["x.com"], 15, "a")
+    wid = db.one("SELECT id FROM watches")["id"]
+    for _ in range(MAX_REJECTIONS):
+        await w.check(wid)
+    row = db.one("SELECT * FROM watches")
+    assert row["status"] == "lost" and row["rejections"] == MAX_REJECTIONS and reg.calls == MAX_REJECTIONS
+
+
+@pytest.mark.asyncio
+async def test_watch_max_price(db):
+    reg = FakeReg("a", [CAUGHT], price=99)
+    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE))
+    w.add(["x.com"], 15, "a", max_price=10)
+    await w.check(db.one("SELECT id FROM watches")["id"])
+    assert reg.calls == 0 and "over your max" in db.one("SELECT note FROM watches")["note"]
+
+
+@pytest.mark.asyncio
+async def test_pending_delete_arms_a_window(db):
+    drop = now() + timedelta(days=2)
+    st = DomainState("x.com", Stage.PENDING_DELETE, estimated_drop=drop, confidence="HIGH")
+    w = watcher(db, FakeReg("a"), st)
+    w.add(["x.com"], 15, "a")
+    await w.check(db.one("SELECT id FROM watches")["id"])
+    sched = db.q("SELECT * FROM schedules")
+    assert len(sched) == 1 and sched[0]["source"] == "watch"
+    assert sched[0]["start_at"] == (drop - timedelta(minutes=5)).isoformat()
+    await w.check(db.one("SELECT id FROM watches")["id"])
+    assert len(db.q("SELECT * FROM schedules")) == 1  # not duplicated
+
+
+@pytest.mark.asyncio
+async def test_price_alert_threshold(db, monkeypatch):
+    n = NullNotifier()
+    svc = PriceService(db, FakePool([]), n)
+    quotes = iter([Quote(100.0), Quote(95.0), Quote(80.0)])
+
+    async def fake_quote(domain, source):
+        return next(quotes)
+    monkeypatch.setattr(svc, "quote", fake_quote)
+    svc.add(["p.com"], "sedo", 60, 10, "both")
+    pid = db.one("SELECT id FROM price_watches")["id"]
+    await svc.check(pid)
+    assert db.one("SELECT status FROM price_watches")["status"] == "stable"
+    await svc.check(pid)
+    assert db.one("SELECT status FROM price_watches")["status"] == "falling"  # -5%: emailed, not flagged
+    await svc.check(pid)
+    row = db.one("SELECT * FROM price_watches")
+    assert row["status"] == "alert" and row["prev_price"] == 95.0
+    assert len(db.q("SELECT * FROM alerts")) == 1
+    assert len(n.sent) == 2  # every change is mailed
+    await svc.aclose()

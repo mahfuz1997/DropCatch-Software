@@ -1,0 +1,301 @@
+"""Background services: manual races, scheduled drop windows and registry watches."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta
+
+from .db import DB, now_iso, parse_dt
+from .engine import Racer, RegistrarPool, utcnow
+from .lifecycle import Stage
+from .notify import Notifier
+from .rdap import RdapClient
+from .registrars import CAUGHT
+
+log = logging.getLogger("dropcatch.jobs")
+
+
+# --------------------------------------------------------------------------- manual race
+
+class RaceService:
+    def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier):
+        self.db, self.pool, self.notifier = db, pool, notifier
+        self.racers: dict[int, Racer] = {}
+
+    def start(self, domains: list[str], registrars: list[str], interval_ms: int, max_seconds: int = 600) -> int:
+        domains = list(dict.fromkeys(d.strip().lower() for d in domains if d.strip()))
+        if not domains:
+            raise ValueError("no domains given")
+        if not registrars:
+            raise ValueError("pick at least one registrar")
+        regs = [self.pool.get(k) for k in registrars]
+        max_seconds = max(5, min(int(max_seconds), 24 * 3600))
+        rid = self.db.x("INSERT INTO races(domains, registrars, interval_ms, max_seconds, status, started_at) "
+                        "VALUES (?,?,?,?, 'running', ?)",
+                        (json.dumps(domains), json.dumps(registrars), int(interval_ms), max_seconds, now_iso()))
+        racer = Racer(self.db, "race", rid, domains, regs, int(interval_ms),
+                      utcnow() + timedelta(seconds=max_seconds))
+        self.racers[rid] = racer
+        asyncio.create_task(self._run(rid, racer))
+        return rid
+
+    async def _run(self, rid: int, racer: Racer) -> None:
+        try:
+            caught = await racer.run()
+        except Exception as e:  # noqa: BLE001
+            log.exception("race %s crashed", rid)
+            self.db.update("races", rid, status="error", ended_at=now_iso())
+            self.db.log_attempt("race", rid, "-", "-", "error", "CRASH", None, str(e))
+            return
+        finally:
+            self.racers.pop(rid, None)
+        status = "caught" if caught else ("stopped" if racer.stopped else "finished")
+        self.db.update("races", rid, status=status, ended_at=now_iso())
+        for d, reg in caught.items():
+            await self.notifier.send("caught", f"Caught {d}", f"{d} was registered through {reg} (manual race #{rid}).")
+
+    def stop(self, rid: int) -> bool:
+        r = self.racers.get(rid)
+        if r:
+            r.stop()
+        return bool(r)
+
+    def recover(self) -> None:
+        """Races don't survive a restart: mark any left 'running' as stopped."""
+        self.db.x("UPDATE races SET status='stopped', ended_at=? WHERE status='running'", (now_iso(),))
+
+
+# --------------------------------------------------------------------------- scheduled windows
+
+class Scheduler:
+    ARM_MINUTES = 10
+
+    def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier):
+        self.db, self.pool, self.notifier = db, pool, notifier
+        self.racers: dict[int, Racer] = {}
+
+    def add(self, domain: str, start_at: datetime, end_at: datetime, interval_ms: int, registrar: str,
+            source: str = "manual") -> int:
+        if end_at <= start_at:
+            raise ValueError("end time must be after start time")
+        self.pool.get(registrar)  # validate now, not at drop time
+        return self.db.x(
+            "INSERT INTO schedules(domain, start_at, end_at, interval_ms, registrar, status, created_at, source) "
+            "VALUES (?,?,?,?,?, 'queued', ?, ?)",
+            (domain.strip().lower(), start_at.isoformat(), end_at.isoformat(), int(interval_ms), registrar,
+             now_iso(), source))
+
+    def pause(self, sid: int, paused: bool) -> None:
+        row = self.db.one("SELECT * FROM schedules WHERE id=?", (sid,))
+        if not row or row["status"] in ("caught", "missed"):
+            return
+        if paused:
+            if sid in self.racers:
+                self.racers[sid].stop()
+            self.db.update("schedules", sid, status="paused")
+        else:
+            self.db.update("schedules", sid, status="queued")
+
+    def delete(self, sid: int) -> None:
+        if sid in self.racers:
+            self.racers[sid].stop()
+        self.db.x("DELETE FROM schedules WHERE id=?", (sid,))
+
+    async def _run(self, row: dict) -> None:
+        sid = row["id"]
+
+        def on_result(domain, reg, res):
+            self.db.update("schedules", sid, last_response=f"{res.status}: {res.error_code or res.message}"[:200])
+
+        try:
+            racer = Racer(self.db, "schedule", sid, [row["domain"]], [self.pool.get(row["registrar"])],
+                          row["interval_ms"], parse_dt(row["end_at"]), on_result=on_result)
+        except KeyError as e:
+            self.db.update("schedules", sid, status="missed", last_response=str(e))
+            return
+        self.racers[sid] = racer
+        try:
+            caught = await racer.run()
+        finally:
+            self.racers.pop(sid, None)
+        cur = self.db.one("SELECT status FROM schedules WHERE id=?", (sid,))
+        if not cur:
+            return
+        if caught:
+            self.db.update("schedules", sid, status="caught", caught_by=row["registrar"])
+            self.db.x("UPDATE watches SET status='secured' WHERE domain=?", (row["domain"],))
+            await self.notifier.send("caught", f"Caught {row['domain']}",
+                                     f"{row['domain']} was registered through {row['registrar']} "
+                                     f"in its scheduled window.")
+        elif cur["status"] == "running":
+            if utcnow() >= parse_dt(row["end_at"]):
+                self.db.update("schedules", sid, status="missed")
+            else:  # stopped by the master switch
+                self.db.update("schedules", sid, status="armed")
+
+    def tick(self) -> None:
+        now = utcnow()
+        enabled = self.db.setting("schedule_enabled")
+        if not enabled:
+            for r in list(self.racers.values()):
+                r.stop()
+        for row in self.db.q("SELECT * FROM schedules WHERE status IN ('queued','armed','running')"):
+            start, end = parse_dt(row["start_at"]), parse_dt(row["end_at"])
+            if now >= end and row["id"] not in self.racers:
+                self.db.update("schedules", row["id"], status="missed")
+            elif start <= now < end and enabled and row["id"] not in self.racers:
+                self.db.update("schedules", row["id"], status="running")
+                asyncio.create_task(self._run(row))
+            elif now < start and row["status"] == "queued" and start - now <= timedelta(minutes=self.ARM_MINUTES):
+                self.db.update("schedules", row["id"], status="armed")
+
+    async def loop(self) -> None:
+        while True:
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001
+                log.exception("scheduler tick failed")
+            await asyncio.sleep(0.5)
+
+
+# --------------------------------------------------------------------------- registry watches
+
+STAGE_TO_STATUS = {
+    Stage.ACTIVE: "taken", Stage.GRACE: "expired", Stage.REDEMPTION: "redemption",
+    Stage.PENDING_DELETE: "pending_delete", Stage.AVAILABLE: "available", Stage.UNKNOWN: "taken",
+}
+MAX_REJECTIONS = 5
+
+
+class Watcher:
+    def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier, rdap: RdapClient,
+                 scheduler: Scheduler):
+        self.db, self.pool, self.notifier, self.rdap, self.scheduler = db, pool, notifier, rdap, scheduler
+        self._busy: set[int] = set()
+
+    def add(self, domains: list[str], every_min: int, registrar: str, mode: str = "auto",
+            auto_window: bool = True, max_price: float | None = None) -> int:
+        self.pool.get(registrar)
+        n = 0
+        for d in domains:
+            d = d.strip().lower().rstrip(".")
+            if not d or "." not in d:
+                continue
+            self.db.x(
+                "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET every_min=excluded.every_min, "
+                "registrar=excluded.registrar, mode=excluded.mode, auto_window=excluded.auto_window, "
+                "max_price=excluded.max_price",
+                (d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso()))
+            n += 1
+        return n
+
+    async def check(self, wid: int) -> None:
+        if wid in self._busy:
+            return
+        self._busy.add(wid)
+        try:
+            await self._check(wid)
+        finally:
+            self._busy.discard(wid)
+
+    async def _check(self, wid: int) -> None:
+        w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
+        if not w or w["status"] in ("secured", "lost"):
+            return
+        now = utcnow()
+        nxt = (now + timedelta(minutes=w["every_min"])).isoformat()
+        try:
+            st = await self.rdap.lookup_any(w["domain"])
+        except Exception as e:  # noqa: BLE001 - a failed lookup is never treated as available
+            self.db.update("watches", wid, checks=w["checks"] + 1, last_checked=now_iso(), next_check=nxt,
+                           note=f"lookup failed, will retry: {e}"[:300],
+                           status="error" if w["status"] == "queued" else w["status"])
+            return
+
+        status = STAGE_TO_STATUS.get(st.stage, "taken")
+        if status == "taken" and w["status"] in ("available", "registering"):
+            status = "lost"
+        fields = dict(checks=w["checks"] + 1, last_checked=now_iso(), next_check=nxt, source=st.source,
+                      estimated_drop=st.estimated_drop.isoformat() if st.estimated_drop else None,
+                      confidence=st.confidence, note=st.note, status=status)
+
+        if status == "pending_delete" and w["auto_window"] and w["mode"] == "auto" and st.estimated_drop:
+            self._arm_window(w, st.estimated_drop)
+
+        if status == "lost":
+            self.db.update("watches", wid, **fields)
+            await self.notifier.send("lost", f"Lost {w['domain']}", f"{w['domain']} was registered by someone else.")
+            return
+
+        if status == "available":
+            fields["available_since"] = w["available_since"] or now_iso()
+            fields["next_check"] = (now + timedelta(seconds=30)).isoformat()
+            self.db.update("watches", wid, **fields)
+            if w["mode"] == "auto":
+                await self.register_now(wid)
+            elif not w["notified"]:
+                self.db.update("watches", wid, notified=1)
+                await self.notifier.send("available", f"{w['domain']} is available",
+                                         f"{w['domain']} is free to register right now. "
+                                         f"Open DropCatch and press Register now to buy it via {w['registrar']}.")
+            return
+        self.db.update("watches", wid, **fields)
+
+    def _arm_window(self, w: dict, drop: datetime) -> None:
+        exists = self.db.one("SELECT id FROM schedules WHERE domain=? AND status NOT IN ('missed')", (w["domain"],))
+        if exists:
+            return
+        win = self.db.setting("window")
+        try:
+            self.scheduler.add(w["domain"], drop - timedelta(minutes=win["lead_minutes"]),
+                               drop + timedelta(minutes=win["after_minutes"]), win["interval_ms"],
+                               w["registrar"], source="watch")
+            log.info("armed a drop window for %s at %s", w["domain"], drop)
+        except (KeyError, ValueError) as e:
+            log.warning("could not arm window for %s: %s", w["domain"], e)
+
+    async def register_now(self, wid: int) -> dict:
+        w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
+        if not w:
+            return {"ok": False, "message": "not found"}
+        reg = self.pool.get(w["registrar"])
+        if w["max_price"] is not None:
+            chk = await reg.check(w["domain"])
+            if chk.price is not None and chk.price > w["max_price"]:
+                msg = f"price {chk.price} is over your max {w['max_price']}"
+                self.db.update("watches", wid, status="available", note=msg)
+                return {"ok": False, "message": msg}
+        self.db.update("watches", wid, status="registering")
+        res = await reg.register(w["domain"])
+        self.db.log_attempt("watch", wid, w["domain"], reg.key, res.status, res.error_code, res.http_status,
+                            res.message)
+        if res.status == CAUGHT:
+            self.db.update("watches", wid, status="secured", note=res.message)
+            await self.notifier.send("caught", f"Secured {w['domain']}",
+                                     f"{w['domain']} was registered through {reg.label}.")
+            return {"ok": True, "message": res.message}
+        rejections = w["rejections"] + 1
+        if rejections >= MAX_REJECTIONS:
+            self.db.update("watches", wid, status="lost", rejections=rejections,
+                           note=f"{MAX_REJECTIONS} rejected attempts: {res.message}"[:300])
+            await self.notifier.send("lost", f"Gave up on {w['domain']}",
+                                     f"{MAX_REJECTIONS} registration attempts were rejected. Last: {res.message}")
+        else:
+            self.db.update("watches", wid, status="available", rejections=rejections,
+                           note=f"attempt {rejections} rejected: {res.status} {res.message}"[:300])
+        return {"ok": False, "message": res.message}
+
+    async def loop(self) -> None:
+        while True:
+            try:
+                if self.db.setting("watch_enabled"):
+                    due = self.db.q("SELECT id FROM watches WHERE status NOT IN ('secured','lost') "
+                                    "AND (next_check IS NULL OR next_check <= ?) ORDER BY next_check LIMIT 20",
+                                    (now_iso(),))
+                    await asyncio.gather(*(self.check(r["id"]) for r in due))
+            except Exception:  # noqa: BLE001
+                log.exception("watch loop failed")
+            await asyncio.sleep(5)

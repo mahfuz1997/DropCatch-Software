@@ -1,43 +1,38 @@
-"""Porkbun API v3 adapter. https://porkbun.com/api/json/v3/documentation"""
+"""Porkbun JSON API v3."""
 
 from __future__ import annotations
 
-import httpx
-
-from .base import Registrar, RegisterResult
+from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
 
 API = "https://api.porkbun.com/api/json/v3"
 
 
 class PorkbunRegistrar(Registrar):
-    name = "porkbun"
+    key = "porkbun"
+    label = "Porkbun"
+    protocol = "REST · v3"
+    rate_note = "domain checks are rate limited (about 1 per 10s)"
+    fields = [Field("api_key", "API key", secret=True), Field("secret_key", "Secret API key", secret=True)]
 
-    def __init__(self, api_key: str, secret_key: str, client: httpx.AsyncClient | None = None, **_):
-        super().__init__(client)
-        self.auth = {"apikey": api_key, "secretapikey": secret_key}
+    async def _post(self, path, extra=None):
+        body = {"apikey": self.config["api_key"], "secretapikey": self.config["secret_key"], **(extra or {})}
+        r = await self.client.post(f"{API}{path}", json=body)
+        return r, json_or_text(r)
 
-    async def _post(self, path: str, extra: dict | None = None) -> dict:
-        r = await self.client.post(f"{API}{path}", json={**self.auth, **(extra or {})})
-        try:
-            return r.json()
-        except ValueError:
-            return {"status": "ERROR", "message": f"HTTP {r.status_code}"}
-
-    async def check(self, domain: str):
-        data = await self._post(f"/domain/checkDomain/{domain}")
-        resp = data.get("response") or {}
-        avail = data.get("status") == "SUCCESS" and resp.get("avail") == "yes"
+    async def _check(self, domain):
+        _, d = await self._post(f"/domain/checkDomain/{domain}")
+        if d.get("status") != "SUCCESS":
+            return CheckResult(None, message=d.get("message", "check failed"))
+        resp = d.get("response") or {}
         price = float(resp["price"]) if resp.get("price") else None
-        return avail, price
+        return CheckResult(resp.get("avail") == "yes", price, premium=resp.get("premium") == "yes")
 
-    async def register(self, domain: str, years: int = 1) -> RegisterResult:
-        avail, price = await self.check(domain)
-        if not avail:
-            return RegisterResult(False, "not available")
-        # Porkbun requires the exact price in pennies as a confirmation.
-        cost = int(round((price or 0) * 100 * years))
-        data = await self._post(
-            f"/domain/create/{domain}", {"cost": cost, "agreeToTerms": "yes"}
-        )
-        ok = data.get("status") == "SUCCESS"
-        return RegisterResult(ok, data.get("message", "registered" if ok else "failed"), price)
+    async def _register(self, domain, years):
+        chk = await self._check(domain)
+        if not chk.available:
+            return self.fail(chk.message or "not available", "not_available")
+        cost = int(round((chk.price or 0) * 100 * years))
+        r, d = await self._post(f"/domain/create/{domain}", {"cost": cost, "agreeToTerms": "yes"})
+        if d.get("status") == "SUCCESS":
+            return RegisterResult(CAUGHT, "registered", "", r.status_code, chk.price)
+        return self.fail(d.get("message", "failed"), d.get("code", ""), r.status_code)

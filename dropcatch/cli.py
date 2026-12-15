@@ -1,96 +1,46 @@
-"""Command-line interface."""
+"""Command-line interface. `dropcatch serve` runs the web console; the rest work headless."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import csv
+import getpass
+import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import timedelta
 
-from . import __version__
-from .catcher import Catcher
-from .config import load
-from .db import Store
+from . import __version__, auth
+from .db import DB, mask
+from .engine import Racer, RegistrarPool, utcnow
 from .rdap import RdapClient
 from .registrars import REGISTRARS
 
 
-def _build(args):
-    cfg = load(args.config)
-    store = Store(args.db or cfg.database)
-    return cfg, store
+def cmd_serve(args):
+    import uvicorn
+
+    from .web.app import create_app
+
+    if args.host not in ("127.0.0.1", "localhost"):
+        print(f"WARNING: listening on {args.host}. Put HTTPS in front of it before using it over a network.")
+    if not auth.has_admin(DB(args.db)):
+        print("First run: open the console in your browser to create the admin account.")
+    print(f"DropCatch console: http://{args.host}:{args.port}")
+    uvicorn.run(create_app(args.db), host=args.host, port=args.port, log_level="info" if args.verbose else "warning")
 
 
-def _registrars(cfg):
-    regs = []
-    for name, opts in cfg.registrars.items():
-        if name not in REGISTRARS:
-            sys.exit(f"unknown registrar '{name}' (choose from {', '.join(REGISTRARS)})")
-        regs.append(REGISTRARS[name](**opts))
-    return regs
-
-
-def _fmt_drop(dt: datetime | None) -> str:
-    if not dt:
-        return "-"
-    delta = dt - datetime.now(timezone.utc)
-    hours = delta.total_seconds() / 3600
-    rel = f"in {hours:.1f}h" if abs(hours) < 48 else f"in {hours / 24:.1f}d"
-    if hours < 0:
-        rel = f"{-hours:.1f}h ago" if abs(hours) < 48 else f"{-hours / 24:.1f}d ago"
-    return f"{dt:%Y-%m-%d %H:%M}Z ({rel})"
-
-
-def cmd_add(args):
-    _, store = _build(args)
-    for d in args.domains:
-        store.add(d, args.max_price, args.priority)
-        print(f"watching {d}")
-
-
-def cmd_import(args):
-    """CSV with a 'domain' column (others optional: max_price, priority), or one domain per line."""
-    _, store = _build(args)
-    n = 0
-    with open(args.file, newline="") as f:
-        sample = f.read(2048)
-        f.seek(0)
-        if "domain" in sample.splitlines()[0].lower():
-            for row in csv.DictReader(f):
-                row = {k.lower().strip(): v for k, v in row.items()}
-                d = (row.get("domain") or "").strip()
-                if not d:
-                    continue
-                mp = row.get("max_price")
-                store.add(d, float(mp) if mp else args.max_price, int(row.get("priority") or 0))
-                n += 1
-        else:
-            for line in f:
-                d = line.strip().split(",")[0]
-                if d and "." in d:
-                    store.add(d, args.max_price)
-                    n += 1
-    print(f"imported {n} domains")
-
-
-def cmd_remove(args):
-    _, store = _build(args)
-    for d in args.domains:
-        print(f"removed {d}" if store.remove(d) else f"{d} was not on the watchlist")
-
-
-def cmd_list(args):
-    _, store = _build(args)
-    items = store.all(args.status)
-    if not items:
-        print("watchlist is empty")
-        return
-    print(f"{'DOMAIN':32} {'STAGE':15} {'STATUS':9} {'MAX$':>7}  ESTIMATED DROP")
-    for it in items:
-        mp = f"{it.max_price:.2f}" if it.max_price is not None else "-"
-        print(f"{it.domain:32} {it.stage:15} {it.status:9} {mp:>7}  {_fmt_drop(it.estimated_drop)}")
+def cmd_reset_admin(args):
+    db = DB(args.db)
+    user = args.username or input("Admin username [admin]: ").strip() or "admin"
+    pw = getpass.getpass("New password (8+ characters): ")
+    if pw != getpass.getpass("Repeat password: "):
+        sys.exit("passwords do not match")
+    try:
+        auth.set_admin(db, user, pw)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"admin '{user}' set; all sessions were signed out")
 
 
 def cmd_check(args):
@@ -98,120 +48,175 @@ def cmd_check(args):
         rdap = RdapClient()
         try:
             for d in args.domains:
-                st = await rdap.lookup(d)
-                print(f"{st.domain}\n  stage:    {st.stage.value}\n  statuses: {', '.join(st.statuses) or '-'}"
-                      f"\n  expires:  {st.expires or '-'}\n  drop:     {_fmt_drop(st.estimated_drop)}"
-                      f"\n  note:     {st.note}")
+                try:
+                    st = await rdap.lookup_any(d)
+                except Exception as e:  # noqa: BLE001
+                    print(f"{d}\n  lookup failed: {e}")
+                    continue
+                print(f"{st.domain}\n  stage:      {st.stage.value}  (via {st.source})"
+                      f"\n  statuses:   {', '.join(st.statuses) or '-'}\n  expires:    {st.expires or '-'}"
+                      f"\n  drop:       {st.estimated_drop or '-'}\n  confidence: {st.confidence or '-'}"
+                      f"\n  note:       {st.note}")
         finally:
             await rdap.aclose()
     asyncio.run(go())
 
 
-def cmd_refresh(args):
-    cfg, store = _build(args)
-
-    async def go():
-        rdap = RdapClient()
-        try:
-            await Catcher(store, rdap, _registrars(cfg), cfg.catch).refresh(args.domains or None)
-        finally:
-            await rdap.aclose()
-    asyncio.run(go())
-    cmd_list(argparse.Namespace(**{**vars(args), "status": None}))
+def _read_domains(args) -> list[str]:
+    out = list(args.domains or [])
+    if getattr(args, "file", None):
+        with open(args.file) as f:
+            for line in f:
+                for part in line.replace(",", " ").split():
+                    if "." in part and part.lower() != "domain":
+                        out.append(part)
+    return out
 
 
-def cmd_run(args):
-    cfg, store = _build(args)
-    regs = _registrars(cfg)
-    print(f"DropCatch running with registrars: {', '.join(r.name for r in regs)} "
-          f"(strategy={cfg.catch.strategy}). Ctrl-C to stop.")
+def cmd_watch(args):
+    from .jobs import Scheduler, Watcher
+    from .notify import Notifier
 
-    async def go():
-        rdap = RdapClient()
-        try:
-            await Catcher(store, rdap, regs, cfg.catch).run_forever(args.tick)
-        finally:
-            await rdap.aclose()
+    db = DB(args.db)
+    pool = RegistrarPool(db)
+    n = Notifier(db)
     try:
-        asyncio.run(go())
+        added = Watcher(db, pool, n, None, Scheduler(db, pool, n)).add(
+            _read_domains(args), args.every, args.registrar, args.mode, not args.no_window, args.max_price)
+    except (KeyError, ValueError) as e:
+        sys.exit(str(e))
+    print(f"watching {added} domain(s); run `dropcatch serve` to keep them checked")
+
+
+def cmd_list(args):
+    db = DB(args.db)
+    rows = db.q("SELECT * FROM watches ORDER BY estimated_drop IS NULL, estimated_drop")
+    if not rows:
+        print("no watched domains")
+    for r in rows:
+        print(f"{r['domain']:32} {r['status']:15} drop≈{(r['estimated_drop'] or '-')[:16]:16} "
+              f"{r['confidence'] or '':9} {r['registrar']}")
+    sched = db.q("SELECT * FROM schedules WHERE status NOT IN ('caught','missed') ORDER BY start_at")
+    if sched:
+        print("\nscheduled windows:")
+        for s in sched:
+            print(f"  #{s['id']:<4} {s['domain']:30} {s['status']:8} {s['start_at'][:19]} → {s['end_at'][11:19]} "
+                  f"{s['registrar']} @{s['interval_ms']}ms")
+
+
+def cmd_race(args):
+    db = DB(args.db)
+    pool = RegistrarPool(db)
+    domains = _read_domains(args)
+    keys = args.registrar or [a["registrar"] for a in db.accounts(enabled_only=True)] or ["dryrun"]
+
+    async def go():
+        try:
+            regs = [pool.get(k) for k in keys]
+        except (KeyError, ValueError) as e:
+            sys.exit(str(e))
+
+        def show(domain, reg, res):
+            print(f"{utcnow():%H:%M:%S.%f}"[:12], f"{domain:28} {reg.key:12} {res.status:13} "
+                  f"{res.error_code or ''} {res.message[:60]}")
+
+        rid = db.x("INSERT INTO races(domains, registrars, interval_ms, max_seconds, status, started_at) "
+                   "VALUES (?,?,?,?, 'running', ?)",
+                   (json.dumps(domains), json.dumps(keys), args.interval, args.seconds, utcnow().isoformat()))
+        racer = Racer(db, "race", rid, domains, regs, args.interval, utcnow() + timedelta(seconds=args.seconds),
+                      on_result=show)
+        try:
+            caught = await racer.run()
+        finally:
+            await pool.aclose()
+        db.update("races", rid, status="caught" if caught else "finished", ended_at=utcnow().isoformat())
+        return caught
+
+    print(f"racing {len(domains)} domain(s) on {', '.join(keys)} every {args.interval} ms for {args.seconds}s")
+    try:
+        caught = asyncio.run(go())
     except KeyboardInterrupt:
         print("stopped")
+        sys.exit(1)
+    for d, r in caught.items():
+        print(f"CAUGHT {d} via {r}")
+    sys.exit(0 if caught else 1)
 
 
-def cmd_snipe(args):
-    """Catch one domain right now: poll until it is free, then register."""
-    cfg, store = _build(args)
-    store.add(args.domain, args.max_price)
-    cfg.catch.window_minutes = args.minutes
-
-    async def go():
-        rdap = RdapClient()
-        try:
-            c = Catcher(store, rdap, _registrars(cfg), cfg.catch)
-            item = store.get(args.domain)
-            item.estimated_drop = datetime.now(timezone.utc)
-            return await c.catch(item)
-        finally:
-            await rdap.aclose()
-    ok = asyncio.run(go())
-    print("CAUGHT" if ok else "not caught")
-    sys.exit(0 if ok else 1)
-
-
-def cmd_log(args):
-    _, store = _build(args)
-    for r in store.attempts(args.domain):
-        print(f"{r['at']}  {r['registrar']:10} {'OK ' if r['ok'] else 'ERR'} {r['message']}")
+def cmd_account(args):
+    db = DB(args.db)
+    if args.action == "list":
+        for a in db.accounts():
+            print(f"{a['registrar']:14} {'on ' if a['enabled'] else 'off'} {mask(a['config'])}")
+        if not db.accounts():
+            print("no accounts. Registrars:", ", ".join(REGISTRARS))
+        return
+    cls = REGISTRARS.get(args.registrar)
+    if not cls:
+        sys.exit(f"unknown registrar; choose from {', '.join(REGISTRARS)}")
+    if args.action == "remove":
+        db.x("DELETE FROM accounts WHERE registrar=?", (args.registrar,))
+        print("removed")
+        return
+    cfg = (db.account(args.registrar) or {}).get("config", {})
+    for kv in args.values:
+        k, _, v = kv.partition("=")
+        cfg[k] = {"true": True, "false": False}.get(v.lower(), v)
+    try:
+        cls(contact=db.setting("contact"), **dict(cfg))
+    except (ValueError, TypeError) as e:
+        print("fields:", ", ".join(f"{f.name}{'' if f.required else ' (optional)'}" for f in cls.fields))
+        sys.exit(str(e))
+    db.save_account(args.registrar, cfg)
+    print(f"{cls.label} saved")
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="dropcatch", description="Catch expiring domains as they drop.")
+    p = argparse.ArgumentParser(prog="dropcatch", description="Catch expiring domains the moment they drop.")
     p.add_argument("--version", action="version", version=__version__)
-    p.add_argument("-c", "--config", default="dropcatch.toml", help="config file (default: dropcatch.toml)")
-    p.add_argument("--db", help="override database path")
+    p.add_argument("--db", default="dropcatch.db", help="database file (default: dropcatch.db)")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("add", help="add domains to the watchlist")
-    s.add_argument("domains", nargs="+")
-    s.add_argument("--max-price", type=float)
-    s.add_argument("--priority", type=int, default=0)
-    s.set_defaults(fn=cmd_add)
+    s = sub.add_parser("serve", help="run the web console and all background services")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=3000)
+    s.set_defaults(fn=cmd_serve)
 
-    s = sub.add_parser("import", help="import a CSV / text list of domains (e.g. a pending-delete list)")
-    s.add_argument("file")
-    s.add_argument("--max-price", type=float)
-    s.set_defaults(fn=cmd_import)
+    s = sub.add_parser("reset-admin", help="set or reset the console's admin login")
+    s.add_argument("--username")
+    s.set_defaults(fn=cmd_reset_admin)
 
-    s = sub.add_parser("remove", help="remove domains from the watchlist")
-    s.add_argument("domains", nargs="+")
-    s.set_defaults(fn=cmd_remove)
-
-    s = sub.add_parser("list", help="show the watchlist")
-    s.add_argument("--status", choices=["watching", "caught", "lost", "error"])
-    s.set_defaults(fn=cmd_list)
-
-    s = sub.add_parser("check", help="look up domains' lifecycle stage and drop date (no DB)")
+    s = sub.add_parser("check", help="registry lookup: stage, drop estimate, confidence")
     s.add_argument("domains", nargs="+")
     s.set_defaults(fn=cmd_check)
 
-    s = sub.add_parser("refresh", help="re-read RDAP for watched domains")
+    s = sub.add_parser("watch", help="add domains to Auto-register")
     s.add_argument("domains", nargs="*")
-    s.set_defaults(fn=cmd_refresh)
-
-    s = sub.add_parser("run", help="run the catcher daemon")
-    s.add_argument("--tick", type=float, default=30.0, help="seconds between scheduler ticks")
-    s.set_defaults(fn=cmd_run)
-
-    s = sub.add_parser("snipe", help="catch a single domain now")
-    s.add_argument("domain")
-    s.add_argument("--minutes", type=int, default=60, help="how long to keep trying")
+    s.add_argument("-f", "--file", help="text/CSV file of domains (e.g. a pending-delete list)")
+    s.add_argument("--registrar", default="dryrun")
+    s.add_argument("--every", type=int, default=15, help="minutes between registry checks")
+    s.add_argument("--mode", choices=["auto", "notify"], default="auto")
     s.add_argument("--max-price", type=float)
-    s.set_defaults(fn=cmd_snipe)
+    s.add_argument("--no-window", action="store_true", help="don't auto-schedule a window at the predicted drop")
+    s.set_defaults(fn=cmd_watch)
 
-    s = sub.add_parser("log", help="show registration attempts for a domain")
-    s.add_argument("domain")
-    s.set_defaults(fn=cmd_log)
+    s = sub.add_parser("list", help="show watched domains and upcoming windows")
+    s.set_defaults(fn=cmd_list)
+
+    s = sub.add_parser("race", help="race a list right now from the terminal")
+    s.add_argument("domains", nargs="*")
+    s.add_argument("-f", "--file")
+    s.add_argument("-r", "--registrar", action="append", help="repeatable; default: every enabled account")
+    s.add_argument("--interval", type=int, default=500, help="milliseconds between ticks")
+    s.add_argument("--seconds", type=int, default=300, help="stop after this long")
+    s.set_defaults(fn=cmd_race)
+
+    s = sub.add_parser("account", help="manage registrar accounts without the browser")
+    s.add_argument("action", choices=["list", "set", "remove"])
+    s.add_argument("registrar", nargs="?")
+    s.add_argument("values", nargs="*", help="key=value pairs, e.g. api_key=XXX")
+    s.set_defaults(fn=cmd_account)
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

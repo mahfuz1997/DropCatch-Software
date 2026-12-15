@@ -5,3 +5,7 @@ __pycache__/
 .pytest_cache/
 dropcatch.toml
 *.db
+build/
+dist/
+*.db-wal
+*.db-shm

@@ -1,24 +1,31 @@
-"""Simulated registrar for testing schedules without spending money."""
+"""Simulated registrar: try every screen without spending money."""
 
 from __future__ import annotations
 
+import asyncio
 import random
 
-from .base import Registrar, RegisterResult
+from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Registrar, RegisterResult
 
 
 class DryRunRegistrar(Registrar):
-    name = "dryrun"
+    key = "dryrun"
+    label = "Dry run (simulated)"
+    protocol = "local simulation"
+    rate_note = "no limit"
+    fields = [
+        Field("win_rate", "Chance a request catches (0-1)", kind="number", required=False, default=0.02),
+        Field("price", "Simulated price (USD)", kind="number", required=False, default=9.99),
+    ]
 
-    def __init__(self, win_rate: float = 1.0, price: float = 9.99, **_):
-        super().__init__()
-        self.win_rate = win_rate
-        self.price = price
+    async def _check(self, domain):
+        return CheckResult(True, float(self.config["price"]))
 
-    async def check(self, domain: str):
-        return True, self.price
-
-    async def register(self, domain: str, years: int = 1) -> RegisterResult:
-        if random.random() < self.win_rate:
-            return RegisterResult(True, f"[dry-run] would have registered {domain}", self.price)
-        return RegisterResult(False, "[dry-run] simulated loss")
+    async def _register(self, domain, years):
+        await asyncio.sleep(random.uniform(0.05, 0.25))
+        roll = random.random()
+        if roll < float(self.config["win_rate"]):
+            return RegisterResult(CAUGHT, f"[dry-run] registered {domain}", "", 200, float(self.config["price"]))
+        if roll > 0.95:
+            return RegisterResult(RATE_LIMITED, "[dry-run] rate limited", "RATE_LIMIT", 429)
+        return RegisterResult(TAKEN, "[dry-run] not available", "not_available", 200)

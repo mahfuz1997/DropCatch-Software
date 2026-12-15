@@ -1,0 +1,563 @@
+/* DropCatch console. Plain JS, no build step. */
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ACCENTS = ["#2f6fed", "#13915f", "#d9480f", "#9c36b5", "#c2255c"];
+const PAGES = {
+  race: "Manual race", schedule: "Scheduled windows", watch: "Auto-register",
+  prices: "Price alerts", check: "Availability checker", accounts: "Registrar accounts", settings: "Settings",
+};
+
+const S = {
+  page: "race", timer: null, registrars: [], accounts: [], summary: {},
+  race: { tab: "all", pool: null, runId: Number(localStorage.dcRun) || null, filter: "", domains: localStorage.dcDomains || "" },
+  schedFilter: "", watchFilter: "", priceFilter: "",
+};
+
+// ---------------------------------------------------------------- helpers
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || "GET",
+    headers: { "Content-Type": "application/json", "X-Requested-With": "dropcatch" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (r.status === 401 && !path.startsWith("/api/auth")) { showLogin(); throw new Error("login required"); }
+  const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.detail || data || r.statusText);
+  return data;
+}
+function toast(msg, ms = 3500) {
+  const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), ms);
+}
+const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+const st = (s) => `<span class="st ${esc(s)}">${esc(String(s ?? "").replace("_", " "))}</span>`;
+const time = (iso) => iso ? iso.slice(11, 23).replace(/\.?0+$/, "") : "-";
+const dt = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
+function ago(iso) {
+  if (!iso) return "-";
+  const s = (Date.now() - Date.parse(iso)) / 1000, a = Math.abs(s);
+  const t = a < 60 ? `${a | 0}s` : a < 3600 ? `${(a / 60) | 0}m` : a < 172800 ? `${(a / 3600) | 0}h` : `${(a / 86400) | 0}d`;
+  return s >= 0 ? `${t} ago` : `in ${t}`;
+}
+function lines(text) {
+  return [...new Set(text.split(/[\s,]+/).map((d) => d.trim().toLowerCase()).filter((d) => d.includes(".")))];
+}
+function regLabel(key) { return S.registrars.find((r) => r.key === key)?.label || key; }
+function regOptions(sel) {
+  const accts = S.accounts.filter((a) => a.enabled);
+  const list = accts.length ? accts : [{ registrar: "dryrun", label: "Dry run (simulated)" }];
+  return list.map((a) => `<option value="${a.registrar}" ${a.registrar === sel ? "selected" : ""}>${esc(a.label)}</option>`).join("");
+}
+function spark(vals, w = 90, h = 24) {
+  if (!vals || vals.length < 2) return "";
+  const mn = Math.min(...vals), mx = Math.max(...vals), r = mx - mn || 1;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * w},${h - 2 - ((v - mn) / r) * (h - 4)}`).join(" ");
+  const col = vals.at(-1) >= vals[0] ? "var(--ok)" : "var(--bad)";
+  return `<svg class="spark" width="${w}" height="${h}"><polyline fill="none" stroke="${col}" stroke-width="1.5" points="${pts}"/></svg>`;
+}
+function toggle(id, on) { return `<button class="toggle ${on ? "on" : ""}" id="${id}" aria-pressed="${on}"></button>`; }
+function filters(names, cur, attr) {
+  return `<div class="tabs">${["", ...names].map((n) => `<span class="tab ${n === cur ? "on" : ""}" data-${attr}="${n}">${n ? n.replace("_", " ") : "all"}</span>`).join("")}</div>`;
+}
+function stats(pairs) {
+  return `<div class="stats">${pairs.map(([k, v, c = ""]) => `<div class="stat ${c}"><div class="k">${k}</div><div class="v">${v ?? 0}</div></div>`).join("")}</div>`;
+}
+
+// ---------------------------------------------------------------- theme
+function applyTheme() {
+  document.documentElement.dataset.theme = localStorage.dcTheme || "light";
+  document.documentElement.style.setProperty("--accent", localStorage.dcAccent || ACCENTS[0]);
+  $("#theme-btn").textContent = (localStorage.dcTheme || "light") === "dark" ? "Light" : "Dark";
+  $("#accents").innerHTML = ACCENTS.map((c) => `<button style="background:${c}" class="${c === (localStorage.dcAccent || ACCENTS[0]) ? "on" : ""}" data-c="${c}" title="${c}"></button>`).join("");
+}
+$("#theme-btn").onclick = () => { localStorage.dcTheme = (localStorage.dcTheme || "light") === "dark" ? "light" : "dark"; applyTheme(); };
+$("#accents").onclick = (e) => { if (e.target.dataset.c) { localStorage.dcAccent = e.target.dataset.c; applyTheme(); } };
+
+// ---------------------------------------------------------------- auth
+async function boot() {
+  applyTheme();
+  const s = await api("/api/auth/state");
+  if (!s.user) return showLogin(s.setup_needed);
+  $("#login").classList.add("hidden");
+  $("#shell").classList.remove("hidden");
+  await loadMeta();
+  go(location.pathname.slice(1) || "race");
+  setInterval(tickClock, 250);
+  setInterval(run(refreshSummary), 2000);
+  refreshSummary();
+}
+function showLogin(setup = false) {
+  $("#shell").classList.add("hidden");
+  $("#login").classList.remove("hidden");
+  $("#login-form").dataset.setup = setup ? "1" : "";
+  $("#login-hint").textContent = setup ? "First run: create the admin account (password: 8+ characters)." : "Sign in to your console.";
+  $("#login-btn").textContent = setup ? "Create admin & sign in" : "Sign in";
+}
+$("#login-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target), body = { username: f.get("username"), password: f.get("password") };
+  try {
+    await api(e.target.dataset.setup ? "/api/auth/setup" : "/api/auth/login", { method: "POST", body });
+    $("#login-err").textContent = ""; boot();
+  } catch (err) { $("#login-err").textContent = err.message; }
+};
+$("#logout-btn").onclick = run(async () => { await api("/api/auth/logout", { method: "POST" }); showLogin(); });
+
+async function loadMeta() {
+  [S.registrars, S.accounts] = await Promise.all([api("/api/registrars"), api("/api/accounts")]);
+}
+function tickClock() { $("#utc").textContent = new Date().toISOString().slice(11, 19); }
+async function refreshSummary() {
+  const s = (S.summary = await api("/api/summary"));
+  $("#active-runs").textContent = s.active_runs;
+  $("#b-race").classList.toggle("hidden", !s.races_running);
+  $("#b-sched").textContent = (s.schedules.running + s.schedules.armed + s.schedules.queued) || "";
+  $("#b-watch").textContent = (s.watches.available + s.watches.registering) || "";
+  $("#b-alerts").textContent = s.alerts_24h || "";
+  $("#b-accts").textContent = s.accounts || "";
+}
+
+// ---------------------------------------------------------------- router
+function go(page) {
+  if (!PAGES[page]) page = "race";
+  S.page = page;
+  history.replaceState(null, "", "/" + page);
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
+  $("#page-title").textContent = PAGES[page];
+  clearInterval(S.timer);
+  const p = PAGE[page];
+  run(p.render)();
+  if (p.poll) S.timer = setInterval(run(p.poll), p.every || 1000);
+}
+$("#nav").onclick = (e) => { const a = e.target.closest("a[data-page]"); if (a) go(a.dataset.page); };
+
+const PAGE = {};
+
+// ---------------------------------------------------------------- manual race
+PAGE.race = {
+  async render() {
+    await loadMeta();
+    const accts = S.accounts.filter((a) => a.enabled);
+    const pool = accts.length ? accts : [{ registrar: "dryrun", label: "Dry run (simulated)", protocol: "simulation", rate_note: "" }];
+    if (!S.race.pool) S.race.pool = new Set(pool.map((a) => a.registrar));
+    const tab = S.race.tab;
+    const cur = pool.find((a) => a.registrar === tab);
+    $("#page").innerHTML = `
+    <div class="stack">
+      ${accts.length ? "" : `<div class="card muted">No registrar accounts yet, so races use the <b>dry-run</b> simulator. Add real accounts under <a data-go="accounts">Registrar accounts</a>.</div>`}
+      <div class="card">
+        <div class="tabs" id="race-tabs">
+          <span class="tab ${tab === "all" ? "on" : ""}" data-tab="all">All registrars <span class="proto">race · ${S.race.pool.size}</span></span>
+          ${pool.map((a) => `<span class="tab ${tab === a.registrar ? "on" : ""}" data-tab="${a.registrar}">${esc(a.label)} <span class="proto">${esc(a.protocol || "")}</span></span>`).join("")}
+        </div>
+        ${cur?.rate_note ? `<p class="muted">Rate limit: ${esc(cur.rate_note)}</p>` : ""}
+        <div class="grid g2">
+          <div>
+            <label>Target domains <span id="dcount"></span><textarea id="r-domains" rows="7" placeholder="one per line">${esc(S.race.domains)}</textarea></label>
+            <div class="row gap" style="margin-top:8px">
+              <button class="btn sm" id="r-fromwatch">Paste from watchlist</button>
+              <button class="btn sm" id="r-dedupe">Dedupe &amp; sort</button>
+              <button class="btn sm ghost" id="r-clearlist">Clear list</button>
+            </div>
+          </div>
+          <div class="stack">
+            <div class="form">
+              <label>Request interval (ms)<input id="r-interval" type="number" min="20" value="${localStorage.dcInterval || 500}"></label>
+              <label>Stop after (seconds)<input id="r-max" type="number" min="5" value="${localStorage.dcMax || 600}"></label>
+            </div>
+            <div class="muted" id="rps"></div>
+            ${tab === "all" ? `<div><div class="muted" style="margin-bottom:6px">Race pool (click to leave one out)</div><div class="row gap" id="r-pool">
+              ${pool.map((a) => `<span class="chip ${S.race.pool.has(a.registrar) ? "" : "off"}" data-k="${a.registrar}">${esc(a.label)}</span>`).join("")}</div></div>` : ""}
+            <div class="row gap">
+              <button class="btn primary" id="r-start">Start</button>
+              <button class="btn danger" id="r-stop">Stop</button>
+              <button class="btn ghost" id="r-clear">Clear results</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card" id="r-live"></div>
+    </div>`;
+    const ta = $("#r-domains");
+    const upd = () => {
+      S.race.domains = localStorage.dcDomains = ta.value;
+      const n = lines(ta.value).length, iv = Math.max(20, +$("#r-interval").value || 500);
+      const regs = tab === "all" ? S.race.pool.size : 1;
+      $("#dcount").textContent = `· ${n} unique`;
+      $("#rps").textContent = `≈ ${((1000 / iv) * n * regs).toFixed(1)} requests/second across ${regs} registrar${regs === 1 ? "" : "s"}`;
+      localStorage.dcInterval = $("#r-interval").value; localStorage.dcMax = $("#r-max").value;
+    };
+    ta.oninput = $("#r-interval").oninput = $("#r-max").oninput = upd; upd();
+    $("#race-tabs").onclick = (e) => { const t = e.target.closest("[data-tab]"); if (t) { S.race.tab = t.dataset.tab; PAGE.race.render(); } };
+    $("#r-pool")?.addEventListener("click", (e) => {
+      const c = e.target.closest("[data-k]"); if (!c) return;
+      S.race.pool.has(c.dataset.k) ? S.race.pool.delete(c.dataset.k) : S.race.pool.add(c.dataset.k);
+      c.classList.toggle("off"); upd();
+    });
+    $("#r-dedupe").onclick = () => { ta.value = lines(ta.value).sort().join("\n"); upd(); };
+    $("#r-clearlist").onclick = () => { ta.value = ""; upd(); };
+    $("#r-fromwatch").onclick = run(async () => {
+      const w = await api("/api/watches");
+      ta.value = lines(ta.value + "\n" + w.filter((x) => !["secured", "lost"].includes(x.status)).map((x) => x.domain).join("\n")).join("\n"); upd();
+    });
+    $("#r-start").onclick = run(async () => {
+      const regs = tab === "all" ? [...S.race.pool] : [tab];
+      const r = await api("/api/races", { method: "POST", body: { domains: lines(ta.value), registrars: regs, interval_ms: +$("#r-interval").value, max_seconds: +$("#r-max").value } });
+      S.race.runId = r.id; localStorage.dcRun = r.id; toast(`Race #${r.id} started`); PAGE.race.poll();
+    });
+    $("#r-stop").onclick = run(async () => { if (S.race.runId) await api(`/api/races/${S.race.runId}/stop`, { method: "POST" }); });
+    $("#r-clear").onclick = () => { S.race.runId = null; localStorage.removeItem("dcRun"); PAGE.race.poll(); };
+    $("[data-go]")?.addEventListener("click", () => go("accounts"));
+    PAGE.race.poll();
+  },
+  async poll() {
+    const box = $("#r-live"); if (!box) return;
+    if (!S.race.runId) { box.innerHTML = `<p class="muted">No run selected. Start a race to see every response here.</p>`; return; }
+    const r = await api(`/api/races/${S.race.runId}?limit=300${S.race.filter ? "&status=" + S.race.filter : ""}`);
+    const s = r.stats, secs = ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000;
+    box.innerHTML = `
+      <div class="row between" style="margin-bottom:10px"><h3>Run #${r.id} ${st(r.status)}</h3>
+        <a class="btn sm" href="/api/attempts/race/${r.id}.csv">Export CSV</a></div>
+      ${stats([["Requests sent", s.sent], ["Catches", s.catches, "ok"], ["Taken", s.taken], ["Rate limited", s.rate_limited, "warn"], ["Errors", s.errors + s.timeouts, "bad"], ["Elapsed", new Date(secs * 1000).toISOString().slice(11, 19)]])}
+      <div style="margin-top:12px">${filters(["caught", "taken", "rate_limited", "error", "timeout"], S.race.filter, "f")}</div>
+      <div class="table-wrap"><table><thead><tr><th>#</th><th>Time</th><th>Domain</th><th>Registrar</th><th>Status</th><th>Error code</th><th>Response</th><th>Message</th></tr></thead><tbody>
+      ${r.results.map((x) => `<tr><td class="mono">${x.id}</td><td class="mono">${time(x.at)}</td><td>${esc(x.domain)}</td><td>${esc(regLabel(x.registrar))}</td><td>${st(x.status)}</td><td class="mono">${esc(x.error_code)}</td><td class="mono">${x.http_status ?? ""}</td><td class="muted">${esc(x.message)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Waiting for responses…</td></tr>`}
+      </tbody></table></div>`;
+    $$("[data-f]", box).forEach((t) => (t.onclick = () => { S.race.filter = t.dataset.f; PAGE.race.poll(); }));
+  },
+};
+
+// ---------------------------------------------------------------- scheduled windows
+PAGE.schedule = {
+  async render() {
+    await loadMeta();
+    const today = new Date().toISOString().slice(0, 10);
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="switch"><div><b>Scheduled windows service</b><div class="muted">Master switch: scheduled windows hold fire while this is off. Windows run server-side, with this screen closed.</div></div>${toggle("sw-sched", S.summary.switches?.schedule_enabled)}</div>
+      <div id="s-stats"></div>
+      <div class="card"><h3>Add a drop window (all times UTC)</h3>
+        <div class="form">
+          <label>Domain<input id="s-domain" placeholder="example.com"></label>
+          <label>Drop date (UTC)<input id="s-date" type="date" value="${today}"></label>
+          <label>Start time (UTC)<input id="s-start" type="time" step="1" value="18:55:00"></label>
+          <label>End time (UTC)<input id="s-end" type="time" step="1" value="19:30:00"></label>
+          <label>Interval (ms)<input id="s-interval" type="number" min="20" value="500"></label>
+          <label>Registrar<select id="s-reg">${regOptions()}</select></label>
+          <button class="btn primary" id="s-add">Add window</button>
+        </div>
+      </div>
+      <div id="s-live"></div>
+      <div class="card"><div id="s-filters"></div><div id="s-table"></div></div>
+    </div>`;
+    $("#sw-sched").onclick = run(async (e) => {
+      const on = !e.target.classList.contains("on");
+      await api("/api/settings", { method: "PUT", body: { schedule_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
+    });
+    $("#s-add").onclick = run(async () => {
+      await api("/api/schedules", { method: "POST", body: { domain: $("#s-domain").value, date: $("#s-date").value, start: $("#s-start").value, end: $("#s-end").value, interval_ms: +$("#s-interval").value, registrar: $("#s-reg").value } });
+      $("#s-domain").value = ""; toast("Window scheduled"); PAGE.schedule.poll();
+    });
+    PAGE.schedule.poll();
+  },
+  async poll() {
+    if (!$("#s-table")) return;
+    const rows = await api("/api/schedules");
+    const count = (s) => rows.filter((r) => r.status === s).length;
+    const next = rows.filter((r) => ["queued", "armed"].includes(r.status)).sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
+    $("#s-stats").innerHTML = stats([["Processing", count("running")], ["Scheduled", count("queued") + count("armed")], ["Caught", count("caught"), "ok"], ["Missed", count("missed"), "bad"], ["Next window", next ? ago(next.start_at).replace("in ", "") : "-"]]);
+    const live = rows.filter((r) => r.status === "running");
+    $("#s-live").innerHTML = live.length ? `<div class="grid g2">${live.map((r) => {
+      const began = Math.max(Date.parse(r.start_at), Date.parse(r.created_at));
+      const el = (Date.now() - began) / 1000, left = (Date.parse(r.end_at) - Date.now()) / 1000;
+      return `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st("running")}</div>
+        <div class="muted">${esc(regLabel(r.registrar))} · ${time(r.start_at).slice(0, 8)} → ${time(r.end_at).slice(0, 8)}</div>
+        <div class="mini"><span>Attempts</span><span>Rate</span><span>Elapsed</span><span>Left</span>
+        <b>${r.attempts}</b><b>${(r.attempts / Math.max(el, 1)).toFixed(1)}/s</b><b>${new Date(el * 1000).toISOString().slice(11, 19)}</b><b>${new Date(Math.max(left, 0) * 1000).toISOString().slice(11, 19)}</b></div>
+        <div class="muted mono" style="margin-top:6px">last: ${esc(r.last_response || "-")}</div></div>`;
+    }).join("")}</div>` : "";
+    $("#s-filters").innerHTML = filters(["running", "paused", "armed", "queued", "caught", "missed"], S.schedFilter, "sf");
+    $$("[data-sf]").forEach((t) => (t.onclick = () => { S.schedFilter = t.dataset.sf; PAGE.schedule.poll(); }));
+    const shown = rows.filter((r) => !S.schedFilter || r.status === S.schedFilter);
+    $("#s-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Drop date</th><th>Window (UTC)</th><th>Interval</th><th>Registrar</th><th>Attempts</th><th>Last response</th><th></th></tr></thead><tbody>
+      ${shown.map((r) => `<tr><td><b>${esc(r.domain)}</b>${r.source === "watch" ? ' <span class="pill">auto</span>' : ""}</td><td>${st(r.status)}</td><td class="mono">${r.start_at.slice(0, 10)}</td>
+      <td class="mono">${time(r.start_at).slice(0, 8)} – ${time(r.end_at).slice(0, 8)}</td><td class="mono">${r.interval_ms} ms</td><td>${esc(regLabel(r.registrar))}</td><td class="mono">${r.attempts}</td>
+      <td class="mono muted">${esc(r.last_response || "")}</td>
+      <td class="row gap">${["caught", "missed"].includes(r.status) ? "" : `<button class="btn sm" data-p="${r.id}" data-on="${r.status === "paused" ? 0 : 1}">${r.status === "paused" ? "Resume" : "Pause"}</button>`}
+        <a class="btn sm" href="/api/attempts/schedule/${r.id}.csv">Log</a><button class="btn sm danger" data-d="${r.id}">×</button></td></tr>`).join("") || `<tr><td colspan="9" class="muted">No windows yet.</td></tr>`}
+      </tbody></table></div>`;
+    $$("[data-p]").forEach((b) => (b.onclick = run(async () => { await api(`/api/schedules/${b.dataset.p}/pause`, { method: "POST", body: { paused: b.dataset.on === "1" } }); PAGE.schedule.poll(); })));
+    $$("[data-d]").forEach((b) => (b.onclick = run(async () => { if (confirm("Delete this window?")) { await api(`/api/schedules/${b.dataset.d}`, { method: "DELETE" }); PAGE.schedule.poll(); } })));
+  },
+};
+
+// ---------------------------------------------------------------- auto-register
+PAGE.watch = {
+  every: 3000,
+  async render() {
+    await loadMeta();
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="switch"><div><b>Auto-register service</b><div class="muted">Checks RDAP first and falls back to WHOIS (port 43). A failed lookup is never treated as available; 5 rejected registration attempts mark a name lost.</div></div>${toggle("sw-watch", S.summary.switches?.watch_enabled)}</div>
+      <div id="w-stats"></div>
+      <div class="card"><h3>Watch expiring domains</h3>
+        <div class="grid g2">
+          <label>Domains (one per line or comma separated)<textarea id="w-domains" placeholder="expired-brand.com&#10;retiredshop.net"></textarea></label>
+          <div class="form">
+            <label>Check every (min)<input id="w-every" type="number" min="1" value="15"></label>
+            <label>Registrar<select id="w-reg">${regOptions()}</select></label>
+            <label>Mode<select id="w-mode"><option value="auto">Auto-register</option><option value="notify">Notify only (email)</option></select></label>
+            <label>Max price (optional)<input id="w-max" type="number" step="0.01" placeholder="no limit"></label>
+            <label class="inline"><input id="w-window" type="checkbox" checked> Also race a window at the predicted drop</label>
+            <button class="btn primary" id="w-add">Watch</button>
+          </div>
+        </div>
+      </div>
+      <div id="w-avail"></div>
+      <div class="card"><div id="w-filters"></div><div id="w-table"></div></div>
+    </div>`;
+    $("#sw-watch").onclick = run(async (e) => {
+      const on = !e.target.classList.contains("on");
+      await api("/api/settings", { method: "PUT", body: { watch_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
+    });
+    $("#w-add").onclick = run(async () => {
+      const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value } });
+      $("#w-domains").value = ""; toast(`Watching ${r.added} domain(s)`); PAGE.watch.poll();
+    });
+    PAGE.watch.poll();
+  },
+  async poll() {
+    if (!$("#w-table")) return;
+    const rows = await api("/api/watches");
+    const c = (...s) => rows.filter((r) => s.includes(r.status)).length;
+    const nextCheck = rows.filter((r) => !["secured", "lost"].includes(r.status) && r.next_check).map((r) => r.next_check).sort()[0];
+    $("#w-stats").innerHTML = stats([["Watching", c("queued", "taken", "expired", "redemption", "pending_delete", "error")], ["Available now", c("available", "registering"), "ok"], ["Secured", c("secured"), "ok"], ["Lost", c("lost"), "bad"], ["Next check", nextCheck ? ago(nextCheck).replace("in ", "") : "-"]]);
+    const av = rows.filter((r) => ["available", "registering"].includes(r.status));
+    $("#w-avail").innerHTML = av.length ? `<div class="grid g2">${av.map((r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st(r.status)}</div>
+      <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · available ${ago(r.available_since)} · ${r.rejections}/5 rejections</div>
+      <div class="muted">${esc(r.note || "")}</div>
+      ${r.status === "available" ? `<button class="btn primary sm" style="margin-top:8px" data-reg="${r.id}">Register now</button>` : ""}</div>`).join("")}</div>` : "";
+    $$("[data-reg]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; const r = await api(`/api/watches/${b.dataset.reg}/register`, { method: "POST" }); toast(r.ok ? "Registered!" : `Not registered: ${r.message}`); PAGE.watch.poll(); })));
+    $("#w-filters").innerHTML = filters(["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "error"], S.watchFilter, "wf");
+    $$("[data-wf]").forEach((t) => (t.onclick = () => { S.watchFilter = t.dataset.wf; PAGE.watch.poll(); }));
+    const shown = rows.filter((r) => !S.watchFilter || r.status === S.watchFilter);
+    $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
+      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b></td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
+      <td>${ago(r.last_checked)}</td><td>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</td><td>${esc(regLabel(r.registrar))}</td><td>${r.mode === "auto" ? "Auto-register" : "Notify only"}</td><td>${esc((r.source || "").toUpperCase())}</td>
+      <td class="row gap"><button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button></td></tr>`).join("") || `<tr><td colspan="12" class="muted">Nothing watched yet.</td></tr>`}
+      </tbody></table></div>`;
+    $$("[data-chk]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; await api(`/api/watches/${b.dataset.chk}/check`, { method: "POST" }); PAGE.watch.poll(); })));
+    $$("[data-del]").forEach((b) => (b.onclick = run(async () => { await api(`/api/watches/${b.dataset.del}`, { method: "DELETE" }); PAGE.watch.poll(); })));
+  },
+};
+
+// ---------------------------------------------------------------- price alerts
+PAGE.prices = {
+  every: 5000,
+  async render() {
+    const sources = await api("/api/price-sources");
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="switch"><div><b>Price alert service</b><div class="muted">Every price change is emailed, up or down. Your threshold only decides which moves are flagged as an ALERT.</div></div>${toggle("sw-price", S.summary.switches?.price_enabled)}</div>
+      <div id="p-stats"></div>
+      <div class="card"><h3>Watch listings</h3>
+        <div class="grid g2">
+          <label>Domains<textarea id="p-domains" placeholder="brandname.com&#10;another.io"></textarea></label>
+          <div class="form">
+            <label>Source<select id="p-src">${sources.map((s) => `<option value="${s.key}">${esc(s.label)}</option>`).join("")}</select></label>
+            <label>Check every (min, ≥5)<input id="p-every" type="number" min="5" value="60"></label>
+            <label>Flag alert at (%)<input id="p-thr" type="number" step="0.5" value="10"></label>
+            <label>Flag on<select id="p-dir"><option value="both">Either way</option><option value="down">Drops only</option><option value="up">Rises only</option></select></label>
+            <button class="btn primary" id="p-add">Watch</button>
+          </div>
+        </div>
+      </div>
+      <div class="card" id="p-alerts"></div>
+      <div class="card"><div id="p-filters"></div><div id="p-table"></div></div>
+      <div class="card hidden" id="p-chart"></div>
+    </div>`;
+    $("#sw-price").onclick = run(async (e) => {
+      const on = !e.target.classList.contains("on");
+      await api("/api/settings", { method: "PUT", body: { price_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
+    });
+    $("#p-add").onclick = run(async () => {
+      const r = await api("/api/prices", { method: "POST", body: { domains: $("#p-domains").value, source: $("#p-src").value, every_min: +$("#p-every").value, threshold_pct: +$("#p-thr").value, direction: $("#p-dir").value } });
+      $("#p-domains").value = ""; toast(`Watching ${r.added} listing(s)`); PAGE.prices.poll();
+    });
+    PAGE.prices.poll();
+  },
+  async poll() {
+    if (!$("#p-table")) return;
+    const [rows, alerts] = await Promise.all([api("/api/prices"), api("/api/alerts")]);
+    const c = (s) => rows.filter((r) => r.status === s).length;
+    const fmt = (v, cur) => (v == null ? "—" : `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${esc(cur || "")}`);
+    const chg = (r) => (r.price != null && r.prev_price ? ((r.price - r.prev_price) / r.prev_price) * 100 : null);
+    $("#p-stats").innerHTML = stats([["Watching", rows.length], ["Alerts", c("alert"), "bad"], ["Rising", c("rising")], ["Falling", c("falling")], ["Errors", c("error"), "warn"]]);
+    $("#p-alerts").innerHTML = `<h3>Recent alerts</h3>${alerts.length ? `<table><tbody>${alerts.slice(0, 8).map((a) => `<tr><td><b>${esc(a.domain)}</b></td><td class="muted">${esc(a.source)}</td><td>${ago(a.at)}</td><td class="mono">${fmt(a.prev_price)} → ${fmt(a.price)}</td><td class="mono" style="color:${a.change_pct < 0 ? "var(--bad)" : "var(--ok)"}">${a.change_pct > 0 ? "+" : ""}${a.change_pct.toFixed(1)}%</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No threshold breaches yet.</p>`}`;
+    $("#p-filters").innerHTML = filters(["alert", "rising", "falling", "stable", "queued", "unlisted", "error"], S.priceFilter, "pf");
+    $$("[data-pf]").forEach((t) => (t.onclick = () => { S.priceFilter = t.dataset.pf; PAGE.prices.poll(); }));
+    const shown = rows.filter((r) => !S.priceFilter || r.status === S.priceFilter);
+    $("#p-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Source</th><th>Status</th><th>Price</th><th>Previous</th><th>Change</th><th>Alert at</th><th>Every</th><th>Last checked</th><th>Trend</th><th></th></tr></thead><tbody>
+      ${shown.map((r) => { const ch = chg(r); return `<tr title="${esc(r.error || "")}"><td><b>${esc(r.domain)}</b></td><td class="muted">${esc(r.source)}</td><td>${st(r.status)}</td><td class="mono">${fmt(r.price, r.currency)}</td><td class="mono">${fmt(r.prev_price, r.currency)}</td>
+      <td class="mono" style="color:${ch == null ? "" : ch < 0 ? "var(--bad)" : ch > 0 ? "var(--ok)" : ""}">${ch == null ? "—" : (ch > 0 ? "+" : "") + ch.toFixed(1) + "%"}</td>
+      <td>${r.direction === "up" ? "+" : r.direction === "down" ? "−" : "±"}${r.threshold_pct}%</td><td>${r.every_min} m</td><td>${ago(r.last_checked)}</td><td>${spark(r.trend)}</td>
+      <td class="row gap"><button class="btn sm" data-ch="${r.id}">Chart</button><button class="btn sm" data-pc="${r.id}">Check</button><button class="btn sm danger" data-pd="${r.id}">×</button></td></tr>`; }).join("") || `<tr><td colspan="11" class="muted">No listings watched.</td></tr>`}
+      </tbody></table></div>`;
+    $$("[data-pc]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; await api(`/api/prices/${b.dataset.pc}/check`, { method: "POST" }); PAGE.prices.poll(); })));
+    $$("[data-pd]").forEach((b) => (b.onclick = run(async () => { await api(`/api/prices/${b.dataset.pd}`, { method: "DELETE" }); PAGE.prices.poll(); })));
+    $$("[data-ch]").forEach((b) => (b.onclick = run(async () => {
+      const h = await api(`/api/prices/${b.dataset.ch}/history`), r = rows.find((x) => x.id == b.dataset.ch);
+      const box = $("#p-chart"); box.classList.remove("hidden");
+      if (h.length < 2) { box.innerHTML = `<h3>${esc(r.domain)}</h3><p class="muted">Not enough history yet.</p>`; return; }
+      const W = 800, H = 220, P = 40, v = h.map((x) => x.price), mn = Math.min(...v), mx = Math.max(...v), rg = mx - mn || 1;
+      const X = (i) => P + (i / (h.length - 1)) * (W - 2 * P), Y = (p) => H - P - ((p - mn) / rg) * (H - 2 * P);
+      box.innerHTML = `<div class="row between"><h3>${esc(r.domain)} · ${esc(r.source)}</h3><button class="btn sm" id="p-close">Close</button></div>
+        <svg viewBox="0 0 ${W} ${H}" width="100%"><line x1="${P}" x2="${W - P}" y1="${H - P}" y2="${H - P}" stroke="var(--line)"/>
+        <text x="4" y="${Y(mx) + 4}" font-size="11" fill="var(--muted)">${mx.toLocaleString()}</text><text x="4" y="${Y(mn) + 4}" font-size="11" fill="var(--muted)">${mn.toLocaleString()}</text>
+        <polyline fill="none" stroke="var(--accent)" stroke-width="2" points="${h.map((x, i) => `${X(i)},${Y(x.price)}`).join(" ")}"/>
+        ${h.map((x, i) => `<circle cx="${X(i)}" cy="${Y(x.price)}" r="3" fill="var(--accent)"><title>${dt(x.at)}: ${x.price}</title></circle>`).join("")}
+        <text x="${P}" y="${H - 12}" font-size="11" fill="var(--muted)">${dt(h[0].at)}</text><text x="${W - P}" y="${H - 12}" font-size="11" fill="var(--muted)" text-anchor="end">${dt(h.at(-1).at)}</text></svg>`;
+      $("#p-close").onclick = () => box.classList.add("hidden");
+      box.scrollIntoView({ behavior: "smooth" });
+    })));
+  },
+};
+
+// ---------------------------------------------------------------- availability checker
+PAGE.check = {
+  async render() {
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="card"><div class="row gap"><input id="c-domain" placeholder="example.com" style="flex:1;min-width:240px"><button class="btn primary" id="c-go">Look up</button></div></div>
+      <div id="c-out"></div>
+    </div>`;
+    const lookup = run(async () => {
+      const d = $("#c-domain").value.trim(); if (!d) return;
+      $("#c-out").innerHTML = `<div class="card muted">Asking the registry…</div>`;
+      const r = await api(`/api/check?domain=${encodeURIComponent(d)}`);
+      const verdict = { available: "Available", active: "Taken", grace: "Expired (grace)", redemption: "Redemption", pending_delete: "Pending delete", error: "Lookup failed", unknown: "Unknown" }[r.stage] || r.stage;
+      $("#c-out").innerHTML = `
+        <div class="card"><div class="row between"><div><div class="muted">${esc(r.domain)}</div><div class="verdict">${esc(verdict)}</div></div>
+          <div style="text-align:right"><div class="muted">Estimated drop</div><div class="mono" style="font-size:18px">${dt(r.estimated_drop)} ${r.estimated_drop ? "UTC" : ""}</div>
+          ${r.confidence ? `<div>Confidence ${st(r.confidence === "HIGH" ? "caught" : r.confidence === "MEDIUM" ? "running" : "paused").replace(/>[^<]*</, `>${esc(r.confidence)}<`)}</div>` : ""}</div></div>
+          <p class="muted">${esc(r.note || "")}</p>
+          ${r.timeline?.length ? `<div class="timeline">${r.timeline.map((t) => `<div class="${t.current ? "cur" : ""}"><b>${t.stage.replace("_", " ")}</b>${t.start ? dt(t.start) : ""}${t.end ? " →<br>" + dt(t.end) : ""}</div>`).join("")}</div>` : ""}
+        </div>
+        ${r.stage === "error" ? "" : `<div class="card"><h3>Registry record <span class="muted">via ${esc((r.source || "").toUpperCase())}</span></h3>
+          <table><tbody><tr><td class="muted">Statuses</td><td>${(r.statuses || []).map(esc).join(", ") || "-"}</td></tr>
+          <tr><td class="muted">Expires</td><td class="mono">${dt(r.expires)}</td></tr><tr><td class="muted">Last changed</td><td class="mono">${dt(r.last_changed)}</td></tr></tbody></table>
+          <details style="margin-top:10px"><summary>Raw answer</summary><pre class="raw">${esc(typeof r.raw === "string" ? r.raw : JSON.stringify(r.raw, null, 2))}</pre></details></div>`}
+        ${["pending_delete", "redemption", "grace", "available"].includes(r.stage) ? `<div class="card row gap"><span class="muted">Act on it:</span><button class="btn" id="c-watch">Watch it (auto-register)</button><button class="btn" id="c-race">Send to manual race</button></div>` : ""}`;
+      $("#c-watch")?.addEventListener("click", run(async () => { await api("/api/watches", { method: "POST", body: { domains: r.domain, every_min: 15, registrar: (S.accounts.find((a) => a.enabled) || { registrar: "dryrun" }).registrar } }); toast("Added to Auto-register"); }));
+      $("#c-race")?.addEventListener("click", () => { S.race.domains = localStorage.dcDomains = lines((S.race.domains || "") + "\n" + r.domain).join("\n"); go("race"); });
+    });
+    $("#c-go").onclick = lookup;
+    $("#c-domain").onkeydown = (e) => e.key === "Enter" && lookup();
+  },
+};
+
+// ---------------------------------------------------------------- registrar accounts
+PAGE.accounts = {
+  async render() {
+    await loadMeta();
+    const have = new Map(S.accounts.map((a) => [a.registrar, a]));
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="card"><h3>Your accounts <span class="muted">(drag to set the order used in races and menus)</span></h3>
+        <div id="a-list">${S.accounts.map((a) => `<div class="switch draggable" draggable="true" data-k="${a.registrar}" style="margin-bottom:6px">
+          <div><b>${esc(a.label)}</b> <span class="muted">${esc(a.protocol)} · ${esc(a.rate_note)}</span></div>
+          <div class="row gap"><button class="btn sm" data-edit="${a.registrar}">Edit</button><button class="btn sm" data-test="${a.registrar}">Test</button>${toggle("t-" + a.registrar, a.enabled)}</div></div>`).join("") || `<p class="muted">None yet. Add one below. Credentials stay in your own database on this machine.</p>`}</div>
+      </div>
+      <div class="card"><h3>Add or edit an account</h3>
+        <div class="tabs" id="a-pick">${S.registrars.map((r) => `<span class="tab" data-pick="${r.key}">${have.has(r.key) ? "✓ " : ""}${esc(r.label)}</span>`).join("")}</div>
+        <div id="a-form" class="muted">Pick a registrar above.</div>
+      </div>
+    </div>`;
+    const form = (key) => {
+      const r = S.registrars.find((x) => x.key === key), cfg = have.get(key)?.config || {};
+      $("#a-form").className = "";
+      $("#a-form").innerHTML = `<p><b>${esc(r.label)}</b> <span class="muted">${esc(r.protocol)} · rate limit: ${esc(r.rate_note)}</span></p>
+        ${r.needs_contact ? `<p class="muted">Uses the registrant contact from <a data-go="settings">Settings</a>.</p>` : ""}
+        <div class="form">${r.fields.map((f) => f.kind === "bool"
+          ? `<label class="inline"><input type="checkbox" data-f="${f.name}" ${(cfg[f.name] ?? f.default) ? "checked" : ""}> ${esc(f.label)}</label>`
+          : `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-f="${f.name}" type="${f.secret ? "password" : f.kind === "number" ? "number" : "text"}" step="any" value="${esc(cfg[f.name] ?? f.default ?? "")}" placeholder="${esc(f.help || "")}"></label>`).join("")}
+        <button class="btn primary" id="a-save">Save</button>${have.has(key) ? `<button class="btn danger" id="a-del">Remove</button>` : ""}</div>`;
+      $("[data-go]", $("#a-form"))?.addEventListener("click", () => go("settings"));
+      $("#a-save").onclick = run(async () => {
+        const config = {}; $$("[data-f]", $("#a-form")).forEach((i) => (config[i.dataset.f] = i.type === "checkbox" ? i.checked : i.value));
+        await api(`/api/accounts/${key}`, { method: "PUT", body: { config, enabled: have.get(key)?.enabled ?? true } });
+        toast(`${r.label} saved`); S.race.pool = null; PAGE.accounts.render();
+      });
+      $("#a-del")?.addEventListener("click", run(async () => { if (confirm(`Remove ${r.label}?`)) { await api(`/api/accounts/${key}`, { method: "DELETE" }); S.race.pool = null; PAGE.accounts.render(); } }));
+    };
+    $("#a-pick").onclick = (e) => {
+      const t = e.target.closest("[data-pick]"); if (!t) return;
+      $$("[data-pick]").forEach((x) => x.classList.toggle("on", x === t)); form(t.dataset.pick);
+    };
+    $$("[data-edit]").forEach((b) => (b.onclick = () => form(b.dataset.edit)));
+    $$("[data-test]").forEach((b) => (b.onclick = run(async () => {
+      const d = prompt("Check which domain?", "example.com"); if (!d) return;
+      const r = await api(`/api/accounts/${b.dataset.test}/test`, { method: "POST", body: { domain: d } });
+      toast(r.available == null ? `Check failed: ${r.message}` : `${d}: ${r.available ? "available" : "not available"}${r.price ? ` · ${r.price} ${r.currency}` : ""}`, 6000);
+    })));
+    $$("#a-list .toggle").forEach((t) => (t.onclick = run(async () => {
+      const key = t.id.slice(2), a = have.get(key), on = !t.classList.contains("on");
+      await api(`/api/accounts/${key}`, { method: "PUT", body: { config: a.config, enabled: on } });
+      t.classList.toggle("on", on); S.race.pool = null; loadMeta();
+    })));
+    let drag = null;
+    const list = $("#a-list");
+    list.addEventListener("dragstart", (e) => { drag = e.target.closest("[data-k]"); drag?.classList.add("dragging"); });
+    list.addEventListener("dragover", (e) => {
+      e.preventDefault(); const over = e.target.closest("[data-k]"); if (!drag || !over || over === drag) return;
+      const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      list.insertBefore(drag, after ? over.nextSibling : over);
+    });
+    list.addEventListener("dragend", run(async () => {
+      drag?.classList.remove("dragging"); drag = null;
+      await api("/api/accounts/order", { method: "POST", body: { keys: $$("[data-k]", list).map((x) => x.dataset.k) } });
+      S.race.pool = null; loadMeta();
+    }));
+  },
+};
+
+// ---------------------------------------------------------------- settings
+PAGE.settings = {
+  async render() {
+    const s = await api("/api/settings");
+    const c = s.contact || {};
+    const cf = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone (+1.5555550100)"], ["address1", "Address"], ["address2", "Address 2"], ["city", "City"], ["state", "State / province"], ["postal_code", "Postal code"], ["country", "Country (2 letters)"]];
+    const inp = (grp, k, label, v, type = "text") => `<label>${label}<input data-g="${grp}" data-k="${k}" type="${type}" value="${esc(v ?? "")}"></label>`;
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="card"><h3>Registrant contact</h3><p class="muted">Used by registrars that take contact details with each registration (Namecheap, GoDaddy, Gandi, Route 53).</p>
+        <div class="form">${cf.map(([k, l]) => inp("contact", k, l, c[k])).join("")}</div></div>
+      <div class="card"><h3>Email (SMTP)</h3><p class="muted">Any SMTP server. For Gmail use smtp.gmail.com, port 587, and an app password.</p>
+        <div class="form">${inp("smtp", "host", "Host", s.smtp.host)}${inp("smtp", "port", "Port", s.smtp.port, "number")}${inp("smtp", "username", "Username", s.smtp.username)}${inp("smtp", "password", "Password", s.smtp.password, "password")}${inp("smtp", "from", "From", s.smtp.from)}${inp("smtp", "to", "Send alerts to", s.smtp.to)}
+        <label class="inline"><input type="checkbox" data-g="smtp" data-k="starttls" ${s.smtp.starttls ? "checked" : ""}> STARTTLS</label>
+        <button class="btn" id="st-test">Send test email</button></div>
+        <div class="row gap" style="margin-top:12px"><span class="muted">Email me when:</span>
+        ${[["caught", "a domain is caught"], ["available", "a watched name frees up"], ["lost", "a name is lost"], ["price_change", "a price moves"]].map(([k, l]) => `<label class="inline"><input type="checkbox" data-g="notify" data-k="${k}" ${s.notify[k] ? "checked" : ""}> ${l}</label>`).join("")}</div></div>
+      <div class="card"><h3>Marketplace keys (price alerts)</h3>
+        <div class="form">${inp("sedo", "partner_id", "Sedo partner ID", s.sedo.partner_id)}${inp("sedo", "sign_key", "Sedo sign key", s.sedo.sign_key, "password")}${inp("godaddy_auctions", "api_key", "GoDaddy Auctions API key", s.godaddy_auctions.api_key, "password")}</div></div>
+      <div class="card"><h3>Auto-armed drop windows</h3><p class="muted">When a watched name enters pending delete, a window is scheduled around its predicted drop.</p>
+        <div class="form">${inp("window", "lead_minutes", "Start (minutes before)", s.window.lead_minutes, "number")}${inp("window", "after_minutes", "Keep going (minutes after)", s.window.after_minutes, "number")}${inp("window", "interval_ms", "Interval (ms)", s.window.interval_ms, "number")}</div></div>
+      <div><button class="btn primary" id="st-save">Save settings</button></div>
+    </div>`;
+    const collect = () => {
+      const out = {};
+      $$("[data-g]").forEach((i) => {
+        const g = (out[i.dataset.g] ||= {});
+        g[i.dataset.k] = i.type === "checkbox" ? i.checked : i.type === "number" ? Number(i.value) : i.value;
+      });
+      return out;
+    };
+    $("#st-save").onclick = run(async () => { await api("/api/settings", { method: "PUT", body: collect() }); toast("Settings saved"); });
+    $("#st-test").onclick = run(async () => { await api("/api/settings", { method: "PUT", body: collect() }); await api("/api/settings/test-email", { method: "POST" }); toast("Test email sent"); });
+  },
+};
+
+boot().catch((e) => toast(e.message));

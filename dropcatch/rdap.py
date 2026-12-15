@@ -7,6 +7,7 @@ from datetime import datetime
 
 import httpx
 
+from . import whois
 from .lifecycle import DomainState, Stage, classify
 
 IANA_BOOTSTRAP = "https://data.iana.org/rdap/dns.json"
@@ -72,19 +73,36 @@ class RdapClient:
         url = f"{await self.server_for(domain)}domain/{domain}"
         r = await self._client.get(url)
         if r.status_code == 404:
-            return DomainState(domain, Stage.AVAILABLE, note="not found in registry")
+            return DomainState(domain, Stage.AVAILABLE, note="not found in registry", raw={"status": 404})
         if r.status_code == 429:
             raise RdapError("rate limited by RDAP server")
-        r.raise_for_status()
-        data = r.json()
+        if r.status_code >= 400:
+            raise RdapError(f"RDAP HTTP {r.status_code}")
+        try:
+            data = r.json()
+        except ValueError as e:
+            raise RdapError("RDAP answer was not JSON") from e
 
         events = {e.get("eventAction"): e.get("eventDate") for e in data.get("events", [])}
-        return classify(
+        st = classify(
             domain,
             statuses=data.get("status", []),
             expires=_parse_dt(events.get("expiration")),
             last_changed=_parse_dt(events.get("last changed")),
         )
+        st.raw = data
+        return st
+
+    async def lookup_any(self, domain: str) -> DomainState:
+        """RDAP first, WHOIS on port 43 as a fallback. Raises if both fail:
+        a failed lookup is never reported as 'available'."""
+        try:
+            return await self.lookup(domain)
+        except (RdapError, httpx.HTTPError) as rdap_err:
+            try:
+                return await whois.lookup(domain)
+            except whois.WhoisError as whois_err:
+                raise RdapError(f"RDAP: {rdap_err}; WHOIS: {whois_err}") from whois_err
 
     async def is_available(self, domain: str) -> bool:
         return (await self.lookup(domain)).stage is Stage.AVAILABLE
