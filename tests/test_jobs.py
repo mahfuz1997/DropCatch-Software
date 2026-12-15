@@ -178,3 +178,12 @@ async def test_price_alert_threshold(db, monkeypatch):
     assert len(db.q("SELECT * FROM alerts")) == 1
     assert len(n.sent) == 2  # every change is mailed
     await svc.aclose()
+
+
+@pytest.mark.asyncio
+async def test_racer_respects_registrar_cap(db):
+    slow = FakeReg("slow", [TAKEN], delay=0.3)
+    slow.max_in_flight = 1
+    racer = Racer(db, "race", 3, ["x.com"], [slow], 20, now() + timedelta(seconds=0.25), max_in_flight=4)
+    await racer.run()
+    assert slow.calls == 1

@@ -51,6 +51,7 @@ class Route53Registrar(Registrar):
     protocol = "JSON 1.1 · SigV4"
     rate_note = "1 request/second; one operation in flight per name"
     needs_contact = True
+    max_in_flight = 1
     fields = [
         Field("access_key_id", "Access key ID"),
         Field("secret_access_key", "Secret access key", secret=True),

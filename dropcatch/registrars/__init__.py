@@ -1,12 +1,15 @@
 """Registrar adapters. Order here is the default order in the dashboard."""
 
+from .above import AboveRegistrar
 from .alibaba import AlibabaRegistrar
+from .connectreseller import ConnectResellerRegistrar
 from .base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Registrar, RegisterResult
 from .dryrun import DryRunRegistrar
 from .dynadot import DynadotRegistrar
 from .enom import EnomRegistrar
 from .epp import EppRegistrar
 from .gandi import GandiRegistrar
+from .gname import GnameRegistrar
 from .godaddy import GoDaddyRegistrar
 from .joker import JokerRegistrar
 from .namecheap import NamecheapRegistrar
@@ -21,8 +24,9 @@ REGISTRARS: dict[str, type[Registrar]] = {
     cls.key: cls
     for cls in (
         DynadotRegistrar, SpaceshipRegistrar, GoDaddyRegistrar, NamecheapRegistrar, NameSiloRegistrar,
-        NameComRegistrar, EnomRegistrar, GandiRegistrar, OpenProviderRegistrar, JokerRegistrar,
-        EppRegistrar, AlibabaRegistrar, Route53Registrar, PorkbunRegistrar, DryRunRegistrar,
+        NameComRegistrar, GnameRegistrar, EnomRegistrar, GandiRegistrar, OpenProviderRegistrar,
+        ConnectResellerRegistrar, JokerRegistrar, EppRegistrar, AboveRegistrar, AlibabaRegistrar,
+        Route53Registrar, PorkbunRegistrar, DryRunRegistrar,
     )
 }
 

@@ -91,3 +91,34 @@ def test_watch_and_price_endpoints(client):
 def test_ui_served(client):
     assert "DropCatch" in client.get("/race").text
     assert client.get("/static/app.js").status_code == 200
+
+
+def test_attempts_numbered_per_run_and_sortable(client):
+    login(client)
+    db = client.app.state.svc.db
+    for kind, ref in [("race", 1), ("race", 2), ("race", 1), ("race", 1)]:
+        db.log_attempt(kind, ref, "a.com", "dryrun", "taken", "", 200, "x")
+    newest = client.get("/api/attempts/race/1").json()["results"]
+    oldest = client.get("/api/attempts/race/1?order=oldest").json()["results"]
+    assert [r["n"] for r in newest] == [3, 2, 1]
+    assert [r["n"] for r in oldest] == [1, 2, 3]
+    assert [r["n"] for r in client.get("/api/attempts/race/2").json()["results"]] == [1]
+
+
+def test_check_records_lookup_history(client):
+    login(client)
+    from datetime import datetime, timezone
+    from dropcatch.lifecycle import DomainState, Stage
+
+    async def fake(domain):
+        return DomainState(domain=domain, stage=Stage.AVAILABLE, registrar="R", nameservers=["ns1.x.net"])
+    client.app.state.svc.rdap.lookup_any = fake
+    r = client.get("/api/check?domain=Free-One.com").json()
+    assert r["stage"] == "available" and r["registrar"] == "R" and r["nameservers"] == ["ns1.x.net"]
+    assert r["checked_at"] and datetime.fromisoformat(r["checked_at"]).tzinfo == timezone.utc
+    client.get("/api/check?domain=free-one.com")
+    h = client.get("/api/lookups").json()
+    assert h["stats"] == {"lookups": 2, "available": 1, "dropping": 0}
+    assert h["rows"][0]["domain"] == "free-one.com"
+    assert client.delete("/api/lookups", headers=H).status_code == 200
+    assert client.get("/api/lookups").json()["stats"]["lookups"] == 0

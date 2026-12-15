@@ -11,11 +11,11 @@ own registrar account.
 
 | Screen | What it does |
 |---|---|
-| **Manual race** | Paste a list, set the interval in milliseconds, and race every registrar in your pool at once (or one at a time, by tab). Shows the requests per second it adds up to. Every response appears live with its status, error code and HTTP code; filter them, export to CSV. A catch stops that domain instantly. |
-| **Scheduled windows** | Give a domain its drop date, start and end time (UTC), interval and registrar. The window fires on its own, with the browser closed, and keeps going after a restart. Live cards show attempts, rate, time left and the last response. A master switch holds every window. |
-| **Auto-register** | Paste a drop list. Each name is checked every N minutes, RDAP first and WHOIS (port 43) as a fallback, and tracked through expired → redemption → pending delete → available. Registers automatically or just emails you (with a *Register now* button). A failed lookup is never treated as "available". Five rejected attempts mark a name lost. When a name enters pending delete, a race window is armed around its predicted drop automatically. |
+| **Manual race** | Paste a list, set the interval in milliseconds, and race every registrar in your pool at once (or one at a time, by tab). Shows the requests per second it adds up to. Every response appears live, numbered within its run, with its status, error code and HTTP code; filter them, sort newest or oldest first, export to CSV. A catch stops that domain instantly. |
+| **Scheduled windows** | Give a domain its drop date, start and end time (UTC), interval and registrar. The window fires on its own, with the browser closed, and keeps going after a restart. Show windows as cards (with a progress bar through the window) or as a table. Running windows show attempts, rate, time left and the last response, and each window has an in-page request log you can filter, sort and export. A master switch holds every window. |
+| **Auto-register** | Paste a drop list. Each name is checked every N minutes, RDAP first and WHOIS (port 43) as a fallback, and tracked through expired → redemption → pending delete → available. Registers automatically or just emails you; any available name gets a *Register now* button, in the table or the card view. A failed lookup is never treated as "available". Five rejected attempts mark a name lost. When a name enters pending delete, a race window is armed around its predicted drop automatically. |
 | **Price alerts** | Watch Sedo asking prices, GoDaddy Auctions bids, or the registration price at any of your registrar accounts. Every change is emailed; your threshold (either way, drops only or rises only) decides which are flagged as an alert. Sparklines and a full price chart per listing. |
-| **Availability checker** | A plain verdict (available, taken, expired, redemption, pending delete), an estimated drop date with a confidence label, the lifecycle timeline, the registry record and the raw RDAP/WHOIS answer. |
+| **Availability checker** | A plain verdict (available, taken, expired, redemption, pending delete), an estimated drop date with a confidence label, the lifecycle timeline with what each stage means, and the registry record: registrar and IANA ID, created/expiry/changed dates, nameservers, DNSSEC, the server that answered, and the raw RDAP/WHOIS answer. Every lookup is kept in a history table with totals; send any result straight to a watch, a scheduled window or a manual race. |
 | **Registrar accounts** | Credentials per registrar, a *Test* button, on/off switches, and drag-to-reorder. |
 | **Settings** | Registrant contact, SMTP (any server, or Gmail with an app password), which events get emailed, marketplace keys, and the auto-armed window defaults. |
 
@@ -34,14 +34,23 @@ Also: an admin login (created on first run), light and dark themes with five acc
 | Enom | XML · interface.asp |
 | Gandi | REST · v5 |
 | OpenProvider | REST · v1beta |
+| GNAME | REST · MD5-signed |
+| ConnectReseller | REST · ESHOP |
 | Joker.com | DMAPI (session) |
 | Real Time Registrar, or any EPP server you have access to | EPP over TLS, port 700 |
 | Alibaba Cloud | RPC (signed) |
 | Amazon Route 53 | JSON 1.1 · SigV4 |
 | Porkbun | REST · v3 |
+| Above.com | REST · one request in flight at a time |
 | Dry run | Simulator: try everything without spending money |
 
-**Not included:** GNAME, ConnectReseller and Above.com (registrars), and Namecheap Market (price source). I couldn't confirm how their APIs work, so I left them out rather than ship guesses. New adapters are one small file each in `dropcatch/registrars/`.
+Notes on the newest three:
+
+- **Above.com** has no availability check in its API, so *Test* only confirms your key and reads prices; races simply try to register. Its API allows one request at a time per key, and DropCatch holds to that.
+- **ConnectReseller** needs your server's IP whitelisted in their panel, your customer ID, and two nameservers.
+- **GNAME** needs an APP ID, APP key and a registrant template ID. The API address comes from the open-source *lego* client, because GNAME's own docs don't state it.
+
+**Not included:** Namecheap Market as a price source. It has no public API, and scraping it is not supported. New adapters are one small file each in `dropcatch/registrars/`.
 
 > **Testing status.** Every adapter is tested against simulated API answers
 > (`tests/test_registrars.py`), but none has been run against a live account yet.

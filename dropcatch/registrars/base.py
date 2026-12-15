@@ -79,6 +79,7 @@ class Registrar(ABC):
     rate_note: str = ""
     fields: list[Field] = []
     needs_contact: bool = False
+    max_in_flight: int | None = None  # registrar-imposed cap on concurrent requests
 
     def __init__(self, contact: dict | None = None, client: httpx.AsyncClient | None = None,
                  timeout: float = 15.0, **config):

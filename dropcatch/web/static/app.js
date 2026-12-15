@@ -58,6 +58,10 @@ function spark(vals, w = 90, h = 24) {
   const col = vals.at(-1) >= vals[0] ? "var(--ok)" : "var(--bad)";
   return `<svg class="spark" width="${w}" height="${h}"><polyline fill="none" stroke="${col}" stroke-width="1.5" points="${pts}"/></svg>`;
 }
+function viewSwitch(cur, attr) {
+  return `<span class="seg">${[["cards", "Cards"], ["table", "Table"]].map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-${attr}="${k}">${l}</button>`).join("")}</span>`;
+}
+function bar(pct) { return `<div class="bar"><i style="width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%"></i></div>`; }
 function toggle(id, on) { return `<button class="toggle ${on ? "on" : ""}" id="${id}" aria-pressed="${on}"></button>`; }
 function filters(names, cur, attr) {
   return `<div class="tabs">${["", ...names].map((n) => `<span class="tab ${n === cur ? "on" : ""}" data-${attr}="${n}">${n ? n.replace("_", " ") : "all"}</span>`).join("")}</div>`;
@@ -129,8 +133,8 @@ function go(page) {
   $("#page-title").textContent = PAGES[page];
   clearInterval(S.timer);
   const p = PAGE[page];
-  run(p.render)();
   if (p.poll) S.timer = setInterval(run(p.poll), p.every || 1000);
+  return run(p.render)();
 }
 $("#nav").onclick = (e) => { const a = e.target.closest("a[data-page]"); if (a) go(a.dataset.page); };
 
@@ -216,17 +220,20 @@ PAGE.race = {
   async poll() {
     const box = $("#r-live"); if (!box) return;
     if (!S.race.runId) { box.innerHTML = `<p class="muted">No run selected. Start a race to see every response here.</p>`; return; }
-    const r = await api(`/api/races/${S.race.runId}?limit=300${S.race.filter ? "&status=" + S.race.filter : ""}`);
+    const order = localStorage.dcOrder || "newest";
+    const r = await api(`/api/races/${S.race.runId}?limit=300&order=${order}${S.race.filter ? "&status=" + S.race.filter : ""}`);
     const s = r.stats, secs = ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000;
     box.innerHTML = `
       <div class="row between" style="margin-bottom:10px"><h3>Run #${r.id} ${st(r.status)}</h3>
         <a class="btn sm" href="/api/attempts/race/${r.id}.csv">Export CSV</a></div>
       ${stats([["Requests sent", s.sent], ["Catches", s.catches, "ok"], ["Taken", s.taken], ["Rate limited", s.rate_limited, "warn"], ["Errors", s.errors + s.timeouts, "bad"], ["Elapsed", new Date(secs * 1000).toISOString().slice(11, 19)]])}
-      <div style="margin-top:12px">${filters(["caught", "taken", "rate_limited", "error", "timeout"], S.race.filter, "f")}</div>
+      <div class="row between" style="margin-top:12px">${filters(["caught", "taken", "rate_limited", "error", "timeout"], S.race.filter, "f")}
+        <span class="seg">${[["newest", "Newest first"], ["oldest", "Oldest first"]].map(([k, l]) => `<button class="${order === k ? "on" : ""}" data-ord="${k}">${l}</button>`).join("")}</span></div>
       <div class="table-wrap"><table><thead><tr><th>#</th><th>Time</th><th>Domain</th><th>Registrar</th><th>Status</th><th>Error code</th><th>Response</th><th>Message</th></tr></thead><tbody>
-      ${r.results.map((x) => `<tr><td class="mono">${x.id}</td><td class="mono">${time(x.at)}</td><td>${esc(x.domain)}</td><td>${esc(regLabel(x.registrar))}</td><td>${st(x.status)}</td><td class="mono">${esc(x.error_code)}</td><td class="mono">${x.http_status ?? ""}</td><td class="muted">${esc(x.message)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Waiting for responses…</td></tr>`}
+      ${r.results.map((x) => `<tr><td class="mono">${x.n}</td><td class="mono">${time(x.at)}</td><td>${esc(x.domain)}</td><td>${esc(regLabel(x.registrar))}</td><td>${st(x.status)}</td><td class="mono">${esc(x.error_code)}</td><td class="mono">${x.http_status ?? ""}</td><td class="muted">${esc(x.message)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Waiting for responses…</td></tr>`}
       </tbody></table></div>`;
     $$("[data-f]", box).forEach((t) => (t.onclick = () => { S.race.filter = t.dataset.f; PAGE.race.poll(); }));
+    $$("[data-ord]", box).forEach((t) => (t.onclick = () => { localStorage.dcOrder = t.dataset.ord; PAGE.race.poll(); }));
   },
 };
 
@@ -251,7 +258,8 @@ PAGE.schedule = {
         </div>
       </div>
       <div id="s-live"></div>
-      <div class="card"><div id="s-filters"></div><div id="s-table"></div></div>
+      <div class="card"><div class="row between"><div id="s-filters"></div><div id="s-view"></div></div><div id="s-table"></div></div>
+      <div class="card hidden" id="s-log"></div>
     </div>`;
     $("#sw-sched").onclick = run(async (e) => {
       const on = !e.target.classList.contains("on");
@@ -269,28 +277,61 @@ PAGE.schedule = {
     const count = (s) => rows.filter((r) => r.status === s).length;
     const next = rows.filter((r) => ["queued", "armed"].includes(r.status)).sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
     $("#s-stats").innerHTML = stats([["Processing", count("running")], ["Scheduled", count("queued") + count("armed")], ["Caught", count("caught"), "ok"], ["Missed", count("missed"), "bad"], ["Next window", next ? ago(next.start_at).replace("in ", "") : "-"]]);
+    const hms = (sec) => new Date(Math.max(sec, 0) * 1000).toISOString().slice(11, 19);
+    const card = (r) => {
+      const began = Math.max(Date.parse(r.start_at), Date.parse(r.created_at)), end = Date.parse(r.end_at);
+      const running = r.status === "running";
+      const el = running ? (Date.now() - began) / 1000 : 0, left = (end - Date.now()) / 1000;
+      const pct = running ? ((Date.now() - began) / Math.max(end - began, 1)) * 100 : ["caught", "missed"].includes(r.status) ? 100 : 0;
+      return `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st(r.status)}</div>
+        <div class="muted">${esc(regLabel(r.registrar))} · ${r.start_at.slice(0, 10)} · ${time(r.start_at).slice(0, 8)} → ${time(r.end_at).slice(0, 8)} UTC · ${r.interval_ms} ms</div>
+        ${bar(pct)}
+        <div class="mini"><span>Attempts</span><span>Rate</span><span>${running ? "Elapsed" : "Starts"}</span><span>Left</span>
+        <b>${r.attempts}</b><b>${running ? (r.attempts / Math.max(el, 1)).toFixed(1) + "/s" : "-"}</b><b>${running ? hms(el) : ["queued", "armed", "paused"].includes(r.status) ? ago(r.start_at) : "-"}</b><b>${running || ["queued", "armed"].includes(r.status) ? hms(left) : "-"}</b></div>
+        <div class="muted mono" style="margin-top:6px">last: ${esc(r.last_response || "-")}</div>
+        <div class="row gap" style="margin-top:8px">${actions(r)}</div></div>`;
+    };
+    const actions = (r) => `${["caught", "missed"].includes(r.status) ? "" : `<button class="btn sm" data-p="${r.id}" data-on="${r.status === "paused" ? 0 : 1}">${r.status === "paused" ? "Resume" : "Pause"}</button>`}
+        <button class="btn sm" data-log="${r.id}">Log</button><button class="btn sm danger" data-d="${r.id}">×</button>`;
     const live = rows.filter((r) => r.status === "running");
-    $("#s-live").innerHTML = live.length ? `<div class="grid g2">${live.map((r) => {
-      const began = Math.max(Date.parse(r.start_at), Date.parse(r.created_at));
-      const el = (Date.now() - began) / 1000, left = (Date.parse(r.end_at) - Date.now()) / 1000;
-      return `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st("running")}</div>
-        <div class="muted">${esc(regLabel(r.registrar))} · ${time(r.start_at).slice(0, 8)} → ${time(r.end_at).slice(0, 8)}</div>
-        <div class="mini"><span>Attempts</span><span>Rate</span><span>Elapsed</span><span>Left</span>
-        <b>${r.attempts}</b><b>${(r.attempts / Math.max(el, 1)).toFixed(1)}/s</b><b>${new Date(el * 1000).toISOString().slice(11, 19)}</b><b>${new Date(Math.max(left, 0) * 1000).toISOString().slice(11, 19)}</b></div>
-        <div class="muted mono" style="margin-top:6px">last: ${esc(r.last_response || "-")}</div></div>`;
-    }).join("")}</div>` : "";
+    const view = localStorage.dcSchedView || "table";
+    $("#s-live").innerHTML = live.length && view === "table" ? `<div class="grid g2">${live.map(card).join("")}</div>` : "";
     $("#s-filters").innerHTML = filters(["running", "paused", "armed", "queued", "caught", "missed"], S.schedFilter, "sf");
+    $("#s-view").innerHTML = viewSwitch(view, "sv");
     $$("[data-sf]").forEach((t) => (t.onclick = () => { S.schedFilter = t.dataset.sf; PAGE.schedule.poll(); }));
+    $$("[data-sv]").forEach((t) => (t.onclick = () => { localStorage.dcSchedView = t.dataset.sv; PAGE.schedule.poll(); }));
     const shown = rows.filter((r) => !S.schedFilter || r.status === S.schedFilter);
-    $("#s-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Drop date</th><th>Window (UTC)</th><th>Interval</th><th>Registrar</th><th>Attempts</th><th>Last response</th><th></th></tr></thead><tbody>
+    if (view === "cards") $("#s-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">No windows yet.</p>`;
+    else $("#s-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Drop date</th><th>Window (UTC)</th><th>Interval</th><th>Registrar</th><th>Attempts</th><th>Last response</th><th></th></tr></thead><tbody>
       ${shown.map((r) => `<tr><td><b>${esc(r.domain)}</b>${r.source === "watch" ? ' <span class="pill">auto</span>' : ""}</td><td>${st(r.status)}</td><td class="mono">${r.start_at.slice(0, 10)}</td>
       <td class="mono">${time(r.start_at).slice(0, 8)} – ${time(r.end_at).slice(0, 8)}</td><td class="mono">${r.interval_ms} ms</td><td>${esc(regLabel(r.registrar))}</td><td class="mono">${r.attempts}</td>
       <td class="mono muted">${esc(r.last_response || "")}</td>
-      <td class="row gap">${["caught", "missed"].includes(r.status) ? "" : `<button class="btn sm" data-p="${r.id}" data-on="${r.status === "paused" ? 0 : 1}">${r.status === "paused" ? "Resume" : "Pause"}</button>`}
-        <a class="btn sm" href="/api/attempts/schedule/${r.id}.csv">Log</a><button class="btn sm danger" data-d="${r.id}">×</button></td></tr>`).join("") || `<tr><td colspan="9" class="muted">No windows yet.</td></tr>`}
+      <td class="row gap">${actions(r)}</td></tr>`).join("") || `<tr><td colspan="9" class="muted">No windows yet.</td></tr>`}
       </tbody></table></div>`;
     $$("[data-p]").forEach((b) => (b.onclick = run(async () => { await api(`/api/schedules/${b.dataset.p}/pause`, { method: "POST", body: { paused: b.dataset.on === "1" } }); PAGE.schedule.poll(); })));
     $$("[data-d]").forEach((b) => (b.onclick = run(async () => { if (confirm("Delete this window?")) { await api(`/api/schedules/${b.dataset.d}`, { method: "DELETE" }); PAGE.schedule.poll(); } })));
+    $$("[data-log]").forEach((b) => (b.onclick = run(async () => { S.schedLog = +b.dataset.log; S.schedLogFilter = ""; await PAGE.schedule.log(); $("#s-log").scrollIntoView({ behavior: "smooth" }); })));
+    if (S.schedLog) await PAGE.schedule.log();
+  },
+  async log() {
+    const box = $("#s-log"); if (!box || !S.schedLog) return;
+    const f = S.schedLogFilter || "", order = localStorage.dcOrder || "newest";
+    let a;
+    try { a = await api(`/api/attempts/schedule/${S.schedLog}?limit=300&order=${order}${f ? "&status=" + f : ""}`); }
+    catch { S.schedLog = null; box.classList.add("hidden"); return; }
+    const s = a.stats;
+    box.classList.remove("hidden");
+    box.innerHTML = `<div class="row between"><h3>Request log · window #${S.schedLog}</h3><div class="row gap">
+        <a class="btn sm" href="/api/attempts/schedule/${S.schedLog}.csv">Export CSV</a><button class="btn sm" id="s-log-close">Close</button></div></div>
+      ${stats([["Requests sent", s.sent], ["Catches", s.catches, "ok"], ["Taken", s.taken], ["Rate limited", s.rate_limited, "warn"], ["Errors", s.errors + s.timeouts, "bad"]])}
+      <div class="row between" style="margin-top:12px">${filters(["caught", "taken", "rate_limited", "error", "timeout"], f, "lf")}
+        <span class="seg">${[["newest", "Newest first"], ["oldest", "Oldest first"]].map(([k, l]) => `<button class="${order === k ? "on" : ""}" data-lo="${k}">${l}</button>`).join("")}</span></div>
+      <div class="table-wrap"><table><thead><tr><th>#</th><th>Time</th><th>Domain</th><th>Registrar</th><th>Status</th><th>Error code</th><th>Response</th><th>Message</th></tr></thead><tbody>
+      ${a.results.map((x) => `<tr><td class="mono">${x.n}</td><td class="mono">${time(x.at)}</td><td>${esc(x.domain)}</td><td>${esc(regLabel(x.registrar))}</td><td>${st(x.status)}</td><td class="mono">${esc(x.error_code)}</td><td class="mono">${x.http_status ?? ""}</td><td class="muted">${esc(x.message)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No requests sent yet. They appear here once the window opens.</td></tr>`}
+      </tbody></table></div>`;
+    $("#s-log-close").onclick = () => { S.schedLog = null; box.classList.add("hidden"); };
+    $$("[data-lf]", box).forEach((t) => (t.onclick = () => { S.schedLogFilter = t.dataset.lf; PAGE.schedule.log(); }));
+    $$("[data-lo]", box).forEach((t) => (t.onclick = () => { localStorage.dcOrder = t.dataset.lo; PAGE.schedule.log(); }));
   },
 };
 
@@ -317,7 +358,7 @@ PAGE.watch = {
         </div>
       </div>
       <div id="w-avail"></div>
-      <div class="card"><div id="w-filters"></div><div id="w-table"></div></div>
+      <div class="card"><div class="row between"><div id="w-filters"></div><div id="w-view"></div></div><div id="w-table"></div></div>
     </div>`;
     $("#sw-watch").onclick = run(async (e) => {
       const on = !e.target.classList.contains("on");
@@ -335,20 +376,29 @@ PAGE.watch = {
     const c = (...s) => rows.filter((r) => s.includes(r.status)).length;
     const nextCheck = rows.filter((r) => !["secured", "lost"].includes(r.status) && r.next_check).map((r) => r.next_check).sort()[0];
     $("#w-stats").innerHTML = stats([["Watching", c("queued", "taken", "expired", "redemption", "pending_delete", "error")], ["Available now", c("available", "registering"), "ok"], ["Secured", c("secured"), "ok"], ["Lost", c("lost"), "bad"], ["Next check", nextCheck ? ago(nextCheck).replace("in ", "") : "-"]]);
-    const av = rows.filter((r) => ["available", "registering"].includes(r.status));
-    $("#w-avail").innerHTML = av.length ? `<div class="grid g2">${av.map((r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st(r.status)}</div>
-      <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · available ${ago(r.available_since)} · ${r.rejections}/5 rejections</div>
+    const view = localStorage.dcWatchView || "table";
+    const regBtn = (r) => (r.status === "available" ? `<button class="btn primary sm" data-reg="${r.id}">Register now</button>` : "");
+    const btns = (r) => `${regBtn(r)}<button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button>`;
+    const card = (r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st(r.status)}</div>
+      <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · every ${r.every_min} m${r.available_since ? ` · available ${ago(r.available_since)}` : ""} · ${r.rejections}/5 rejections</div>
+      <div class="mini"><span>Est. drop</span><span>Confidence</span><span>Checks</span><span>Next check</span>
+        <b>${dt(r.estimated_drop)}</b><b>${esc(r.confidence || "-")}</b><b>${r.checks}</b><b>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</b></div>
       <div class="muted">${esc(r.note || "")}</div>
-      ${r.status === "available" ? `<button class="btn primary sm" style="margin-top:8px" data-reg="${r.id}">Register now</button>` : ""}</div>`).join("")}</div>` : "";
-    $$("[data-reg]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; const r = await api(`/api/watches/${b.dataset.reg}/register`, { method: "POST" }); toast(r.ok ? "Registered!" : `Not registered: ${r.message}`); PAGE.watch.poll(); })));
+      <div class="row gap" style="margin-top:8px">${btns(r)}</div></div>`;
+    const av = rows.filter((r) => ["available", "registering"].includes(r.status));
+    $("#w-avail").innerHTML = av.length && view === "table" ? `<div class="grid g2">${av.map(card).join("")}</div>` : "";
     $("#w-filters").innerHTML = filters(["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "error"], S.watchFilter, "wf");
+    $("#w-view").innerHTML = viewSwitch(view, "wv");
     $$("[data-wf]").forEach((t) => (t.onclick = () => { S.watchFilter = t.dataset.wf; PAGE.watch.poll(); }));
+    $$("[data-wv]").forEach((t) => (t.onclick = () => { localStorage.dcWatchView = t.dataset.wv; PAGE.watch.poll(); }));
     const shown = rows.filter((r) => !S.watchFilter || r.status === S.watchFilter);
-    $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
+    if (view === "cards") $("#w-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">Nothing watched yet.</p>`;
+    else $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
       ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b></td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
       <td>${ago(r.last_checked)}</td><td>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</td><td>${esc(regLabel(r.registrar))}</td><td>${r.mode === "auto" ? "Auto-register" : "Notify only"}</td><td>${esc((r.source || "").toUpperCase())}</td>
-      <td class="row gap"><button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button></td></tr>`).join("") || `<tr><td colspan="12" class="muted">Nothing watched yet.</td></tr>`}
+      <td class="row gap">${btns(r)}</td></tr>`).join("") || `<tr><td colspan="12" class="muted">Nothing watched yet.</td></tr>`}
       </tbody></table></div>`;
+    $$("[data-reg]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; const r = await api(`/api/watches/${b.dataset.reg}/register`, { method: "POST" }); toast(r.ok ? "Registered!" : `Not registered: ${r.message}`); PAGE.watch.poll(); })));
     $$("[data-chk]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; await api(`/api/watches/${b.dataset.chk}/check`, { method: "POST" }); PAGE.watch.poll(); })));
     $$("[data-del]").forEach((b) => (b.onclick = run(async () => { await api(`/api/watches/${b.dataset.del}`, { method: "DELETE" }); PAGE.watch.poll(); })));
   },
@@ -428,34 +478,82 @@ PAGE.prices = {
 
 // ---------------------------------------------------------------- availability checker
 PAGE.check = {
+  STAGES: {
+    active: "Registered and in use. The owner can renew it any time.",
+    grace: "Expired, but the owner can still renew at the normal price (about 0–45 days, depends on the registrar).",
+    redemption: "Deleted by the registrar. Only the old owner can restore it, for a fee (about 30 days).",
+    pending_delete: "Locked for deletion. No one can renew it. It drops to the public in about 5 days.",
+    available: "Not registered. Anyone can register it now.",
+  },
+  VERDICT: { available: "Available", active: "Taken", grace: "Expired (grace)", redemption: "Redemption", pending_delete: "Pending delete", error: "Lookup failed", unknown: "Unknown" },
   async render() {
     $("#page").innerHTML = `
     <div class="stack">
-      <div class="card"><div class="row gap"><input id="c-domain" placeholder="example.com" style="flex:1;min-width:240px"><button class="btn primary" id="c-go">Look up</button></div></div>
+      <div id="c-stats"></div>
+      <div class="card"><div class="row gap"><input id="c-domain" placeholder="example.com" style="flex:1;min-width:240px"><button class="btn primary" id="c-go">Look up</button></div>
+        <p class="muted" style="margin:8px 0 0">Asks the registry over RDAP first and falls back to WHOIS. A failed lookup is shown as failed, never as available.</p></div>
       <div id="c-out"></div>
+      <div class="card"><div class="row between"><h3>Lookup history</h3><button class="btn sm ghost" id="c-clear">Clear history</button></div><div id="c-hist"></div></div>
     </div>`;
-    const lookup = run(async () => {
-      const d = $("#c-domain").value.trim(); if (!d) return;
+    const lookup = run(async (_e, d = $("#c-domain").value.trim()) => {
+      if (!d) return;
+      $("#c-domain").value = d;
       $("#c-out").innerHTML = `<div class="card muted">Asking the registry…</div>`;
       const r = await api(`/api/check?domain=${encodeURIComponent(d)}`);
-      const verdict = { available: "Available", active: "Taken", grace: "Expired (grace)", redemption: "Redemption", pending_delete: "Pending delete", error: "Lookup failed", unknown: "Unknown" }[r.stage] || r.stage;
-      $("#c-out").innerHTML = `
-        <div class="card"><div class="row between"><div><div class="muted">${esc(r.domain)}</div><div class="verdict">${esc(verdict)}</div></div>
-          <div style="text-align:right"><div class="muted">Estimated drop</div><div class="mono" style="font-size:18px">${dt(r.estimated_drop)} ${r.estimated_drop ? "UTC" : ""}</div>
-          ${r.confidence ? `<div>Confidence ${st(r.confidence === "HIGH" ? "caught" : r.confidence === "MEDIUM" ? "running" : "paused").replace(/>[^<]*</, `>${esc(r.confidence)}<`)}</div>` : ""}</div></div>
-          <p class="muted">${esc(r.note || "")}</p>
-          ${r.timeline?.length ? `<div class="timeline">${r.timeline.map((t) => `<div class="${t.current ? "cur" : ""}"><b>${t.stage.replace("_", " ")}</b>${t.start ? dt(t.start) : ""}${t.end ? " →<br>" + dt(t.end) : ""}</div>`).join("")}</div>` : ""}
-        </div>
-        ${r.stage === "error" ? "" : `<div class="card"><h3>Registry record <span class="muted">via ${esc((r.source || "").toUpperCase())}</span></h3>
-          <table><tbody><tr><td class="muted">Statuses</td><td>${(r.statuses || []).map(esc).join(", ") || "-"}</td></tr>
-          <tr><td class="muted">Expires</td><td class="mono">${dt(r.expires)}</td></tr><tr><td class="muted">Last changed</td><td class="mono">${dt(r.last_changed)}</td></tr></tbody></table>
-          <details style="margin-top:10px"><summary>Raw answer</summary><pre class="raw">${esc(typeof r.raw === "string" ? r.raw : JSON.stringify(r.raw, null, 2))}</pre></details></div>`}
-        ${["pending_delete", "redemption", "grace", "available"].includes(r.stage) ? `<div class="card row gap"><span class="muted">Act on it:</span><button class="btn" id="c-watch">Watch it (auto-register)</button><button class="btn" id="c-race">Send to manual race</button></div>` : ""}`;
-      $("#c-watch")?.addEventListener("click", run(async () => { await api("/api/watches", { method: "POST", body: { domains: r.domain, every_min: 15, registrar: (S.accounts.find((a) => a.enabled) || { registrar: "dryrun" }).registrar } }); toast("Added to Auto-register"); }));
-      $("#c-race")?.addEventListener("click", () => { S.race.domains = localStorage.dcDomains = lines((S.race.domains || "") + "\n" + r.domain).join("\n"); go("race"); });
+      PAGE.check.show(r);
+      PAGE.check.history();
     });
-    $("#c-go").onclick = lookup;
+    $("#c-go").onclick = () => lookup();
     $("#c-domain").onkeydown = (e) => e.key === "Enter" && lookup();
+    $("#c-clear").onclick = run(async () => { if (confirm("Clear the lookup history?")) { await api("/api/lookups", { method: "DELETE" }); PAGE.check.history(); } });
+    $("#c-hist").onclick = (e) => { const t = e.target.closest("[data-again]"); if (t) lookup(null, t.dataset.again); };
+    PAGE.check.history();
+  },
+  show(r) {
+    const verdict = PAGE.check.VERDICT[r.stage] || r.stage;
+    const row = (k, v) => `<tr><td class="muted" style="width:170px">${k}</td><td>${v}</td></tr>`;
+    $("#c-out").innerHTML = `
+      <div class="card"><div class="row between"><div><div class="muted">${esc(r.domain)}</div><div class="verdict">${esc(verdict)}</div></div>
+        <div style="text-align:right"><div class="muted">Estimated drop</div><div class="mono" style="font-size:18px">${dt(r.estimated_drop)} ${r.estimated_drop ? "UTC" : ""}</div>
+        ${r.estimated_drop ? `<div class="muted">${ago(r.estimated_drop)}</div>` : ""}
+        ${r.confidence ? `<div>Confidence ${st(r.confidence === "HIGH" ? "caught" : r.confidence === "MEDIUM" ? "running" : "paused").replace(/>[^<]*</, `>${esc(r.confidence)}<`)}</div>` : ""}</div></div>
+        <p class="muted">${esc(r.note || PAGE.check.STAGES[r.stage] || "")}</p>
+        ${r.timeline?.length ? `<div class="timeline">${r.timeline.map((t) => `<div class="${t.current ? "cur" : ""}" title="${esc(PAGE.check.STAGES[t.stage] || "")}"><b>${t.stage.replace("_", " ")}</b>${t.start ? dt(t.start) : t.stage === "active" ? "—" : ""}${t.end ? " →<br>" + dt(t.end) : ""}<div class="desc">${esc(PAGE.check.STAGES[t.stage] || "")}</div></div>`).join("")}</div>` : ""}
+      </div>
+      ${r.stage === "error" ? "" : `<div class="card"><h3>Registry record <span class="muted">via ${esc((r.source || "").toUpperCase())}</span></h3>
+        <table><tbody>
+        ${row("Statuses", (r.statuses || []).map((x) => `<span class="pill">${esc(x)}</span>`).join(" ") || "-")}
+        ${row("Registrar", r.registrar ? `${esc(r.registrar)}${r.registrar_iana_id ? ` <span class="muted">· IANA ${esc(r.registrar_iana_id)}</span>` : ""}` : "-")}
+        ${row("Registered", `<span class="mono">${dt(r.registered)}</span>`)}
+        ${row("Expires", `<span class="mono">${dt(r.expires)}</span>`)}
+        ${row("Last changed", `<span class="mono">${dt(r.last_changed)}</span>`)}
+        ${row("Nameservers", (r.nameservers || []).map((n) => `<span class="mono">${esc(n)}</span>`).join("<br>") || "-")}
+        ${row("DNSSEC", r.dnssec == null ? "-" : r.dnssec ? "Signed" : "Unsigned")}
+        ${row("Answered by", `<span class="mono">${esc(r.server || "-")}</span>`)}
+        ${row("Checked at", `<span class="mono">${dt(r.checked_at)} UTC</span>`)}
+        </tbody></table>
+        <details style="margin-top:10px"><summary>Raw answer</summary><pre class="raw">${esc(typeof r.raw === "string" ? r.raw : JSON.stringify(r.raw, null, 2))}</pre></details></div>`}
+      ${["pending_delete", "redemption", "grace", "available"].includes(r.stage) ? `<div class="card row gap"><span class="muted">Act on it:</span><button class="btn" id="c-watch">Watch it (auto-register)</button><button class="btn" id="c-sched">Schedule a drop window</button><button class="btn" id="c-race">Send to manual race</button></div>` : ""}`;
+    $("#c-watch")?.addEventListener("click", run(async () => { await api("/api/watches", { method: "POST", body: { domains: r.domain, every_min: 15, registrar: (S.accounts.find((a) => a.enabled) || { registrar: "dryrun" }).registrar } }); toast("Added to Auto-register"); }));
+    $("#c-race")?.addEventListener("click", () => { S.race.domains = localStorage.dcDomains = lines((S.race.domains || "") + "\n" + r.domain).join("\n"); go("race"); });
+    $("#c-sched")?.addEventListener("click", async () => {
+      await go("schedule");
+      $("#s-domain").value = r.domain;
+      if (r.estimated_drop) {
+        const d = new Date(r.estimated_drop), pad = (x) => String(x).padStart(2, "0");
+        const hm = (t) => `${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}:00`;
+        $("#s-date").value = r.estimated_drop.slice(0, 10);
+        $("#s-start").value = hm(new Date(d - 5 * 60000)); $("#s-end").value = hm(new Date(+d + 60 * 60000));
+      }
+    });
+  },
+  async history() {
+    const box = $("#c-hist"); if (!box) return;
+    const h = await api("/api/lookups?limit=50");
+    $("#c-stats").innerHTML = stats([["Lookups", h.stats.lookups], ["Available", h.stats.available, "ok"], ["Pending delete", h.stats.dropping, "warn"]]);
+    box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Result</th><th>Expires</th><th>Est. drop</th><th>Confidence</th><th>Source</th><th>Checked</th><th></th></tr></thead><tbody>
+      ${h.rows.map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${esc(PAGE.check.VERDICT[x.stage] || x.stage)}</td><td class="mono">${dt(x.expires)}</td><td class="mono">${dt(x.estimated_drop)}</td><td>${esc(x.confidence || "")}</td><td>${esc((x.source || "").toUpperCase())}</td><td>${ago(x.at)}</td><td><button class="btn sm" data-again="${esc(x.domain)}">Again</button></td></tr>`).join("") || `<tr><td colspan="8" class="muted">No lookups yet.</td></tr>`}
+      </tbody></table></div>`;
   },
 };
 

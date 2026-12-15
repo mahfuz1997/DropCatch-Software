@@ -251,3 +251,83 @@ async def test_godaddy_auctions_bad_key_is_an_error_not_unlisted():
     async with httpx.AsyncClient() as cl:
         with pytest.raises(PriceError, match="Invalid Key"):
             await godaddy_auction_quote(cl, {"api_key": "k"}, "a.com")
+
+
+# ---- Above.com, ConnectReseller, GNAME (answers shaped as in their official docs / live probes)
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_above_codes():
+    route = respx.get("https://www.above.com/registrar/api/query.html")
+    route.mock(return_value=httpx.Response(200, text='<results code="100"><domains total="1"/></results>'))
+    reg = make("above", api_key="k")
+    assert (await reg.register("a.com")).status == "caught"
+    assert route.calls.last.request.headers["authorization"] == "Bearer k"
+    route.mock(return_value=httpx.Response(200, text='<results code="601"><msg>Registration failed - domain already registered</msg></results>'))
+    assert (await reg.register("a.com")).status == "taken"
+    route.mock(return_value=httpx.Response(200, text='<results code="532"><msg>Multiple connections to API not allowed</msg></results>'))
+    assert (await reg.register("a.com")).status == "rate_limited"
+    route.mock(return_value=httpx.Response(200, text='<results code="508"><msg>Insufficient balance</msg></results>'))
+    r = await reg.register("a.com")
+    assert r.status == "error" and r.message == "Insufficient balance"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_above_check_gives_price_but_never_availability():
+    respx.get("https://www.above.com/registrar/api/query.html").mock(return_value=httpx.Response(
+        200, text='<results code="100"><r tld="com"><register> 9.95 </register></r></results>'))
+    c = await make("above", api_key="k").check("a.com")
+    assert c.available is None and c.price == 9.95
+
+
+def test_above_and_route53_race_one_at_a_time():
+    assert REGISTRARS["above"].max_in_flight == 1 and REGISTRARS["route53"].max_in_flight == 1
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_connectreseller():
+    chk = respx.get("https://api.connectreseller.com/ConnectReseller/ESHOP/checkdomainavailable")
+    chk.mock(return_value=httpx.Response(200, json={"responseMsg": {"statusCode": 200, "message": "Available"},
+                                                    "responseData": {"available": True, "registrationFee": 8.99}}))
+    reg = make("connectreseller", api_key="k", customer_id=7, ns1="a.ns", ns2="b.ns")
+    c = await reg.check("a.com")
+    assert c.available is True and c.price == 8.99
+    chk.mock(return_value=httpx.Response(200, json={"statusCode": 402, "statusText": "InvalidUser",
+                                                    "responseText": "Unauthenticated user"}))
+    assert (await reg.check("a.com")).available is None
+    order = respx.get("https://api.connectreseller.com/ConnectReseller/ESHOP/domainorder").mock(
+        return_value=httpx.Response(200, json={"responseMsg": {"statusCode": 200, "message": "Domain registered"}}))
+    assert (await reg.register("a.com")).status == "caught"
+    q = order.calls.last.request.url.params
+    assert q["Websitename"] == "a.com" and q["Id"] == "7" and q["ns1"] == "a.ns" and q["isEnablePremium"] == "0"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_gname_signs_and_parses():
+    from urllib.parse import parse_qs
+
+    from dropcatch.registrars.gname import sign
+    route = respx.post("https://api.gname.com/api/domain/reg")
+    route.mock(return_value=httpx.Response(200, json={"code": 1, "msg": "submit domain registration successfully", "data": 9.52}))
+    reg = make("gname", app_id="ID", app_key="KEY")
+    r = await reg.register("a.com")
+    assert r.status == "caught" and r.price == 9.52
+    sent = {k: v[0] for k, v in parse_qs(route.calls.last.request.content.decode()).items()}
+    token = sent.pop("gntoken")
+    assert sent["ym"] == "a.com" and token == sign(sent, "KEY")
+    route.mock(return_value=httpx.Response(200, json={"code": -3, "msg": "premium", "data": {"price": "110.00"}}))
+    r = await reg.register("a.com")
+    assert r.status == "taken" and "not bought" in r.message
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_gname_check_unavailable_vs_bad_key():
+    route = respx.post("https://api.gname.com/api/domain/check")
+    route.mock(return_value=httpx.Response(200, json={"code": -1, "msg": "Domain name has been registered or reservede."}))
+    assert (await make("gname", app_id="x", app_key="y").check("a.com")).available is False
+    route.mock(return_value=httpx.Response(200, json={"code": -1, "msg": "Sorry,APPID  is invalid"}))
+    assert (await make("gname", app_id="x", app_key="y").check("a.com")).available is None

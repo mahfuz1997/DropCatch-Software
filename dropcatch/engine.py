@@ -78,6 +78,7 @@ class Racer:
         self.caught: dict[str, str] = {}
         self.stopped = False
         self._in_flight = {r.key: 0 for r in registrars}
+        self._cap = {r.key: min(max_in_flight, r.max_in_flight or max_in_flight) for r in registrars}
         self._tasks: set[asyncio.Task] = set()
 
     def stop(self) -> None:
@@ -105,7 +106,7 @@ class Racer:
         while self.pending and not self.stopped and utcnow() < self.until:
             for domain in list(self.pending):
                 for reg in self.registrars:
-                    if self._in_flight[reg.key] >= self.max_in_flight:
+                    if self._in_flight[reg.key] >= self._cap[reg.key]:
                         continue
                     self._in_flight[reg.key] += 1
                     t = asyncio.create_task(self._fire(domain, reg))

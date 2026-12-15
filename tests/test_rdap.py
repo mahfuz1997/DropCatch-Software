@@ -70,3 +70,47 @@ Domain Status: pendingDelete https://icann.org/epp#pendingDelete
     st = whois.parse("example.io", text)
     assert st.stage is Stage.PENDING_DELETE
     assert st.estimated_drop.date().isoformat() == "2026-12-15"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_registry_record_fields():
+    body = {
+        "status": ["client transfer prohibited"],
+        "events": [{"eventAction": "registration", "eventDate": "1997-09-15T04:00:00Z"},
+                   {"eventAction": "expiration", "eventDate": "2028-09-14T04:00:00Z"}],
+        "nameservers": [{"ldhName": "NS1.EXAMPLE.NET"}, {"ldhName": "ns2.example.net"}],
+        "secureDNS": {"delegationSigned": True},
+        "entities": [{"roles": ["registrar"], "handle": "292",
+                      "publicIds": [{"type": "IANA Registrar ID", "identifier": "292"}],
+                      "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Example Registrar Inc."]]]}],
+    }
+    respx.get(URL + "rec.com").mock(return_value=httpx.Response(200, json=body))
+    c = RdapClient()
+    st = await c.lookup("rec.com")
+    assert st.registered.isoformat() == "1997-09-15T04:00:00+00:00"
+    assert st.registrar == "Example Registrar Inc." and st.registrar_iana_id == "292"
+    assert st.nameservers == ["ns1.example.net", "ns2.example.net"]
+    assert st.dnssec is True
+    assert st.server == "https://rdap.verisign.com/com/v1"
+    assert st.timeline()[0]["start"].startswith("1997-09-15")
+    await c.aclose()
+
+
+def test_whois_record_fields():
+    text = """Domain Name: REC.COM
+Creation Date: 2001-02-03T04:05:06Z
+Registry Expiry Date: 2030-02-03T04:05:06Z
+Registrar: Example Registrar, LLC
+Registrar IANA ID: 1234
+Domain Status: ok https://icann.org/epp#ok
+Name Server: NS1.EXAMPLE.NET
+Name Server: NS2.EXAMPLE.NET
+DNSSEC: signedDelegation
+"""
+    st = whois.parse("rec.com", text)
+    assert st.stage is Stage.ACTIVE
+    assert st.registered.year == 2001
+    assert st.registrar == "Example Registrar, LLC" and st.registrar_iana_id == "1234"
+    assert st.nameservers == ["ns1.example.net", "ns2.example.net"]
+    assert st.dnssec is True

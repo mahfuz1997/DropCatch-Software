@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref_id INTEGER, at TEXT NOT NULL, domain TEXT NOT NULL,
     registrar TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, http_status INTEGER, message TEXT);
 CREATE INDEX IF NOT EXISTS attempts_ref ON attempts(kind, ref_id, id);
+
+CREATE TABLE IF NOT EXISTS lookups (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, stage TEXT, expires TEXT,
+    estimated_drop TEXT, confidence TEXT, source TEXT);
 """
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -179,13 +183,17 @@ class DB:
                 "rate_limited": s.get("rate_limited", 0), "errors": s.get("error", 0),
                 "timeouts": s.get("timeout", 0)}
 
-    def attempts(self, kind: str, ref_id: int, limit: int = 500, status: str | None = None) -> list[dict]:
-        sql = "SELECT * FROM attempts WHERE kind=? AND ref_id=?"
+    def attempts(self, kind: str, ref_id: int, limit: int = 500, status: str | None = None,
+                 oldest_first: bool = False) -> list[dict]:
+        """Attempts for one run, each with `n`: its 1-based number within that run."""
+        sql = ("SELECT * FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY id) AS n FROM attempts "
+               "WHERE kind=? AND ref_id=?)")
         args: list = [kind, ref_id]
         if status:
-            sql += " AND status=?"
+            sql += " WHERE status=?"
             args.append(status)
-        return self.q(sql + " ORDER BY id DESC LIMIT ?", [*args, limit])
+        order = "ASC" if oldest_first else "DESC"
+        return self.q(sql + f" ORDER BY id {order} LIMIT ?", [*args, limit])
 
 
 def mask(config: dict) -> dict:

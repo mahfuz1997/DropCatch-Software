@@ -23,6 +23,15 @@ FALLBACK_SERVERS = {
 }
 
 
+def _vcard_name(entity: dict) -> str:
+    card = entity.get("vcardArray") or []
+    if len(card) > 1:
+        for prop in card[1]:
+            if prop and prop[0] == "fn":
+                return str(prop[-1])
+    return ""
+
+
 class RdapError(Exception):
     pass
 
@@ -91,6 +100,20 @@ class RdapClient:
             last_changed=_parse_dt(events.get("last changed")),
         )
         st.raw = data
+        st.server = url.rsplit("/domain/", 1)[0]
+        st.registered = _parse_dt(events.get("registration"))
+        st.nameservers = sorted(n.get("ldhName", "").lower() for n in data.get("nameservers", []) if n.get("ldhName"))
+        sec = data.get("secureDNS") or {}
+        if "delegationSigned" in sec:
+            st.dnssec = bool(sec["delegationSigned"])
+        for ent in data.get("entities", []):
+            if "registrar" in ent.get("roles", []):
+                st.registrar = _vcard_name(ent) or ent.get("handle", "")
+                for pid in ent.get("publicIds", []):
+                    if "iana" in pid.get("type", "").lower():
+                        st.registrar_iana_id = str(pid.get("identifier", ""))
+                st.registrar_iana_id = st.registrar_iana_id or (ent.get("handle", "") if str(ent.get("handle", "")).isdigit() else "")
+                break
         return st
 
     async def lookup_any(self, domain: str) -> DomainState:

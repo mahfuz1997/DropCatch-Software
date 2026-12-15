@@ -124,7 +124,7 @@ class PriceService:
             return await godaddy_auction_quote(self.client, self.db.setting("godaddy_auctions"), domain)
         if source.startswith("registrar:"):
             chk = await self.pool.get(source.split(":", 1)[1]).check(domain)
-            if chk.available is None:
+            if chk.available is None and chk.price is None:
                 raise PriceError(chk.message or "check failed")
             if not chk.available:
                 return Quote(None, chk.currency, "registered (no registration price)")

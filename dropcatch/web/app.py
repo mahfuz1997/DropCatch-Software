@@ -225,13 +225,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         return rows
 
     @app.get("/api/races/{rid}")
-    def get_race(rid: int, status: str | None = None, limit: int = 300):
+    def get_race(rid: int, status: str | None = None, limit: int = 300, order: str = "newest"):
         r = db.one("SELECT * FROM races WHERE id=?", (rid,))
         if not r:
             raise HTTPException(404)
         r["domains"], r["registrars"] = json.loads(r["domains"]), json.loads(r["registrars"])
         r["stats"] = db.attempt_stats("race", rid)
-        r["results"] = db.attempts("race", rid, limit, status)
+        r["results"] = db.attempts("race", rid, limit, status, oldest_first=order == "oldest")
         return r
 
     @app.post("/api/races/{rid}/stop")
@@ -240,19 +240,20 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/attempts/{kind}/{ref_id}.csv")
     def attempts_csv(kind: str, ref_id: int):
-        rows = list(reversed(db.attempts(kind, ref_id, 1_000_000)))
+        rows = db.attempts(kind, ref_id, 1_000_000, oldest_first=True)
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(["#", "time_utc", "domain", "registrar", "status", "error_code", "response", "message"])
-        for i, r in enumerate(rows, 1):
-            w.writerow([i, r["at"], r["domain"], r["registrar"], r["status"], r["error_code"],
+        for r in rows:
+            w.writerow([r["n"], r["at"], r["domain"], r["registrar"], r["status"], r["error_code"],
                         r["http_status"], r["message"]])
         return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                                  headers={"Content-Disposition": f'attachment; filename="{kind}-{ref_id}.csv"'})
 
     @app.get("/api/attempts/{kind}/{ref_id}")
-    def attempts_json(kind: str, ref_id: int, limit: int = 200):
-        return {"stats": db.attempt_stats(kind, ref_id), "results": db.attempts(kind, ref_id, limit)}
+    def attempts_json(kind: str, ref_id: int, limit: int = 200, status: str | None = None, order: str = "newest"):
+        return {"stats": db.attempt_stats(kind, ref_id),
+                "results": db.attempts(kind, ref_id, limit, status, oldest_first=order == "oldest")}
 
     # ------------------------------------------------------------------ scheduled windows
     @app.get("/api/schedules")
@@ -363,18 +364,37 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         domain = domain.strip().lower().rstrip(".")
         if "." not in domain:
             raise HTTPException(400, "enter a full domain name, e.g. example.com")
+        checked_at = utcnow().isoformat()
         try:
             st = await svc.rdap.lookup_any(domain)
         except Exception as e:  # noqa: BLE001
-            return {"domain": domain, "stage": "error", "note": str(e)}
+            db.x("INSERT INTO lookups(domain, at, stage, source) VALUES (?,?,?,?)", (domain, checked_at, "error", ""))
+            return {"domain": domain, "stage": "error", "note": str(e), "checked_at": checked_at}
+        iso = lambda d: d.isoformat() if d else None  # noqa: E731
+        db.x("INSERT INTO lookups(domain, at, stage, expires, estimated_drop, confidence, source) VALUES (?,?,?,?,?,?,?)",
+             (domain, checked_at, st.stage.value, iso(st.expires), iso(st.estimated_drop), st.confidence, st.source))
         return {
             "domain": domain, "stage": st.stage.value, "statuses": st.statuses, "note": st.note,
-            "confidence": st.confidence, "source": st.source,
-            "expires": st.expires.isoformat() if st.expires else None,
-            "last_changed": st.last_changed.isoformat() if st.last_changed else None,
-            "estimated_drop": st.estimated_drop.isoformat() if st.estimated_drop else None,
+            "confidence": st.confidence, "source": st.source, "server": st.server, "checked_at": checked_at,
+            "registered": iso(st.registered), "expires": iso(st.expires), "last_changed": iso(st.last_changed),
+            "estimated_drop": iso(st.estimated_drop), "registrar": st.registrar,
+            "registrar_iana_id": st.registrar_iana_id, "nameservers": st.nameservers, "dnssec": st.dnssec,
             "timeline": st.timeline(), "raw": st.raw,
         }
+
+    @app.get("/api/lookups")
+    def lookups(limit: int = 50):
+        rows = db.q("SELECT * FROM lookups ORDER BY id DESC LIMIT ?", (limit,))
+        c = lambda sql: db.one(sql)["n"]  # noqa: E731
+        return {"rows": rows, "stats": {
+            "lookups": c("SELECT COUNT(*) n FROM lookups"),
+            "available": c("SELECT COUNT(DISTINCT domain) n FROM lookups WHERE stage='available'"),
+            "dropping": c("SELECT COUNT(DISTINCT domain) n FROM lookups WHERE stage='pending_delete'")}}
+
+    @app.delete("/api/lookups")
+    async def clear_lookups():
+        db.x("DELETE FROM lookups")
+        return {"ok": True}
 
     # ------------------------------------------------------------------ settings
     @app.get("/api/settings")

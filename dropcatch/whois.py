@@ -17,6 +17,11 @@ NOT_FOUND = re.compile(
 )
 STATUS = re.compile(r"^\s*(?:domain\s+)?status:\s*([A-Za-z ]+?)(?:\s+https?://\S+)?\s*$", re.I | re.M)
 EXPIRY = re.compile(r"(?:registry expiry date|expir\w* date|paid-till|expires(?: on)?):\s*(\S+)", re.I)
+CREATED = re.compile(r"(?:creation date|created(?: on)?|registered(?: on)?|registration time):\s*(\S+)", re.I)
+REGISTRAR = re.compile(r"^\s*(?:sponsoring )?registrar(?: name)?:\s*(.+?)\s*$", re.I | re.M)
+IANA_ID = re.compile(r"registrar iana id:\s*(\d+)", re.I)
+NSERVER = re.compile(r"^\s*(?:name server|nserver|nameserver):\s*(\S+)", re.I | re.M)
+DNSSEC = re.compile(r"^\s*dnssec:\s*(\S+)", re.I | re.M)
 UPDATED = re.compile(r"(?:updated date|last[- ]modified|changed):\s*(\S+)", re.I)
 
 
@@ -76,6 +81,16 @@ def parse(domain: str, text: str) -> DomainState:
     upd = UPDATED.search(text)
     st = classify(domain, statuses, _date(exp.group(1) if exp else None), _date(upd.group(1) if upd else None))
     st.source, st.raw = "whois", text
+    cr = CREATED.search(text)
+    st.registered = _date(cr.group(1) if cr else None)
+    rg = REGISTRAR.search(text)
+    st.registrar = rg.group(1) if rg else ""
+    ia = IANA_ID.search(text)
+    st.registrar_iana_id = ia.group(1) if ia else ""
+    st.nameservers = sorted({n.lower().rstrip(".") for n in NSERVER.findall(text)})
+    ds = DNSSEC.search(text)
+    if ds:
+        st.dnssec = not ds.group(1).lower().startswith("unsigned")
     return st
 
 

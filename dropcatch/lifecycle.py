@@ -70,6 +70,13 @@ class DomainState:
     confidence: str = ""
     source: str = "rdap"
     raw: dict | str | None = None
+    # Registry record details (filled in when the registry returns them).
+    registered: datetime | None = None
+    registrar: str = ""
+    registrar_iana_id: str = ""
+    nameservers: list[str] = field(default_factory=list)
+    dnssec: bool | None = None
+    server: str = ""
 
     def timeline(self) -> list[dict]:
         """Lifecycle stages with their projected start/end, from the expiry date."""
@@ -85,8 +92,9 @@ class DomainState:
             g_end = self.last_changed
             r_end = g_end + timedelta(days=p.redemption_days)
         drop = self.estimated_drop or (r_end + timedelta(days=p.pending_delete_days))
+        start = self.registered if self.registered and self.registered < t0 else None
         rows = [
-            ("active", None, t0),
+            ("active", start, t0),
             ("grace", t0, g_end),
             ("redemption", g_end, r_end),
             ("pending_delete", r_end, drop),
