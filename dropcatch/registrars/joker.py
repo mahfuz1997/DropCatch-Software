@@ -45,9 +45,9 @@ class JokerRegistrar(Registrar):
         if self._sid and time.time() - self._sid_at < 3000:
             return self._sid
         r = await self.client.get(f"{self.base}/login", params={"api-key": self.config["api_key"]})
-        h, _ = parse_dmapi(r.text)
+        h, body = parse_dmapi(r.text)
         if h.get("status-code") != "0" or not h.get("auth-sid"):
-            raise RuntimeError(h.get("status-text", "Joker login failed"))
+            raise RuntimeError(f"{h.get('status-text', 'Joker login failed')}: {body.strip()[:200]}".rstrip(": "))
         self._sid, self._sid_at = h["auth-sid"], time.time()
         return self._sid
 
@@ -56,7 +56,7 @@ class JokerRegistrar(Registrar):
                                   params={"auth-sid": await self._session(), "domain": domain})
         h, body = parse_dmapi(r.text)
         if h.get("status-code") != "0":
-            return CheckResult(None, message=h.get("status-text", "check failed"))
+            return CheckResult(None, message=f"{h.get('status-text', 'check failed')}: {body.strip()[:200]}".rstrip(": "))
         status = parse_dmapi(body + "\n\n")[0].get("domain-status", "")
         return CheckResult(status.startswith("free"))
 
@@ -66,7 +66,8 @@ class JokerRegistrar(Registrar):
                   "status": "production", "owner-c": ch, "admin-c": ch, "tech-c": ch, "billing-c": ch,
                   "ns-list": self.config["nameservers"]}
         r = await self.client.get(f"{self.base}/domain-register", params=params)
-        h, _ = parse_dmapi(r.text)
+        h, body = parse_dmapi(r.text)
         if h.get("status-code") == "0":
             return RegisterResult(CAUGHT, f"accepted (proc-id {h.get('proc-id', '?')})", "0", r.status_code)
-        return self.fail(h.get("status-text", r.text[:200]), h.get("status-code", ""), r.status_code)
+        msg = f"{h.get('status-text', '')}: {body.strip()[:200]}".strip(": ")
+        return self.fail(msg or r.text[:200], h.get("status-code", ""), r.status_code)

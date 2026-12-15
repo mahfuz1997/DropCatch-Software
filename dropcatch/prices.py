@@ -94,7 +94,11 @@ async def godaddy_auction_quote(client: httpx.AsyncClient, cfg: dict, domain: st
         raise PriceError(f"GoDaddy Auctions HTTP {r.status_code}")
     inner = html.unescape(r.text)
     if re.search(r'IsValid="False"', inner, re.I):
-        return Quote(None, note="no active auction")
+        msg = re.search(r'Message="([^"]*)"', inner)
+        msg = msg.group(1) if msg else ""
+        if re.search(r"key|secret|auth|denied|permission|not allowed", msg, re.I):
+            raise PriceError(f"GoDaddy Auctions: {msg}")
+        return Quote(None, note=msg or "no active auction")
     m = re.search(r'(?:Price|CurrentBidPrice|BidPrice)="([^"]+)"', inner)
     return Quote(_num(m.group(1)) if m else None, "USD", "" if m else "no price in answer")
 

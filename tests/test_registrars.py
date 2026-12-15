@@ -217,3 +217,37 @@ async def test_failed_check_is_never_available():
     respx.get("https://api.dynadot.com/api3.json").mock(side_effect=httpx.ConnectError("down"))
     c = await make("dynadot", api_key="k").check("a.com")
     assert c.available is None
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_dynadot_bad_key_message_surfaces():
+    # Real answer captured from api.dynadot.com for an invalid key.
+    respx.get("https://api.dynadot.com/api3.json").mock(return_value=httpx.Response(
+        200, json={"Response": {"ResponseCode": "-1", "Error": "invalid key"}}))
+    c = await make("dynadot", api_key="k").check("a.com")
+    assert c.available is None and c.message == "invalid key"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_joker_bad_key_message_surfaces():
+    # Real answer captured from dmapi.ote.joker.com for an invalid key.
+    respx.get("https://dmapi.joker.com/request/login").mock(return_value=httpx.Response(
+        200, text="Status-Code: 2400\nStatus-Text: Command failed\nTiming: 0.0002\n\nAPI key is invalid"))
+    c = await make("joker", api_key="k", contact_handle="C").check("a.com")
+    assert c.available is None and "API key is invalid" in c.message
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_godaddy_auctions_bad_key_is_an_error_not_unlisted():
+    from dropcatch.prices import PriceError, godaddy_auction_quote
+    # Real answer captured from auctions.godaddy.com for an invalid key.
+    respx.post("https://auctions.godaddy.com/gdAuctionsWSAPI/gdAuctionsBiddingWS_v2.asmx").mock(
+        return_value=httpx.Response(200, text='<soap:Envelope><soap:Body><GetAuctionDetailsResult>'
+                                    '&lt;AuctionDetails IsValid="False" Message="Invalid Key and/or Secret."/&gt;'
+                                    '</GetAuctionDetailsResult></soap:Body></soap:Envelope>'))
+    async with httpx.AsyncClient() as cl:
+        with pytest.raises(PriceError, match="Invalid Key"):
+            await godaddy_auction_quote(cl, {"api_key": "k"}, "a.com")
