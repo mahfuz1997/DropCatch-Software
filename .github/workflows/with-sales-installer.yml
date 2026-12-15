@@ -1,0 +1,46 @@
+name: installer with sales stats (check)
+# Builds packaging/windows/with-sales/DropCatch-with-sales.nsi with a made-up stats file, installs it, checks
+# DropCatch imports the file on start, and uninstalls. No real sales data is used or uploaded.
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "release to wrap", default: "v0.6.0" }
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the release build
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download ${{ inputs.tag }} -p "*portable.zip" -D rel
+          Expand-Archive rel\*.zip -DestinationPath rel\x
+          New-Item -ItemType Directory sales | Out-Null
+          "keyword,exact_sale_count,exact_price_avg,start_sale_count,start_price_avg,end_sale_count,end_price_avg,middle_sale_count,middle_price_avg`nblue,1,100,300,4000,40,2000,5,1000" | Set-Content sales\test-keywords.csv
+      - name: Build the installer
+        run: |
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) { choco install nsis -y --no-progress | Out-Null }
+          & $nsis /V2 /DVERSION=check /DSRC="$PWD\rel\x\DropCatch" /DSALES="$PWD\sales" /DOUT="$PWD\setup.exe" packaging\windows\with-sales\DropCatch-with-sales.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Install, start, check the import, uninstall
+        run: |
+          Start-Process .\setup.exe -ArgumentList "/S" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\DropCatch"
+          if (-not (Test-Path "$app\DropCatch.exe")) { Write-Error "not installed"; exit 1 }
+          if (-not (Test-Path "$app\sales\test-keywords.csv")) { Write-Error "sales file missing"; exit 1 }
+          if (Test-Path "$app\portable.txt") { Write-Error "installed copy must not be portable"; exit 1 }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DropCatch\DropCatch.lnk")) { Write-Error "no Start menu shortcut"; exit 1 }
+          $p = Start-Process "$app\DropCatch.exe" -ArgumentList "--background" -PassThru
+          $log = "$env:APPDATA\DropCatch\dropcatch.log"
+          foreach ($i in 1..60) { if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "imported sales statistics") { break }; Start-Sleep -Milliseconds 500 }
+          Get-Content $log
+          if (-not ((Get-Content $log -Raw) -match "imported sales statistics")) { Write-Error "sales file was not imported"; exit 1 }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+          Start-Process "$app\uninstall.exe" -ArgumentList "/S" -Wait
+          Start-Sleep 3
+          if (Test-Path "$app\DropCatch.exe") { Write-Error "uninstall left files"; exit 1 }
+          "installer check passed"
