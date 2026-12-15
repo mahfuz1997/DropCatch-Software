@@ -43,7 +43,7 @@ Name: "{autodesktop}\DropCatch"; Filename: "{app}\DropCatch.exe"; Tasks: desktop
 
 [Registry]
 ; The same setting as "Start when I sign in" in the tray menu.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DropCatch"; ValueData: """{app}\DropCatch.exe"" --no-browser"; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DropCatch"; ValueData: """{app}\DropCatch.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "DropCatch"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]

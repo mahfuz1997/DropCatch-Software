@@ -1,19 +1,21 @@
 DropCatch
 =========
 
-Start it: double-click DropCatch.exe. No window opens: DropCatch puts an icon
-in the system tray (by the clock; it may be under the ^ arrow) and opens the
-console in your browser (http://127.0.0.1:3000). The first time, choose an
-admin username and password.
+Start it: double-click DropCatch. It opens in its own window. The first time,
+choose an admin username and password.
+
+Closing the window does not stop DropCatch: it keeps running in the system tray
+(by the clock; it may be under the ^ arrow), because scheduled windows,
+auto-register and price alerts only run while DropCatch is running.
 
 The tray icon
-  Click it:        open the console
-  Right-click it:  Open console, Start when I sign in (on/off),
-                   Open data folder, Quit DropCatch
+  Click it:        open the DropCatch window
+  Right-click it:  Open DropCatch, Start when I sign in (on/off),
+                   Open data folder, Open in web browser, Quit DropCatch
 
-Scheduled windows, auto-register and price alerts only run while DropCatch is
-running, so leave it in the tray. Closing the browser tab does not stop it;
-"Quit DropCatch" does.
+The window is drawn by Microsoft Edge WebView2, which is part of Windows 10 and
+11. If a PC doesn't have it, DropCatch says so and opens in the web browser
+instead.
 
 Where your data is kept
   Installed version:  %APPDATA%\DropCatch\dropcatch.db

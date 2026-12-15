@@ -1,13 +1,17 @@
-"""Desktop launcher, used by the Windows build.
+"""Desktop app, used by the Windows build.
 
-DropCatch.exe (no window): starts the console on this computer only (127.0.0.1),
-puts an icon in the system tray and opens the console in the browser. Clicking the
-icon opens the console; its menu can turn start-at-sign-in on or off, or quit.
-If DropCatch is already running, starting it again just opens the browser.
-`--no-browser` starts it without opening the browser (used at sign-in).
+DropCatch.exe opens DropCatch in its own window (drawn by Microsoft Edge WebView2,
+part of Windows 10 and 11), with an icon in the system tray. Closing the window
+keeps DropCatch running in the tray so drops and alerts keep working; the tray
+menu reopens it, turns start-at-sign-in on or off, or quits. Starting it again
+while it runs brings the window back. `--background` (or `--no-browser`) starts
+it in the tray only, as at sign-in.
+
+Where WebView2 is missing, it falls back to the tray plus the web browser; where
+there is no desktop at all, to a plain console.
 
 dropcatch-cli.exe: the `dropcatch` command, for use in a Command Prompt, e.g.
-`dropcatch-cli reset-admin`. It uses the same database as the tray app.
+`dropcatch-cli reset-admin`. It uses the same database as the app.
 
 Data lives in %APPDATA%\\DropCatch, or in a `data` folder next to the program
 when a file named `portable.txt` sits beside it (the zip version).
@@ -71,7 +75,7 @@ def is_cli() -> bool:
 
 # ---------------------------------------------------------------- start at sign-in (Windows)
 def startup_command() -> str:
-    return f'"{sys.executable}" --no-browser'
+    return f'"{sys.executable}" --background'
 
 
 def startup_enabled() -> bool:
@@ -105,17 +109,52 @@ def message_box(text: str) -> None:
         print(text, file=sys.stderr)
 
 
+# ---------------------------------------------------------------- one copy at a time
+def ask_running_copy_to_show() -> bool:
+    """Ask a DropCatch that is already running to bring its window forward."""
+    f = data_dir() / "control.txt"
+    text = f.read_text().strip() if f.exists() else ""
+    if not text.isdigit():
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", int(text)), timeout=2) as c:
+            c.sendall(b"show\n")
+            return c.recv(16).startswith(b"ok")
+    except OSError:
+        return False
+
+
+def listen_for_show(show) -> None:
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    (data_dir() / "control.txt").write_text(str(srv.getsockname()[1]))
+
+    def loop() -> None:
+        while True:
+            conn, _ = srv.accept()
+            with conn:
+                if conn.recv(16).startswith(b"show"):
+                    conn.sendall(b"ok\n")
+                    try:
+                        show()
+                    except Exception:  # noqa: BLE001
+                        log.exception("could not show the window")
+
+    threading.Thread(target=loop, name="control", daemon=True).start()
+
+
 # ---------------------------------------------------------------- main
 def main() -> None:
     db = str(data_dir() / "dropcatch.db")
     args = sys.argv[1:]
-    quiet = args == ["--no-browser"]
-    if is_cli() or (args and not quiet):
+    background = args in (["--background"], ["--no-browser"])
+    if is_cli() or (args and not background):
         from .cli import main as cli
         cli(args if "--db" in args else ["--db", db, *args])
         return
 
-    windowless = sys.stdout is None  # the frozen tray build has no console
+    windowless = sys.stdout is None  # the frozen app has no console
     if windowless:
         logf = open(data_dir() / "dropcatch.log", "a", buffering=1, encoding="utf-8")  # noqa: SIM115
         sys.stdout = sys.stderr = logf
@@ -126,7 +165,7 @@ def main() -> None:
     text = port_file.read_text().strip() if port_file.exists() else ""
     last = int(text) if text.isdigit() else FIRST_PORT
     if ours(last):
-        if not quiet:
+        if not background and not ask_running_copy_to_show():
             webbrowser.open(f"http://127.0.0.1:{last}/")
         return
     port = next(p for p in [last, *range(FIRST_PORT, FIRST_PORT + 50)] if free(p))
@@ -151,12 +190,19 @@ def main() -> None:
             time.sleep(0.2)
         return False
 
-    def open_console(*_):
-        webbrowser.open(url)
+    def finish() -> None:
+        server.should_exit = True
+        thread.join(10)
 
+    if has_app_window():
+        run_window(url, background, ready, server)
+        return finish()
+
+    # ---- fallbacks: tray + browser, or a plain console
+    open_console = lambda *_: webbrowser.open(url)  # noqa: E731
     tray = None
     try:
-        tray = make_tray(url, open_console, lambda: setattr(server, "should_exit", True))
+        tray = make_tray(url, open_console, lambda: setattr(server, "should_exit", True), "Open console")
     except Exception as e:  # noqa: BLE001  no tray available (no desktop, or not Windows)
         log.info("no system tray (%s); running without one", e)
 
@@ -165,39 +211,121 @@ def main() -> None:
             print(f"DropCatch {__version__}\nConsole:  {url}\nData:     {db}\n\n"
                   "Keep this running: scheduled windows, auto-register and price alerts only run\n"
                   "while DropCatch is running. Press Ctrl+C to stop it.", flush=True)
-        if ready() and not quiet:
+        if ready() and not background:
             open_console()
         try:
             while thread.is_alive():
                 thread.join(0.5)
         except KeyboardInterrupt:
-            server.should_exit = True
-            thread.join(10)
-        return
+            pass
+        return finish()
+
+    listen_for_show(open_console)
 
     def setup(icon) -> None:
         icon.visible = True
         if not ready():
-            message_box(f"DropCatch could not start its console.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
+            message_box(f"DropCatch could not start.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
             icon.stop()
             return
-        if not quiet:
+        if not background:
             open_console()
-        flag = data_dir() / "tray-hint-shown"
-        if not flag.exists():
-            try:
-                icon.notify("DropCatch keeps running here, by the clock, so your drops and alerts keep "
-                            "working. Click the icon to open the console; right-click it to quit.", APP)
-                flag.write_text("1")
-            except Exception:  # noqa: BLE001
-                pass
+        tray_hint(icon)
 
     tray.run(setup=setup)
-    server.should_exit = True
-    thread.join(10)
+    finish()
 
 
-def make_tray(url: str, open_console, stop_server):
+def has_app_window() -> bool:
+    """True when DropCatch can open its own window (Windows with WebView2)."""
+    if os.name != "nt":
+        return False
+    try:
+        from webview.platforms import winforms
+        ok = bool(winforms.is_chromium)
+    except Exception as e:  # noqa: BLE001
+        log.warning("no app window: %s", e)
+        return False
+    if not ok:
+        log.warning("Microsoft Edge WebView2 is not installed; using the web browser instead")
+        flag = data_dir() / "webview2-hint-shown"
+        if not flag.exists():
+            flag.write_text("1")
+            message_box("DropCatch opens in its own window using Microsoft Edge WebView2, which isn't "
+                        "installed on this PC. Until it is, DropCatch will open in your web browser.\n\n"
+                        "Get it free from Microsoft: search for \"WebView2 Runtime\".")
+    return ok
+
+
+LOADING = """<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;
+place-items:center;background:#f5f6f8;font:15px system-ui,sans-serif;color:#667">Starting DropCatch…</body>"""
+
+
+def run_window(url: str, background: bool, ready, server) -> None:
+    import webview
+
+    webview.settings["ALLOW_DOWNLOADS"] = True
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    state = {"quitting": False, "tray": None}
+    window = webview.create_window(f"DropCatch {__version__}", html=LOADING, width=1320, height=860,
+                                   min_size=(960, 640), hidden=background, background_color="#f5f6f8")
+
+    def show(*_):
+        window.show()
+        window.restore()
+
+    def quit_app():
+        state["quitting"] = True
+        server.should_exit = True
+        window.destroy()
+
+    def on_closing():
+        if state["quitting"] or state["tray"] is None:
+            server.should_exit = True
+            return True
+        window.hide()
+        tray_hint(state["tray"])
+        return False
+
+    window.events.closing += on_closing
+    window.events.loaded += lambda: log.info("window loaded (%s)", webview.renderer)
+
+    try:
+        tray = make_tray(url, show, quit_app, "Open DropCatch")
+        tray.run_detached()
+        state["tray"] = tray
+    except Exception as e:  # noqa: BLE001
+        log.warning("no system tray (%s); closing the window will quit", e)
+
+    listen_for_show(show)
+
+    def started():
+        if ready():
+            window.load_url(url)
+        else:
+            message_box(f"DropCatch could not start.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
+            quit_app()
+
+    store = data_dir() / "webview"
+    store.mkdir(exist_ok=True)
+    webview.start(started, gui="edgechromium", private_mode=False, storage_path=str(store))
+    if state["tray"] is not None:
+        state["tray"].stop()
+
+
+def tray_hint(icon) -> None:
+    flag = data_dir() / "tray-hint-shown"
+    if flag.exists():
+        return
+    try:
+        icon.notify("DropCatch is still running here, by the clock, so your drops and alerts keep "
+                    "working. Click the icon to open it; right-click it to quit.", APP)
+        flag.write_text("1")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def make_tray(url: str, open_app, stop, open_label: str):
     import pystray
     from PIL import Image
 
@@ -216,20 +344,20 @@ def make_tray(url: str, open_console, stop_server):
             webbrowser.open(data_dir().as_uri())
 
     def quit_app(icon, _item):
-        stop_server()
+        stop()
         icon.stop()
 
     menu = pystray.Menu(
-        pystray.MenuItem("Open console", open_console, default=True),
-        pystray.MenuItem(url, None, enabled=False),
+        pystray.MenuItem(open_label, lambda *_: open_app(), default=True),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Start when I sign in", toggle_startup, checked=lambda _i: startup_enabled(),
                          visible=os.name == "nt"),
         pystray.MenuItem("Open data folder", open_data),
+        pystray.MenuItem("Open in web browser", lambda *_: webbrowser.open(url)),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(f"Quit DropCatch {__version__}", quit_app),
     )
-    return pystray.Icon(APP, image, f"DropCatch: running at {url}", menu)
+    return pystray.Icon(APP, image, "DropCatch", menu)
 
 
 if __name__ == "__main__":

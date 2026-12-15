@@ -31,15 +31,18 @@ jobs:
           dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" list
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $env:APPDATA = "$env:RUNNER_TEMP\appdata"
-          $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--no-browser" -PassThru
+          $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--background" -PassThru
           $ok = $false
           foreach ($i in 1..60) {
             try { $r = Invoke-WebRequest http://127.0.0.1:3000/api/auth/state -UseBasicParsing -TimeoutSec 2; if ($r.Content -match "setup_needed") { $ok = $true; break } } catch {}
             Start-Sleep -Milliseconds 500
           }
-          Get-Content "$env:APPDATA\DropCatch\dropcatch.log" -ErrorAction SilentlyContinue
+          $log = "$env:APPDATA\DropCatch\dropcatch.log"
+          foreach ($i in 1..40) { if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "window loaded") { break }; Start-Sleep -Milliseconds 500 }
+          Get-Content $log -ErrorAction SilentlyContinue
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { Write-Error "DropCatch.exe did not serve the console"; exit 1 }
+          if (-not ((Get-Content $log -Raw) -match "window loaded \(edgechromium\)")) { Write-Error "DropCatch.exe did not open its window"; exit 1 }
       - name: Build the installer
         shell: pwsh
         run: |

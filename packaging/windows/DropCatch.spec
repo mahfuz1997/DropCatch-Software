@@ -1,5 +1,5 @@
 # PyInstaller spec: two programs sharing one folder.
-#   DropCatch.exe      no window; tray icon (double-click this)
+#   DropCatch.exe      the app: its own window plus a tray icon (double-click this)
 #   dropcatch-cli.exe  console; the `dropcatch` command for a Command Prompt
 from pathlib import Path
 
@@ -10,8 +10,9 @@ ICON = str(HERE / "dropcatch.ico")
 
 a = Analysis(
     [str(HERE / "launch.py")],
-    datas=collect_data_files("dropcatch"),
-    hiddenimports=collect_submodules("dropcatch") + collect_submodules("uvicorn") + ["pystray._win32"],
+    datas=collect_data_files("dropcatch") + collect_data_files("webview"),
+    hiddenimports=collect_submodules("dropcatch") + collect_submodules("uvicorn")
+    + ["pystray._win32", "webview.platforms.winforms", "webview.platforms.edgechromium", "clr"],
     excludes=["tkinter"],
 )
 pyz = PYZ(a.pure)

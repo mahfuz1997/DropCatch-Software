@@ -39,3 +39,17 @@ def test_no_browser_flag_is_not_passed_to_the_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["DropCatch.exe"])
     desktop.main()
     assert opened == ["http://127.0.0.1:3000/"]
+
+
+def test_second_start_brings_the_running_window_forward(tmp_path, monkeypatch):
+    import threading
+    monkeypatch.setattr(desktop, "data_dir", lambda: tmp_path)
+    assert desktop.ask_running_copy_to_show() is False  # nothing running yet
+    shown = threading.Event()
+    desktop.listen_for_show(shown.set)
+    assert desktop.ask_running_copy_to_show() is True
+    assert shown.wait(2)
+
+
+def test_no_app_window_off_windows():
+    assert desktop.os.name == "nt" or desktop.has_app_window() is False
