@@ -1,0 +1,55 @@
+# Copy to dropcatch.toml and edit. Secrets can be read from the environment with "env:VAR".
+database = "dropcatch.db"
+
+[catch]
+lead_minutes = 10        # start polling this long before the estimated drop
+window_minutes = 180     # keep trying this long after it
+poll_interval = 1.5      # seconds between checks (stay under your registrar's rate limit)
+refresh_hours = 6
+strategy = "sequential"  # or "parallel": faster, but can buy the same name twice
+blind_register = false
+
+# Registrars are tried in the order listed here.
+
+[registrars.dryrun]      # simulates success; remove once you add a real registrar
+enabled = true
+
+[registrars.porkbun]
+enabled = false
+api_key = "env:PORKBUN_API_KEY"
+secret_key = "env:PORKBUN_SECRET_KEY"
+
+[registrars.namecheap]
+enabled = false
+api_user = "env:NAMECHEAP_USER"
+api_key = "env:NAMECHEAP_API_KEY"
+client_ip = "203.0.113.10"   # must be whitelisted in Namecheap
+sandbox = true
+[registrars.namecheap.contact]
+FirstName = "Jane"
+LastName = "Doe"
+Address1 = "1 Main St"
+City = "Springfield"
+StateProvince = "CA"
+PostalCode = "90000"
+Country = "US"
+Phone = "+1.5555550100"
+EmailAddress = "you@example.com"
+
+[registrars.godaddy]
+enabled = false
+api_key = "env:GODADDY_KEY"
+api_secret = "env:GODADDY_SECRET"
+client_ip = "203.0.113.10"
+ote = true
+[registrars.godaddy.contact]
+nameFirst = "Jane"
+nameLast = "Doe"
+email = "you@example.com"
+phone = "+1.5555550100"
+[registrars.godaddy.contact.addressMailing]
+address1 = "1 Main St"
+city = "Springfield"
+state = "CA"
+postalCode = "90000"
+country = "US"
