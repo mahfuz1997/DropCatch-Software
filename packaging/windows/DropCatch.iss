@@ -39,7 +39,7 @@ Name: "{group}\DropCatch"; Filename: "{app}\DropCatch.exe"
 Name: "{group}\Read me"; Filename: "{app}\README.txt"
 Name: "{group}\Uninstall DropCatch"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\DropCatch"; Filename: "{app}\DropCatch.exe"; Tasks: desktopicon
-Name: "{userstartup}\DropCatch"; Filename: "{app}\DropCatch.exe"; Parameters: "--no-browser"; WindowStartup: minimized; Tasks: startup
+Name: "{userstartup}\DropCatch"; Filename: "{app}\DropCatch.exe"; Parameters: "--no-browser"; Flags: runminimized; Tasks: startup
 
 [Run]
 Filename: "{app}\DropCatch.exe"; Description: "Start DropCatch now"; Flags: nowait postinstall skipifsilent
