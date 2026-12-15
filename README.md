@@ -59,7 +59,22 @@ Notes on the newest three:
 > GoDaddy, Name.com, Gandi, Enom, Joker). The Sedo and GoDaddy Auctions price
 > sources are in the same position: use **Check now** first.
 
-## Install and run
+## Download for Windows
+
+Get the latest from the [Releases page](https://github.com/mahfuz1997/DropCatch-Software/releases/latest):
+
+| File | For |
+|---|---|
+| `DropCatch-<version>-setup.exe` | Installing. Adds a Start menu entry, an optional desktop shortcut, an optional *start when I sign in* (so scheduled windows keep running), and an uninstaller. No admin rights needed. Data: `%APPDATA%\DropCatch`. |
+| `DropCatch-<version>-windows-portable.zip` | No install. Unzip anywhere (a USB stick is fine) and run `DropCatch.exe`. Data stays in the `data` folder beside it. |
+
+Double-click **DropCatch.exe**: a small window opens and the console opens in your browser at http://127.0.0.1:3000 (only this computer can reach it). Keep that window open; closing it stops DropCatch. The program isn't code-signed, so Windows SmartScreen may warn the first time: choose **More info → Run anyway**.
+
+`DropCatch.exe` also takes the usual commands from a Command Prompt, e.g. `DropCatch.exe reset-admin --username admin`.
+
+New releases are built by GitHub Actions (`.github/workflows/release.yml`) whenever a `v*` tag is pushed. To build by hand on Windows: `pip install . pyinstaller`, `python packaging/windows/build.py`, then compile `packaging/windows/DropCatch.iss` with Inno Setup 6.
+
+## Install from source (Windows, Mac, Linux)
 
 Needs Python 3.11+.
 
