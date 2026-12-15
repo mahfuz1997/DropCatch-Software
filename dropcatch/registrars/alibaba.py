@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import COUPON_FIELDS, CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
 
 ENDPOINT = "https://domain.aliyuncs.com/"
 VERSION = "2018-01-29"
@@ -36,7 +36,9 @@ class AlibabaRegistrar(Registrar):
         Field("access_key_id", "AccessKey ID"),
         Field("access_key_secret", "AccessKey secret", secret=True),
         Field("registrant_profile_id", "Registrant profile ID", help="From the Domains console, verified"),
+        *COUPON_FIELDS,
     ]
+    supports_coupon = True
 
     async def _call(self, action, extra):
         p = {
@@ -57,11 +59,12 @@ class AlibabaRegistrar(Registrar):
         return CheckResult(str(d.get("Avail")) == "1", float(price) if price else None,
                            premium=bool(d.get("Premium")))
 
-    async def _register(self, domain, years):
-        r, d = await self._call("SaveSingleTaskForCreatingOrderActivate", {
-            "DomainName": domain, "SubscriptionDuration": years,
-            "RegistrantProfileId": self.config["registrant_profile_id"], "EnableDomainProxy": "false",
-        })
+    async def _register(self, domain, years, coupon=""):
+        params = {"DomainName": domain, "SubscriptionDuration": years,
+                  "RegistrantProfileId": self.config["registrant_profile_id"], "EnableDomainProxy": "false"}
+        if coupon:
+            params.update(UseCoupon="true", CouponNo=coupon)
+        r, d = await self._call("SaveSingleTaskForCreatingOrderActivate", params)
         if r.status_code == 200 and d.get("TaskNo"):
             return RegisterResult(CAUGHT, f"order task {d['TaskNo']}", "", 200)
         return self.fail(d.get("Message", ""), d.get("Code", ""), r.status_code)

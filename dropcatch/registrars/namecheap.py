@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult
+from .base import COUPON_FIELDS, CAUGHT, CheckResult, Field, Registrar, RegisterResult
 
 PROD = "https://api.namecheap.com/xml.response"
 SANDBOX = "https://api.sandbox.namecheap.com/xml.response"
@@ -22,7 +22,9 @@ class NamecheapRegistrar(Registrar):
         Field("api_key", "API key", secret=True),
         Field("client_ip", "Whitelisted client IP"),
         Field("sandbox", "Use sandbox", kind="bool", required=False, default=False),
+        *COUPON_FIELDS,
     ]
+    supports_coupon = True
 
     async def _call(self, command, params):
         c = self.config
@@ -46,8 +48,10 @@ class NamecheapRegistrar(Registrar):
         return CheckResult(node.get("Available") == "true",
                            float(price) if premium and price else None, premium=premium)
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         p = {"DomainName": domain, "Years": years}
+        if coupon:
+            p["PromotionCode"] = coupon
         mapping = {"FirstName": "first_name", "LastName": "last_name", "OrganizationName": "organization",
                    "Address1": "address1", "City": "city", "StateProvince": "state",
                    "PostalCode": "postal_code", "Country": "country", "Phone": "phone",

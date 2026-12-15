@@ -100,7 +100,7 @@ class EppRegistrar(Registrar):
             return CheckResult(None, message=result_code(xml)[1])
         return CheckResult(m.group(1) in ("1", "true"))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         c = self.config
         contacts = "".join(f'<domain:contact type="{t}">{escape(c[t] or c["registrant"])}</domain:contact>'
                            for t in ("admin", "tech"))

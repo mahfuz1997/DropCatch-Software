@@ -60,7 +60,7 @@ class JokerRegistrar(Registrar):
         status = parse_dmapi(body + "\n\n")[0].get("domain-status", "")
         return CheckResult(status.startswith("free"))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         ch = self.config["contact_handle"]
         params = {"auth-sid": await self._session(), "domain": domain, "period": 12 * years,
                   "status": "production", "owner-c": ch, "admin-c": ch, "tech-c": ch, "billing-c": ch,

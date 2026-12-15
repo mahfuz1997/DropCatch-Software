@@ -57,6 +57,15 @@ class Field:
     help: str = ""
 
 
+COUPON_FIELDS = [
+    Field("coupon", "Default coupon / promo code", required=False, default="",
+          help="optional, e.g. SAVE10"),
+    Field("coupon_fallback", "If the coupon is refused, register at the normal price", kind="bool",
+          required=False, default=True,
+          help="Off: a refused coupon means no purchase, so the attempt fails instead."),
+]
+_COUPON_RE = re.compile(r"coupon|promo", re.I)
+
 CONTACT_FIELDS = [
     "first_name", "last_name", "organization", "email", "phone",
     "address1", "address2", "city", "state", "postal_code", "country",
@@ -80,6 +89,7 @@ class Registrar(ABC):
     fields: list[Field] = []
     needs_contact: bool = False
     max_in_flight: int | None = None  # registrar-imposed cap on concurrent requests
+    supports_coupon: bool = False  # the API takes a coupon/promo code on registration (add COUPON_FIELDS)
 
     def __init__(self, contact: dict | None = None, client: httpx.AsyncClient | None = None,
                  timeout: float = 15.0, **config):
@@ -91,12 +101,14 @@ class Registrar(ABC):
                 config[f.name] = f.default
         self.config = config
         self.client = client or httpx.AsyncClient(timeout=timeout)
+        self._refused_coupons: set[str] = set()
 
     @classmethod
     def describe(cls) -> dict:
         return {
             "key": cls.key, "label": cls.label, "protocol": cls.protocol,
             "rate_note": cls.rate_note, "needs_contact": cls.needs_contact,
+            "supports_coupon": cls.supports_coupon,
             "fields": [asdict(f) for f in cls.fields],
         }
 
@@ -111,7 +123,8 @@ class Registrar(ABC):
     async def _check(self, domain: str) -> CheckResult: ...
 
     @abstractmethod
-    async def _register(self, domain: str, years: int) -> RegisterResult: ...
+    async def _register(self, domain: str, years: int, coupon: str = "") -> RegisterResult:
+        """Register `domain`. Adapters with supports_coupon apply `coupon` when it isn't empty."""
 
     async def check(self, domain: str) -> CheckResult:
         try:
@@ -121,9 +134,39 @@ class Registrar(ABC):
         except Exception as e:  # noqa: BLE001 - a broken check must never look like "available"
             return CheckResult(None, message=f"{type(e).__name__}: {e}")
 
-    async def register(self, domain: str, years: int = 1) -> RegisterResult:
+    async def register(self, domain: str, years: int = 1, coupon: str | None = None) -> RegisterResult:
+        """Never raises. `coupon` overrides the account's default coupon; "" means none.
+
+        If the registrar refuses the coupon, the attempt is retried at once without it (unless the
+        account says not to), and that code isn't sent again by this adapter instance."""
+        code = self.coupon_for(coupon)
+        fallback = self.config.get("coupon_fallback", True) not in (False, "false", "0", 0)
+        if code in self._refused_coupons:
+            if not fallback:
+                return RegisterResult(ERROR, f"coupon {code} was refused earlier; not buying without it",
+                                      "COUPON_REFUSED")
+            code = ""
+        res = await self._safe_register(domain, years, code)
+        if code and res.status != CAUGHT and _COUPON_RE.search(f"{res.message} {res.error_code}"):
+            self._refused_coupons.add(code)
+            if not fallback:
+                return RegisterResult(ERROR, f"coupon {code} refused, not buying without it: {res.message}",
+                                      "COUPON_REFUSED", res.http_status)
+            res = await self._safe_register(domain, years, "")
+            res.message = f"coupon {code} refused, tried the normal price: {res.message}"
+        elif code:
+            res.message = f"with coupon {code}: {res.message}"
+        return res
+
+    def coupon_for(self, coupon: str | None) -> str:
+        if not self.supports_coupon:
+            return ""
+        code = self.config.get("coupon") or "" if coupon is None or coupon == "" else coupon
+        return str(code).strip()
+
+    async def _safe_register(self, domain: str, years: int, coupon: str) -> RegisterResult:
         try:
-            return await self._register(domain, years)
+            return await self._register(domain, years, coupon)
         except httpx.TimeoutException:
             return RegisterResult(TIMEOUT, "request timed out", "ETIMEDOUT", 504)
         except httpx.HTTPError as e:
@@ -150,6 +193,6 @@ def json_or_text(r: httpx.Response):
 
 
 __all__ = [
-    "CAUGHT", "TAKEN", "RATE_LIMITED", "ERROR", "TIMEOUT", "CONTACT_FIELDS",
+    "CAUGHT", "TAKEN", "RATE_LIMITED", "ERROR", "TIMEOUT", "CONTACT_FIELDS", "COUPON_FIELDS",
     "RegisterResult", "CheckResult", "Field", "Registrar", "classify_failure", "json_or_text",
 ]

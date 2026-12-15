@@ -24,7 +24,8 @@ class RaceService:
         self.db, self.pool, self.notifier = db, pool, notifier
         self.racers: dict[int, Racer] = {}
 
-    def start(self, domains: list[str], registrars: list[str], interval_ms: int, max_seconds: int = 600) -> int:
+    def start(self, domains: list[str], registrars: list[str], interval_ms: int, max_seconds: int = 600,
+              coupon: str | None = None) -> int:
         domains = list(dict.fromkeys(d.strip().lower() for d in domains if d.strip()))
         if not domains:
             raise ValueError("no domains given")
@@ -32,11 +33,12 @@ class RaceService:
             raise ValueError("pick at least one registrar")
         regs = [self.pool.get(k) for k in registrars]
         max_seconds = max(5, min(int(max_seconds), 24 * 3600))
-        rid = self.db.x("INSERT INTO races(domains, registrars, interval_ms, max_seconds, status, started_at) "
-                        "VALUES (?,?,?,?, 'running', ?)",
-                        (json.dumps(domains), json.dumps(registrars), int(interval_ms), max_seconds, now_iso()))
+        coupon = (coupon or "").strip()
+        rid = self.db.x("INSERT INTO races(domains, registrars, interval_ms, max_seconds, status, started_at, coupon) "
+                        "VALUES (?,?,?,?, 'running', ?, ?)",
+                        (json.dumps(domains), json.dumps(registrars), int(interval_ms), max_seconds, now_iso(), coupon))
         racer = Racer(self.db, "race", rid, domains, regs, int(interval_ms),
-                      utcnow() + timedelta(seconds=max_seconds))
+                      utcnow() + timedelta(seconds=max_seconds), coupon=coupon)
         self.racers[rid] = racer
         asyncio.create_task(self._run(rid, racer))
         return rid
@@ -77,15 +79,15 @@ class Scheduler:
         self.racers: dict[int, Racer] = {}
 
     def add(self, domain: str, start_at: datetime, end_at: datetime, interval_ms: int, registrar: str,
-            source: str = "manual") -> int:
+            source: str = "manual", coupon: str | None = None) -> int:
         if end_at <= start_at:
             raise ValueError("end time must be after start time")
         self.pool.get(registrar)  # validate now, not at drop time
         return self.db.x(
-            "INSERT INTO schedules(domain, start_at, end_at, interval_ms, registrar, status, created_at, source) "
-            "VALUES (?,?,?,?,?, 'queued', ?, ?)",
+            "INSERT INTO schedules(domain, start_at, end_at, interval_ms, registrar, status, created_at, source, coupon) "
+            "VALUES (?,?,?,?,?, 'queued', ?, ?, ?)",
             (domain.strip().lower(), start_at.isoformat(), end_at.isoformat(), int(interval_ms), registrar,
-             now_iso(), source))
+             now_iso(), source, (coupon or "").strip()))
 
     def pause(self, sid: int, paused: bool) -> None:
         row = self.db.one("SELECT * FROM schedules WHERE id=?", (sid,))
@@ -111,7 +113,8 @@ class Scheduler:
 
         try:
             racer = Racer(self.db, "schedule", sid, [row["domain"]], [self.pool.get(row["registrar"])],
-                          row["interval_ms"], parse_dt(row["end_at"]), on_result=on_result)
+                          row["interval_ms"], parse_dt(row["end_at"]), on_result=on_result,
+                          coupon=row.get("coupon"))
         except KeyError as e:
             self.db.update("schedules", sid, status="missed", last_response=str(e))
             return
@@ -176,7 +179,7 @@ class Watcher:
         self._busy: set[int] = set()
 
     def add(self, domains: list[str], every_min: int, registrar: str, mode: str = "auto",
-            auto_window: bool = True, max_price: float | None = None) -> int:
+            auto_window: bool = True, max_price: float | None = None, coupon: str | None = None) -> int:
         self.pool.get(registrar)
         n = 0
         for d in domains:
@@ -184,11 +187,12 @@ class Watcher:
             if not d or "." not in d:
                 continue
             self.db.x(
-                "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check) "
-                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET every_min=excluded.every_min, "
+                "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check, coupon) "
+                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET every_min=excluded.every_min, "
                 "registrar=excluded.registrar, mode=excluded.mode, auto_window=excluded.auto_window, "
-                "max_price=excluded.max_price",
-                (d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso()))
+                "max_price=excluded.max_price, coupon=excluded.coupon",
+                (d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso(),
+                 (coupon or "").strip()))
             n += 1
         return n
 
@@ -252,7 +256,7 @@ class Watcher:
         try:
             self.scheduler.add(w["domain"], drop - timedelta(minutes=win["lead_minutes"]),
                                drop + timedelta(minutes=win["after_minutes"]), win["interval_ms"],
-                               w["registrar"], source="watch")
+                               w["registrar"], source="watch", coupon=w.get("coupon"))
             log.info("armed a drop window for %s at %s", w["domain"], drop)
         except (KeyError, ValueError) as e:
             log.warning("could not arm window for %s: %s", w["domain"], e)
@@ -269,7 +273,7 @@ class Watcher:
                 self.db.update("watches", wid, status="available", note=msg)
                 return {"ok": False, "message": msg}
         self.db.update("watches", wid, status="registering")
-        res = await reg.register(w["domain"])
+        res = await reg.register(w["domain"], coupon=w.get("coupon"))
         self.db.log_attempt("watch", wid, w["domain"], reg.key, res.status, res.error_code, res.http_status,
                             res.message)
         if res.status == CAUGHT:

@@ -47,7 +47,7 @@ class GandiRegistrar(Registrar):
             break
         return CheckResult(prod.get("status") == "available", price, d.get("currency", "EUR"))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         owner = {
             "given": self.c("first_name"), "family": self.c("last_name"), "email": self.c("email"),
             "streetaddr": self.c("address1"), "city": self.c("city"), "zip": self.c("postal_code"),

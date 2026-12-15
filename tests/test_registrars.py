@@ -331,3 +331,85 @@ async def test_gname_check_unavailable_vs_bad_key():
     assert (await make("gname", app_id="x", app_key="y").check("a.com")).available is False
     route.mock(return_value=httpx.Response(200, json={"code": -1, "msg": "Sorry,APPID  is invalid"}))
     assert (await make("gname", app_id="x", app_key="y").check("a.com")).available is None
+
+
+# ---------------------------------------------------------------- coupons
+def test_coupon_support_is_declared_only_where_the_api_takes_one():
+    assert sorted(k for k, c in REGISTRARS.items() if c.supports_coupon) == [
+        "alibaba", "dynadot", "namecheap", "namesilo", "openprovider"]
+    for k, c in REGISTRARS.items():
+        assert c.supports_coupon == any(f.name == "coupon" for f in c.fields), k
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_coupon_is_sent_in_each_registrars_own_field():
+    ok_dd = httpx.Response(200, json={"RegisterResponse": {"ResponseCode": "0", "Status": "success"}})
+    dd = respx.get("https://api.dynadot.com/api3.json").mock(return_value=ok_dd)
+    await make("dynadot", api_key="k", coupon="SAVE5").register("a.com")
+    assert dd.calls.last.request.url.params["coupon"] == "SAVE5"
+
+    ns = respx.get("https://www.namesilo.com/api/registerDomain").mock(
+        return_value=httpx.Response(200, json={"reply": {"code": 300, "detail": "success"}}))
+    await make("namesilo", api_key="k").register("a.com", coupon="NS1")
+    assert ns.calls.last.request.url.params["coupon"] == "NS1"
+
+    nc = respx.get("https://api.namecheap.com/xml.response").mock(return_value=httpx.Response(200, text=(
+        '<ApiResponse Status="OK" xmlns="http://api.namecheap.com/xml.response"><CommandResponse>'
+        '<DomainCreateResult Domain="a.com" Registered="true" ChargedAmount="5.00"/></CommandResponse></ApiResponse>')))
+    await make("namecheap", api_user="u", api_key="k", client_ip="1.2.3.4", coupon="NCPROMO").register("a.com")
+    assert nc.calls.last.request.url.params["PromotionCode"] == "NCPROMO"
+
+    ali = respx.get(url__startswith="https://domain.aliyuncs.com/").mock(
+        return_value=httpx.Response(200, json={"TaskNo": "T1"}))
+    await make("alibaba", access_key_id="a", access_key_secret="s", registrant_profile_id="1").register(
+        "a.com", coupon="ALI9")
+    p = ali.calls.last.request.url.params
+    assert p["UseCoupon"] == "true" and p["CouponNo"] == "ALI9"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_no_coupon_means_no_coupon_field():
+    dd = respx.get("https://api.dynadot.com/api3.json").mock(return_value=httpx.Response(
+        200, json={"RegisterResponse": {"ResponseCode": "0", "Status": "success"}}))
+    res = await make("dynadot", api_key="k").register("a.com")
+    assert "coupon" not in dd.calls.last.request.url.params and res.message == "registered"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_refused_coupon_retries_at_normal_price_then_stops_sending_it():
+    def reply(request):
+        if "coupon" in request.url.params:
+            return httpx.Response(200, json={"RegisterResponse": {"ResponseCode": "-1", "Error": "invalid coupon"}})
+        return httpx.Response(200, json={"RegisterResponse": {"ResponseCode": "0", "Status": "success"}})
+    route = respx.get("https://api.dynadot.com/api3.json").mock(side_effect=reply)
+    reg = make("dynadot", api_key="k", coupon="OLD")
+    res = await reg.register("a.com")
+    assert res.status == "caught" and "coupon OLD refused" in res.message
+    assert route.call_count == 2
+    await reg.register("b.com")
+    assert route.call_count == 3 and "coupon" not in route.calls.last.request.url.params
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_refused_coupon_without_fallback_buys_nothing():
+    route = respx.get("https://api.dynadot.com/api3.json").mock(return_value=httpx.Response(
+        200, json={"RegisterResponse": {"ResponseCode": "-1", "Error": "coupon expired"}}))
+    reg = make("dynadot", api_key="k", coupon="OLD", coupon_fallback=False)
+    res = await reg.register("a.com")
+    assert res.status == "error" and res.error_code == "COUPON_REFUSED" and route.call_count == 1
+    res = await reg.register("a.com")
+    assert res.error_code == "COUPON_REFUSED" and route.call_count == 1  # not even sent again
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_run_coupon_overrides_account_default_and_unsupported_registrars_ignore_it():
+    dd = respx.get("https://api.dynadot.com/api3.json").mock(return_value=httpx.Response(
+        200, json={"RegisterResponse": {"ResponseCode": "0", "Status": "success"}}))
+    await make("dynadot", api_key="k", coupon="DEFAULT").register("a.com", coupon="RUN")
+    assert dd.calls.last.request.url.params["coupon"] == "RUN"
+    assert REGISTRARS["porkbun"](contact=CONTACT, api_key="k", secret_key="s").coupon_for("X") == ""

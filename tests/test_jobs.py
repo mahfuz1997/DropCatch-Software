@@ -187,3 +187,19 @@ async def test_racer_respects_registrar_cap(db):
     racer = Racer(db, "race", 3, ["x.com"], [slow], 20, now() + timedelta(seconds=0.25), max_in_flight=4)
     await racer.run()
     assert slow.calls == 1
+
+
+def test_old_databases_get_the_coupon_columns(tmp_path):
+    import sqlite3
+    from dropcatch.db import DB
+    p = tmp_path / "old.db"
+    c = sqlite3.connect(p)
+    c.executescript("CREATE TABLE races (id INTEGER PRIMARY KEY, domains TEXT NOT NULL, registrars TEXT NOT NULL,"
+                    " interval_ms INTEGER NOT NULL, max_seconds INTEGER NOT NULL,"
+                    " status TEXT NOT NULL DEFAULT 'running', started_at TEXT, ended_at TEXT);"
+                    "INSERT INTO races(domains, registrars, interval_ms, max_seconds) VALUES ('[]','[]',500,60);")
+    c.close()
+    db = DB(p)
+    assert db.one("SELECT coupon FROM races")["coupon"] is None
+    for t in ("schedules", "watches"):
+        assert "coupon" in {r["name"] for r in db.q(f"PRAGMA table_info({t})")}

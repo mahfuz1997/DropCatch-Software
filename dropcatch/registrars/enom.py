@@ -43,7 +43,7 @@ class EnomRegistrar(Registrar):
             return CheckResult(None, message=self._errors(root) or f"RRPCode {code}")
         return CheckResult(code == "210")
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         sld, tld = self.split(domain)
         r, root = await self._call("Purchase", {"sld": sld, "tld": tld, "NumYears": years,
                                                 "IgnoreNSFail": "Yes"})

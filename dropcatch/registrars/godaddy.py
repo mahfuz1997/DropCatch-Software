@@ -52,7 +52,7 @@ class GoDaddyRegistrar(Registrar):
         return CheckResult(bool(d.get("available")), price / 1_000_000 if price else None,
                            d.get("currency", "USD"))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         tld = domain.rsplit(".", 1)[-1]
         ag = await self.client.get(f"{self.base}/v1/domains/agreements", headers=self.headers,
                                    params={"tlds": tld, "privacy": "false"})

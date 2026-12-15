@@ -99,12 +99,22 @@ class DB:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.lock = threading.RLock()
         if new and self.path != ":memory:":
             try:
                 os.chmod(self.path, 0o600)  # holds registrar keys
             except OSError:
                 pass
+
+    # Columns added after a release: older databases get them on open.
+    ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT")]
+
+    def _migrate(self) -> None:
+        for table, col, decl in self.ADDED_COLUMNS:
+            have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
     # ---- generic helpers ----
     def q(self, sql: str, args: tuple | list = ()) -> list[dict]:

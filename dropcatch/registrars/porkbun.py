@@ -27,7 +27,7 @@ class PorkbunRegistrar(Registrar):
         price = float(resp["price"]) if resp.get("price") else None
         return CheckResult(resp.get("avail") == "yes", price, premium=resp.get("premium") == "yes")
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         chk = await self._check(domain)
         if not chk.available:
             return self.fail(chk.message or "not available", "not_available")

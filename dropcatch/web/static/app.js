@@ -61,6 +61,11 @@ function spark(vals, w = 90, h = 24) {
 function viewSwitch(cur, attr) {
   return `<span class="seg">${[["cards", "Cards"], ["table", "Table"]].map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-${attr}="${k}">${l}</button>`).join("")}</span>`;
 }
+function couponHint() {
+  const names = S.registrars.filter((r) => r.supports_coupon).map((r) => r.label);
+  return `Optional. Overrides the account's default coupon. Used by ${names.join(", ")}; other registrars ignore it.`;
+}
+function couponPill(code) { return code ? ` <span class="pill" title="coupon">🏷 ${esc(code)}</span>` : ""; }
 function bar(pct) { return `<div class="bar"><i style="width:${Math.max(0, Math.min(100, pct)).toFixed(1)}%"></i></div>`; }
 function toggle(id, on) { return `<button class="toggle ${on ? "on" : ""}" id="${id}" aria-pressed="${on}"></button>`; }
 function filters(names, cur, attr) {
@@ -171,6 +176,7 @@ PAGE.race = {
             <div class="form">
               <label>Request interval (ms)<input id="r-interval" type="number" min="20" value="${localStorage.dcInterval || 500}"></label>
               <label>Stop after (seconds)<input id="r-max" type="number" min="5" value="${localStorage.dcMax || 600}"></label>
+              <label title="${esc(couponHint())}">Coupon code<input id="r-coupon" placeholder="optional" value="${esc(localStorage.dcCoupon || "")}"></label>
             </div>
             <div class="muted" id="rps"></div>
             ${tab === "all" ? `<div><div class="muted" style="margin-bottom:6px">Race pool (click to leave one out)</div><div class="row gap" id="r-pool">
@@ -192,9 +198,9 @@ PAGE.race = {
       const regs = tab === "all" ? S.race.pool.size : 1;
       $("#dcount").textContent = `· ${n} unique`;
       $("#rps").textContent = `≈ ${((1000 / iv) * n * regs).toFixed(1)} requests/second across ${regs} registrar${regs === 1 ? "" : "s"}`;
-      localStorage.dcInterval = $("#r-interval").value; localStorage.dcMax = $("#r-max").value;
+      localStorage.dcInterval = $("#r-interval").value; localStorage.dcMax = $("#r-max").value; localStorage.dcCoupon = $("#r-coupon").value.trim();
     };
-    ta.oninput = $("#r-interval").oninput = $("#r-max").oninput = upd; upd();
+    ta.oninput = $("#r-interval").oninput = $("#r-max").oninput = $("#r-coupon").oninput = upd; upd();
     $("#race-tabs").onclick = (e) => { const t = e.target.closest("[data-tab]"); if (t) { S.race.tab = t.dataset.tab; PAGE.race.render(); } };
     $("#r-pool")?.addEventListener("click", (e) => {
       const c = e.target.closest("[data-k]"); if (!c) return;
@@ -209,7 +215,7 @@ PAGE.race = {
     });
     $("#r-start").onclick = run(async () => {
       const regs = tab === "all" ? [...S.race.pool] : [tab];
-      const r = await api("/api/races", { method: "POST", body: { domains: lines(ta.value), registrars: regs, interval_ms: +$("#r-interval").value, max_seconds: +$("#r-max").value } });
+      const r = await api("/api/races", { method: "POST", body: { domains: lines(ta.value), registrars: regs, interval_ms: +$("#r-interval").value, max_seconds: +$("#r-max").value, coupon: $("#r-coupon").value.trim() } });
       S.race.runId = r.id; localStorage.dcRun = r.id; toast(`Race #${r.id} started`); PAGE.race.poll();
     });
     $("#r-stop").onclick = run(async () => { if (S.race.runId) await api(`/api/races/${S.race.runId}/stop`, { method: "POST" }); });
@@ -224,7 +230,7 @@ PAGE.race = {
     const r = await api(`/api/races/${S.race.runId}?limit=300&order=${order}${S.race.filter ? "&status=" + S.race.filter : ""}`);
     const s = r.stats, secs = ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000;
     box.innerHTML = `
-      <div class="row between" style="margin-bottom:10px"><h3>Run #${r.id} ${st(r.status)}</h3>
+      <div class="row between" style="margin-bottom:10px"><h3>Run #${r.id} ${st(r.status)}${couponPill(r.coupon)}</h3>
         <a class="btn sm" href="/api/attempts/race/${r.id}.csv">Export CSV</a></div>
       ${stats([["Requests sent", s.sent], ["Catches", s.catches, "ok"], ["Taken", s.taken], ["Rate limited", s.rate_limited, "warn"], ["Errors", s.errors + s.timeouts, "bad"], ["Elapsed", new Date(secs * 1000).toISOString().slice(11, 19)]])}
       <div class="row between" style="margin-top:12px">${filters(["caught", "taken", "rate_limited", "error", "timeout"], S.race.filter, "f")}
@@ -254,6 +260,7 @@ PAGE.schedule = {
           <label>End time (UTC)<input id="s-end" type="time" step="1" value="19:30:00"></label>
           <label>Interval (ms)<input id="s-interval" type="number" min="20" value="500"></label>
           <label>Registrar<select id="s-reg">${regOptions()}</select></label>
+          <label title="${esc(couponHint())}">Coupon code<input id="s-coupon" placeholder="optional"></label>
           <button class="btn primary" id="s-add">Add window</button>
         </div>
       </div>
@@ -266,7 +273,7 @@ PAGE.schedule = {
       await api("/api/settings", { method: "PUT", body: { schedule_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
     });
     $("#s-add").onclick = run(async () => {
-      await api("/api/schedules", { method: "POST", body: { domain: $("#s-domain").value, date: $("#s-date").value, start: $("#s-start").value, end: $("#s-end").value, interval_ms: +$("#s-interval").value, registrar: $("#s-reg").value } });
+      await api("/api/schedules", { method: "POST", body: { domain: $("#s-domain").value, date: $("#s-date").value, start: $("#s-start").value, end: $("#s-end").value, interval_ms: +$("#s-interval").value, registrar: $("#s-reg").value, coupon: $("#s-coupon").value.trim() } });
       $("#s-domain").value = ""; toast("Window scheduled"); PAGE.schedule.poll();
     });
     PAGE.schedule.poll();
@@ -283,7 +290,7 @@ PAGE.schedule = {
       const running = r.status === "running";
       const el = running ? (Date.now() - began) / 1000 : 0, left = (end - Date.now()) / 1000;
       const pct = running ? ((Date.now() - began) / Math.max(end - began, 1)) * 100 : ["caught", "missed"].includes(r.status) ? 100 : 0;
-      return `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st(r.status)}</div>
+      return `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}${couponPill(r.coupon)}</b>${st(r.status)}</div>
         <div class="muted">${esc(regLabel(r.registrar))} · ${r.start_at.slice(0, 10)} · ${time(r.start_at).slice(0, 8)} → ${time(r.end_at).slice(0, 8)} UTC · ${r.interval_ms} ms</div>
         ${bar(pct)}
         <div class="mini"><span>Attempts</span><span>Rate</span><span>${running ? "Elapsed" : "Starts"}</span><span>Left</span>
@@ -303,7 +310,7 @@ PAGE.schedule = {
     const shown = rows.filter((r) => !S.schedFilter || r.status === S.schedFilter);
     if (view === "cards") $("#s-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">No windows yet.</p>`;
     else $("#s-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Drop date</th><th>Window (UTC)</th><th>Interval</th><th>Registrar</th><th>Attempts</th><th>Last response</th><th></th></tr></thead><tbody>
-      ${shown.map((r) => `<tr><td><b>${esc(r.domain)}</b>${r.source === "watch" ? ' <span class="pill">auto</span>' : ""}</td><td>${st(r.status)}</td><td class="mono">${r.start_at.slice(0, 10)}</td>
+      ${shown.map((r) => `<tr><td><b>${esc(r.domain)}</b>${r.source === "watch" ? ' <span class="pill">auto</span>' : ""}${couponPill(r.coupon)}</td><td>${st(r.status)}</td><td class="mono">${r.start_at.slice(0, 10)}</td>
       <td class="mono">${time(r.start_at).slice(0, 8)} – ${time(r.end_at).slice(0, 8)}</td><td class="mono">${r.interval_ms} ms</td><td>${esc(regLabel(r.registrar))}</td><td class="mono">${r.attempts}</td>
       <td class="mono muted">${esc(r.last_response || "")}</td>
       <td class="row gap">${actions(r)}</td></tr>`).join("") || `<tr><td colspan="9" class="muted">No windows yet.</td></tr>`}
@@ -352,6 +359,7 @@ PAGE.watch = {
             <label>Registrar<select id="w-reg">${regOptions()}</select></label>
             <label>Mode<select id="w-mode"><option value="auto">Auto-register</option><option value="notify">Notify only (email)</option></select></label>
             <label>Max price (optional)<input id="w-max" type="number" step="0.01" placeholder="no limit"></label>
+            <label title="${esc(couponHint())}">Coupon code<input id="w-coupon" placeholder="optional"></label>
             <label class="inline"><input id="w-window" type="checkbox" checked> Also race a window at the predicted drop</label>
             <button class="btn primary" id="w-add">Watch</button>
           </div>
@@ -365,7 +373,7 @@ PAGE.watch = {
       await api("/api/settings", { method: "PUT", body: { watch_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
     });
     $("#w-add").onclick = run(async () => {
-      const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value } });
+      const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value, coupon: $("#w-coupon").value.trim() } });
       $("#w-domains").value = ""; toast(`Watching ${r.added} domain(s)`); PAGE.watch.poll();
     });
     PAGE.watch.poll();
@@ -379,7 +387,7 @@ PAGE.watch = {
     const view = localStorage.dcWatchView || "table";
     const regBtn = (r) => (r.status === "available" ? `<button class="btn primary sm" data-reg="${r.id}">Register now</button>` : "");
     const btns = (r) => `${regBtn(r)}<button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button>`;
-    const card = (r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}</b>${st(r.status)}</div>
+    const card = (r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}${couponPill(r.coupon)}</b>${st(r.status)}</div>
       <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · every ${r.every_min} m${r.available_since ? ` · available ${ago(r.available_since)}` : ""} · ${r.rejections}/5 rejections</div>
       <div class="mini"><span>Est. drop</span><span>Confidence</span><span>Checks</span><span>Next check</span>
         <b>${dt(r.estimated_drop)}</b><b>${esc(r.confidence || "-")}</b><b>${r.checks}</b><b>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</b></div>
@@ -394,7 +402,7 @@ PAGE.watch = {
     const shown = rows.filter((r) => !S.watchFilter || r.status === S.watchFilter);
     if (view === "cards") $("#w-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">Nothing watched yet.</p>`;
     else $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
-      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b></td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
+      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b>${couponPill(r.coupon)}</td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
       <td>${ago(r.last_checked)}</td><td>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</td><td>${esc(regLabel(r.registrar))}</td><td>${r.mode === "auto" ? "Auto-register" : "Notify only"}</td><td>${esc((r.source || "").toUpperCase())}</td>
       <td class="row gap">${btns(r)}</td></tr>`).join("") || `<tr><td colspan="12" class="muted">Nothing watched yet.</td></tr>`}
       </tbody></table></div>`;
@@ -570,7 +578,7 @@ PAGE.accounts = {
           <div class="row gap"><button class="btn sm" data-edit="${a.registrar}">Edit</button><button class="btn sm" data-test="${a.registrar}">Test</button>${toggle("t-" + a.registrar, a.enabled)}</div></div>`).join("") || `<p class="muted">None yet. Add one below. Credentials stay in your own database on this machine.</p>`}</div>
       </div>
       <div class="card"><h3>Add or edit an account</h3>
-        <div class="tabs" id="a-pick">${S.registrars.map((r) => `<span class="tab" data-pick="${r.key}">${have.has(r.key) ? "✓ " : ""}${esc(r.label)}</span>`).join("")}</div>
+        <div class="tabs" id="a-pick">${S.registrars.map((r) => `<span class="tab" data-pick="${r.key}">${have.has(r.key) ? "✓ " : ""}${esc(r.label)}${r.supports_coupon ? ' <span title="takes coupon codes">🏷</span>' : ""}</span>`).join("")}</div>
         <div id="a-form" class="muted">Pick a registrar above.</div>
       </div>
     </div>`;
@@ -579,6 +587,7 @@ PAGE.accounts = {
       $("#a-form").className = "";
       $("#a-form").innerHTML = `<p><b>${esc(r.label)}</b> <span class="muted">${esc(r.protocol)} · rate limit: ${esc(r.rate_note)}</span></p>
         ${r.needs_contact ? `<p class="muted">Uses the registrant contact from <a data-go="settings">Settings</a>.</p>` : ""}
+        ${r.supports_coupon ? `<p class="muted">🏷 Takes coupon codes. A default coupon here is used on every registration through this account; a race, window or watch can set its own instead.</p>` : ""}
         <div class="form">${r.fields.map((f) => f.kind === "bool"
           ? `<label class="inline"><input type="checkbox" data-f="${f.name}" ${(cfg[f.name] ?? f.default) ? "checked" : ""}> ${esc(f.label)}</label>`
           : `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-f="${f.name}" type="${f.secret ? "password" : f.kind === "number" ? "number" : "text"}" step="any" value="${esc(cfg[f.name] ?? f.default ?? "")}" placeholder="${esc(f.help || "")}"></label>`).join("")}

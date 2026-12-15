@@ -21,7 +21,7 @@ class DryRunRegistrar(Registrar):
     async def _check(self, domain):
         return CheckResult(True, float(self.config["price"]))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         await asyncio.sleep(random.uniform(0.05, 0.25))
         roll = random.random()
         if roll < float(self.config["win_rate"]):

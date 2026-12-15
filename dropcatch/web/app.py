@@ -211,7 +211,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     async def start_race(body: dict = Body(...)):
         try:
             rid = svc.races.start(lines(body.get("domains", "")), body.get("registrars", []),
-                                  int(body.get("interval_ms", 500)), int(body.get("max_seconds", 600)))
+                                  int(body.get("interval_ms", 500)), int(body.get("max_seconds", 600)),
+                                  coupon=body.get("coupon"))
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
         return {"id": rid}
@@ -270,7 +271,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def add_schedule(body: dict = Body(...)):
         s, e = parse_window(body.get("date", ""), body.get("start", ""), body.get("end", ""))
         try:
-            sid = svc.scheduler.add(body["domain"], s, e, int(body.get("interval_ms", 500)), body["registrar"])
+            sid = svc.scheduler.add(body["domain"], s, e, int(body.get("interval_ms", 500)), body["registrar"],
+                                    coupon=body.get("coupon"))
         except (KeyError, ValueError) as ex:
             raise HTTPException(400, str(ex)) from ex
         return {"id": sid}
@@ -297,7 +299,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         try:
             n = svc.watcher.add(lines(body.get("domains", "")), int(body.get("every_min", 15)), body["registrar"],
                                 body.get("mode", "auto"), bool(body.get("auto_window", True)),
-                                float(mp) if mp not in (None, "") else None)
+                                float(mp) if mp not in (None, "") else None, coupon=body.get("coupon"))
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
         return {"added": n}

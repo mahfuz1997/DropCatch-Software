@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import COUPON_FIELDS, CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
 
 API = "https://api.dynadot.com/api3.json"
 
@@ -13,7 +13,8 @@ class DynadotRegistrar(Registrar):
     protocol = "REST · api3.json"
     rate_note = "depends on account tier; one request at a time on regular accounts"
     fields = [Field("api_key", "API key", secret=True),
-              Field("currency", "Currency", required=False, default="USD")]
+              Field("currency", "Currency", required=False, default="USD"), *COUPON_FIELDS]
+    supports_coupon = True
 
     async def _call(self, params):
         r = await self.client.get(API, params={"key": self.config["api_key"], **params})
@@ -37,9 +38,11 @@ class DynadotRegistrar(Registrar):
                 continue
         return CheckResult(res.get("Available") == "yes", num, self.config["currency"])
 
-    async def _register(self, domain, years):
-        r, d = await self._call({"command": "register", "domain": domain, "duration": years,
-                                 "currency": self.config["currency"]})
+    async def _register(self, domain, years, coupon=""):
+        params = {"command": "register", "domain": domain, "duration": years, "currency": self.config["currency"]}
+        if coupon:
+            params["coupon"] = coupon
+        r, d = await self._call(params)
         resp = d.get("RegisterResponse") or d.get("Response") or {}
         if str(resp.get("ResponseCode")) == "0" and resp.get("Status", "success") == "success":
             return RegisterResult(CAUGHT, "registered", "", r.status_code)

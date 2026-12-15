@@ -33,7 +33,7 @@ class SpaceshipRegistrar(Registrar):
         return CheckResult(d.get("result") == "available", float(price) if price else None,
                            premium[0].get("currency", "USD") if premium else "USD", bool(premium))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         cid = self.config["contact_id"]
         body = {"autoRenew": False, "years": years,
                 "privacyProtection": {"level": "high", "userConsent": True},

@@ -52,7 +52,7 @@ class AboveRegistrar(Registrar):
             return CheckResult(None, message=f".{tld} is not sold by Above.com")
         return CheckResult(None, self._prices[tld], message="Above.com has no availability check; price is per TLD")
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         params = {"query": "register", "domain": domain}
         if self.config["contact_id"]:
             params["contact_id"] = self.config["contact_id"]

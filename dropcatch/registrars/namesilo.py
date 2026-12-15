@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import CAUGHT, RATE_LIMITED, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import COUPON_FIELDS, CAUGHT, RATE_LIMITED, CheckResult, Field, Registrar, RegisterResult, json_or_text
 
 API = "https://www.namesilo.com/api"
 OK_CODES = {"300", "301", "302"}
@@ -13,7 +13,8 @@ class NameSiloRegistrar(Registrar):
     label = "NameSilo"
     protocol = "REST · api"
     rate_note = "about 1 request/second"
-    fields = [Field("api_key", "API key", secret=True)]
+    fields = [Field("api_key", "API key", secret=True), *COUPON_FIELDS]
+    supports_coupon = True
 
     async def _call(self, op, params):
         r = await self.client.get(f"{API}/{op}", params={"version": 1, "type": "json",
@@ -32,8 +33,11 @@ class NameSiloRegistrar(Registrar):
             return CheckResult(True, float(entry.get("price", 0)) or None, premium=entry.get("premium") == 1)
         return CheckResult(bool(entry))
 
-    async def _register(self, domain, years):
-        r, reply = await self._call("registerDomain", {"domain": domain, "years": years})
+    async def _register(self, domain, years, coupon=""):
+        params = {"domain": domain, "years": years}
+        if coupon:
+            params["coupon"] = coupon
+        r, reply = await self._call("registerDomain", params)
         code = str(reply.get("code", ""))
         if code in OK_CODES:
             return RegisterResult(CAUGHT, reply.get("detail", "registered"), code, r.status_code)

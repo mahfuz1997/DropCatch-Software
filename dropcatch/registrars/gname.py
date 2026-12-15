@@ -46,7 +46,7 @@ class GnameRegistrar(Registrar):
             return CheckResult(False, message=d.get("msg", ""))
         return CheckResult(None, message=f"{code}: {d.get('msg', d.get('_text', ''))}")
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         params = {"ym": domain}
         if self.config["template_id"]:
             params["mbid"] = self.config["template_id"]

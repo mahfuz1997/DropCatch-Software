@@ -84,7 +84,7 @@ class Route53Registrar(Registrar):
             return CheckResult(None, message=d.get("message", d.get("Message", f"HTTP {r.status_code}")))
         return CheckResult(d.get("Availability") == "AVAILABLE")
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         c = self._contact()
         r, d = await self._call("RegisterDomain", {
             "DomainName": domain, "DurationInYears": years, "AutoRenew": False,

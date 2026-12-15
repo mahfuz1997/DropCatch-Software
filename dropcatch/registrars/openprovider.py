@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import COUPON_FIELDS, CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
 
 API = "https://api.openprovider.eu/v1beta"
 
@@ -18,7 +18,9 @@ class OpenProviderRegistrar(Registrar):
         Field("username", "Username"),
         Field("password", "Password", secret=True),
         Field("handle", "Customer handle (owner/admin/tech/billing)", help="e.g. AB123456-US"),
+        *COUPON_FIELDS,
     ]
+    supports_coupon = True
 
     _token: str = ""
     _token_at: float = 0.0
@@ -46,11 +48,13 @@ class OpenProviderRegistrar(Registrar):
         price = (((res.get("price") or {}).get("reseller") or {}).get("price"))
         return CheckResult(res.get("status") == "free", price, premium=bool(res.get("is_premium")))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         sld, tld = self.split(domain)
         h = self.config["handle"]
         body = {"domain": {"name": sld, "extension": tld}, "period": years, "autorenew": "off",
                 "owner_handle": h, "admin_handle": h, "tech_handle": h, "billing_handle": h}
+        if coupon:
+            body["promo_code"] = coupon
         r = await self.client.post(f"{API}/domains", json=body, headers=await self._auth())
         d = json_or_text(r)
         if d.get("code") == 0:

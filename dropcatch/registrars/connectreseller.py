@@ -51,7 +51,7 @@ class ConnectResellerRegistrar(Registrar):
             return CheckResult(False, message=text)
         return CheckResult(None, message=f"{code} {text}".strip())
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         c = self.config
         r, d, code, text = await self._get("domainorder", {
             "ProductType": 1, "Websitename": domain, "Duration": years,

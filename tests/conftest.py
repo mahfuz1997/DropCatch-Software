@@ -26,7 +26,7 @@ class FakeReg(Registrar):
     async def _check(self, domain):
         return CheckResult(True, self.price)
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         import asyncio
         self.calls += 1
         if self.delay:

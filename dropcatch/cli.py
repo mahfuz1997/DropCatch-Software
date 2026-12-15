@@ -124,7 +124,7 @@ def cmd_race(args):
                    "VALUES (?,?,?,?, 'running', ?)",
                    (json.dumps(domains), json.dumps(keys), args.interval, args.seconds, utcnow().isoformat()))
         racer = Racer(db, "race", rid, domains, regs, args.interval, utcnow() + timedelta(seconds=args.seconds),
-                      on_result=show)
+                      on_result=show, coupon=args.coupon)
         try:
             caught = await racer.run()
         finally:
@@ -206,6 +206,7 @@ def main(argv=None):
 
     s = sub.add_parser("race", help="race a list right now from the terminal")
     s.add_argument("domains", nargs="*")
+    s.add_argument("--coupon", help="coupon/promo code for this race (overrides each account's default)")
     s.add_argument("-f", "--file")
     s.add_argument("-r", "--registrar", action="append", help="repeatable; default: every enabled account")
     s.add_argument("--interval", type=int, default=500, help="milliseconds between ticks")

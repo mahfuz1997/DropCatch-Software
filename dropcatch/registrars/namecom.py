@@ -36,7 +36,7 @@ class NameComRegistrar(Registrar):
         res = (d.get("results") or [{}])[0]
         return CheckResult(bool(res.get("purchasable")), res.get("purchasePrice"), premium=bool(res.get("premium")))
 
-    async def _register(self, domain, years):
+    async def _register(self, domain, years, coupon=""):
         body = {"domain": {"domainName": domain}, "years": years}
         r = await self.client.post(f"{self.base}/domains", json=body, auth=self.auth)
         d = json_or_text(r)

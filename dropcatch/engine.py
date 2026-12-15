@@ -67,7 +67,7 @@ class Racer:
 
     def __init__(self, db: DB, kind: str, ref_id: int | None, domains: list[str],
                  registrars: list[Registrar], interval_ms: int, until: datetime,
-                 max_in_flight: int = 4, on_result: ResultHook | None = None):
+                 max_in_flight: int = 4, on_result: ResultHook | None = None, coupon: str | None = None):
         self.db, self.kind, self.ref_id = db, kind, ref_id
         self.pending = list(dict.fromkeys(d.lower().strip() for d in domains if d.strip()))
         self.registrars = registrars
@@ -75,6 +75,7 @@ class Racer:
         self.until = until
         self.max_in_flight = max_in_flight
         self.on_result = on_result
+        self.coupon = coupon or None  # None: each account's default coupon
         self.caught: dict[str, str] = {}
         self.stopped = False
         self._in_flight = {r.key: 0 for r in registrars}
@@ -88,7 +89,7 @@ class Racer:
         try:
             if domain not in self.pending:
                 return
-            res = await reg.register(domain)
+            res = await reg.register(domain, coupon=self.coupon)
             self.db.log_attempt(self.kind, self.ref_id, domain, reg.key, res.status,
                                 res.error_code, res.http_status, res.message)
             if res.ok and domain in self.pending:
