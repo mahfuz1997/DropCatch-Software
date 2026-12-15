@@ -7,6 +7,7 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const ACCENTS = ["#2f6fed", "#13915f", "#d9480f", "#9c36b5", "#c2255c"];
 const PAGES = {
   race: "Manual race", schedule: "Scheduled windows", watch: "Auto-register",
+  score: "Domain scoring", rules: "Scoring rules",
   prices: "Price alerts", check: "Availability checker", accounts: "Registrar accounts", settings: "Settings",
 };
 
@@ -14,6 +15,7 @@ const S = {
   page: "race", timer: null, registrars: [], accounts: [], summary: {},
   race: { tab: "all", pool: null, runId: Number(localStorage.dcRun) || null, filter: "", domains: localStorage.dcDomains || "" },
   schedFilter: "", watchFilter: "", priceFilter: "",
+  score: { rows: [], total: 0, min: Number(localStorage.dcScoreMin ?? 50), type: "", tld: "", q: "", sel: new Set() }, rulesCat: "",
 };
 
 // ---------------------------------------------------------------- helpers
@@ -347,6 +349,7 @@ PAGE.watch = {
   every: 3000,
   async render() {
     await loadMeta();
+    S.scoreGate = await api("/api/score/settings");
     $("#page").innerHTML = `
     <div class="stack">
       <div class="switch"><div><b>Auto-register service</b><div class="muted">Checks RDAP first and falls back to WHOIS (port 43). A failed lookup is never treated as available; 5 rejected registration attempts mark a name lost.</div></div>${toggle("sw-watch", S.summary.switches?.watch_enabled)}</div>
@@ -360,6 +363,7 @@ PAGE.watch = {
             <label>Mode<select id="w-mode"><option value="auto">Auto-register</option><option value="notify">Notify only (email)</option></select></label>
             <label>Max price (optional)<input id="w-max" type="number" step="0.01" placeholder="no limit"></label>
             <label title="${esc(couponHint())}">Coupon code<input id="w-coupon" placeholder="optional"></label>
+            <label title="Auto-register only names that score at least this (0-100). Empty uses the global setting under Scoring rules.">Min. score (optional)<input id="w-minscore" type="number" min="0" max="100" placeholder="${S.scoreGate?.gate ? `global ${S.scoreGate.min_score}` : "off"}"></label>
             <label class="inline"><input id="w-window" type="checkbox" checked> Also race a window at the predicted drop</label>
             <button class="btn primary" id="w-add">Watch</button>
           </div>
@@ -373,9 +377,10 @@ PAGE.watch = {
       await api("/api/settings", { method: "PUT", body: { watch_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
     });
     $("#w-add").onclick = run(async () => {
-      const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value, coupon: $("#w-coupon").value.trim() } });
+      const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value, coupon: $("#w-coupon").value.trim(), min_score: $("#w-minscore").value } });
       $("#w-domains").value = ""; toast(`Watching ${r.added} domain(s)`); PAGE.watch.poll();
     });
+    if (S.prefillWatch) { $("#w-domains").value = S.prefillWatch; S.prefillWatch = ""; }
     PAGE.watch.poll();
   },
   async poll() {
@@ -387,7 +392,7 @@ PAGE.watch = {
     const view = localStorage.dcWatchView || "table";
     const regBtn = (r) => (r.status === "available" ? `<button class="btn primary sm" data-reg="${r.id}">Register now</button>` : "");
     const btns = (r) => `${regBtn(r)}<button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button>`;
-    const card = (r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}${couponPill(r.coupon)}</b>${st(r.status)}</div>
+    const card = (r) => `<div class="card live-card"><div class="row between"><b>${esc(r.domain)}${couponPill(r.coupon)} ${scoreBadge(r.score, r.domain)}</b>${st(r.status)}</div>
       <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · every ${r.every_min} m${r.available_since ? ` · available ${ago(r.available_since)}` : ""} · ${r.rejections}/5 rejections</div>
       <div class="mini"><span>Est. drop</span><span>Confidence</span><span>Checks</span><span>Next check</span>
         <b>${dt(r.estimated_drop)}</b><b>${esc(r.confidence || "-")}</b><b>${r.checks}</b><b>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</b></div>
@@ -401,14 +406,184 @@ PAGE.watch = {
     $$("[data-wv]").forEach((t) => (t.onclick = () => { localStorage.dcWatchView = t.dataset.wv; PAGE.watch.poll(); }));
     const shown = rows.filter((r) => !S.watchFilter || r.status === S.watchFilter);
     if (view === "cards") $("#w-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">Nothing watched yet.</p>`;
-    else $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
-      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b>${couponPill(r.coupon)}</td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
+    else $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Score</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
+      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b>${couponPill(r.coupon)}</td><td>${scoreBadge(r.score, r.domain)}${r.min_score != null ? `<div class="muted" style="font-size:11px">min ${r.min_score}</div>` : ""}</td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
       <td>${ago(r.last_checked)}</td><td>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</td><td>${esc(regLabel(r.registrar))}</td><td>${r.mode === "auto" ? "Auto-register" : "Notify only"}</td><td>${esc((r.source || "").toUpperCase())}</td>
-      <td class="row gap">${btns(r)}</td></tr>`).join("") || `<tr><td colspan="12" class="muted">Nothing watched yet.</td></tr>`}
+      <td class="row gap">${btns(r)}</td></tr>`).join("") || `<tr><td colspan="13" class="muted">Nothing watched yet.</td></tr>`}
       </tbody></table></div>`;
+    bindScoreBadges();
     $$("[data-reg]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; const r = await api(`/api/watches/${b.dataset.reg}/register`, { method: "POST" }); toast(r.ok ? "Registered!" : `Not registered: ${r.message}`); PAGE.watch.poll(); })));
     $$("[data-chk]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; await api(`/api/watches/${b.dataset.chk}/check`, { method: "POST" }); PAGE.watch.poll(); })));
     $$("[data-del]").forEach((b) => (b.onclick = run(async () => { await api(`/api/watches/${b.dataset.del}`, { method: "DELETE" }); PAGE.watch.poll(); })));
+  },
+};
+
+// ---------------------------------------------------------------- domain scoring
+const GRADE_CLASS = { "A+": "ok", A: "ok", B: "info", C: "warn", D: "bad", F: "bad" };
+function gradeOf(score) { return score >= 85 ? "A+" : score >= 75 ? "A" : score >= 62 ? "B" : score >= 50 ? "C" : score >= 35 ? "D" : "F"; }
+function scoreBadge(score, domain) {
+  if (score == null) return `<span class="muted">-</span>`;
+  const g = gradeOf(score);
+  return `<span class="score ${GRADE_CLASS[g]}" ${domain ? `data-why="${esc(domain)}"` : ""} title="Why this score?">${score} <i>${g}</i></span>`;
+}
+function bindScoreBadges() { $$("[data-why]").forEach((b) => (b.onclick = run(() => showScore(b.dataset.why)))); }
+async function readFileB64(file) {
+  // big files: chunked base64 so the browser doesn't run out of stack
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let out = "";
+  for (let i = 0; i < buf.length; i += 0x8000) out += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+async function showScore(domain) {
+  const r = await api(`/api/score/domain/${encodeURIComponent(domain)}`);
+  const b = r.breakdown;
+  const pill = Object.entries(b.pillars).map(([k, p]) => `<div class="stat ${k === "risk" ? (p.points < 0 ? "bad" : "") : ""}"><div class="k">${esc(p.label)}</div><div class="v">${p.points}${p.max ? `<small class="muted">/${p.max}</small>` : ""}</div>${p.max ? bar((p.points / p.max) * 100) : ""}</div>`).join("");
+  const rows = b.factors.map((f) => `<tr class="${f.points < 0 ? "neg" : f.points > 0 ? "pos" : ""}"><td>${esc(f.name)}<div class="muted" style="font-size:11px">${esc(f.category)}${f.kind !== "auto" ? ` · ${esc(f.kind)}` : ""}</div></td><td>${esc(f.note)}</td><td class="mono" style="text-align:right">${f.pillar === "info" ? "" : (f.points > 0 ? "+" : "") + f.points}</td></tr>`).join("");
+  const look = r.lookup ? Object.entries(r.lookup).filter(([k]) => k !== "taken_list").map(([k, v]) => `<span class="chip">${esc(k.replace("_", " "))}: <b>${esc(Array.isArray(v) ? v.join(", ") || "-" : v)}</b></span>`).join(" ") : "";
+  const met = Object.entries(r.metrics || {}).map(([k, v]) => `<span class="chip">${esc(k.replace("_", " "))}: <b>${esc(v)}</b></span>`).join(" ");
+  const box = document.createElement("div");
+  box.className = "modal";
+  box.innerHTML = `<div class="card modal-card">
+    <div class="row between"><h3 style="margin:0">${esc(r.domain)} ${scoreBadge(r.score)}</h3><button class="btn sm ghost" data-close>Close</button></div>
+    <p><b>${esc(r.type)}</b>${r.words ? ` · ${esc(r.words.split(" ").join(" + "))}` : ""} · ${esc(r.verdict)}</p>
+    ${b.offline_only ? `<p class="muted">Scored from the name alone. <b>Deep check</b> adds free registry facts (age, other extensions taken); importing a CSV adds backlinks, search volume and sales.</p>` : ""}
+    <div class="stats">${pill}</div>
+    ${look ? `<p class="row gap">${look}</p>` : ""}${met ? `<p class="row gap">${met}</p>` : ""}
+    <div class="table-wrap" style="max-height:46vh;margin-top:10px"><table><thead><tr><th>Parameter</th><th>Finding</th><th style="text-align:right">Points</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="row gap" style="margin-top:12px"><button class="btn" data-deep>Deep check (free RDAP)</button><button class="btn primary" data-watch>Watch &amp; auto-register</button></div>
+  </div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.onclick = (e) => { if (e.target === box || e.target.dataset.close !== undefined) close(); };
+  $("[data-deep]", box).onclick = run(async (e) => { e.target.disabled = true; e.target.textContent = "Checking…"; await api("/api/score/deep", { method: "POST", body: { domains: [domain] } }); close(); showScore(domain); });
+  $("[data-watch]", box).onclick = () => { close(); S.prefillWatch = domain; go("watch"); };
+}
+
+PAGE.score = {
+  async render() {
+    const set = await api("/api/score/settings");
+    S.factorCount = set.factors;
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="card muted">Scores every name from 0 to 100 using <b>${S.factorCount || "100+"} parameters</b> that domain investors use: extension, length, real words, commercial keywords, city + service, pronounceability, numeric and short-letter patterns, trademark and typo risks. It runs offline, with no AI and no paid services. Change any parameter's weight under <a data-go="rules">Scoring rules</a>.</div>
+      <div class="card"><h3>Score a drop list</h3>
+        <div class="grid g2">
+          <label>Domains (paste a list, or any text or CSV that contains them)<textarea id="sc-text" placeholder="carinsurance.com&#10;dallasroofing.com&#10;zorvex.io"></textarea></label>
+          <div class="stack">
+            <label>…or open a file (.txt, .csv, or a .zip of them, e.g. a daily deleting-domains list)<input id="sc-file" type="file" accept=".txt,.csv,.zip,.tsv,text/plain"></label>
+            <div class="row gap"><button class="btn primary" id="sc-go">Score</button><button class="btn" id="sc-hist">Show saved scores</button><button class="btn ghost danger" id="sc-clear">Clear saved</button></div>
+            <details><summary class="muted">Add numbers from other tools (backlinks, search volume, CPC, sales…)</summary>
+              <p class="muted">Import a CSV with a <b>domain</b> column and any of: backlinks/BL, referring domains/RD, search volume, CPC, Wayback/WB year, snapshots, comps, TLD count, traffic, appraisal/EstiBot, end users, DA/DR, last sale, backorders, spam score, blacklisted, trademark. Those names then score with market signals too.</p>
+              <input id="sc-metrics" type="file" accept=".csv,.tsv,.txt">
+            </details>
+            <div class="switch"><div><b>Only auto-register good names</b><div class="muted">Auto-register watches skip names under the minimum score (each watch can set its own).</div></div>${toggle("sc-gate", set.gate)}</div>
+            <label>Minimum score for auto-register<input id="sc-gate-min" type="number" min="0" max="100" value="${set.min_score}"></label>
+          </div>
+        </div>
+      </div>
+      <div id="sc-stats"></div>
+      <div class="card" id="sc-results"><p class="muted">Paste or open a list to score it.</p></div>
+    </div>`;
+    $("[data-go]").onclick = () => go("rules");
+    const show = (res) => { S.score.rows = res.rows; S.score.total = res.total; S.score.sel = new Set(); PAGE.score.table(); };
+    $("#sc-go").onclick = run(async () => {
+      const f = $("#sc-file").files[0];
+      const btn = $("#sc-go"); btn.disabled = true; btn.textContent = "Scoring…";
+      try {
+        const body = f ? { b64: await readFileB64(f), filename: f.name, limit: 5000 } : { text: $("#sc-text").value, limit: 5000 };
+        show(await api("/api/score", { method: "POST", body }));
+      } finally { btn.disabled = false; btn.textContent = "Score"; }
+    });
+    $("#sc-hist").onclick = run(async () => { const rows = await api("/api/score/history?limit=5000"); show({ rows, total: rows.length }); });
+    $("#sc-clear").onclick = run(async () => { if (!confirm("Delete all saved scores?")) return; await api("/api/score/history", { method: "DELETE" }); show({ rows: [], total: 0 }); });
+    $("#sc-metrics").onchange = run(async (e) => { const f = e.target.files[0]; if (!f) return; const r = await api("/api/score/metrics", { method: "POST", body: { b64: await readFileB64(f) } }); toast(`Imported numbers for ${r.imported} domain(s). Score the list again to use them.`); });
+    $("#sc-gate").onclick = run(async (e) => { const on = !e.target.classList.contains("on"); await api("/api/score/settings", { method: "PUT", body: { gate: on } }); e.target.classList.toggle("on", on); toast(on ? "Auto-register now skips low scores" : "Score gate off"); });
+    $("#sc-gate-min").onchange = run(async (e) => { await api("/api/score/settings", { method: "PUT", body: { min_score: +e.target.value } }); toast("Saved"); });
+    if (S.score.rows.length) PAGE.score.table();
+  },
+  table() {
+    const sc = S.score;
+    const types = [...new Set(sc.rows.map((r) => r.type))].sort();
+    const tlds = [...new Set(sc.rows.map((r) => r.domain.split(".").slice(1).join(".")))].sort();
+    const shown = sc.rows.filter((r) => r.score >= sc.min && (!sc.type || r.type === sc.type) && (!sc.tld || r.domain.endsWith("." + sc.tld)) && (!sc.q || r.domain.includes(sc.q)));
+    const grades = {}; sc.rows.forEach((r) => { const g = r.grade || gradeOf(r.score); grades[g] = (grades[g] || 0) + 1; });
+    $("#sc-stats").innerHTML = stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
+    const opt = (vals, cur) => `<option value="">All</option>` + vals.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
+    $("#sc-results").innerHTML = `
+      <div class="form" style="margin-bottom:10px">
+        <label><span>Minimum score: <b id="sc-min-v" class="mono">${sc.min}</b></span><input id="sc-min" type="range" min="0" max="100" value="${sc.min}"></label>
+        <label>Type<select id="sc-type">${opt(types, sc.type)}</select></label>
+        <label>Extension<select id="sc-tld">${opt(tlds, sc.tld)}</select></label>
+        <label>Search<input id="sc-q" value="${esc(sc.q)}" placeholder="contains…"></label>
+      </div>
+      <div class="row gap" style="margin-bottom:8px"><span class="muted"><b id="sc-nsel">${sc.sel.size}</b> selected</span>
+        <button class="btn sm primary" data-send="watch">Watch &amp; auto-register</button><button class="btn sm" data-send="race">Race now</button>
+        <button class="btn sm" id="sc-deep" title="Free RDAP lookups: age, registrar, nameservers and which other extensions are taken (max 50 names)">Deep check</button>
+        <button class="btn sm ghost" id="sc-csv">Export CSV</button></div>
+      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th><input type="checkbox" id="sc-all"></th><th>Domain</th><th>Score</th><th>Type</th><th>Words</th><th>Verdict</th></tr></thead><tbody>
+      ${shown.slice(0, 1500).map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.domain)}" ${sc.sel.has(r.domain) ? "checked" : ""}></td><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td><td class="muted">${esc(Array.isArray(r.words) ? r.words.join(" + ") : (r.words || "").split(" ").join(" + "))}</td><td class="muted" style="font-size:12px">${esc(r.verdict)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No names at this score. Lower the minimum.</td></tr>`}
+      </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}. Raise the minimum or filter to narrow it.</p>` : ""}${sc.total > sc.rows.length ? `<p class="muted">The list had ${sc.total.toLocaleString()} names; the best ${sc.rows.length.toLocaleString()} are listed. All are saved under "Show saved scores".</p>` : ""}`;
+    const re = () => PAGE.score.table();
+    $("#sc-min").oninput = (e) => { $("#sc-min-v").textContent = e.target.value; };
+    $("#sc-min").onchange = (e) => { sc.min = +e.target.value; localStorage.dcScoreMin = sc.min; re(); };
+    $("#sc-type").onchange = (e) => { sc.type = e.target.value; re(); };
+    $("#sc-tld").onchange = (e) => { sc.tld = e.target.value; re(); };
+    $("#sc-q").onchange = (e) => { sc.q = e.target.value.trim().toLowerCase(); re(); };
+    $$("[data-pick]").forEach((c) => (c.onchange = () => { c.checked ? sc.sel.add(c.dataset.pick) : sc.sel.delete(c.dataset.pick); $("#sc-nsel").textContent = sc.sel.size; }));
+    $("#sc-all").onchange = (e) => { $$("[data-pick]").forEach((c) => { c.checked = e.target.checked; c.checked ? sc.sel.add(c.dataset.pick) : sc.sel.delete(c.dataset.pick); }); $("#sc-nsel").textContent = sc.sel.size; };
+    const picked = () => { if (!sc.sel.size) throw new Error("Tick some names first"); return [...sc.sel]; };
+    $$("[data-send]").forEach((b) => (b.onclick = run(() => {
+      const names = picked().join("\n");
+      if (b.dataset.send === "watch") { S.prefillWatch = names; go("watch"); } else { S.race.domains = names; localStorage.dcDomains = names; go("race"); }
+    })));
+    $("#sc-deep").onclick = run(async (e) => {
+      const names = picked().slice(0, 50);
+      e.target.disabled = true; e.target.textContent = `Checking ${names.length}…`;
+      try {
+        const out = await api("/api/score/deep", { method: "POST", body: { domains: names } });
+        const by = Object.fromEntries(out.map((r) => [r.domain, r]));
+        sc.rows = sc.rows.map((r) => by[r.domain] ? { ...r, ...by[r.domain], grade: by[r.domain].grade } : r).sort((a, b) => b.score - a.score);
+        toast(`Deep-checked ${out.length} name(s)`); re();
+      } finally { e.target.disabled = false; }
+    });
+    $("#sc-csv").onclick = () => {
+      const csvRows = [["domain", "score", "grade", "type", "words", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, Array.isArray(r.words) ? r.words.join(" ") : r.words || "", r.verdict])];
+      const blob = new Blob([csvRows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "scored-domains.csv"; a.click();
+    };
+    bindScoreBadges();
+  },
+};
+
+// ---------------------------------------------------------------- scoring rules (the parameter database)
+PAGE.rules = {
+  async render() {
+    const cat = await api("/api/score/factors");
+    const cats = [...new Set(cat.factors.map((f) => f.category))];
+    const kinds = { auto: "From the name", lookup: "Free registry lookup", import: "Imported number", manual: "Your own check" };
+    const cur = S.rulesCat;
+    const shown = cat.factors.filter((f) => !cur || f.category === cur);
+    const count = (k) => cat.factors.filter((f) => f.kind === k).length;
+    $("#page").innerHTML = `
+    <div class="stack">
+      <div class="card"><div class="row between"><div><h3 style="margin-bottom:4px">${cat.factors.length} parameters domain investors use</h3>
+        <div class="muted">Each one adds or removes points. <b>Weight</b> multiplies its points (0 turns it off, 2 doubles it). Your weights are saved in your database and used everywhere: scoring, watches and the auto-register gate. Sources are listed in docs/domain-scoring.md.</div></div>
+        <button class="btn danger" id="ru-reset">Reset all to defaults</button></div>
+        <div class="stats" style="margin-top:10px">${Object.entries(kinds).map(([k, v]) => `<div class="stat"><div class="k">${v}</div><div class="v">${count(k)}</div></div>`).join("")}</div>
+        <p class="muted" style="margin-bottom:0">Score = extension (20) + length &amp; shape (15) + words &amp; meaning (25) + brandability (15), scaled to 100; then market signals (when you deep-check or import numbers) add up to 25, and risks subtract. A famous trademark caps the score at 10.</p>
+      </div>
+      <div class="card"><div class="tabs"><span class="tab ${cur ? "" : "on"}" data-cat="">All</span>${cats.map((c) => `<span class="tab ${c === cur ? "on" : ""}" data-cat="${esc(c)}">${esc(c)}</span>`).join("")}</div>
+        <div class="table-wrap" style="max-height:66vh"><table><thead><tr><th>On</th><th>Parameter</th><th>How it's measured</th><th>Points</th><th>Weight</th><th>Source</th></tr></thead><tbody>
+        ${shown.map((f) => `<tr class="${f.enabled ? "" : "off-row"}"><td>${f.scored ? `<input type="checkbox" data-en="${f.id}" ${f.enabled ? "checked" : ""}>` : ""}</td>
+          <td><b>${esc(f.name)}</b><div class="muted" style="font-size:11px">${esc(f.category)} · ${esc(kinds[f.kind])}</div></td>
+          <td class="muted" style="font-size:12px;max-width:420px">${esc(f.description)}</td><td class="mono" style="white-space:nowrap">${esc(f.points)}</td>
+          <td>${f.scored ? `<input type="number" step="0.25" min="0" max="5" value="${f.weight}" data-w="${f.id}" style="width:72px">` : `<span class="muted">checklist</span>`}</td><td class="mono muted">${esc(f.source)}</td></tr>`).join("")}
+        </tbody></table></div></div>
+    </div>`;
+    $$("[data-cat]").forEach((t) => (t.onclick = () => { S.rulesCat = t.dataset.cat; PAGE.rules.render(); }));
+    $$("[data-w]").forEach((i) => (i.onchange = run(async () => { await api(`/api/score/factors/${i.dataset.w}`, { method: "PUT", body: { weight: +i.value } }); toast("Weight saved"); })));
+    $$("[data-en]").forEach((i) => (i.onchange = run(async () => { await api(`/api/score/factors/${i.dataset.en}`, { method: "PUT", body: { enabled: i.checked } }); i.closest("tr").classList.toggle("off-row", !i.checked); })));
+    $("#ru-reset").onclick = run(async () => { if (!confirm("Reset every weight to its default?")) return; await api("/api/score/factors/reset", { method: "POST" }); PAGE.rules.render(); toast("Defaults restored"); });
   },
 };
 

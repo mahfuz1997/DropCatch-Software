@@ -62,6 +62,15 @@ CREATE INDEX IF NOT EXISTS attempts_ref ON attempts(kind, ref_id, id);
 CREATE TABLE IF NOT EXISTS lookups (
     id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, stage TEXT, expires TEXT,
     estimated_drop TEXT, confidence TEXT, source TEXT);
+
+-- Domain scoring: your weights for each parameter, scored names, and numbers imported from other tools.
+CREATE TABLE IF NOT EXISTS score_factors (
+    id TEXT PRIMARY KEY, weight REAL NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS domain_scores (
+    domain TEXT PRIMARY KEY, score INTEGER NOT NULL, grade TEXT, type TEXT, words TEXT, verdict TEXT,
+    breakdown TEXT, lookup TEXT, scored_at TEXT);
+CREATE INDEX IF NOT EXISTS domain_scores_score ON domain_scores(score);
+CREATE TABLE IF NOT EXISTS domain_metrics (domain TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
 """
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -74,6 +83,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
+    "scoring": {"gate": False, "min_score": 62},
 }
 
 SECRET_KEYS = {"password", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
@@ -108,7 +118,8 @@ class DB:
                 pass
 
     # Columns added after a release: older databases get them on open.
-    ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT")]
+    ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT"),
+                     ("watches", "min_score", "REAL"), ("watches", "score", "INTEGER")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:

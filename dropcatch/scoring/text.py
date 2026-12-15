@@ -1,0 +1,220 @@
+"""Offline text analysis for domain names: word splitting, syllables, pronounceability.
+
+Word frequencies are Zipf values (wordfreq): 7 is "the", 4 is a common word, 2 is rare.
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+
+DATA = Path(__file__).parent / "data"
+MIN_ZIPF = 2.4          # rarer words than this aren't used to split names
+SHORT_MIN_ZIPF = 3.6    # 3-letter pieces must be common words ("car", "pet")
+TWO_LETTER = {"go", "my", "me", "we", "us", "up", "in", "on", "at", "to", "do", "be", "by", "it", "is", "of",
+              "or", "so", "no", "an", "as", "he", "if", "hi", "ok", "ai", "tv", "uk", "pc", "id", "ex", "oh",
+              "am", "pr", "hr", "vr", "ar", "ev", "bi", "dj", "ad"}
+
+
+def _load_tsv(name: str) -> dict[str, float]:
+    out: dict[str, float] = {}
+    with open(DATA / name, encoding="utf-8") as f:
+        for line in f:
+            w, _, z = line.rstrip("\n").partition("\t")
+            out[w] = float(z)
+    return out
+
+
+@lru_cache(maxsize=1)
+def english() -> dict[str, float]:
+    return _load_tsv("words_en.tsv")
+
+
+@lru_cache(maxsize=1)
+def spanish() -> dict[str, float]:
+    return _load_tsv("words_es.tsv")
+
+
+@lru_cache(maxsize=1)
+def cities() -> dict[str, tuple[int, str]]:
+    out = {}
+    with open(DATA / "cities.tsv", encoding="utf-8") as f:
+        for line in f:
+            name, pop, cc = line.rstrip("\n").split("\t")
+            out[name] = (int(pop), cc)
+    for name, v in list(out.items()):  # "newyorkcity" is also "newyork"
+        if name.endswith("city") and len(name) > 8 and name[:-4] not in out:
+            out[name[:-4]] = v
+    return out
+
+
+@lru_cache(maxsize=1)
+def places() -> set[str]:
+    return set((DATA / "places.txt").read_text(encoding="utf-8").split())
+
+
+def zipf(word: str) -> float:
+    return english().get(word, 0.0)
+
+
+def _usable(w: str) -> float | None:
+    z = english().get(w)
+    if z is None:
+        return None
+    if len(w) == 1:
+        return z if w in ("a", "i") else None
+    if len(w) == 2:
+        return z if w in TWO_LETTER else None
+    if len(w) == 3 and z < SHORT_MIN_ZIPF:
+        return None
+    return z if z >= MIN_ZIPF else None
+
+
+@lru_cache(maxsize=50_000)
+def segment(s: str) -> tuple[str, ...] | None:
+    """Best split of a letters-only string into dictionary words, or None.
+
+    Fewer, more common words win: cost = 3 per word + (8 - zipf) per word."""
+    n = len(s)
+    if n == 0 or n > 40:
+        return None
+    best: list[tuple[float, int] | None] = [None] * (n + 1)
+    best[0] = (0.0, 0)
+    for i in range(1, n + 1):
+        for j in range(max(0, i - 24), i):
+            if best[j] is None:
+                continue
+            z = _usable(s[j:i])
+            if z is None:
+                continue
+            cost = best[j][0] + 3 + (8 - z)
+            if best[i] is None or cost < best[i][0]:
+                best[i] = (cost, j)
+    if best[n] is None:
+        return None
+    words, i = [], n
+    while i > 0:
+        j = best[i][1]
+        words.append(s[j:i])
+        i = j
+    return tuple(reversed(words))
+
+
+def tokens(sld: str) -> list[str]:
+    """Split on hyphens and letter/digit boundaries, then split letter runs into words."""
+    out: list[str] = []
+    for part in re.findall(r"[a-z]+|[0-9]+", sld):
+        if part.isdigit():
+            out.append(part)
+        else:
+            seg = segment(part)
+            out.extend(seg if seg else [part])
+    return out
+
+
+def syllables(word: str) -> int:
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if not w:
+        return 0
+    groups = re.findall(r"[aeiouy]+", w)
+    n = len(groups)
+    if w.endswith("e") and not w.endswith(("le", "ee", "ye")) and n > 1:
+        n -= 1
+    return max(1, n)
+
+
+@lru_cache(maxsize=1)
+def _trigrams() -> tuple[dict[str, float], float]:
+    """Letter-trigram log-probabilities learned from common English words."""
+    counts: Counter = Counter()
+    for w, z in english().items():
+        if z < 3.0:
+            continue
+        p = f"^{w}$"
+        weight = z - 2.5
+        for k in range(len(p) - 2):
+            counts[p[k:k + 3]] += weight
+    total = sum(counts.values())
+    probs = {t: math.log(c / total) for t, c in counts.items()}
+    floor = math.log(0.5 / total)
+    return probs, floor
+
+
+def pronounceability(s: str) -> float:
+    """0..1: how English-like the letter sequence is (common trigrams, no impossible clusters)."""
+    s = re.sub(r"[^a-z]", "", s)
+    if len(s) < 2:
+        return 0.5
+    probs, floor = _trigrams()
+    p = f"^{s}$"
+    vals = [probs.get(p[k:k + 3], floor) for k in range(len(p) - 2)]
+    avg = sum(vals) / len(vals)
+    # empirically: common words ~ -7..-8, gibberish ~ -12 or lower
+    return max(0.0, min(1.0, (avg + 13.0) / 5.5))
+
+
+def max_consonant_run(s: str) -> int:
+    runs = re.findall(r"[bcdfghjklmnpqrstvwxz]+", s)
+    return max((len(r) for r in runs), default=0)
+
+
+def cv_pattern(s: str) -> str:
+    return "".join("V" if c in "aeiou" else "C" if c.isalpha() else "N" if c.isdigit() else "-" for c in s)
+
+
+def edit_distance_le1(a: str, b: str) -> bool:
+    """True when a and b differ by at most one insert, delete, swap of neighbours or substitution."""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diff = [i for i in range(la) if a[i] != b[i]]
+        if len(diff) == 1:
+            return True
+        return len(diff) == 2 and diff[1] == diff[0] + 1 and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]]
+    if la > lb:
+        a, b = b, a
+    i = 0
+    while i < len(a) and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
+def _deletes(s: str) -> set[str]:
+    return {s[:i] + s[i + 1:] for i in range(len(s))}
+
+
+@lru_cache(maxsize=8)
+def deletion_index(words: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+    """Map each word and each one-letter deletion of it to the words it came from (symmetric delete)."""
+    idx: dict[str, set[str]] = {}
+    for w in words:
+        for k in _deletes(w) | {w}:
+            idx.setdefault(k, set()).add(w)
+    return {k: tuple(v) for k, v in idx.items()}
+
+
+def one_edit_matches(s: str, words: tuple[str, ...]) -> list[str]:
+    """Words in `words` within one edit (insert, delete, substitute, swap of neighbours) of s."""
+    idx = deletion_index(words)
+    found: set[str] = set()
+    for k in _deletes(s) | {s}:
+        found.update(idx.get(k, ()))
+    return [w for w in found if w != s and edit_distance_le1(s, w)]
+
+
+@lru_cache(maxsize=1)
+def _common_words() -> tuple[str, ...]:
+    return tuple(w for w, z in english().items() if z >= 4.0 and len(w) >= 4)
+
+
+def near_word(s: str) -> str | None:
+    """A common word one typo away from s (s itself not being a word), e.g. 'insurace' -> 'insurance'."""
+    if len(s) < 5 or zipf(s) >= MIN_ZIPF:
+        return None
+    hits = one_edit_matches(s, _common_words())
+    return max(hits, key=zipf) if hits else None

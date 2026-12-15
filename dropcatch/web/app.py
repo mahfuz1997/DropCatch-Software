@@ -23,6 +23,7 @@ from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
+from ..scoring.service import ScoreService, extract_domains
 
 log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
@@ -39,6 +40,7 @@ class Services:
         self.scheduler = Scheduler(db, self.pool, self.notifier)
         self.watcher = Watcher(db, self.pool, self.notifier, self.rdap, self.scheduler)
         self.prices = PriceService(db, self.pool, self.notifier)
+        self.scores = ScoreService(db, self.rdap)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
@@ -299,10 +301,93 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         try:
             n = svc.watcher.add(lines(body.get("domains", "")), int(body.get("every_min", 15)), body["registrar"],
                                 body.get("mode", "auto"), bool(body.get("auto_window", True)),
-                                float(mp) if mp not in (None, "") else None, coupon=body.get("coupon"))
+                                float(mp) if mp not in (None, "") else None, coupon=body.get("coupon"),
+                                min_score=float(ms) if (ms := body.get("min_score")) not in (None, "") else None)
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
         return {"added": n}
+
+    # ------------------------------------------------------------------ domain scoring
+    def _domains_from(body: dict) -> list[str]:
+        if body.get("b64"):
+            import base64
+            try:
+                raw = base64.b64decode(body["b64"])
+            except ValueError as e:
+                raise HTTPException(400, "file could not be read") from e
+            try:
+                return extract_domains(raw, body.get("filename", ""))
+            except Exception as e:  # noqa: BLE001 - a bad zip
+                raise HTTPException(400, f"file could not be read: {e}") from e
+        return extract_domains(body.get("text") or "\n".join(lines(body.get("domains", ""))))
+
+    @app.post("/api/score")
+    def score_list(body: dict = Body(...)):
+        doms = _domains_from(body)
+        if len(doms) > 200_000:
+            raise HTTPException(400, f"{len(doms):,} names is too many at once; split the list (max 200,000)")
+        rows = svc.scores.score_list(doms)
+        keep = int(body.get("limit", 2000))
+        return {"total": len(rows), "rows": rows[:keep], "settings": svc.scores.settings()}
+
+    @app.post("/api/score/deep")
+    async def score_deep(body: dict = Body(...)):
+        doms = lines(body.get("domains", ""))[:50]
+        out = []
+        for d in doms:
+            out.append((await svc.scores.deep(d, bool(body.get("cross_tlds", True)))).as_dict())
+        return out
+
+    @app.get("/api/score/history")
+    def score_history(min_score: int = 0, q: str = "", limit: int = 1000):
+        return svc.scores.history(min(limit, 5000), min_score, q)
+
+    @app.delete("/api/score/history")
+    def score_clear():
+        svc.scores.clear()
+        return {"ok": True}
+
+    @app.get("/api/score/domain/{domain}")
+    def score_detail(domain: str):
+        r = svc.scores.detail(domain) or (svc.scores.score(domain) and svc.scores.detail(domain))
+        if not r:
+            raise HTTPException(404, "not scored")
+        return r
+
+    @app.post("/api/score/metrics")
+    def score_metrics(body: dict = Body(...)):
+        text = body.get("text", "")
+        if body.get("b64"):
+            import base64
+            text = base64.b64decode(body["b64"]).decode("utf-8", "replace")
+        n = svc.scores.import_metrics(text)
+        return {"imported": n}
+
+    @app.get("/api/score/factors")
+    def score_factors():
+        return svc.scores.catalog()
+
+    @app.put("/api/score/factors/{fid}")
+    def score_factor(fid: str, body: dict = Body(...)):
+        try:
+            svc.scores.set_factor(fid, body.get("weight"), body.get("enabled"))
+        except KeyError as e:
+            raise HTTPException(404, "unknown parameter") from e
+        return {"ok": True}
+
+    @app.post("/api/score/factors/reset")
+    def score_reset():
+        svc.scores.reset()
+        return {"ok": True}
+
+    @app.get("/api/score/settings")
+    def score_settings_get():
+        from ..scoring import FACTORS
+        return {**svc.scores.settings(), "factors": len(FACTORS)}
+
+    @app.put("/api/score/settings")
+    def score_settings(body: dict = Body(...)):
+        return svc.scores.save_settings(body.get("gate"), body.get("min_score"))
 
     @app.delete("/api/watches/{wid}")
     def del_watch(wid: int):

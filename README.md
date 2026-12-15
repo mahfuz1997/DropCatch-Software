@@ -14,6 +14,9 @@ own registrar account.
 | **Manual race** | Paste a list, set the interval in milliseconds, and race every registrar in your pool at once (or one at a time, by tab). Shows the requests per second it adds up to. Every response appears live, numbered within its run, with its status, error code and HTTP code; filter them, sort newest or oldest first, export to CSV. A catch stops that domain instantly. |
 | **Scheduled windows** | Give a domain its drop date, start and end time (UTC), interval and registrar. The window fires on its own, with the browser closed, and keeps going after a restart. Show windows as cards (with a progress bar through the window) or as a table. Running windows show attempts, rate, time left and the last response, and each window has an in-page request log you can filter, sort and export. A master switch holds every window. |
 | **Auto-register** | Paste a drop list. Each name is checked every N minutes, RDAP first and WHOIS (port 43) as a fallback, and tracked through expired → redemption → pending delete → available. Registers automatically or just emails you; any available name gets a *Register now* button, in the table or the card view. A failed lookup is never treated as "available". Five rejected attempts mark a name lost. When a name enters pending delete, a race window is armed around its predicted drop automatically. |
+| **Domain scoring** | Scores every name from 0 to 100 the way a domain investor would, using **111 parameters** from investor research: extension, length, real and common words, commercial keywords, city + service, numeric and short-letter value (including Chinese-market patterns), pronounceability and the radio test, plus trademark, typo, hyphen and spam risks. It runs offline, with no AI and no paid services. Paste a list, or open a `.txt`, `.csv` or `.zip` drop list. Filter by score, type and extension, open any score to see every point it got or lost, and send the best names to Auto-register or a race. A free **deep check** adds registry facts (age, previous owner's parking, how many other extensions are taken). You can also import backlinks, search volume, CPC and sales from any tool's CSV. |
+| **Only catch good names** | Switch on the score gate and Auto-register skips any name below your minimum score (each watch can set its own). Skipped names are still watched, and you're emailed when they drop. |
+| **Scoring rules** | The parameter database: every parameter with how it's measured, its points, its sources, an on/off switch and a weight you can change. See [docs/domain-scoring.md](docs/domain-scoring.md). |
 | **Price alerts** | Watch Sedo asking prices, GoDaddy Auctions bids, or the registration price at any of your registrar accounts. Every change is emailed; your threshold (either way, drops only or rises only) decides which are flagged as an alert. Sparklines and a full price chart per listing. |
 | **Availability checker** | A plain verdict (available, taken, expired, redemption, pending delete), an estimated drop date with a confidence label, the lifecycle timeline with what each stage means, and the registry record: registrar and IANA ID, created/expiry/changed dates, nameservers, DNSSEC, the server that answered, and the raw RDAP/WHOIS answer. Every lookup is kept in a history table with totals; send any result straight to a watch, a scheduled window or a manual race. |
 | **Coupons** | Registrars and marketplaces hand out promo codes now and then. Dynadot, Namecheap, NameSilo, Openprovider and Alibaba Cloud take them through their APIs (marked 🏷 on the accounts screen). Set a default coupon on the account, or a coupon on any one race, window or watch. If the registrar refuses a code, DropCatch retries straight away at the normal price, so an expired coupon can't cost you the drop (switch that off per account if you'd rather not buy without the discount). Other registrars' APIs have no coupon field: GoDaddy, Spaceship, Porkbun, Gandi, Enom, Joker, Route 53, GNAME, ConnectReseller, Above.com and EPP; Name.com's is documented as not working yet. |
@@ -107,6 +110,9 @@ dropcatch list                                      # watched names + upcoming w
 dropcatch race a.com b.com -r dynadot -r spaceship --interval 300 --seconds 120
 dropcatch account set dynadot api_key=XXXX          # set up accounts without the browser
 dropcatch account list
+dropcatch score -f drops.zip --min 62 --top 200 > shortlist.csv   # best names from a drop list
+dropcatch score --explain carinsurance.com          # every parameter that counted
+dropcatch watch -f shortlist.csv --registrar dynadot --min-score 62
 ```
 
 ## How drops work
@@ -146,6 +152,8 @@ dropcatch/
   lifecycle.py    stage classification, drop estimate, confidence, timeline
   rdap.py whois.py  registry lookups
   notify.py       SMTP email
+  scoring/        offline domain scoring: factors.py (the 111 parameters), engine.py, text.py (word
+                  splitting, pronounceability), lexicon.py (word lists), service.py (app glue), data/
   auth.py db.py   admin login, SQLite storage
   web/            FastAPI app + single-page console (static/)
   cli.py
@@ -153,4 +161,5 @@ dropcatch/
 
 ## License
 
-MIT
+MIT. The bundled word-frequency data (`dropcatch/scoring/data/words_*.tsv`) comes from wordfreq and is
+CC BY-SA 4.0; the city data comes from GeoNames and is CC BY 4.0. See `dropcatch/scoring/data/NOTICE.md`.

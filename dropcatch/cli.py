@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import asyncio
 import getpass
 import json
@@ -73,6 +74,35 @@ def _read_domains(args) -> list[str]:
     return out
 
 
+def cmd_score(args):
+    from .scoring.service import ScoreService, extract_domains
+
+    db = DB(args.db)
+    svc = ScoreService(db)
+    names = list(args.domains or [])
+    if args.file:
+        with open(args.file, "rb") as f:
+            names += extract_domains(f.read(), args.file)
+    if args.metrics:
+        with open(args.metrics, encoding="utf-8", errors="replace") as f:
+            print(f"imported numbers for {svc.import_metrics(f.read())} domain(s)", file=sys.stderr)
+    if not names:
+        sys.exit("give domains or --file")
+    if args.explain:
+        for d in names:
+            s = svc.score(d)
+            print(f"{s.domain}  {s.score} {s.grade}  {s.type}  {s.verdict}")
+            for r in s.factors:
+                if r["pillar"] != "info" or r["note"]:
+                    print(f"   {r['points']:+6.1f}  {r['name']}: {r['note']}")
+        return
+    rows = [r for r in svc.score_list(names) if r["score"] >= args.min]
+    out = csv.writer(sys.stdout)
+    out.writerow(["domain", "score", "grade", "type", "words", "verdict"])
+    for r in rows[: args.top or None]:
+        out.writerow([r["domain"], r["score"], r["grade"], r["type"], " ".join(r["words"]), r["verdict"]])
+
+
 def cmd_watch(args):
     from .jobs import Scheduler, Watcher
     from .notify import Notifier
@@ -82,7 +112,8 @@ def cmd_watch(args):
     n = Notifier(db)
     try:
         added = Watcher(db, pool, n, None, Scheduler(db, pool, n)).add(
-            _read_domains(args), args.every, args.registrar, args.mode, not args.no_window, args.max_price)
+            _read_domains(args), args.every, args.registrar, args.mode, not args.no_window, args.max_price,
+            min_score=args.min_score)
     except (KeyError, ValueError) as e:
         sys.exit(str(e))
     print(f"watching {added} domain(s); run `dropcatch serve` to keep them checked")
@@ -199,7 +230,17 @@ def main(argv=None):
     s.add_argument("--mode", choices=["auto", "notify"], default="auto")
     s.add_argument("--max-price", type=float)
     s.add_argument("--no-window", action="store_true", help="don't auto-schedule a window at the predicted drop")
+    s.add_argument("--min-score", type=float, help="auto-register only if the name scores at least this")
     s.set_defaults(fn=cmd_watch)
+
+    s = sub.add_parser("score", help="score domains 0-100 like a domain investor (offline); CSV to stdout")
+    s.add_argument("domains", nargs="*")
+    s.add_argument("-f", "--file", help="drop list: text, CSV or zip")
+    s.add_argument("--min", type=int, default=0, help="only print names scoring at least this")
+    s.add_argument("--top", type=int, help="only the best N")
+    s.add_argument("--metrics", help="CSV of numbers from other tools (backlinks, search volume, CPC...)")
+    s.add_argument("--explain", action="store_true", help="show every parameter that counted")
+    s.set_defaults(fn=cmd_score)
 
     s = sub.add_parser("list", help="show watched domains and upcoming windows")
     s.set_defaults(fn=cmd_list)

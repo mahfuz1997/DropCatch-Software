@@ -30,6 +30,9 @@ jobs:
         run: |
           dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" list
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" score carinsurance.com
+          $out
+          if ($LASTEXITCODE -ne 0 -or -not ($out -match "car insurance")) { Write-Error "scoring data missing from the build"; exit 1 }
           $env:APPDATA = "$env:RUNNER_TEMP\appdata"
           $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--background" -PassThru
           $ok = $false

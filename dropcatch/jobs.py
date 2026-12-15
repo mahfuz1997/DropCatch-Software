@@ -13,6 +13,7 @@ from .lifecycle import Stage
 from .notify import Notifier
 from .rdap import RdapClient
 from .registrars import CAUGHT
+from .scoring.service import ScoreService
 
 log = logging.getLogger("dropcatch.jobs")
 
@@ -176,25 +177,47 @@ class Watcher:
     def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier, rdap: RdapClient,
                  scheduler: Scheduler):
         self.db, self.pool, self.notifier, self.rdap, self.scheduler = db, pool, notifier, rdap, scheduler
+        self.scorer = ScoreService(db)
         self._busy: set[int] = set()
 
     def add(self, domains: list[str], every_min: int, registrar: str, mode: str = "auto",
-            auto_window: bool = True, max_price: float | None = None, coupon: str | None = None) -> int:
+            auto_window: bool = True, max_price: float | None = None, coupon: str | None = None,
+            min_score: float | None = None) -> int:
         self.pool.get(registrar)
         n = 0
         for d in domains:
             d = d.strip().lower().rstrip(".")
             if not d or "." not in d:
                 continue
+            try:
+                score = self.scorer.score(d).score
+            except Exception:  # noqa: BLE001 - scoring is advisory; never block a watch on it
+                score = None
             self.db.x(
-                "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check, coupon) "
-                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET every_min=excluded.every_min, "
-                "registrar=excluded.registrar, mode=excluded.mode, auto_window=excluded.auto_window, "
-                "max_price=excluded.max_price, coupon=excluded.coupon",
+                "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check, coupon, "
+                "min_score, score) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET "
+                "every_min=excluded.every_min, registrar=excluded.registrar, mode=excluded.mode, "
+                "auto_window=excluded.auto_window, max_price=excluded.max_price, coupon=excluded.coupon, "
+                "min_score=excluded.min_score, score=excluded.score",
                 (d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso(),
-                 (coupon or "").strip()))
+                 (coupon or "").strip(), min_score, score))
             n += 1
         return n
+
+    def below_gate(self, w: dict) -> str | None:
+        """Why an auto watch must not buy this name, or None. Uses your current weights."""
+        limit = self.scorer.threshold(w.get("min_score"))
+        if limit is None:
+            return None
+        try:
+            score = self.scorer.score(w["domain"]).score
+        except Exception:  # noqa: BLE001
+            return None
+        if score != w.get("score"):
+            self.db.update("watches", w["id"], score=score)
+        if score < limit:
+            return f"score {score} is below your minimum {limit:g}: not auto-registered"
+        return None
 
     async def check(self, wid: int) -> None:
         if wid in self._busy:
@@ -226,7 +249,12 @@ class Watcher:
                       estimated_drop=st.estimated_drop.isoformat() if st.estimated_drop else None,
                       confidence=st.confidence, note=st.note, status=status)
 
-        if status == "pending_delete" and w["auto_window"] and w["mode"] == "auto" and st.estimated_drop:
+        auto = w["mode"] == "auto"
+        gate = self.below_gate(w) if auto and status in ("pending_delete", "available") else None
+        if gate:
+            auto = False
+            fields["note"] = gate
+        if status == "pending_delete" and w["auto_window"] and auto and st.estimated_drop:
             self._arm_window(w, st.estimated_drop)
 
         if status == "lost":
@@ -238,7 +266,7 @@ class Watcher:
             fields["available_since"] = w["available_since"] or now_iso()
             fields["next_check"] = (now + timedelta(seconds=30)).isoformat()
             self.db.update("watches", wid, **fields)
-            if w["mode"] == "auto":
+            if auto:
                 await self.register_now(wid)
             elif not w["notified"]:
                 self.db.update("watches", wid, notified=1)
