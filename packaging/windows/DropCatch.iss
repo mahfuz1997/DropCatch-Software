@@ -25,7 +25,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-CloseApplications=yes
+CloseApplications=force
+RestartApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
@@ -39,7 +40,11 @@ Name: "{group}\DropCatch"; Filename: "{app}\DropCatch.exe"
 Name: "{group}\Read me"; Filename: "{app}\README.txt"
 Name: "{group}\Uninstall DropCatch"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\DropCatch"; Filename: "{app}\DropCatch.exe"; Tasks: desktopicon
-Name: "{userstartup}\DropCatch"; Filename: "{app}\DropCatch.exe"; Parameters: "--no-browser"; Flags: runminimized; Tasks: startup
+
+[Registry]
+; The same setting as "Start when I sign in" in the tray menu.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DropCatch"; ValueData: """{app}\DropCatch.exe"" --no-browser"; Tasks: startup; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "DropCatch"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "{app}\DropCatch.exe"; Description: "Start DropCatch now"; Flags: nowait postinstall skipifsilent

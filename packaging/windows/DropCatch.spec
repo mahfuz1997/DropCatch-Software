@@ -1,0 +1,20 @@
+# PyInstaller spec: two programs sharing one folder.
+#   DropCatch.exe      no window; tray icon (double-click this)
+#   dropcatch-cli.exe  console; the `dropcatch` command for a Command Prompt
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
+HERE = Path(SPECPATH)
+ICON = str(HERE / "dropcatch.ico")
+
+a = Analysis(
+    [str(HERE / "launch.py")],
+    datas=collect_data_files("dropcatch"),
+    hiddenimports=collect_submodules("dropcatch") + collect_submodules("uvicorn") + ["pystray._win32"],
+    excludes=["tkinter"],
+)
+pyz = PYZ(a.pure)
+tray = EXE(pyz, a.scripts, [], exclude_binaries=True, name="DropCatch", icon=ICON, console=False)
+cli = EXE(pyz, a.scripts, [], exclude_binaries=True, name="dropcatch-cli", icon=ICON, console=True)
+coll = COLLECT(tray, cli, a.binaries, a.datas, name="DropCatch")

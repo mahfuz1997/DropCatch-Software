@@ -1,4 +1,4 @@
-"""Build DropCatch.exe (PyInstaller, one folder) and the portable zip.
+"""Build DropCatch.exe + dropcatch-cli.exe (PyInstaller, one folder) and the portable zip.
 
     python packaging/windows/build.py
 
@@ -21,12 +21,8 @@ DIST = ROOT / "dist"
 
 def main() -> None:
     subprocess.run([
-        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--console",
-        "--name", "DropCatch", "--icon", str(HERE / "dropcatch.ico"),
-        "--collect-data", "dropcatch", "--collect-submodules", "dropcatch",
-        "--collect-submodules", "uvicorn",
-        "--distpath", str(DIST), "--workpath", str(ROOT / "build"), "--specpath", str(ROOT / "build"),
-        str(HERE / "launch.py"),
+        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+        "--distpath", str(DIST), "--workpath", str(ROOT / "build"), str(HERE / "DropCatch.spec"),
     ], check=True, cwd=ROOT)
     app = DIST / "DropCatch"
     shutil.copy(ROOT / "LICENSE", app / "LICENSE.txt")

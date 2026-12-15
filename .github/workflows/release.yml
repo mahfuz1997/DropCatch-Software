@@ -20,16 +20,26 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install ".[dev]" pyinstaller
+          pip install ".[dev,desktop]" pyinstaller
       - name: Test
         run: pytest -q
       - name: Build DropCatch.exe and the portable zip
         run: python packaging/windows/build.py
-      - name: Smoke-test the built program
+      - name: Smoke-test the built programs
         shell: pwsh
         run: |
-          dist\DropCatch\DropCatch.exe --db "$env:RUNNER_TEMP\smoke.db" list
+          dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" list
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:APPDATA = "$env:RUNNER_TEMP\appdata"
+          $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--no-browser" -PassThru
+          $ok = $false
+          foreach ($i in 1..60) {
+            try { $r = Invoke-WebRequest http://127.0.0.1:3000/api/auth/state -UseBasicParsing -TimeoutSec 2; if ($r.Content -match "setup_needed") { $ok = $true; break } } catch {}
+            Start-Sleep -Milliseconds 500
+          }
+          Get-Content "$env:APPDATA\DropCatch\dropcatch.log" -ErrorAction SilentlyContinue
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Write-Error "DropCatch.exe did not serve the console"; exit 1 }
       - name: Build the installer
         shell: pwsh
         run: |
