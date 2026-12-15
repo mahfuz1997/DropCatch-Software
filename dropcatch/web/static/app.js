@@ -476,6 +476,11 @@ PAGE.score = {
               <p class="muted">Import a CSV with a <b>domain</b> column and any of: backlinks/BL, referring domains/RD, search volume, CPC, Wayback/WB year, snapshots, comps, TLD count, traffic, appraisal/EstiBot, end users, DA/DR, last sale, backorders, spam score, blacklisted, trademark. Those names then score with market signals too.</p>
               <input id="sc-metrics" type="file" accept=".csv,.tsv,.txt">
             </details>
+            <details ${set.sales?.keywords || set.sales?.extensions ? "open" : ""}><summary class="muted">Real sales statistics (e.g. NameBio keyword and extension stats)</summary>
+              <p class="muted">Import a <b>keyword</b> stats CSV (sales count and average price per keyword, at the start, end or as the whole name) and/or an <b>extension</b> stats CSV. Every word in a name is then scored on its real retail sales. The data stays in your own database; import only files you're licensed to use.</p>
+              <p id="sc-sales-state">${set.sales?.keywords || set.sales?.extensions ? `Loaded: <b>${(set.sales.keywords || 0).toLocaleString()}</b> keywords, <b>${(set.sales.extensions || 0).toLocaleString()}</b> extensions. <button class="btn sm ghost danger" id="sc-sales-clear">Remove</button>` : `<span class="muted">Nothing loaded.</span>`}</p>
+              <input id="sc-sales" type="file" accept=".csv" multiple>
+            </details>
             <div class="switch"><div><b>Only auto-register good names</b><div class="muted">Auto-register watches skip names under the minimum score (each watch can set its own).</div></div>${toggle("sc-gate", set.gate)}</div>
             <label>Minimum score for auto-register<input id="sc-gate-min" type="number" min="0" max="100" value="${set.min_score}"></label>
           </div>
@@ -497,6 +502,15 @@ PAGE.score = {
     $("#sc-hist").onclick = run(async () => { const rows = await api("/api/score/history?limit=5000"); show({ rows, total: rows.length }); });
     $("#sc-clear").onclick = run(async () => { if (!confirm("Delete all saved scores?")) return; await api("/api/score/history", { method: "DELETE" }); show({ rows: [], total: 0 }); });
     $("#sc-metrics").onchange = run(async (e) => { const f = e.target.files[0]; if (!f) return; const r = await api("/api/score/metrics", { method: "POST", body: { b64: await readFileB64(f) } }); toast(`Imported numbers for ${r.imported} domain(s). Score the list again to use them.`); });
+    $("#sc-sales").onchange = run(async (e) => {
+      for (const f of e.target.files) {
+        toast(`Importing ${f.name}…`);
+        const r = await api("/api/score/sales", { method: "POST", body: { b64: await readFileB64(f) } });
+        toast(`Imported ${r.rows.toLocaleString()} ${r.kind} from ${f.name}. Score the list again to use them.`);
+      }
+      PAGE.score.render();
+    });
+    $("#sc-sales-clear")?.addEventListener("click", run(async () => { await api("/api/score/sales", { method: "DELETE" }); PAGE.score.render(); }));
     $("#sc-gate").onclick = run(async (e) => { const on = !e.target.classList.contains("on"); await api("/api/score/settings", { method: "PUT", body: { gate: on } }); e.target.classList.toggle("on", on); toast(on ? "Auto-register now skips low scores" : "Score gate off"); });
     $("#sc-gate-min").onchange = run(async (e) => { await api("/api/score/settings", { method: "PUT", body: { min_score: +e.target.value } }); toast("Saved"); });
     if (S.score.rows.length) PAGE.score.table();
@@ -570,7 +584,7 @@ PAGE.rules = {
         <div class="muted">Each one adds or removes points. <b>Weight</b> multiplies its points (0 turns it off, 2 doubles it). Your weights are saved in your database and used everywhere: scoring, watches and the auto-register gate. Sources are listed in docs/domain-scoring.md.</div></div>
         <button class="btn danger" id="ru-reset">Reset all to defaults</button></div>
         <div class="stats" style="margin-top:10px">${Object.entries(kinds).map(([k, v]) => `<div class="stat"><div class="k">${v}</div><div class="v">${count(k)}</div></div>`).join("")}</div>
-        <p class="muted" style="margin-bottom:0">Score = extension (20) + length &amp; shape (15) + words &amp; meaning (25) + brandability (15), scaled to 100; then market signals (when you deep-check or import numbers) add up to 25, and risks subtract. A famous trademark caps the score at 10.</p>
+        <p class="muted" style="margin-bottom:0">The name score weighs words &amp; meaning 47%, extension 27%, length 13% and brandability 13%, and a weak extension scales down everything else. Market signals (deep check or imported data) then add up to 25, and risks subtract. A famous trademark caps the score at 10.</p>
       </div>
       <div class="card"><div class="tabs"><span class="tab ${cur ? "" : "on"}" data-cat="">All</span>${cats.map((c) => `<span class="tab ${c === cur ? "on" : ""}" data-cat="${esc(c)}">${esc(c)}</span>`).join("")}</div>
         <div class="table-wrap" style="max-height:66vh"><table><thead><tr><th>On</th><th>Parameter</th><th>How it's measured</th><th>Points</th><th>Weight</th><th>Source</th></tr></thead><tbody>

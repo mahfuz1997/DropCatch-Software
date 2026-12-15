@@ -13,6 +13,7 @@ from ..db import DB, now_iso
 from . import lexicon as L
 from .engine import Score, score_domain, split_domain, valid
 from .factors import FACTORS, PILLARS
+from .sales import SalesStats
 
 DOMAIN_RE = re.compile(r"(?<![a-z0-9.-])((?:xn--)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:[a-z]{2,24}|xn--[a-z0-9-]+)(?:\.[a-z]{2,3})?)(?![a-z0-9-])",
                        re.I)
@@ -147,6 +148,25 @@ class ScoreService:
         self.db.set_setting("scoring", s)
         return s
 
+    # ---- imported sales statistics (cached on the DB object, so every service sees a new import) ----
+    def sales(self) -> SalesStats:
+        cached = getattr(self.db, "_sales_stats", None)
+        if cached is None:
+            cached = self.db._sales_stats = SalesStats.load(self.db)
+        return cached
+
+    def import_sales(self, text: str) -> dict:
+        res = SalesStats.import_csv(self.db, text)
+        self.db._sales_stats = None
+        return res
+
+    def clear_sales(self) -> None:
+        SalesStats.clear(self.db)
+        self.db._sales_stats = None
+
+    def sales_summary(self) -> dict:
+        return SalesStats.summary(self.db)
+
     # ---- metrics ----
     def import_metrics(self, text: str) -> int:
         data = parse_metrics(text)
@@ -198,7 +218,7 @@ class ScoreService:
         d = f"{sld}.{tld}"
         if lookup is None:
             lookup = self._lookups([d]).get(d, {})
-        s = score_domain(d, weights=w, enabled=en, lookup=lookup, metrics=self.metrics(d))
+        s = score_domain(d, weights=w, enabled=en, lookup=lookup, metrics=self.metrics(d), sales=self.sales())
         if save:
             self.db.x(self._UPSERT, self._row(s, lookup))
         return s
@@ -212,7 +232,8 @@ class ScoreService:
                 names.append(f"{sld}.{tld}")
         names = list(dict.fromkeys(names))
         looks, mets = self._lookups(names), self._all_metrics(names)
-        scored = [score_domain(d, weights=w, enabled=en, lookup=looks.get(d, {}), metrics=mets.get(d, {}))
+        sales = self.sales()
+        scored = [score_domain(d, weights=w, enabled=en, lookup=looks.get(d, {}), metrics=mets.get(d, {}), sales=sales)
                   for d in names]
         if save and scored:
             with self.db.lock:

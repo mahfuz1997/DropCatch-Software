@@ -363,6 +363,20 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         n = svc.scores.import_metrics(text)
         return {"imported": n}
 
+    @app.post("/api/score/sales")
+    def score_sales(body: dict = Body(...)):
+        import base64
+        try:
+            text = base64.b64decode(body["b64"]).decode("utf-8", "replace") if body.get("b64") else body.get("text", "")
+            return {**svc.scores.import_sales(text), **svc.scores.sales_summary()}
+        except (ValueError, KeyError) as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/score/sales")
+    def score_sales_clear():
+        svc.scores.clear_sales()
+        return svc.scores.sales_summary()
+
     @app.get("/api/score/factors")
     def score_factors():
         return svc.scores.catalog()
@@ -383,7 +397,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/score/settings")
     def score_settings_get():
         from ..scoring import FACTORS
-        return {**svc.scores.settings(), "factors": len(FACTORS)}
+        return {**svc.scores.settings(), "factors": len(FACTORS), "sales": svc.scores.sales_summary()}
 
     @app.put("/api/score/settings")
     def score_settings(body: dict = Body(...)):

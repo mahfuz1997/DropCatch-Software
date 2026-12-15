@@ -71,6 +71,11 @@ CREATE TABLE IF NOT EXISTS domain_scores (
     breakdown TEXT, lookup TEXT, scored_at TEXT);
 CREATE INDEX IF NOT EXISTS domain_scores_score ON domain_scores(score);
 CREATE TABLE IF NOT EXISTS domain_metrics (domain TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
+-- Sales statistics you import (e.g. NameBio keyword / extension stats). Never shipped with the app.
+CREATE TABLE IF NOT EXISTS sales_keywords (
+    keyword TEXT NOT NULL, position TEXT NOT NULL, n REAL NOT NULL, avg REAL NOT NULL, PRIMARY KEY(keyword, position));
+CREATE TABLE IF NOT EXISTS sales_tlds (
+    tld TEXT PRIMARY KEY, n_1y REAL, avg_1y REAL, n_all REAL, retail_avg REAL, wholesale_avg REAL);
 """
 
 DEFAULT_SETTINGS: dict[str, Any] = {

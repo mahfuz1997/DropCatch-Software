@@ -83,10 +83,16 @@ def cmd_score(args):
     if args.file:
         with open(args.file, "rb") as f:
             names += extract_domains(f.read(), args.file)
+    for path in args.sales or []:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            res = svc.import_sales(f.read())
+        print(f"imported {res['kind']} sales statistics: {res['rows']:,} rows", file=sys.stderr)
     if args.metrics:
         with open(args.metrics, encoding="utf-8", errors="replace") as f:
             print(f"imported numbers for {svc.import_metrics(f.read())} domain(s)", file=sys.stderr)
     if not names:
+        if args.sales:
+            return
         sys.exit("give domains or --file")
     if args.explain:
         for d in names:
@@ -240,6 +246,8 @@ def main(argv=None):
     s.add_argument("--top", type=int, help="only the best N")
     s.add_argument("--metrics", help="CSV of numbers from other tools (backlinks, search volume, CPC...)")
     s.add_argument("--explain", action="store_true", help="show every parameter that counted")
+    s.add_argument("--sales", action="append", help="import a keyword or extension sales-stats CSV (e.g. NameBio's); "
+                   "kept in the database for later runs. Repeatable")
     s.set_defaults(fn=cmd_score)
 
     s = sub.add_parser("list", help="show watched domains and upcoming windows")

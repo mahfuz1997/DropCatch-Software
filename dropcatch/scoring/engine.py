@@ -1,6 +1,8 @@
 """Score a domain from the factor catalogue. Offline, deterministic, no AI.
 
-score = (extension + length + words + brand) / 75 * 100    from the name alone
+name score = extension share + (length + words + brand shares) x m     from the name alone (0-100)
+  each pillar's points are scaled to its weight: extension 20, length 10, words & meaning 35, brandability 10
+  (then /75 x 100), and m = 0.4 + 0.6 x extension/20 (1.0 for .com): the extension scales the rest
       + market signals (-10 to +25)                         only when lookup or imported data exists
       + risks (penalties)
 clamped to 0-100. A trademark hit caps it at 10. Missing data never lowers a score.
@@ -11,7 +13,7 @@ import re
 from dataclasses import dataclass
 
 from . import text as T
-from .factors import FACTORS, PILLARS, Ctx, Factor
+from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, Factor
 
 GRADES = [(85, "A+"), (75, "A"), (62, "B"), (50, "C"), (35, "D"), (0, "F")]
 TYPE_LABELS = {
@@ -57,11 +59,11 @@ def classify(sld: str) -> tuple[str, list[str]]:
     return ("word" if len(words) == 1 else "words"), words
 
 
-def context(domain: str, lookup: dict | None = None, metrics: dict | None = None) -> Ctx:
+def context(domain: str, lookup: dict | None = None, metrics: dict | None = None, sales=None) -> Ctx:
     sld, tld = split_domain(domain)
     kind, words = classify(sld)
     letters = re.sub(r"[^a-z]", "", sld)
-    return Ctx(f"{sld}.{tld}", sld, tld, letters, words, kind, lookup or {}, metrics or {})
+    return Ctx(f"{sld}.{tld}", sld, tld, letters, words, kind, lookup or {}, metrics or {}, sales=sales or None)
 
 
 @dataclass
@@ -91,9 +93,9 @@ def valid(domain: str) -> bool:
 
 
 def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: dict | None = None,
-                 metrics: dict | None = None, enabled: dict[str, bool] | None = None) -> Score:
+                 metrics: dict | None = None, enabled: dict[str, bool] | None = None, sales=None) -> Score:
     """weights: factor id -> multiplier (1.0 default); enabled: factor id -> on/off."""
-    c = context(domain, lookup, metrics)
+    c = context(domain, lookup, metrics, sales)
     weights = weights or {}
     enabled = enabled or {}
     raw = {p: 0.0 for p in PILLARS}
@@ -123,7 +125,16 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
             continue
         low = -10.0 if p == "market" else 0.0
         pillars[p] = {"label": label, "points": round(max(low, min(cap, raw[p])), 1), "max": cap}
-    base = sum(pillars[p]["points"] for p in ("extension", "length", "words", "brand")) / 75 * 100
+    if c.kind in ("numeric", "short"):
+        # number and letter names are valued on pattern, not on how they sound: brandability follows that value
+        derived = round(pillars["words"]["points"] / PILLARS["words"][0] * PILLARS["brand"][0], 1)
+        pillars["brand"]["points"] = max(pillars["brand"]["points"], derived)
+    # The extension scales everything else: a great word is worth far less in .xyz than in .com.
+    share = {p: pillars[p]["points"] / PILLARS[p][0] * PILLAR_WEIGHTS[p] for p in PILLAR_WEIGHTS}
+    m = 0.4 + 0.6 * pillars["extension"]["points"] / PILLARS["extension"][0]
+    base = (share["extension"] + (share["length"] + share["words"] + share["brand"]) * m) / sum(PILLAR_WEIGHTS.values()) * 100
+    for p, w in PILLAR_WEIGHTS.items():
+        pillars[p]["weight"] = w
     has_market = any(r["pillar"] == "market" for r in rows)
     total = base + pillars["market"]["points"] if has_market else base
     if not has_market:

@@ -171,3 +171,41 @@ def test_score_api(client):  # noqa: F811
     assert client.put("/api/score/settings", json={"gate": True, "min_score": 70}, headers=H).json()["gate"]
     assert client.get("/api/score/domain/lawyer.com").json()["grade"] in ("A", "A+")
     assert client.post("/api/score/metrics", json={"text": "domain,cpc\nlawyer.com,30\n"}, headers=H).json() == {"imported": 1}
+
+
+# Invented numbers, shaped like NameBio's keyword and extension stats files.
+KW_CSV = """keyword,exact_sale_count,exact_price_sum,exact_price_avg,exact_price_max,exact_price_stddev,start_sale_count,start_price_sum,start_price_avg,start_price_max,start_price_stddev,end_sale_count,end_price_sum,end_price_avg,end_price_max,end_price_stddev,middle_sale_count,middle_price_sum,middle_price_avg,middle_price_max,middle_price_stddev
+blue,2,0,3000,0,0,300,0,4000,0,0,40,0,2000,0,0,5,0,1000,0,0
+star,1,0,2000,0,0,50,0,2500,0,0,120,0,3000,0,0,3,0,900,0,0
+wait,0,0,0,0,0,0,0,0,0,0,1,0,3000,0,0,0,0,0,0,0
+"""
+TLD_CSV = """extension,all_sale_count,1y_sale_count,1y_price_avg,all_retail_price_avg,all_wholesale_price_avg
+.com,900000,200000,1400,9000,700
+.zz,3,1,100,100,100
+"""
+
+
+def test_sales_stats_import_and_scoring(db):
+    svc = ScoreService(db)
+    before = svc.score("bluestar.com").score
+    assert svc.import_sales(KW_CSV) == {"kind": "keywords", "rows": 3}
+    assert svc.import_sales(TLD_CSV) == {"kind": "extensions", "rows": 2}
+    assert svc.sales_summary() == {"keywords": 3, "extensions": 2}
+    good = svc.score("bluestar.com")
+    assert good.score > before and not good.offline_only
+    assert any(f["id"] == "imp_keyword_sales" and f["points"] > 0 for f in good.factors)
+    bad = svc.score("clothswait.com")
+    assert any(f["id"] == "imp_keyword_sales" and f["points"] < 0 for f in bad.factors)
+    assert any(f["id"] == "imp_extension_sales" and f["points"] < 0 for f in svc.score("bluestar.zz").factors)
+    with pytest.raises(ValueError):
+        svc.import_sales("foo,bar\n1,2\n")
+    svc.clear_sales()
+    assert svc.score("bluestar.com").score == before
+
+
+def test_sales_stats_api(client):  # noqa: F811
+    login(client)
+    r = client.post("/api/score/sales", json={"b64": base64.b64encode(KW_CSV.encode()).decode()}, headers=H).json()
+    assert r["kind"] == "keywords" and r["keywords"] == 3
+    assert client.get("/api/score/settings").json()["sales"]["keywords"] == 3
+    assert client.delete("/api/score/sales", headers=H).json()["keywords"] == 0

@@ -18,12 +18,15 @@ from typing import Callable
 from . import lexicon as L
 from . import text as T
 
-PILLARS = {  # name: (cap, label)
+# Share of the 0-100 name score each pillar carries. Meaning matters most to investors.
+PILLAR_WEIGHTS = {"extension": 20, "length": 10, "words": 35, "brand": 10}
+
+PILLARS = {  # name: (cap in factor points, label)
     "extension": (20, "Extension"),
     "length": (15, "Length & shape"),
     "words": (25, "Words & meaning"),
     "brand": (15, "Brandability"),
-    "market": (25, "Market signals"),
+    "market": (25, "Market signals"),  # added on top, not weighted
     "risk": (0, "Risks"),
     "info": (0, "Notes"),
 }
@@ -40,6 +43,7 @@ class Ctx:
     lookup: dict = field(default_factory=dict)   # RDAP facts: age_years, registrar, ns, statuses, taken_tlds...
     metrics: dict = field(default_factory=dict)  # imported numbers: backlinks, search_volume, cpc, ...
     cache: dict = field(default_factory=dict)
+    sales: object = None                          # SalesStats you imported, or None
 
     @property
     def tld_info(self) -> dict:
@@ -165,17 +169,22 @@ def _(c):
 def _(c):
     n = len(c.sld)
     table = {1: 15, 2: 15, 3: 15, 4: 14, 5: 13, 6: 12, 7: 11, 8: 10, 9: 8, 10: 7, 11: 6, 12: 5, 13: 4, 14: 3, 15: 2}
-    return table.get(n, 1 if n <= 18 else 0), f"{n} characters"
+    pts = table.get(n, 1 if n <= 18 else 0)
+    if c.kind == "word" and n <= 12 and T.zipf(c.words[0]) >= 3.5:
+        return max(pts, 12), f"{n} characters (one common word: length matters less)"
+    if c.kind == "brandable" and T.pronounceability(c.letters) < 0.3:
+        return pts / 2, f"{n} characters (unpronounceable, so shortness counts for less)"
+    return pts, f"{n} characters"
 
 
 @factor("len_words", "Length & shape", "length", "Number of words",
         "One or two words is the sweet spot; three needs everything else to be perfect; four or more rarely sells.",
-        "+1 to -5", "S4 S10")
+        "+1 to -8", "S4 S10")
 def _(c):
     n = len(c.words)
     if not c.is_letters or n == 0:
         return None
-    return {1: (1, "one word"), 2: (1, "two words"), 3: (-2, "three words")}.get(n, (-5, f"{n} words"))
+    return {1: (1, "one word"), 2: (1, "two words"), 3: (-2, "three words"), 4: (-5, "four words")}.get(n, (-8, f"{n} words"))
 
 
 @factor("len_syllables", "Length & shape", "length", "Syllables",
@@ -217,7 +226,16 @@ def _(c):
     if not _numeric(c):
         return None
     n = len(c.sld)
-    return {1: 25, 2: 25, 3: 22, 4: 18, 5: 10, 6: 5}.get(n, 1), f"{n} digits"
+    return {1: 25, 2: 25, 3: 22, 4: 18, 5: 6, 6: 3}.get(n, 1), f"{n} digits"
+
+
+@factor("pattern_not_com", "Numeric names", "words", "Number or letter name outside .com",
+        "NNNN and LLLL value is almost entirely a .com market; the same pattern in .net or .org sells for a fraction.",
+        "0 or -10 (-5 for .ai/.io/.co/.cn)", "S3 S13")
+def _(c):
+    if c.kind not in ("numeric", "short") or c.tld == "com":
+        return None
+    return (-5 if c.tld in ("ai", "io", "co", "cn") else -10), f"pattern name in .{c.tld}"
 
 
 @factor("num_eights", "Numeric names", "words", "Lucky 8s",
@@ -287,12 +305,12 @@ def _short(c):
 
 @factor("short_length", "Short letter names", "words", "Short letter name (LL / LLL / LLLL)",
         "Two- and three-letter names are finite and always in demand; four-letter names are plentiful.",
-        "25 / 22 / 6", "S3 S7")
+        "25 / 22 / 2", "S3 S7")
 def _(c):
     if not _short(c):
         return None
     n = len(c.sld)
-    return {1: 25, 2: 25, 3: 22, 4: 6}.get(n, 3), f"{n} letters"
+    return {1: 25, 2: 25, 3: 22, 4: 2}.get(n, 1), f"{n} letters"
 
 
 @factor("short_premium_letters", "Short letter names", "words", "Premium letters (Western buyers)",
@@ -326,11 +344,11 @@ def _(c):
 
 @factor("short_cvcv", "Short letter names", "words", "Pronounceable four letters (CVCV)",
         "Four letters that say like a word (e.g. 'kivo') double as brandables.",
-        "0 or +3", "S7 S8")
+        "0 or +6", "S7 S8")
 def _(c):
     if not _short(c) or len(c.sld) != 4:
         return None
-    return (3, "pronounceable") if T.cv_pattern(c.sld) in ("CVCV", "CVVC", "VCVC", "CVCC") and T.pronounceability(c.sld) >= 0.4 else None
+    return (6, "pronounceable") if T.cv_pattern(c.sld) in ("CVCV", "CVVC", "VCVC", "CVCC") and T.pronounceability(c.sld) >= 0.4 else None
 
 
 @factor("short_pattern", "Short letter names", "words", "Repeating letter pattern",
@@ -348,21 +366,47 @@ def _(c):
 # =========================================================================== words & meaning
 @factor("word_single", "Words & meaning", "words", "Single dictionary word",
         "One real, common word is the classic premium name.",
-        "+14 to +20", "S1 S2 S10")
+        "+12 to +18", "S1 S2 S10")
 def _(c):
     if c.kind != "word":
         return None
     z = T.zipf(c.words[0])
-    return min(20, 14 + max(0, z - 3) * 3), f"'{c.words[0]}' (frequency {z:.1f})"
+    return min(18, 12 + max(0, z - 3) * 2.5), f"'{c.words[0]}' (frequency {z:.1f})"
 
 
 @factor("word_all_recognised", "Words & meaning", "words", "Every part is a real word",
-        "Two or three real words that read naturally (keyword + keyword).",
-        "+5 to +8", "S10")
+        "Two or three real words. Full points when they form a real phrase, fewer when one word at least gives the name "
+        "a buyer (an industry keyword, a city, a brand prefix/suffix); random pairs like clothswait get almost nothing.",
+        "0 to +8", "S10")
 def _(c):
-    if c.kind != "words":
+    if c.kind != "words" or len(c.words) > 3:
         return None
-    return {2: 8, 3: 5}.get(len(c.words), 2), " + ".join(c.words)
+    if _phrase_strength(c) > 0:
+        return {2: 8, 3: 5}[len(c.words)], " + ".join(c.words) + " (a real phrase)"
+    if _has_buyer(c):
+        return {2: 5, 3: 3}[len(c.words)], " + ".join(c.words)
+    return {2: 2, 3: 0}[len(c.words)], " + ".join(c.words) + " (no clear buyer)"
+
+
+def _phrase_strength(c) -> float:
+    """Weakest adjacent pair's web frequency (log10), 0 when any pair isn't a common phrase."""
+    if "phrase" not in c.cache:
+        ws = c.words
+        c.cache["phrase"] = min((T.phrase(ws[i], ws[i + 1]) for i in range(len(ws) - 1)), default=0.0) \
+            if c.kind == "words" else 0.0
+    return c.cache["phrase"]
+
+
+@factor("word_phrase", "Words & meaning", "words", "Real phrase people use",
+        "The words form a phrase people actually search and write (car insurance, coffee shop), measured against "
+        "counts from a web-scale corpus. Phrases rank as keywords and have obvious buyers.",
+        "+2 to +7", "S1 S10")
+def _(c):
+    f = _phrase_strength(c)
+    if f <= 0:
+        return None
+    count = 10 ** f
+    return _pts([(6.0, 7), (5.5, 5), (5.0, 3)], f) or 2, f"used about {count:,.0f} times on the web"
 
 
 @factor("word_commonness", "Words & meaning", "words", "How common the words are",
@@ -373,6 +417,102 @@ def _(c):
         return None
     avg = sum(T.zipf(w) for w in c.words) / len(c.words)
     return _pts([(4.5, 5), (4.0, 4), (3.5, 2), (3.0, 0)], avg) or -2, f"average frequency {avg:.1f}"
+
+
+@factor("word_function", "Words & meaning", "words", "Grammar word",
+        "their, were, quite: frequent words with no subject. Nouns and verbs a business could be named after sell far better.",
+        "0 or -8", "S1 S10")
+def _(c):
+    if c.kind == "word" and c.words[0] in L.FUNCTION_WORDS:
+        return -8, f"'{c.words[0]}' is a grammar word"
+    if c.kind == "words":
+        inner = [w for w in c.words[1:] if w in L.FUNCTION_WORDS and w not in L.SUFFIXES_GOOD]
+        if len(inner) >= 2 or (inner and len(c.words) == 2):
+            return -4, f"'{inner[0]}' adds no meaning"
+    return None
+
+
+def _inflection(w: str) -> str | None:
+    """'-ed' past tense, '-ly' adverb or '-ing' form of a more common base word."""
+    if len(w) < 5:
+        return None
+    for suf, kind in (("ed", "past tense"), ("ly", "adverb")):
+        if w.endswith(suf):
+            bases = [w[: -len(suf)], w[: -len(suf)] + "e", w[:-3] if len(w) > 5 and w[-3] == w[-4] else ""]
+            if suf == "ly":
+                bases += [w[:-1] + "e", w[:-3] + "y"]   # horribly -> horrible, easily -> easy
+            for base in bases:
+                if base and T.zipf(base) >= 3.0 and T.zipf(base) >= T.zipf(w):
+                    return kind
+    return None
+
+
+@factor("word_inflected", "Words & meaning", "words", "Inflected word form",
+        "Past tenses (passed, yanked) and adverbs (kindly) make weak names; the base form (pass, kind) sells better.",
+        "-3 to -8", "S10 S11")
+def _(c):
+    if c.kind not in ("word", "words"):
+        return None
+    hits = [(w, k) for w in c.words if (k := _inflection(w))]
+    if not hits:
+        return None
+    if c.kind == "word":
+        return -8, f"'{hits[0][0]}' is a {hits[0][1]}"
+    return -min(6, 3 * len(hits)), ", ".join(f"'{w}' ({k})" for w, k in hits)
+
+
+_BUYER_WORDS = None
+
+
+def _buyer_words() -> set[str]:
+    global _BUYER_WORDS
+    if _BUYER_WORDS is None:
+        _BUYER_WORDS = set().union(*(w for _, w in L.INDUSTRIES.values()), L.GEO_SERVICES, L.TRENDING,
+                                   L.BRANDABLE_WORDS)
+    return _BUYER_WORDS
+
+
+def _has_buyer(c, skip: str = "") -> bool:
+    """A word that tells you who'd buy the name: an industry keyword, a city or place, or a brand prefix/suffix."""
+    ws = c.words
+    if any(w in _buyer_words() and w != skip for w in ws):
+        return True
+    if c.sales and any(n >= 10 for w, (n, _) in _word_sales(c) if w != skip):
+        return True
+    if len(ws) >= 2 and (ws[0] in L.PREFIXES_GOOD or ws[-1] in L.SUFFIXES_GOOD):
+        return True
+    if not skip and (_city(c) or any(w in T.places() for w in ws)):
+        return True
+    return False
+
+
+@factor("word_no_buyer", "Words & meaning", "words", "No obvious buyer",
+        "Two or more words with no industry keyword, city or brand convention: who would buy it? (e.g. clothswait, tulipstrip).",
+        "0 or -4", "S5 S10")
+def _(c):
+    if c.kind != "words" or _has_buyer(c) or _phrase_strength(c) > 0:
+        return None
+    return -4, "no industry keyword, place, brand pattern or common phrase"
+
+
+@factor("word_not_phrase", "Words & meaning", "words", "Words don't form a phrase",
+        "A keyword plus an unrelated word (solarwandering, windcompliant) isn't something anyone searches for. "
+        "Exempt: city + service, brand prefixes/suffixes (getbloom, bloomhq), two brand words (bluestar), and "
+        "pairs whose words both sell in those positions (when sales statistics are imported).",
+        "0 or -4", "S10")
+def _(c):
+    if c.kind != "words" or _phrase_strength(c) > 0 or not _has_buyer(c):
+        return None
+    ws = c.words
+    if ws[0] in L.PREFIXES_GOOD or ws[-1] in L.SUFFIXES_GOOD:
+        return None
+    if all(w in L.BRANDABLE_WORDS or w in _buyer_words() for w in ws):
+        return None  # two brand words (bluestar, smartnest) are a normal brand pattern
+    if c.sales and c.sales.keywords and all(n >= 10 for _, (n, _) in _word_sales(c)):
+        return None  # every word sells in this position
+    if _city(c) and any(w in L.GEO_SERVICES or w in _buyer_words() for w in ws):
+        return None
+    return -4, " + ".join(ws) + " isn't a common phrase"
 
 
 @factor("word_rarest", "Words & meaning", "words", "Obscure word",
@@ -440,7 +580,11 @@ def _(c):
     if not hit:
         return None
     w, (pop, cc) = hit
-    return _pts([(1_000_000, 4), (300_000, 3), (100_000, 2)], pop), f"{w} ({cc}, {pop:,})"
+    pts = _pts([(1_000_000, 4), (300_000, 3), (100_000, 2)], pop)
+    others = [x for x in c.words if x not in w]
+    if others and not _has_buyer(c, skip=w) and not any(x in L.GEO_SERVICES for x in others):
+        return pts / 2, f"{w} ({cc}, {pop:,}), but the other word doesn't fit a local business"
+    return pts, f"{w} ({cc}, {pop:,})"
 
 
 @factor("geo_service", "Words & meaning", "words", "City + service",
@@ -744,11 +888,12 @@ def _(c):
 
 
 @factor("risk_adult", "Risks", "risk", "Adult term",
-        "Adult names sell, but to a small, separate market with ad and payment restrictions.",
-        "0 or -10", "S11")
+        "Adult keywords sell for high prices, but many marketplaces, ad networks and payment processors refuse them, "
+        "so fewer buyers can act. Set the weight to 0 if adult names are your niche.",
+        "0 or -3", "S11 S18")
 def _(c):
     hit = next((w for w in c.words if w in L.ADULT), None)
-    return (-10, f"'{hit}'") if hit else None
+    return (-3, f"'{hit}': fewer places to sell") if hit else None
 
 
 @factor("risk_negative", "Risks", "risk", "Negative meaning",
@@ -760,11 +905,12 @@ def _(c):
 
 
 @factor("risk_regulated", "Risks", "risk", "Regulated industry",
-        "Gambling, cannabis and pharmacy names face ad bans and licensing, shrinking the buyer pool.",
-        "0 or -3", "S11")
+        "Gambling, cannabis and pharmacy buyers need licences and face ad bans. Retail prices are strong "
+        "(casino, poker), so this is a small deduction for the narrower buyer pool.",
+        "0 or -1", "S11 S18")
 def _(c):
     hit = next((w for w in c.words if w in L.REGULATED), None)
-    return (-3, f"'{hit}'") if hit else None
+    return (-1, f"'{hit}': licensed buyers only") if hit else None
 
 
 @factor("risk_hidden_word", "Risks", "risk", "Unintended reading",
@@ -788,11 +934,21 @@ def _(c):
     return None
 
 
+@factor("risk_gibberish", "Risks", "risk", "Unpronounceable random letters",
+        "Five or more letters that don't say like a word (fjkqwz): no end user wants them.",
+        "0 or -15", "S8 S11")
+def _(c):
+    if c.kind != "brandable" or len(c.letters) < 5:
+        return None
+    p = T.pronounceability(c.letters)
+    return (-15, f"only {p:.0%} English-like") if p < 0.25 else None
+
+
 @factor("risk_too_long", "Risks", "risk", "Too long to be practical",
         "Over 20 characters: almost no buyers.",
-        "0 or -5", "S4")
+        "0 or -8", "S4")
 def _(c):
-    return (-5, f"{len(c.sld)} characters") if len(c.sld) > 20 else None
+    return (-8, f"{len(c.sld)} characters") if len(c.sld) > 20 else None
 
 
 @factor("risk_idn", "Risks", "risk", "Internationalised (non-Latin) name",
@@ -813,11 +969,11 @@ def _(c):
 
 @factor("risk_brand_word", "Risks", "risk", "Brand that is also a word",
         "Words like amazon, apple or zoom are fine on their own but risky beside the brand's own trade.",
-        "0 or -12", "S16")
+        "0 or -28", "S16")
 def _(c):
     hit = next((w for w in c.words if w in L.BRAND_WORDS), None)
     if hit and len(c.words) >= 2:
-        return -12, f"'{hit}' is also a famous brand"
+        return -28, f"'{hit}' is also a famous brand"
     return None
 
 
@@ -1080,6 +1236,64 @@ def _(c):
 def _(c):
     v = _metric(c, "trademark")
     return None if v is None else ((-40, "live trademark") if v else (0, "none found"))
+
+
+# =========================================================================== imported sales statistics
+def _position(c, i: int) -> str:
+    if len(c.words) == 1:
+        return "exact"
+    return "start" if i == 0 else "end" if i == len(c.words) - 1 else "middle"
+
+
+def _word_sales(c) -> list[tuple[str, tuple[float, float]]]:
+    """Each word with (sales count, average price) at its position in the name, from your imported stats."""
+    if "word_sales" not in c.cache:
+        out = []
+        if c.sales and c.sales.keywords:
+            for i, w in enumerate(c.words):
+                if len(c.words) == 1:  # a word rarely sells alone; its demand shows in every position
+                    out.append((w, max((c.sales.kw(w, p) for p in ("exact", "start", "end")), key=lambda x: x[0])))
+                else:
+                    out.append((w, c.sales.kw(w, _position(c, i))))
+        c.cache["word_sales"] = out
+    return c.cache["word_sales"]
+
+
+@factor("imp_keyword_sales", "Market signals", "market", "Keyword sales history",
+        "How often names with these words, in this position (start, end, or the whole name), have sold at retail, "
+        "and for how much. Needs keyword sales statistics imported on the Domain scoring screen (e.g. NameBio's).",
+        "-6 to +9", "S18", kind="import")
+def _(c):
+    ws = _word_sales(c)
+    if not ws:
+        return None
+    w, (n, avg) = max(ws, key=lambda x: (x[1][0] >= 3, x[1][0] * min(x[1][1], 50_000)))
+    if n == 0:
+        return -4, "no reported retail sale uses these words"
+    pts = _pts([(500, 6), (100, 5), (30, 3), (10, 2), (3, 0), (1, -2)], n)
+    pts += _pts([(10_000, 3), (5_000, 2), (2_500, 1)], avg) if n >= 3 else 0
+    note = f"'{w}': {n:,.0f} retail sales" + (f" as the {_position(c, c.words.index(w))} word" if len(ws) > 1 else "") \
+        + f", avg ${avg:,.0f}"
+    weak = [x for x, (k, _) in ws if x != w and k < 3 and len(x) > 2 and x not in L.FUNCTION_WORDS]
+    if weak:
+        pts -= 6
+        note += f"; '{weak[0]}' has almost no sales history there"
+    return pts, note
+
+
+@factor("imp_extension_sales", "Market signals", "market", "Extension sales volume",
+        "Reported sales in this extension over the last year: how liquid it really is. Adjusts the built-in "
+        "extension estimate. Needs extension statistics imported on the Domain scoring screen.",
+        "-3 to +1", "S18", kind="import")
+def _(c):
+    t = c.sales.tld(c.tld) if c.sales and c.sales.tlds else None
+    if c.sales is None or not c.sales.tlds:
+        return None
+    if not t:
+        return -3, f"no reported sales in .{c.tld}"
+    n = t["n_1y"]
+    pts = 1 if n >= 5_000 else 0 if n >= 200 else -1 if n >= 20 else -3
+    return pts, f"{n:,.0f} sales in the last year, avg ${t['avg_1y']:,.0f}"
 
 
 # =========================================================================== manual checklist

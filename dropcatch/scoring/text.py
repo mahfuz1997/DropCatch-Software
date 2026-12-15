@@ -51,6 +51,22 @@ def cities() -> dict[str, tuple[int, str]]:
 
 
 @lru_cache(maxsize=1)
+def phrases() -> dict[str, float]:
+    """Common English two-word phrases -> log10 of their web count ('car insurance' -> 6.8)."""
+    import gzip
+    out: dict[str, float] = {}
+    with gzip.open(DATA / "phrases_en.tsv.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            k, _, v = line.rstrip("\n").partition("\t")
+            out[k] = float(v)
+    return out
+
+
+def phrase(a: str, b: str) -> float:
+    return phrases().get(f"{a} {b}", 0.0)
+
+
+@lru_cache(maxsize=1)
 def places() -> set[str]:
     return set((DATA / "places.txt").read_text(encoding="utf-8").split())
 
