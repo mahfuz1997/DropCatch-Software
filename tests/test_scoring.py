@@ -209,3 +209,15 @@ def test_sales_stats_api(client):  # noqa: F811
     assert r["kind"] == "keywords" and r["keywords"] == 3
     assert client.get("/api/score/settings").json()["sales"]["keywords"] == 3
     assert client.delete("/api/score/sales", headers=H).json()["keywords"] == 0
+
+
+def test_sales_files_are_imported_on_start(tmp_path):
+    from dropcatch.db import DB
+    from dropcatch.scoring.sales import auto_import, sales_dirs
+    (tmp_path / "sales").mkdir()
+    (tmp_path / "sales" / "kw.csv").write_text(KW_CSV)
+    (tmp_path / "sales" / "broken.csv").write_text("nothing,useful\n1,2\n")
+    db = DB(tmp_path / "d.db")
+    assert auto_import(db, sales_dirs(tmp_path / "d.db")) == ["kw.csv: 3 keywords"]
+    assert auto_import(db, sales_dirs(tmp_path / "d.db")) == []          # unchanged: skipped
+    assert ScoreService(db).sales_summary()["keywords"] == 3

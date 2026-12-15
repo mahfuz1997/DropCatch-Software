@@ -9,7 +9,13 @@ Keyword file: a `keyword` column and, per position (exact, start, end, middle), 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import logging
+import sys
+from pathlib import Path
+
+log = logging.getLogger("dropcatch.scoring")
 
 POSITIONS = ("exact", "start", "end", "middle")
 
@@ -97,3 +103,36 @@ class SalesStats:
     def clear(db) -> None:
         db.x("DELETE FROM sales_keywords")
         db.x("DELETE FROM sales_tlds")
+
+
+def sales_dirs(db_path: str | Path) -> list[Path]:
+    """Folders searched for stats CSVs on start: next to the database, and next to the program."""
+    dirs = [Path(db_path).resolve().parent / "sales"]
+    if getattr(sys, "frozen", False):
+        dirs.append(Path(sys.executable).resolve().parent / "sales")
+    return list(dict.fromkeys(dirs))
+
+
+def auto_import(db, dirs: list[Path]) -> list[str]:
+    """Import every *.csv in `dirs` that is new or changed since the last start. Returns what was imported."""
+    seen = dict(db.setting("sales_files") or {})
+    done = []
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.csv")):
+            try:
+                raw = f.read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
+                if seen.get(f.name) == digest:
+                    continue
+                res = SalesStats.import_csv(db, raw.decode("utf-8", "replace"))
+                seen[f.name] = digest
+                done.append(f"{f.name}: {res['rows']} {res['kind']}")
+                log.info("imported sales statistics from %s (%s %s)", f, res["rows"], res["kind"])
+            except Exception as e:  # noqa: BLE001 - a bad file must not stop the app
+                log.warning("could not import %s: %s", f, e)
+    if done:
+        db.set_setting("sales_files", seen)
+        db._sales_stats = None
+    return done

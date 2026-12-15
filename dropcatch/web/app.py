@@ -79,6 +79,9 @@ def parse_window(date: str, start: str, end: str) -> tuple[datetime, datetime]:
 
 def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> FastAPI:
     db = DB(db_path)
+    if db_path != ":memory:":
+        from ..scoring.sales import auto_import, sales_dirs
+        auto_import(db, sales_dirs(db_path))
     svc = Services(db)
 
     @asynccontextmanager

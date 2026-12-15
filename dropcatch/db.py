@@ -89,6 +89,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "scoring": {"gate": False, "min_score": 62},
+    "sales_files": {},
 }
 
 SECRET_KEYS = {"password", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",

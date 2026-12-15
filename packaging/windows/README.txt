@@ -24,6 +24,12 @@ Where your data is kept
 Back up dropcatch.db to keep your accounts, watches and history. It holds your
 registrar API keys, so keep the backup private.
 
+Sales statistics (optional)
+  Put keyword or extension sales-stats CSVs (for example NameBio's stats files)
+  in a "sales" folder next to DropCatch.exe or next to dropcatch.db. They are
+  imported when DropCatch starts, and again whenever a file changes. Domain
+  scoring then uses real keyword sales. The data stays on your computer.
+
 Forgot the admin password? Open a Command Prompt in this folder and run:
   dropcatch-cli reset-admin --username admin
 

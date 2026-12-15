@@ -477,7 +477,7 @@ PAGE.score = {
               <input id="sc-metrics" type="file" accept=".csv,.tsv,.txt">
             </details>
             <details ${set.sales?.keywords || set.sales?.extensions ? "open" : ""}><summary class="muted">Real sales statistics (e.g. NameBio keyword and extension stats)</summary>
-              <p class="muted">Import a <b>keyword</b> stats CSV (sales count and average price per keyword, at the start, end or as the whole name) and/or an <b>extension</b> stats CSV. Every word in a name is then scored on its real retail sales. The data stays in your own database; import only files you're licensed to use.</p>
+              <p class="muted">Import a <b>keyword</b> stats CSV (sales count and average price per keyword, at the start, end or as the whole name) and/or an <b>extension</b> stats CSV. Every word in a name is then scored on its real retail sales. The data stays in your own database; import only files you're licensed to use. You can also drop the CSVs into a <code>sales</code> folder next to DropCatch (or next to its database); they're imported automatically on start.</p>
               <p id="sc-sales-state">${set.sales?.keywords || set.sales?.extensions ? `Loaded: <b>${(set.sales.keywords || 0).toLocaleString()}</b> keywords, <b>${(set.sales.extensions || 0).toLocaleString()}</b> extensions. <button class="btn sm ghost danger" id="sc-sales-clear">Remove</button>` : `<span class="muted">Nothing loaded.</span>`}</p>
               <input id="sc-sales" type="file" accept=".csv" multiple>
             </details>
