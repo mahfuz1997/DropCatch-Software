@@ -72,7 +72,7 @@ Double-click **DropCatch.exe**: a small window opens and the console opens in yo
 
 `DropCatch.exe` also takes the usual commands from a Command Prompt, e.g. `DropCatch.exe reset-admin --username admin`.
 
-New releases are built by GitHub Actions (`.github/workflows/release.yml`) whenever a `v*` tag is pushed. To build by hand on Windows: `pip install . pyinstaller`, `python packaging/windows/build.py`, then compile `packaging/windows/DropCatch.iss` with Inno Setup 6.
+New releases are built by GitHub Actions (`.github/workflows/release.yml`) whenever a `v*` tag is pushed or a release is published. To build by hand on Windows: `pip install . pyinstaller`, `python packaging/windows/build.py`, then compile `packaging/windows/DropCatch.iss` with Inno Setup 6.
 
 ## Install from source (Windows, Mac, Linux)
 
