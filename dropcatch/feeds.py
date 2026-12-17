@@ -28,11 +28,16 @@ DEFAULTS = {"enabled": False, "hour_utc": 6, "min_score": 75, "top": 100, "email
             "auto_watch": False, "watch_registrar": "", "watch_every_min": 60}
 _FIELD = re.compile(r'^\s*"(\w+)"\s*:\s*(.*?),?\s*$')
 KEEP = ("domainName", "link", "auctionType", "auctionEndTime", "price", "numberOfBids", "valuation", "domainAge",
-        "pageviews", "majesticTf", "majesticBacklinks", "majesticReferringDomains", "exactMatchTlds")
+        "pageviews", "majesticTf", "majesticBacklinks", "majesticReferringDomains", "exactMatchTlds",
+        "semrushSearchVolume", "semrushCpc", "semrushAs", "keywordRegistrations", "developedTlds")
 # GoDaddy field -> the metric the scoring factors read
 METRIC_FIELDS = {"numberOfBids": "bids", "price": "auction_price", "valuation": "appraisal", "pageviews": "pageviews",
                  "majesticTf": "trust_flow", "majesticBacklinks": "backlinks",
-                 "majesticReferringDomains": "ref_domains", "exactMatchTlds": "tld_count", "domainAge": "listed_age"}
+                 "majesticReferringDomains": "ref_domains", "exactMatchTlds": "tld_count", "domainAge": "listed_age",
+                 "semrushSearchVolume": "search_volume", "semrushCpc": "cpc", "semrushAs": "authority_score",
+                 "keywordRegistrations": "keyword_regs", "developedTlds": "developed_tlds"}
+# Not used: Semrush's referring-domain and backlink counts. In the 17 Dec 2026 file nearly every name had hundreds
+# of "referring domains" from domain-listing spam sites, so they say nothing about the name.
 _TYPE = {"bid": 1, "buynow": 2, "closeout": 3, "offer": 4}
 
 

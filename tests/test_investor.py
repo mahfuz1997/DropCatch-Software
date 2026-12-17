@@ -227,3 +227,39 @@ def test_data_factors_still_run_when_data_is_given():
     assert "auc_bids" not in ids(score_domain("coffeeshop.net"))
     assert "auc_bids" in ids(score_domain("coffeeshop.net", metrics={"bids": 3}))
     assert "auc_bids" not in ids(score_domain("coffeeshop.net"))
+
+
+# ------------------------------------------------------------------ fixes from the 17 Dec 2026 live-list review
+def test_hyphenated_numbers_do_not_crash():
+    s = score_domain("12-34.com")
+    assert not [f for f in s.factors if str(f["note"]).startswith("error:")]
+    assert "num_sequence" in ids(score_domain("1234.com"))
+
+
+def test_city_service_needs_two_different_words():
+    assert "geo_service" not in ids(score_domain("devtours.com"))       # 'tours' is the city, not also the service
+    assert ids(score_domain("dallasroofing.com")).get("geo_service", 0) > 0
+
+
+def test_leading_grammar_word_is_penalised():
+    assert ids(score_domain("orgift.com")).get("word_function", 0) < 0
+    assert "word_function" not in ids(score_domain("getfit.com"))       # get-, my-, the- are brand prefixes
+
+
+def test_age_from_auction_list_counts_without_a_lookup():
+    assert ids(score_domain("coffeeshop.net", metrics={"listed_age": 22})).get("mkt_age") == 6
+
+
+def test_godaddy_demand_fields_score():
+    m = {"authority_score": 12, "developed_tlds": 4, "keyword_regs": 25, "search_volume": 1500, "cpc": 6}
+    got = ids(score_domain("coffeeshop.net", metrics=m))
+    assert got["seo_authority_score"] == 4 and got["dem_developed_tlds"] == 3 and got["dem_keyword_regs"] == 3
+    assert got["imp_search_volume"] == 4 and got["imp_cpc"] == 4
+
+
+def test_feed_maps_the_extra_godaddy_fields():
+    from dropcatch.feeds import METRIC_FIELDS
+    assert METRIC_FIELDS["semrushAs"] == "authority_score" and METRIC_FIELDS["developedTlds"] == "developed_tlds"
+    assert "semrushReferringDomains" not in METRIC_FIELDS  # spam-polluted: deliberately unused
+    m = parse_metrics("domain,semrushSearchVolume,semrushCpc,keywordRegistrations\ncoffeeshop.net,900,2.5,14\n")
+    assert m["coffeeshop.net"] == {"search_volume": 900, "cpc": 2.5, "keyword_regs": 14}

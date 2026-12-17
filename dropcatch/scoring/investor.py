@@ -816,6 +816,27 @@ _imp("dem_prefixed_taken", "Startup on a prefixed version",
 _imp("dem_alt_tld_active", "Brand live on .ai / .io",
      "The same name (or name+ai) runs a site on .ai or .io (1): an upgrade buyer for the .com.",
      "alt_tld_active", [(1, 4)], "S22")
+_imp("dem_developed_tlds", "Live sites on other extensions",
+     "How many other extensions of the same name run a real website (GoDaddy's auction list gives it as developedTlds): "
+     "businesses already using the name are buyers. Names with 3+ drew bids 4.5x as often as similar names on the "
+     "17 Dec 2026 list.",
+     "developed_tlds", [(3, 3), (1, 2)], "S24")
+_imp("dem_keyword_regs", "Registrations containing the name",
+     "How many registered domains contain this exact name (GoDaddy's keywordRegistrations): others building on the same "
+     "term. 10+ drew bids 4x as often as similar names on the 17 Dec 2026 list.",
+     "keyword_regs", [(10, 3), (2, 1)], "S24")
+
+
+@factor("seo_authority_score", "SEO signals", "market", "Semrush Authority Score",
+        "Semrush's 0-100 score of the old site's link profile, which filters out spam links (GoDaddy's auction list "
+        "gives it as semrushAs). Most dropped names score 2; 10+ drew bids about 40x as often as similar names on the "
+        "17 Dec 2026 list. Import it as column 'authority_score'.",
+        "0 to +6", "S24 S25", kind="import")
+def _(c):
+    v = _metric(c, "authority_score")
+    if v is None:
+        return None
+    return _pts([(20, 6), (10, 4), (5, 2), (3, 1)], v), f"Authority Score {v:.0f}"
 
 
 @factor("dem_com_developed", "End-user demand", "market", ".com is a working business",

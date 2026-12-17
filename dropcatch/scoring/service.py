@@ -23,8 +23,8 @@ METRIC_SYNONYMS = {
     "backlinks": ["backlinks", "bl", "links", "external links", "majestic bl", "total backlinks", "majesticbacklinks"],
     "ref_domains": ["ref_domains", "referring domains", "rd", "refdomains", "ref domains", "domain pop", "dp",
                     "majesticreferringdomains"],
-    "search_volume": ["search_volume", "search volume", "volume", "sv", "searches", "monthly searches", "avg monthly searches"],
-    "cpc": ["cpc", "cost per click", "top of page bid (high range)", "avg cpc"],
+    "search_volume": ["semrushsearchvolume", "search_volume", "search volume", "volume", "sv", "searches", "monthly searches", "avg monthly searches"],
+    "cpc": ["semrushcpc", "cpc", "cost per click", "top of page bid (high range)", "avg cpc"],
     "archive_year": ["archive_year", "wayback", "wb", "archive", "birth", "first seen", "aby", "archive birth year"],
     "snapshots": ["snapshots", "wayback snapshots", "archive snapshots", "acr"],
     "comps": ["comps", "comparable", "comparables", "comparable sales", "namebio"],
@@ -48,6 +48,9 @@ METRIC_SYNONYMS = {
     "auction_end": ["auction_end", "auctionendtime", "auction end", "end time", "ends"],
 }
 # Investor parameters you can import under their own names (docs/domain-scoring.md lists what each means).
+METRIC_SYNONYMS.update(authority_score=["authority_score", "authority score", "semrushas"],
+                       keyword_regs=["keyword_regs", "keywordregistrations", "keyword registrations"],
+                       developed_tlds=["developed_tlds", "developedtlds", "developed tlds"])
 for _k in ("tm_count", "sec_count", "tm_growth", "zone_count", "prefixed_taken", "alt_tld_active", "pbn_share",
            "topic_drift", "spam_content", "churn", "catch_history", "cert_count", "dangling", "ex_gov", "cluster_size",
            "malware_months", "dbl_listed", "disposable_email", "brand_ppc", "tranco_near_rank", "tld_abuse_rate",

@@ -286,9 +286,10 @@ def _(c):
         "Runs like 123 or 9876 are memorable.",
         "0 or +3", "S13")
 def _(c):
-    if not _numeric(c) or len(c.sld) < 3:
+    s = c.sld.replace("-", "")
+    if not _numeric(c) or len(s) < 3 or not s.isdigit():
         return None
-    d = [int(x) for x in c.sld]
+    d = [int(x) for x in s]
     steps = {d[i + 1] - d[i] for i in range(len(d) - 1)}
     return (3, "sequential digits") if steps in ({1}, {-1}) else None
 
@@ -426,7 +427,8 @@ def _(c):
 
 
 @factor("word_function", "Words & meaning", "words", "Grammar word",
-        "their, were, quite: frequent words with no subject. Nouns and verbs a business could be named after sell far better.",
+        "their, were, quite: frequent words with no subject, alone, inside a name or leading it (areair, orgift). Nouns "
+        "and verbs a business could be named after sell far better.",
         "0 or -8", "S1 S10")
 def _(c):
     if c.kind == "word" and c.words[0] in L.FUNCTION_WORDS:
@@ -435,7 +437,15 @@ def _(c):
         inner = [w for w in c.words[1:] if w in L.FUNCTION_WORDS and w not in L.SUFFIXES_GOOD]
         if inner:
             return -4, f"'{inner[0]}' adds no meaning"
+        first = c.words[0]
+        if first in L.FUNCTION_WORDS and first not in _LEAD_OK and first not in L.PREFIXES_GOOD \
+                and first not in L.PREFIXES_WEAK:
+            return -4, f"starts with the grammar word '{first}'"
     return None
+
+
+# A preposition can lead a business name (forsale, athome, ontime, instyle); other grammar words can't (areair, orgift).
+_LEAD_OK = {"in", "on", "at", "for", "to", "by", "with", "up", "out", "off", "over", "into", "from", "under"}
 
 
 def _inflection(w: str) -> str | None:
@@ -597,9 +607,11 @@ def _(c):
         "City plus a local service (DallasRoofing) converts well for lead generation.",
         "0 or +5", "S15")
 def _(c):
-    if not _city(c):
+    hit = _city(c)
+    if not hit:
         return None
-    svc = next((w for w in c.words if w in L.GEO_SERVICES), None)
+    # the service must be another word than the city ("tours" is a French city and a service word)
+    svc = next((w for w in c.words if w in L.GEO_SERVICES and w not in hit[0]), None)
     return (5, f"service '{svc}'") if svc else None
 
 
@@ -1054,10 +1066,13 @@ def _(c):
 
 # =========================================================================== market signals (lookups)
 @factor("mkt_age", "Market signals", "market", "Registered for years",
-        "Someone renewed it for a long time: it had value to them. Older names also tend to carry type-in traffic.",
+        "Someone renewed it for a long time: it had value to them. Older names also tend to carry type-in traffic. "
+        "From a registry lookup, or the age an auction list gives.",
         "-2 to +6", "S4 S9", kind="lookup")
 def _(c):
     y = c.lookup.get("age_years")
+    if y is None:
+        y = c.metrics.get("listed_age")  # the age an auction list gives (GoDaddy's domainAge)
     if y is None:
         return None
     return (_pts([(20, 6), (10, 4), (5, 2)], y) if y >= 1 else -2), f"{y:.0f} years"
