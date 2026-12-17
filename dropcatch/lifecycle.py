@@ -34,6 +34,9 @@ class TldPolicy:
     # Hour (UTC) the registry's daily delete batch usually starts.
     drop_hour_utc: int = 19
     drop_minute_utc: int = 0
+    # The registry renews an expired name for a year by itself and the registrar has grace_days
+    # to delete it (gTLDs). The registry record then shows next year's expiry.
+    auto_renew: bool = True
 
 
 DEFAULT_POLICY = TldPolicy()
@@ -44,7 +47,7 @@ TLD_POLICIES: dict[str, TldPolicy] = {
     "org": TldPolicy(drop_hour_utc=18, drop_minute_utc=0),
     "info": TldPolicy(drop_hour_utc=18),
     "biz": TldPolicy(drop_hour_utc=18),
-    "io": TldPolicy(grace_days=30, redemption_days=30, pending_delete_days=5, drop_hour_utc=15),
+    "io": TldPolicy(grace_days=30, redemption_days=30, pending_delete_days=5, drop_hour_utc=15, auto_renew=False),
     "co": TldPolicy(drop_hour_utc=15),
 }
 
@@ -84,6 +87,9 @@ class DomainState:
             return []
         p = policy_for(self.domain)
         t0 = self.expires
+        if self.stage is Stage.GRACE and self.estimated_drop:  # also right when the registry auto-renewed it
+            t0 = min(t0, self.estimated_drop - timedelta(
+                days=p.grace_days + p.redemption_days + p.pending_delete_days))
         g_end = t0 + timedelta(days=p.grace_days)
         r_end = g_end + timedelta(days=p.redemption_days)
         if self.stage is Stage.PENDING_DELETE and self.estimated_drop:
@@ -111,6 +117,13 @@ def _at_drop_time(day: datetime, policy: TldPolicy) -> datetime:
     return day.astimezone(timezone.utc).replace(
         hour=policy.drop_hour_utc, minute=policy.drop_minute_utc, second=0, microsecond=0
     )
+
+
+def _year_before(d: datetime) -> datetime:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:  # 29 February
+        return d.replace(year=d.year - 1, day=28)
 
 
 def classify(
@@ -151,6 +164,20 @@ def classify(
             state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "redemption: owner may still restore"
         state.confidence = "MEDIUM"
+        return state
+
+    renewed_from = _year_before(expires) if expires and policy.auto_renew else None
+    if renewed_from and timedelta(0) <= now - renewed_from <= timedelta(days=policy.grace_days):
+        # Expired recently and auto-renewed by the registry: the registrar can still delete it
+        # (expired-name auctions run in this window). Count from the real expiry.
+        state.stage = Stage.GRACE
+        drop_day = renewed_from + timedelta(
+            days=policy.grace_days + policy.redemption_days + policy.pending_delete_days
+        )
+        state.estimated_drop = _at_drop_time(drop_day, policy)
+        state.note = (f"expired {renewed_from:%Y-%m-%d} and auto-renewed by the registry; the registrar can still "
+                      "delete it (expired-name auctions happen now). Drop is a worst-case estimate; owner may renew")
+        state.confidence = "LOW"
         return state
 
     if expires and expires <= now:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 
 from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Registrar, RegisterResult
 
@@ -21,10 +22,19 @@ class DryRunRegistrar(Registrar):
     async def _check(self, domain):
         return CheckResult(True, float(self.config["price"]))
 
+    # Like a real registry, a name can be registered once; later requests (even ones already in
+    # flight) are told it's taken. Forgotten after 10 minutes so you can run the same test again.
+    registered: dict[str, float] = {}
+    MEMORY_S = 600
+
     async def _register(self, domain, years, coupon=""):
         await asyncio.sleep(random.uniform(0.05, 0.25))
+        now = time.monotonic()
+        if now - DryRunRegistrar.registered.get(domain, -1e9) < self.MEMORY_S:
+            return RegisterResult(TAKEN, "[dry-run] already registered", "not_available", 200)
         roll = random.random()
         if roll < float(self.config["win_rate"]):
+            DryRunRegistrar.registered[domain] = now
             return RegisterResult(CAUGHT, f"[dry-run] registered {domain}", "", 200, float(self.config["price"]))
         if roll > 0.95:
             return RegisterResult(RATE_LIMITED, "[dry-run] rate limited", "RATE_LIMIT", 429)

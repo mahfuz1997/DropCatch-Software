@@ -413,3 +413,13 @@ async def test_run_coupon_overrides_account_default_and_unsupported_registrars_i
     await make("dynadot", api_key="k", coupon="DEFAULT").register("a.com", coupon="RUN")
     assert dd.calls.last.request.url.params["coupon"] == "RUN"
     assert REGISTRARS["porkbun"](contact=CONTACT, api_key="k", secret_key="s").coupon_for("X") == ""
+
+
+@pytest.mark.asyncio
+async def test_dryrun_registers_a_name_only_once():
+    import asyncio
+    from dropcatch.registrars.dryrun import DryRunRegistrar
+    reg = DryRunRegistrar(win_rate=1.0, price=9.99)
+    res = await asyncio.gather(*(reg.register("once-only-test.com") for _ in range(6)))
+    assert sum(r.status == "caught" for r in res) == 1
+    DryRunRegistrar.registered.pop("once-only-test.com", None)

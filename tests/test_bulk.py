@@ -60,3 +60,19 @@ def test_broken_workers_fall_back_to_one_core(db, parallel, monkeypatch):
     monkeypatch.setattr(bulk, "ProcessPoolExecutor", Broken)
     res = ScoreService(db).score_bulk(names(100), save=False, keep=None)
     assert res["total"] == 103 and res["rows"][0]["domain"] == "lawyer.com"
+
+
+def test_extract_reads_only_the_domain_column_or_field():
+    from dropcatch.scoring.service import extract_domains
+    csv_text = "domain,link,description\nfoo.com,https://www.godaddy.com/x,like bar.net\nWWW.Baz.ORG,,\n"
+    assert extract_domains(csv_text) == ["foo.com", "baz.org"]
+    js = ('{"meta":{"title":"x"},"data":[{"domainName":"KOL.ORG","link":"https://www.godaddy.com/a",'
+          '"description":"see x.com"},{"domainName":"b.io"}]}')
+    assert extract_domains(js) == ["kol.org", "b.io"]
+    assert extract_domains("Domain Name\tBids\nfoo.com\t3\n") == ["foo.com"]
+    assert extract_domains("carinsurance.com\nsolar.net, petcare.io") == ["carinsurance.com", "solar.net", "petcare.io"]
+
+
+def test_api_takes_two_million_names():
+    from dropcatch.web import app
+    assert app.MAX_SCORE_LIST == 2_000_000

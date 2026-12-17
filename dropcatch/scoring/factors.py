@@ -177,14 +177,15 @@ def _(c):
     return pts, f"{n} characters"
 
 
-@factor("len_words", "Length & shape", "length", "Number of words",
-        "One or two words is the sweet spot; three needs everything else to be perfect; four or more rarely sells.",
-        "+1 to -8", "S4 S10")
+@factor("len_words", "Length & shape", "risk", "Number of words",
+        "One or two words is the sweet spot. Three-word .coms draw bids a third as often as two-word ones; four or "
+        "more rarely sell. Taken straight off the score.",
+        "0, -10 (three), -15 (four), -20 (five or more)", "S4 S10 S19")
 def _(c):
     n = len(c.words)
-    if not c.is_letters or n == 0:
+    if not c.is_letters or n <= 2:
         return None
-    return {1: (1, "one word"), 2: (1, "two words"), 3: (-2, "three words"), 4: (-5, "four words")}.get(n, (-8, f"{n} words"))
+    return {3: (-10, "three words"), 4: (-15, "four words")}.get(n, (-20, f"{n} words"))
 
 
 @factor("len_syllables", "Length & shape", "length", "Syllables",
@@ -221,12 +222,12 @@ def _numeric(c):
 
 @factor("num_length", "Numeric names", "words", "Digits in a numeric name",
         "NN and NNN .coms are scarce and liquid; value falls quickly after four digits.",
-        "25 (1-2 digits) down to 1 (7+)", "S3 S13")
+        "25 (1-2 digits) down to 1 (7+)", "S3 S13 S19")
 def _(c):
     if not _numeric(c):
         return None
     n = len(c.sld)
-    return {1: 25, 2: 25, 3: 22, 4: 18, 5: 6, 6: 3}.get(n, 1), f"{n} digits"
+    return {1: 25, 2: 25, 3: 22, 4: 18, 5: 12, 6: 3}.get(n, 1), f"{n} digits"
 
 
 @factor("pattern_not_com", "Numeric names", "words", "Number or letter name outside .com",
@@ -303,14 +304,17 @@ def _short(c):
     return c.kind == "short"
 
 
-@factor("short_length", "Short letter names", "words", "Short letter name (LL / LLL / LLLL)",
-        "Two- and three-letter names are finite and always in demand; four-letter names are plentiful.",
-        "25 / 22 / 2", "S3 S7")
+@factor("short_length", "Short letter names", "words", "Short name (LL / LLL / LLLL, or letters and digits)",
+        "Two- and three-character names are finite and always in demand; four-letter .coms are plentiful "
+        "but liquid (over half of those in a day's expired auctions draw bids).",
+        "25 / 22 / 10 (letters and digits: 25 / 22 / 5)", "S3 S7 S19")
 def _(c):
+    n = len(c.sld)
+    if c.kind == "mixed" and n <= 4 and "-" not in c.sld:
+        return {1: 25, 2: 25, 3: 22, 4: 5}[n], f"{n} characters"
     if not _short(c):
         return None
-    n = len(c.sld)
-    return {1: 25, 2: 25, 3: 22, 4: 2}.get(n, 1), f"{n} letters"
+    return {1: 25, 2: 25, 3: 22, 4: 10}.get(n, 1), f"{n} letters"
 
 
 @factor("short_premium_letters", "Short letter names", "words", "Premium letters (Western buyers)",
@@ -427,7 +431,7 @@ def _(c):
         return -8, f"'{c.words[0]}' is a grammar word"
     if c.kind == "words":
         inner = [w for w in c.words[1:] if w in L.FUNCTION_WORDS and w not in L.SUFFIXES_GOOD]
-        if len(inner) >= 2 or (inner and len(c.words) == 2):
+        if inner:
             return -4, f"'{inner[0]}' adds no meaning"
     return None
 
@@ -848,14 +852,19 @@ _LONG_BRANDS = tuple(sorted(b for b in L.BRANDS if len(b) >= 5))
 
 
 @factor("risk_typo", "Risks", "risk", "Misspelling of a common word",
-        "Typo names have little end-user value.",
-        "0 or -25", "S11")
+        "Typo names have little end-user value. Short coined brands one letter from a word lose less.",
+        "0 (coined, 5 letters or fewer), -8 (coined, 6 letters) or -25", "S11 S19")
 def _(c):
     if c.kind in ("word", "numeric", "short", "junk"):
         return None
     if not (c.kind == "brandable" or any(len(w) <= 3 for w in c.words) or len(c.words) >= 3):
         return None
     word = T.near_word(c.letters)
+    if word and c.kind == "brandable" and len(c.letters) <= 5:
+        return None
+    if word and c.kind == "brandable" and len(c.letters) == 6:
+        # One letter from a word is how most short coined brands are made (helax, clanet).
+        return -8, f"one letter from '{word}': fine for a coined brand, weak as a keyword"
     if word:
         return -25, f"looks like a typo of '{word}'"
     return None
@@ -863,9 +872,11 @@ def _(c):
 
 @factor("risk_hyphen", "Risks", "risk", "Hyphens",
         "A hyphenated name is worth a fraction of the unhyphenated one.",
-        "-8 (one) or -15 (two or more)", "S11 S8")
+        "-8 (one) or -15 (two or more); -50 if it splits one word", "S11 S8")
 def _(c):
     k = c.sld.removeprefix("xn--").count("-")
+    if k and c.kind == "word" and not all(T.zipf(p) >= 3 for p in c.sld.split("-") if p):
+        return -50, f"the hyphen breaks '{c.words[0]}' in two"
     return ((-8 if k == 1 else -15), f"{k} hyphen{'s' if k > 1 else ''}") if k else None
 
 
@@ -1004,10 +1015,12 @@ def _(c):
 
 @factor("brand_short_coined", "Brandability", "brand", "Short coined name",
         "Invented names of six letters or fewer are the most sought-after brandables.",
-        "0 or +2", "S7 S10")
+        "+6 (5 letters or fewer) or +3 (6 letters)", "S7 S10 S19")
 def _(c):
-    return (2, f"{len(c.letters)} letters") if c.kind == "brandable" and len(c.letters) <= 6 \
-        and T.pronounceability(c.letters) >= 0.45 else None
+    if c.kind == "brandable" and len(c.letters) <= 6 and "-" not in c.sld \
+            and T.pronounceability(c.letters) >= 0.45:
+        return (6 if len(c.letters) <= 5 else 3), f"{len(c.letters)} letters"
+    return None
 
 
 @factor("ext_cctld_geo", "Extension", "extension", "Local extension matches the city",

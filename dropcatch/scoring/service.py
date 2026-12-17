@@ -50,13 +50,39 @@ def extract_domains(data: bytes | str, filename: str = "") -> list[str]:
                 for info in z.infolist():
                     if info.is_dir():
                         continue
-                    if info.file_size > 1_000_000_000:
-                        raise ValueError(f"{info.filename} is over 1 GB unpacked; split it")
+                    if info.file_size > 2_000_000_000:
+                        raise ValueError(f"{info.filename} is over 2 GB unpacked; split it")
                     out += extract_domains(z.read(info), info.filename)
             return list(dict.fromkeys(out))
         data = data.decode("utf-8", "replace")
+    cells = _from_field(data)
+    if cells is not None:  # only look inside the domain column / field
+        data = "\n".join(cells)
     seen = dict.fromkeys(_strip_www(m.group(1).lower()) for m in DOMAIN_RE.finditer(data))
     return [d for d in seen if valid(d) and not d.endswith((".txt", ".csv", ".zip", ".png", ".jpg"))]
+
+
+_DOMAIN_KEYS = ("domain", "domainname", "domain_name", "domain name", "fqdn", "name")
+_JSON_FIELD = re.compile(r'"(?:domain|domainName|domain_name|DomainName|Domain|fqdn)"\s*:\s*"([^"]{3,260})"')
+
+
+def _from_field(text: str):
+    """Only the domain column of a CSV, or the domain field of a JSON export (GoDaddy, Dynadot,
+    ExpiredDomains...), so links and descriptions in the same file are not mistaken for names.
+    None when the file has no such column or field."""
+    head = text.lstrip()[:1]
+    if head in "[{" and head:
+        names = _JSON_FIELD.findall(text)
+        return names or None
+    first, _, rest = text.partition("\n")
+    if not rest:
+        return None
+    delim = max(",;\t|", key=first.count)
+    cols = [c.strip().strip('"').strip().lower() for c in first.split(delim)]
+    idx = next((cols.index(k) for k in _DOMAIN_KEYS if k in cols), None)
+    if idx is None or len(cols) < 2:
+        return None
+    return (row[idx] for row in csv.reader(io.StringIO(rest), delimiter=delim) if len(row) > idx)
 
 
 def _strip_www(d: str) -> str:

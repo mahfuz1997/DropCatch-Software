@@ -95,7 +95,7 @@ licensed to use.
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
 | 7 | **Length of the name** (`len_chars`) | Shorter names are rarer, easier to remember and sell more often. | 15 (1-3 chars) down to 0 (19+) | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S9](#sources) |
-| 8 | **Number of words** (`len_words`) | One or two words is the sweet spot; three needs everything else to be perfect; four or more rarely sells. | +1 to -8 | from the name | [S4](#sources) [S10](#sources) |
+| 8 | **Number of words** (`len_words`) | One or two words is the sweet spot; three needs everything else to be perfect; four or more rarely sells. | +1 to -14 | from the name | [S4](#sources) [S10](#sources) [S19](#sources) |
 | 9 | **Syllables** (`len_syllables`) | Fewer syllables are easier to say and remember. | +2 to -2 | from the name | [S8](#sources) |
 | 10 | **Total typed length** (`len_total`) | Name plus extension; very long addresses are rarely typed. | 0 or -2 | from the name | [S8](#sources) |
 | 11 | **Three or more identical characters in a row** (`len_repeats`) | Hard to read in word names (e.g. 'baaad'); fine in numeric and letter patterns. | 0 or -2 | from the name | [S12](#sources) |
@@ -104,7 +104,7 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 12 | **Digits in a numeric name** (`num_length`) | NN and NNN .coms are scarce and liquid; value falls quickly after four digits. | 25 (1-2 digits) down to 1 (7+) | from the name | [S3](#sources) [S13](#sources) |
+| 12 | **Digits in a numeric name** (`num_length`) | NN and NNN .coms are scarce and liquid; value falls quickly after four digits. | 25 (1-2 digits) down to 1 (7+) | from the name | [S3](#sources) [S13](#sources) [S19](#sources) |
 | 13 | **Number or letter name outside .com** (`pattern_not_com`) | NNNN and LLLL value is almost entirely a .com market; the same pattern in .net or .org sells for a fraction. | 0 or -10 (-5 for .ai/.io/.co/.cn) | from the name | [S3](#sources) [S13](#sources) |
 | 14 | **Lucky 8s** (`num_eights`) | 8 sounds like 'prosper' in Chinese; more 8s, higher value with Chinese buyers. | +2 per 8, up to +6 | from the name | [S13](#sources) |
 | 15 | **Unlucky 4s** (`num_fours`) | 4 sounds like 'death' in Chinese; buyers avoid it. | -3 per 4, down to -9 | from the name | [S13](#sources) |
@@ -117,7 +117,7 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 20 | **Short letter name (LL / LLL / LLLL)** (`short_length`) | Two- and three-letter names are finite and always in demand; four-letter names are plentiful. | 25 / 22 / 2 | from the name | [S3](#sources) [S7](#sources) |
+| 20 | **Short name (LL / LLL / LLLL, or letters and digits)** (`short_length`) | Two- and three-character names are finite and always in demand; four-letter .coms are plentiful but liquid (over half of those in a day's expired auctions draw bids). | 25 / 22 / 10 (letters and digits: 25 / 22 / 5) | from the name | [S3](#sources) [S7](#sources) [S19](#sources) |
 | 21 | **Premium letters (Western buyers)** (`short_premium_letters`) | Letters common in acronyms and brands (A-I, L-P, R-T) are worth more. | 0 to +4 | from the name | [S3](#sources) [S7](#sources) |
 | 22 | **Weak letters** (`short_weak_letters`) | J, K, Q, V, W, X, Y and Z lower demand among Western buyers. | -1 each, down to -4 | from the name | [S3](#sources) [S7](#sources) |
 | 23 | **Chinese premium ('chips')** (`short_chips`) | Four-letter names with no vowels and no V suit Chinese pinyin initials, a deep wholesale market. | 0 or +4 | from the name | [S3](#sources) |
@@ -177,8 +177,8 @@ licensed to use.
 |---|---|---|---|---|---|
 | 63 | **Contains a famous brand** (`risk_trademark`) | A distinctive trademark in the name invites a UDRP complaint and loss of the domain. | -40 and the score is capped at 10 | from the name | [S16](#sources) [S11](#sources) |
 | 64 | **Misspelling of a famous brand** (`risk_trademark_typo`) | Typosquatting a brand (gooogle, amazom) is the clearest UDRP loss. | -40 and the score is capped at 10 | from the name | [S16](#sources) |
-| 65 | **Misspelling of a common word** (`risk_typo`) | Typo names have little end-user value. | 0 or -25 | from the name | [S11](#sources) |
-| 66 | **Hyphens** (`risk_hyphen`) | A hyphenated name is worth a fraction of the unhyphenated one. | -8 (one) or -15 (two or more) | from the name | [S11](#sources) [S8](#sources) |
+| 65 | **Misspelling of a common word** (`risk_typo`) | Typo names have little end-user value. Short coined brands one letter from a word lose less. | 0, -8 (coined, 6 letters or fewer) or -25 | from the name | [S11](#sources) [S19](#sources) |
+| 66 | **Hyphens** (`risk_hyphen`) | A hyphenated name is worth a fraction of the unhyphenated one. | -8 (one) or -15 (two or more); -25 if it splits one word | from the name | [S11](#sources) [S8](#sources) |
 | 67 | **Digits mixed with letters** (`risk_mixed_digits`) | Letters plus numbers fail the radio test (except well-known forms like 247 or 360). | 0 or -6 | from the name | [S11](#sources) [S8](#sources) |
 | 68 | **Digits standing in for words** (`risk_digit_words`) | 4u, 2day, b4: the listener can't tell how to spell it. | 0 or -5 | from the name | [S11](#sources) [S8](#sources) |
 | 69 | **Adult term** (`risk_adult`) | Adult keywords sell for high prices, but many marketplaces, ad networks and payment processors refuse them, so fewer buyers can act. Set the weight to 0 if adult names are your niche. | 0 or -3 | from the name | [S11](#sources) [S18](#sources) |
@@ -208,7 +208,7 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 81 | **Short coined name** (`brand_short_coined`) | Invented names of six letters or fewer are the most sought-after brandables. | 0 or +2 | from the name | [S7](#sources) [S10](#sources) |
+| 81 | **Short coined name** (`brand_short_coined`) | Invented names of six letters or fewer are the most sought-after brandables. | +6 (5 letters or fewer) or +3 (6 letters) | from the name | [S7](#sources) [S10](#sources) [S19](#sources) |
 
 ### Extension
 
@@ -309,6 +309,7 @@ licensed to use.
 * **S16**: seo.domains: pre-purchase due diligence and risks of expired domains; Domaindetails: expired domain risks. <https://seo.domains/seo-resources/due-diligence-framework/pre-purchase-due-diligence-checklist/> · <https://seo.domains/seo-resources/expired-domain-fundamentals/risks-buying-expired-domains/> · <https://domaindetails.com/kb/domain-investing/expired-domain-risks>
 * **S17**: Wikipedia: domain drop catching and drop lists; 'Game of Registrars' drop-catch study (arXiv 1706.09335). <https://en.wikipedia.org/wiki/Domain_drop_catching> · <https://en.wikipedia.org/wiki/Domain_name_drop_list> · <https://arxiv.org/pdf/1706.09335>
 * **S18**: Aggregated retail sales statistics per keyword and per extension (NameBio stats files, December 2026). Used to check the built-in extension table, keyword lists and penalties; the data itself is not shipped. You can import your own copy to score with it. <https://namebio.com/>
+* **S19**: GoDaddy Auctions public expired-auction inventory, 17 December 2026 (1,097,969 names): bid rates by name type, length and word count, used to check the short-name, numeric, brandable and word-count points. <https://auctions.godaddy.com/>
 
 ## Bundled data
 

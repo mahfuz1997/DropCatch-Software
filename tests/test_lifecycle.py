@@ -36,3 +36,21 @@ def test_timeline_marks_current_stage():
     assert [t["stage"] for t in tl] == ["active", "grace", "redemption", "pending_delete", "available"]
     assert [t["stage"] for t in tl if t["current"]] == ["pending_delete"]
     assert tl[3]["end"] == st.estimated_drop.isoformat()
+
+
+def test_auto_renewed_after_expiry_is_grace_not_active():
+    from datetime import datetime, timedelta, timezone
+    from dropcatch.lifecycle import Stage, classify
+    now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+    real_expiry = datetime(2026, 11, 9, 20, tzinfo=timezone.utc)  # 38 days ago
+    st = classify("codeinos.com", ["client hold"], real_expiry.replace(year=2027), None, now=now)
+    assert st.stage is Stage.GRACE and st.confidence == "LOW"
+    assert st.estimated_drop.date() == (real_expiry + timedelta(days=80)).date()
+    tl = {r["stage"]: r for r in st.timeline()}
+    assert tl["grace"]["current"] and tl["grace"]["start"].startswith("2026-11-09")
+    # renewed 2 months ago: an ordinary renewal, still active
+    st = classify("x.com", [], datetime(2027, 10, 1, tzinfo=timezone.utc), None, now=now)
+    assert st.stage is Stage.ACTIVE
+    # .io has no registry auto-renew
+    st = classify("x.io", [], real_expiry.replace(year=2027), None, now=now)
+    assert st.stage is Stage.ACTIVE

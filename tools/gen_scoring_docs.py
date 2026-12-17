@@ -60,6 +60,9 @@ SRC = {
     "S18": ("Aggregated retail sales statistics per keyword and per extension (NameBio stats files, December 2026). Used to "
             "check the built-in extension table, keyword lists and penalties; the data itself is not shipped. You can "
             "import your own copy to score with it", ["https://namebio.com/"]),
+    "S19": ("GoDaddy Auctions public expired-auction inventory, 17 December 2026 (1,097,969 names): bid rates by name "
+            "type, length and word count, used to check the short-name, numeric, brandable and word-count points",
+            ["https://auctions.godaddy.com/"]),
 }
 KINDS = {"auto": "from the name", "lookup": "free registry lookup", "import": "imported data", "manual": "your own check"}
 DESC = {"extension": ".com first, then .ai/.org/.net/.io/.co; liquidity and renewal cost",

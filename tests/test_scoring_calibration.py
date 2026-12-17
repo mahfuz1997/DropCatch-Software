@@ -10,12 +10,12 @@ from dropcatch.scoring import score_domain
 PREMIUM = ["lawyer.com", "loans.com", "insurance.com", "hotels.com", "cars.com", "voice.com", "solar.com",
            "88.com", "777.com", "vpn.com", "seo.com"]
 GOOD = ["carinsurance.com", "homeloans.com", "coffeeshop.com", "dogtraining.com", "petcare.com",
-        "chicagolawyer.com", "dallasroofing.com", "phoenixplumber.com", "8848.com"]
-FAIR = ["trybloom.com", "getnova.com", "kivo.com", "mortgage.ai", "bluebird.com", "cloud-hosting.com",
+        "chicagolawyer.com", "dallasroofing.com", "phoenixplumber.com", "8848.com", "kivo.com"]
+FAIR = ["trybloom.com", "getnova.com", "mortgage.ai", "bluebird.com", "cloud-hosting.com",
         "solarpanels.net", "xqzt.com", "48291.com", "voice.io"]
 POOR = ["zorvex.com", "pinkelephant.com", "clothswait.com", "yankedcomputing.com", "8848.net", "tinyfox.net",
-        "dogwalker.org", "yogamat.co", "amazonshop.com", "their.xyz", "thebestwebsiteintheworld.com"]
-AVOID = ["best-cheap-loans-online.info", "2day4u.biz", "fjkqwz.com", "mybestonlinestore2024.com", "kwikfotoz.net",
+        "dogwalker.org", "yogamat.co", "amazonshop.com", "their.xyz"]
+AVOID = ["best-cheap-loans-online.info", "thebestwebsiteintheworld.com", "2day4u.biz", "fjkqwz.com", "mybestonlinestore2024.com", "kwikfotoz.net",
          "gooogle.com", "bestbuy.org", "buy-cheap-viagra-online.com", "insurace.com", "nftworld.xyz",
          "hireskindly.net", "qzxv7k3.net"]
 
@@ -55,3 +55,15 @@ def test_orderings_investors_agree_on():
     assert s("voice.com") > s("their.com")        # a subject beats a grammar word
     assert s("pass.com") > s("passed.com")        # base form beats past tense
     assert s("dogtraining.com") > s("dog-training.com")
+
+
+# Checked against bid rates in GoDaddy's expired-auction list of 17 December 2026.
+def test_market_checked_orderings():
+    s = lambda d: score_domain(d).score  # noqa: E731
+    assert s("websit-e.com") < 45  # a hyphen splitting one word
+    assert s("nmps.com") >= 62 and s("nmps.com") > s("nmps.net") + 15  # LLLL is a .com market
+    assert s("13998.com") >= 62  # five-digit .com
+    assert s("69v.com") >= 55  # any three-character .com
+    assert s("helax.com") >= 50 and s("foundhishealth.com") < s("healthfound.com") + 5  # coined brand no longer sunk
+    assert s("consultingandtax.com") < s("taxconsulting.com")
+    assert s("smartmexicoinsurance.com") < s("mexicoinsurance.com")

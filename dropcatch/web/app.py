@@ -29,7 +29,7 @@ from ..scoring.service import ScoreService, extract_domains
 log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
-MAX_SCORE_LIST = 1_000_000
+MAX_SCORE_LIST = 2_000_000
 
 
 class Services:
