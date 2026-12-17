@@ -30,8 +30,9 @@ class StageRdap:
         st = self.stages.get(domain, Stage.ACTIVE)
         if isinstance(st, Exception):
             raise st
-        return DomainState(domain, st, estimated_drop=datetime(2026, 12, 22, 19, tzinfo=timezone.utc)
-                           if st == Stage.PENDING_DELETE else None)
+        drop = {Stage.PENDING_DELETE: datetime(2026, 12, 22, 19, tzinfo=timezone.utc),
+                Stage.ACTIVE: datetime(2027, 12, 24, 19, tzinfo=timezone.utc)}.get(st)  # the registry's "if not renewed"
+        return DomainState(domain, st, estimated_drop=drop)
 
 
 def service(db, stages, outcomes=(CAUGHT,)):
@@ -84,6 +85,7 @@ async def test_run_finds_free_names_and_expiring_ones(db):
     assert rows["lawyer.com"]["kind"] == "dropped"  # on both lists: it has dropped already
     assert rows["lawyer.com"]["status"] == "available" and rows["petcare.com"]["status"] == "taken"
     assert rows["carinsurance.com"]["status"] == "pending_delete" and rows["carinsurance.com"]["drop"].startswith("2026-12-22")
+    assert rows["petcare.com"]["drop"] is None  # a registered name has no drop day to show
     assert st["free"] == 1 and st["bought"] == 0 and reg.calls == 0  # auto-register is off by default
     assert n.sent and n.sent[0][0] == "daily_list" and "1 good names" in n.sent[0][1]
 

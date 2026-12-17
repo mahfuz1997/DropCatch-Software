@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 import respx
@@ -62,14 +63,15 @@ async def test_both_failing_raises_never_available(monkeypatch):
 
 
 def test_whois_parse_statuses():
-    text = """Domain Name: EXAMPLE.IO
+    upd = datetime.now(timezone.utc) - timedelta(days=1)  # entered pendingDelete yesterday: drops in 4 days
+    text = f"""Domain Name: EXAMPLE.IO
 Registry Expiry Date: 2026-10-01T00:00:00Z
-Updated Date: 2026-12-10T10:00:00Z
+Updated Date: {upd:%Y-%m-%dT%H:%M:%SZ}
 Domain Status: pendingDelete https://icann.org/epp#pendingDelete
 """
     st = whois.parse("example.io", text)
     assert st.stage is Stage.PENDING_DELETE
-    assert st.estimated_drop.date().isoformat() == "2026-12-15"
+    assert st.estimated_drop.date() == (upd + timedelta(days=5)).date()
 
 
 @respx.mock

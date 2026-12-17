@@ -114,6 +114,9 @@ class DomainState:
         ]
 
 
+OVERDUE = timedelta(hours=3)  # past this after the expected drop time, a held name waits for the next run
+
+
 def _at_drop_time(day: datetime, policy: TldPolicy) -> datetime:
     return day.astimezone(timezone.utc).replace(
         hour=policy.drop_hour_utc, minute=policy.drop_minute_utc, second=0, microsecond=0
@@ -149,6 +152,12 @@ def classify(
             state.estimated_drop = _at_drop_time(drop_day, policy)
             state.note = "pendingDelete: drop date is firm"
             state.confidence = "HIGH"
+            late = 0
+            while now > state.estimated_drop + OVERDUE and late < 7:  # the delete run can slip a day: roll to the next one
+                state.estimated_drop += timedelta(days=1); late += 1
+            if late:
+                state.note = f"pendingDelete: still held {late} day(s) after its expected drop; expected at the next delete run"
+                state.confidence = "MEDIUM"
         elif expires:
             drop_day = expires + timedelta(
                 days=policy.grace_days + policy.redemption_days + policy.pending_delete_days

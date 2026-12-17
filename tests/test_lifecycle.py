@@ -67,3 +67,12 @@ def test_new_registration_after_a_drop_is_taken_not_grace():
     st = classify("oldname.com", ["client hold"], created.replace(year=2027), None, now=now,
                   registered=datetime(2015, 12, 3, tzinfo=timezone.utc))
     assert st.stage is Stage.GRACE
+
+
+def test_pending_delete_still_held_after_its_drop_rolls_to_the_next_run():
+    lc = datetime(2026, 12, 12, 9, 43, tzinfo=timezone.utc)  # live case: still held at 20:05 on drop day
+    on_time = classify("example.com", ["pending delete"], None, lc, now=datetime(2026, 12, 17, 20, 5, tzinfo=timezone.utc))
+    assert on_time.estimated_drop == datetime(2026, 12, 17, 19, tzinfo=timezone.utc) and on_time.confidence == "HIGH"
+    late = classify("example.com", ["pending delete"], None, lc, now=datetime(2026, 12, 17, 22, 30, tzinfo=timezone.utc))
+    assert late.estimated_drop == datetime(2026, 12, 18, 19, tzinfo=timezone.utc)
+    assert late.confidence == "MEDIUM" and "next delete run" in late.note

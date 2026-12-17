@@ -165,7 +165,8 @@ class DropListService:
                 try:
                     st = await self.rdap.lookup_any(r["domain"])
                     r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
-                    r["drop"] = st.estimated_drop.isoformat() if st.estimated_drop else None
+                    dropping = st.stage.value in ("grace", "redemption", "pending_delete")  # a taken name has no drop day
+                    r["drop"] = st.estimated_drop.isoformat() if dropping and st.estimated_drop else None
                 except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
                     r["status"], r["drop"] = "unknown", None
                     r["note"] = f"lookup failed: {e}"[:120]

@@ -158,6 +158,21 @@ async def test_pending_delete_arms_a_window(db):
 
 
 @pytest.mark.asyncio
+async def test_missed_window_rearms_for_the_next_delete_run(db):
+    st = DomainState("x.com", Stage.PENDING_DELETE, estimated_drop=now() - timedelta(hours=1), confidence="HIGH")
+    w = watcher(db, FakeReg("a"), st)
+    w.add(["x.com"], 15, "a", min_score=0)
+    wid = db.one("SELECT id FROM watches")["id"]
+    await w.check(wid)
+    db.x("UPDATE schedules SET status='missed'")  # the registry did not delete it in that run
+    st.estimated_drop = now() + timedelta(hours=20)  # classify rolls a still-held name to the next run
+    await w.check(wid)
+    rows = db.q("SELECT status, start_at FROM schedules ORDER BY id")
+    assert [r["status"] for r in rows] == ["missed", "queued"]
+    assert rows[1]["start_at"] == (st.estimated_drop - timedelta(minutes=5)).isoformat()
+
+
+@pytest.mark.asyncio
 async def test_price_alert_threshold(db, monkeypatch):
     n = NullNotifier()
     svc = PriceService(db, FakePool([]), n)
