@@ -29,6 +29,7 @@ from ..scoring.service import ScoreService, extract_domains
 log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
+MAX_SCORE_LIST = 1_000_000
 
 
 class Services:
@@ -331,11 +332,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/score")
     def score_list(body: dict = Body(...)):
         doms = _domains_from(body)
-        if len(doms) > 200_000:
-            raise HTTPException(400, f"{len(doms):,} names is too many at once; split the list (max 200,000)")
-        rows = svc.scores.score_list(doms)
-        keep = int(body.get("limit", 2000))
-        return {"total": len(rows), "rows": rows[:keep], "settings": svc.scores.settings()}
+        if len(doms) > MAX_SCORE_LIST:
+            raise HTTPException(400, f"{len(doms):,} names is too many at once; split the list (max {MAX_SCORE_LIST:,})")
+        keep = max(1, min(int(body.get("limit", 2000)), 20_000))
+        res = svc.scores.score_bulk(doms, keep=keep)
+        return {**res, "settings": svc.scores.settings()}
 
     @app.post("/api/score/deep")
     async def score_deep(body: dict = Body(...)):

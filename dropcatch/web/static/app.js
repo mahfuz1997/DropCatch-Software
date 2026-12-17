@@ -491,10 +491,10 @@ PAGE.score = {
       <div class="card" id="sc-results"><p class="muted">Paste or open a list to score it.</p></div>
     </div>`;
     $("[data-go]").onclick = () => go("rules");
-    const show = (res) => { S.score.rows = res.rows; S.score.total = res.total; S.score.sel = new Set(); PAGE.score.table(); };
+    const show = (res) => { S.score.rows = res.rows; S.score.total = res.total; S.score.grades = res.grades || null; S.score.sel = new Set(); PAGE.score.table(); };
     $("#sc-go").onclick = run(async () => {
       const f = $("#sc-file").files[0];
-      const btn = $("#sc-go"); btn.disabled = true; btn.textContent = "Scoring…";
+      const btn = $("#sc-go"); btn.disabled = true; btn.textContent = "Scoring… (a million names takes about a minute)";
       try {
         const body = f ? { b64: await readFileB64(f), filename: f.name, limit: 5000 } : { text: $("#sc-text").value, limit: 5000 };
         show(await api("/api/score", { method: "POST", body }));
@@ -521,8 +521,9 @@ PAGE.score = {
     const types = [...new Set(sc.rows.map((r) => r.type))].sort();
     const tlds = [...new Set(sc.rows.map((r) => r.domain.split(".").slice(1).join(".")))].sort();
     const shown = sc.rows.filter((r) => r.score >= sc.min && (!sc.type || r.type === sc.type) && (!sc.tld || r.domain.endsWith("." + sc.tld)) && (!sc.q || r.domain.includes(sc.q)));
-    const grades = {}; sc.rows.forEach((r) => { const g = r.grade || gradeOf(r.score); grades[g] = (grades[g] || 0) + 1; });
-    $("#sc-stats").innerHTML = stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
+    const grades = sc.grades ? { ...sc.grades } : {};
+    if (!sc.grades) sc.rows.forEach((r) => { const g = r.grade || gradeOf(r.score); grades[g] = (grades[g] || 0) + 1; });
+    $("#sc-stats").innerHTML = (sc.total > sc.rows.length ? `<div class="muted" style="margin-bottom:6px">Grades count all ${sc.total.toLocaleString()} names; the table lists the best ${sc.rows.length.toLocaleString()}.</div>` : "") + stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
     const opt = (vals, cur) => `<option value="">All</option>` + vals.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
     $("#sc-results").innerHTML = `
       <div class="form" style="margin-bottom:10px">

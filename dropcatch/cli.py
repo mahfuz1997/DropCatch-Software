@@ -102,10 +102,11 @@ def cmd_score(args):
                 if r["pillar"] != "info" or r["note"]:
                     print(f"   {r['points']:+6.1f}  {r['name']}: {r['note']}")
         return
-    rows = [r for r in svc.score_list(names) if r["score"] >= args.min]
+    res = svc.score_bulk(names, keep=args.top or None, min_score=args.min)
+    print(f"scored {res['total']:,} names; {len(res['rows']):,} at {args.min:g}+", file=sys.stderr)
     out = csv.writer(sys.stdout)
     out.writerow(["domain", "score", "grade", "type", "words", "verdict"])
-    for r in rows[: args.top or None]:
+    for r in res["rows"]:
         out.writerow([r["domain"], r["score"], r["grade"], r["type"], " ".join(r["words"]), r["verdict"]])
 
 

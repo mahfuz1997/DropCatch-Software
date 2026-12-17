@@ -48,8 +48,10 @@ def extract_domains(data: bytes | str, filename: str = "") -> list[str]:
             out: list[str] = []
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for info in z.infolist():
-                    if info.is_dir() or info.file_size > 200_000_000:
+                    if info.is_dir():
                         continue
+                    if info.file_size > 1_000_000_000:
+                        raise ValueError(f"{info.filename} is over 1 GB unpacked; split it")
                     out += extract_domains(z.read(info), info.filename)
             return list(dict.fromkeys(out))
         data = data.decode("utf-8", "replace")
@@ -223,7 +225,20 @@ class ScoreService:
             self.db.x(self._UPSERT, self._row(s, lookup))
         return s
 
-    def score_list(self, domains: list[str], save: bool = True) -> list[dict]:
+    _UPSERT_SHORT = ("INSERT INTO domain_scores(domain, score, grade, type, words, verdict, breakdown, scored_at) "
+                     "VALUES (?,?,?,?,?,?,NULL,?) ON CONFLICT(domain) DO UPDATE SET score=excluded.score, "
+                     "grade=excluded.grade, type=excluded.type, words=excluded.words, verdict=excluded.verdict, "
+                     "breakdown=NULL, scored_at=excluded.scored_at")
+    BIG_LIST = 20_000  # lists this long only keep names scoring SAVE_MIN+ in history
+    SAVE_MIN = 50
+
+    def score_bulk(self, domains: list[str], save: bool = True, keep: int | None = 5000,
+                   min_score: float = 0) -> dict:
+        """Score a list of any size (tested to 1,000,000) on every CPU core.
+
+        Returns {"total", "grades" (over the whole list), "rows" (best `keep` at or above min_score)}.
+        Saved history keeps the short result; the breakdown is rebuilt when a name is opened."""
+        from .bulk import score_many
         w, en = self.weights()
         names = []
         for x in dict.fromkeys(x.strip().lower() for x in domains):
@@ -231,22 +246,32 @@ class ScoreService:
                 sld, tld = split_domain(x)
                 names.append(f"{sld}.{tld}")
         names = list(dict.fromkeys(names))
-        looks, mets = self._lookups(names), self._all_metrics(names)
-        sales = self.sales()
-        scored = [score_domain(d, weights=w, enabled=en, lookup=looks.get(d, {}), metrics=mets.get(d, {}), sales=sales)
-                  for d in names]
-        if save and scored:
+        save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
+        stamp = now_iso()
+
+        def extra(part):
+            return self._lookups(part), self._all_metrics(part)
+
+        def on_batch(rows):
+            if not save:
+                return
+            keep_rows = [(*r, stamp) for r in rows if r[1] >= save_min]
+            if not keep_rows:
+                return
             with self.db.lock:
                 self.db.conn.execute("BEGIN")
                 try:
-                    self.db.conn.executemany(self._UPSERT, [self._row(s, looks.get(s.domain, {})) for s in scored])
+                    self.db.conn.executemany(self._UPSERT_SHORT, keep_rows)
                     self.db.conn.execute("COMMIT")
                 except Exception:
                     self.db.conn.execute("ROLLBACK")
                     raise
-        out = [s.as_dict() for s in scored]
-        out.sort(key=lambda r: -r["score"])
-        return out
+
+        return score_many(names, w, en, self.sales(), extra, on_batch, keep, min_score)
+
+    def score_list(self, domains: list[str], save: bool = True) -> list[dict]:
+        """Every valid name, best first (short rows). For big lists use score_bulk with `keep`."""
+        return self.score_bulk(domains, save=save, keep=None)["rows"]
 
     async def deep(self, domain: str, cross_tlds: bool = True) -> Score:
         """Score with free registry facts: age, registrar, nameservers, and which other extensions are taken."""
@@ -297,6 +322,9 @@ class ScoreService:
         r = self.db.one("SELECT * FROM domain_scores WHERE domain=?", (domain.lower(),))
         if not r:
             return None
+        if not r["breakdown"]:  # scored in a bulk list: rebuild the breakdown now
+            self.score(r["domain"], lookup=json.loads(r["lookup"]) if r["lookup"] else None)
+            r = self.db.one("SELECT * FROM domain_scores WHERE domain=?", (domain.lower(),))
         r["breakdown"] = json.loads(r["breakdown"])
         r["lookup"] = json.loads(r["lookup"]) if r["lookup"] else None
         r["metrics"] = self.metrics(r["domain"])

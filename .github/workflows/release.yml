@@ -33,6 +33,10 @@ jobs:
           $out = dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" score carinsurance.com
           $out
           if ($LASTEXITCODE -ne 0 -or -not ($out -match "car insurance")) { Write-Error "scoring data missing from the build"; exit 1 }
+          python packaging\windows\smoke_bulk.py make "$env:RUNNER_TEMP\bulk.csv" 50000
+          $o = dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" score -f "$env:RUNNER_TEMP\bulk.csv" --min 62 --top 3 2>&1
+          $o
+          if ($LASTEXITCODE -ne 0 -or ($o -match "one core instead")) { Write-Error "bulk scoring did not run on all cores in dropcatch-cli.exe"; exit 1 }
           $env:APPDATA = "$env:RUNNER_TEMP\appdata"
           $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--background" -PassThru
           $ok = $false
@@ -42,9 +46,14 @@ jobs:
           }
           $log = "$env:APPDATA\DropCatch\dropcatch.log"
           foreach ($i in 1..40) { if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "window loaded") { break }; Start-Sleep -Milliseconds 500 }
+          $bulk = 0
+          if ($ok) { python packaging\windows\smoke_bulk.py post 3000 1000000; $bulk = $LASTEXITCODE }
           Get-Content $log -ErrorAction SilentlyContinue
+          Get-Process DropCatch -ErrorAction SilentlyContinue | Format-Table Id, WorkingSet64
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { Write-Error "DropCatch.exe did not serve the console"; exit 1 }
+          if ($bulk -ne 0) { Write-Error "DropCatch.exe could not score a million names"; exit 1 }
+          if ((Get-Content $log -Raw) -match "one core instead") { Write-Error "worker processes failed in DropCatch.exe"; exit 1 }
           if (-not ((Get-Content $log -Raw) -match "window loaded \(edgechromium\)")) { Write-Error "DropCatch.exe did not open its window"; exit 1 }
       - name: Build the installer
         shell: pwsh
