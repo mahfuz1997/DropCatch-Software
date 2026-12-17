@@ -170,3 +170,11 @@ def test_drops_api(client):  # noqa: F811
     assert client.put("/api/drops", json={"hour_utc": 30}, headers=H).json()["hour_utc"] == 23
     assert client.put("/api/drops", json={"auto_register": True, "registrar": "nope"}, headers=H).status_code == 400
     assert "droplists" not in client.get("/api/settings", headers=H).json()
+
+
+def test_second_level_endings_are_scored_not_dropped():
+    from dropcatch.scoring.engine import split_domain
+    assert split_domain("carworld.in.net") == ("carworld", "in.net")
+    assert split_domain("shop.us.com") == ("shop", "us.com")
+    res = ScoreService(DB(":memory:")).score_bulk(["carworld.in.net", "lawyer.com", "example.co.uk"], save=False)
+    assert res["total"] == 3

@@ -133,6 +133,7 @@ def classify(
     expires: datetime | None,
     last_changed: datetime | None,
     now: datetime | None = None,
+    registered: datetime | None = None,
 ) -> DomainState:
     """Classify a domain from its RDAP status list and dates, and estimate its drop."""
     now = now or datetime.now(timezone.utc)
@@ -168,6 +169,8 @@ def classify(
         return state
 
     renewed_from = _year_before(expires) if expires and policy.auto_renew else None
+    if renewed_from and registered and registered >= renewed_from - timedelta(days=1):
+        renewed_from = None  # created in that window: a new one-year registration, not an auto-renewal
     if renewed_from and timedelta(0) <= now - renewed_from <= timedelta(days=policy.grace_days):
         # Expired recently and auto-renewed by the registry: the registrar can still delete it
         # (expired-name auctions run in this window). Count from the real expiry.

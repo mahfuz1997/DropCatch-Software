@@ -98,6 +98,7 @@ class RdapClient:
             statuses=data.get("status", []),
             expires=_parse_dt(events.get("expiration")),
             last_changed=_parse_dt(events.get("last changed")),
+            registered=_parse_dt(events.get("registration")),
         )
         st.raw = data
         st.server = url.rsplit("/domain/", 1)[0]

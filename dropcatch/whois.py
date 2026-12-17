@@ -79,9 +79,10 @@ def parse(domain: str, text: str) -> DomainState:
     statuses = [s.strip() for s in STATUS.findall(text)]
     exp = EXPIRY.search(text)
     upd = UPDATED.search(text)
-    st = classify(domain, statuses, _date(exp.group(1) if exp else None), _date(upd.group(1) if upd else None))
-    st.source, st.raw = "whois", text
     cr = CREATED.search(text)
+    st = classify(domain, statuses, _date(exp.group(1) if exp else None), _date(upd.group(1) if upd else None),
+                  registered=_date(cr.group(1) if cr else None))
+    st.source, st.raw = "whois", text
     st.registered = _date(cr.group(1) if cr else None)
     rg = REGISTRAR.search(text)
     st.registrar = rg.group(1) if rg else ""

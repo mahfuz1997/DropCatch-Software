@@ -38,16 +38,27 @@ SOFT_PILLARS = {"market": -10.0, "econ": -8.0, "signals": -10.0}  # added on top
 _LABEL_RE = re.compile(r"^[a-z0-9-]{1,63}$")
 
 
+# Endings sold as if they were extensions: country second levels and CentralNic-style names like .in.net, .us.com
+TWO_PART = frozenset("""
+co.uk org.uk me.uk ltd.uk plc.uk net.uk ac.uk com.au net.au org.au co.nz net.nz org.nz com.br net.br co.za
+co.in net.in org.in firm.in gen.in ind.in co.jp ne.jp or.jp co.kr or.kr com.cn net.cn org.cn com.hk com.tw
+com.sg com.my com.ph com.vn com.mx com.ar com.co com.pe com.tr com.pk com.ng com.ua com.eg com.sa co.id
+co.th co.il co.ke com.np com.bd com.gh
+in.net us.com uk.com eu.com br.com cn.com de.com jpn.com sa.com za.com ru.com co.com gb.net uk.net se.net
+hu.net jp.net us.org
+""".split())
+
+
 def split_domain(domain: str) -> tuple[str, str]:
     d = domain.strip().lower().rstrip(".")
     d = re.sub(r"^[a-z]+://", "", d).split("/")[0]
     if d.startswith("www.") and d.count(".") >= 2:
         d = d[4:]
-    for two in ("co.uk", "org.uk", "com.au", "co.nz", "com.br", "co.za", "co.in"):
-        if d.endswith("." + two):
-            return d[: -len(two) - 1], two
-    sld, _, tld = d.rpartition(".")
-    return sld, tld
+    head, _, last = d.rpartition(".")
+    rest, _, second = head.rpartition(".")
+    if rest and f"{second}.{last}" in TWO_PART:
+        return rest, f"{second}.{last}"
+    return head, last
 
 
 def classify(sld: str) -> tuple[str, list[str]]:

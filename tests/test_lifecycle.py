@@ -54,3 +54,16 @@ def test_auto_renewed_after_expiry_is_grace_not_active():
     # .io has no registry auto-renew
     st = classify("x.io", [], real_expiry.replace(year=2027), None, now=now)
     assert st.stage is Stage.ACTIVE
+
+
+def test_new_registration_after_a_drop_is_taken_not_grace():
+    # cashexam.com dropped, then was registered again on 3 Dec: its expiry is a year out, like an auto-renewal
+    now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+    created = datetime(2026, 12, 3, 23, 34, tzinfo=timezone.utc)
+    st = classify("cashexam.com", ["client transfer prohibited"], created.replace(year=2027), created, now=now,
+                  registered=created)
+    assert st.stage is Stage.ACTIVE
+    # an old name auto-renewed by the registry is still grace
+    st = classify("oldname.com", ["client hold"], created.replace(year=2027), None, now=now,
+                  registered=datetime(2015, 12, 3, tzinfo=timezone.utc))
+    assert st.stage is Stage.GRACE
