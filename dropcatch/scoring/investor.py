@@ -34,6 +34,8 @@ def _head(c) -> str | None:
 
 _LONG: dict[int, tuple[frozenset, int]] = {}
 _ALL_LONG: set[str] = set()  # every 5+ letter entry of every set checked so far
+_START5: set[str] = set()    # their first five letters: most positions in a name can be skipped at once
+_MAXLEN = [5]
 
 
 def _long(words) -> tuple[frozenset, int]:
@@ -43,6 +45,8 @@ def _long(words) -> tuple[frozenset, int]:
         big = frozenset(w for w in words if len(w) >= 5)
         _LONG[k] = (big, max(map(len, big), default=0))
         _ALL_LONG.update(big)
+        _START5.update(w[:5] for w in big)
+        _MAXLEN[0] = max(_MAXLEN[0], _LONG[k][1])
     return _LONG[k]
 
 
@@ -50,9 +54,11 @@ def _subs(c) -> list[str]:
     """Substrings of 5+ letters that are in any checked word set, longest first (cached per name)."""
     hit = c.cache.get("subs")
     if hit is None or hit[0] != len(_LONG):
-        s, n = c.letters, len(c.letters)
-        found = [s[i:i + k] for k in range(n, 4, -1) for i in range(n - k + 1)]
-        hit = (len(_LONG), [x for x in found if x in _ALL_LONG])
+        s, n, mx = c.letters, len(c.letters), _MAXLEN[0]
+        found = [x for i in range(n - 4) if s[i:i + 5] in _START5
+                 for k in range(5, min(mx, n - i) + 1) if (x := s[i:i + k]) in _ALL_LONG]
+        found.sort(key=len, reverse=True)  # longest first (stable: leftmost first among equals)
+        hit = (len(_LONG), found)
         c.cache["subs"] = hit
     return hit[1]
 
@@ -469,7 +475,7 @@ def _(c):
 def _(c):
     if c.kind != "brandable" or len(c.letters) < 5:
         return None
-    hits = T.one_edit_matches(c.letters, T._common_words())
+    hits = T.common_neighbours(c.letters)
     return (-1, "close to " + ", ".join(sorted(hits)[:3])) if len(hits) >= 2 else None
 
 

@@ -42,7 +42,7 @@ def _score_batch(items: list[tuple[str, dict, dict]]) -> list[tuple]:
     w, en, sales = _W["weights"], _W["enabled"], _W["sales"]
     out = []
     for d, look, met in items:
-        s = score_domain(d, weights=w, enabled=en, lookup=look, metrics=met, sales=sales)
+        s = score_domain(d, weights=w, enabled=en, lookup=look, metrics=met, sales=sales, lean=True)
         out.append((s.domain, s.score, s.grade, s.type, " ".join(s.words), s.verdict))
     return out
 

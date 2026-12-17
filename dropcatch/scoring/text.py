@@ -158,6 +158,7 @@ def _trigrams() -> tuple[dict[str, float], float]:
     return probs, floor
 
 
+@lru_cache(maxsize=4096)  # several factors ask about the same name
 def pronounceability(s: str) -> float:
     """0..1: how English-like the letter sequence is (common trigrams, no impossible clusters)."""
     s = re.sub(r"[^a-z]", "", s)
@@ -204,14 +205,21 @@ def _deletes(s: str) -> set[str]:
     return {s[:i] + s[i + 1:] for i in range(len(s))}
 
 
-@lru_cache(maxsize=8)
+_DEL_INDEX: dict[int, tuple] = {}  # id(words) -> (words, index); keyed by identity: hashing a big tuple each call is slow
+
+
 def deletion_index(words: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     """Map each word and each one-letter deletion of it to the words it came from (symmetric delete)."""
+    hit = _DEL_INDEX.get(id(words))
+    if hit is not None and hit[0] is words:
+        return hit[1]
     idx: dict[str, set[str]] = {}
     for w in words:
         for k in _deletes(w) | {w}:
             idx.setdefault(k, set()).add(w)
-    return {k: tuple(v) for k, v in idx.items()}
+    out = {k: tuple(v) for k, v in idx.items()}
+    _DEL_INDEX[id(words)] = (words, out)  # holding `words` keeps its id from being reused
+    return out
 
 
 def one_edit_matches(s: str, words: tuple[str, ...]) -> list[str]:
@@ -228,9 +236,15 @@ def _common_words() -> tuple[str, ...]:
     return tuple(w for w, z in english().items() if z >= 4.0 and len(w) >= 4)
 
 
+@lru_cache(maxsize=4096)
+def common_neighbours(s: str) -> tuple[str, ...]:
+    """Common words (zipf 4+, 4+ letters) one edit from s; cached, as two factors ask for each name."""
+    return tuple(sorted(one_edit_matches(s, _common_words())))
+
+
 def near_word(s: str) -> str | None:
     """A common word one typo away from s (s itself not being a word), e.g. 'insurace' -> 'insurance'."""
     if len(s) < 5 or zipf(s) >= MIN_ZIPF:
         return None
-    hits = one_edit_matches(s, _common_words())
+    hits = common_neighbours(s)
     return max(hits, key=zipf) if hits else None

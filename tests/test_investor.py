@@ -213,3 +213,17 @@ async def test_lookup_without_http_client_skips_dns(db):
             self._client = None
     look = await ScoreService(db, Plain()).lookup("coffeeshop.net", cross_tlds=False)
     assert "mx" not in look and look["registrant_org"]
+
+
+@pytest.mark.parametrize("d", ["coffeeshop.com", "paypallogin.com", "zorvexqu.io", "8848.com", "best-cheap-loans.info"])
+def test_lean_bulk_scores_match_full_scores(d):
+    full, lean = score_domain(d), score_domain(d, lean=True)
+    assert (lean.score, lean.grade, lean.type, lean.verdict) == (full.score, full.grade, full.type, full.verdict)
+    assert lean.factors == [] and full.factors
+
+
+def test_data_factors_still_run_when_data_is_given():
+    # factors needing imported data are skipped without it (speed), but must run once data arrives
+    assert "auc_bids" not in ids(score_domain("coffeeshop.net"))
+    assert "auc_bids" in ids(score_domain("coffeeshop.net", metrics={"bids": 3}))
+    assert "auc_bids" not in ids(score_domain("coffeeshop.net"))

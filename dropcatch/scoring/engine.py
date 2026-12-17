@@ -107,40 +107,52 @@ def valid(domain: str) -> bool:
         and re.fullmatch(r"[a-z]{2,24}(\.[a-z]{2,3})?|xn--[a-z0-9-]+", tld) is not None
 
 
-_PLAN: list = [None, None, None]  # (weights, enabled, plan): reused while the settings don't change
+_PLAN: dict = {}  # (has lookup, has metrics/sales) -> (weights, enabled, plan): reused while the settings don't change
 
 
-def _plan(weights: dict, enabled: dict) -> list[tuple[Factor, float]]:
-    """The factors to run with their weights, worked out once per settings (a bulk run scores millions)."""
-    if _PLAN[2] is None or _PLAN[0] != weights or _PLAN[1] != enabled:
-        _PLAN[:] = [dict(weights), dict(enabled),
-                    [(f, float(weights.get(f.id, 1.0))) for f in FACTORS
-                     if f.fn is not None and enabled.get(f.id, True)]]
-    return _PLAN[2]
+def _plan(weights: dict, enabled: dict, look: bool, data: bool) -> list[tuple[Factor, float, bool]]:
+    """The factors to run with their weights, worked out once per settings (a bulk run scores millions).
+    Registry-lookup and imported-data factors are left out when there is no such data: they could only
+    return nothing, and skipping them roughly halves the time a plain drop list takes."""
+    key = (look, data)
+    hit = _PLAN.get(key)
+    if hit is None or hit[0] != weights or hit[1] != enabled:
+        plan = [(f, float(weights.get(f.id, 1.0)), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
+                if f.fn is not None and enabled.get(f.id, True)
+                and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)]
+        hit = _PLAN[key] = (dict(weights), dict(enabled), plan)
+    return hit[2]
 
 
 def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: dict | None = None,
-                 metrics: dict | None = None, enabled: dict[str, bool] | None = None, sales=None) -> Score:
-    """weights: factor id -> multiplier (1.0 default); enabled: factor id -> on/off."""
+                 metrics: dict | None = None, enabled: dict[str, bool] | None = None, sales=None,
+                 lean: bool = False) -> Score:
+    """weights: factor id -> multiplier (1.0 default); enabled: factor id -> on/off.
+    lean: leave out the per-factor breakdown (Score.factors) and the pillar details: bulk lists only need the score."""
     c = context(domain, lookup, metrics, sales)
     raw = {p: 0.0 for p in PILLARS}
-    rows = []
+    hits = []
     breaker = False
-    for f, w in _plan(weights or {}, enabled or {}):
+    for f, w, brk in _plan(weights or {}, enabled or {}, bool(lookup), bool(metrics) or bool(sales)):
         try:
             res = f.fn(c)
         except Exception as e:  # a broken factor must never stop a batch
             res = (0, f"error: {e}")
         if res is None:
             continue
-        pts, note = res
-        got = round(pts * w, 2)
+        got = round(res[0] * w, 2)
         raw[f.pillar] += got
-        if (f.id in DEAL_BREAKERS and got < 0 and (f.id != "pol_premium_renewal" or got <= -30)) \
-                or (f.id == "pol_tranco_near" and got <= -25):
+        if brk and got < 0 and ((f.id != "pol_premium_renewal" or got <= -30)
+                                and (f.id != "pol_tranco_near" or got <= -25)):
             breaker = True
-        rows.append({"id": f.id, "name": f.name, "category": f.category, "pillar": f.pillar,
-                     "kind": f.kind, "points": got, "note": note})
+        hits.append((f, got, res[1]))
+    fired = {f.pillar for f, _, _ in hits}
+    if lean:  # only the rows the verdict reads
+        rows = [{"name": f.name, "pillar": f.pillar, "points": got} for f, got, _ in hits
+                if f.pillar in ("risk", "words", "brand", "market")]
+    else:
+        rows = [{"id": f.id, "name": f.name, "category": f.category, "pillar": f.pillar,
+                 "kind": f.kind, "points": got, "note": note} for f, got, note in hits]
 
     pillars = {}
     for p, (cap, label) in PILLARS.items():
@@ -158,15 +170,15 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     base = (share["extension"] + (share["length"] + share["words"] + share["brand"]) * m) / sum(PILLAR_WEIGHTS.values()) * 100
     for p, w in PILLAR_WEIGHTS.items():
         pillars[p]["weight"] = w
-    has_market = any(r["pillar"] == "market" for r in rows)
+    has_market = "market" in fired
     sig = pillars["signals"]["points"]
-    if not any(r["pillar"] == "signals" for r in rows):
+    if "signals" not in fired:
         pillars.pop("signals")
     base += SIGNAL_GAIN * (sig * min(1.0, max(0.0, (100 - base) / SIGNAL_SPAN)) if sig > 0 else sig)
     total = base + pillars["market"]["points"] if has_market else base
     if not has_market:
         pillars.pop("market")
-    if any(r["pillar"] == "econ" for r in rows):
+    if "econ" in fired:
         total += pillars["econ"]["points"]
     else:
         pillars.pop("econ")
@@ -181,10 +193,11 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     if breaker:
         total = min(total, 10.0)
     total = round(total)
-    rows.sort(key=lambda r: (r["pillar"] == "info", -abs(r["points"])))
+    rows.sort(key=lambda r: (r["pillar"] == "info", -abs(r["points"])))  # also sets the verdict's tie order
     g = grade_for(total)
+    verdict = _verdict(total, rows, breaker)
     return Score(c.domain, total, g, TYPE_LABELS.get(c.kind, c.kind) + (" (hyphenated)" if "-" in c.sld else ""),
-                 c.words, pillars, rows, _verdict(total, rows, breaker), not has_market)
+                 c.words, {} if lean else pillars, [] if lean else rows, verdict, not has_market)
 
 
 def _verdict(score: int, rows: list[dict], breaker: bool) -> str:

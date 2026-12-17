@@ -833,13 +833,18 @@ def _find_brand(c) -> str | None:
     if "brand" in c.cache:
         return c.cache["brand"]
     s = c.sld.replace("-", "")
-    hit = None
-    for b in L.BRANDS:
-        if (len(b) >= 5 and b in s) or (len(b) < 5 and (b == s or b in c.words)):
-            hit = b
-            break
+    hits = [b for b in (s, *c.words) if b in _SHORT_BRANDS]
+    n = len(s)
+    if n >= 5:
+        hits += [x for k in range(min(n, _MAX_BRAND), 4, -1) for i in range(n - k + 1) if (x := s[i:i + k]) in _BIG_BRANDS]
+    hit = min(hits, key=lambda b: (-len(b), b)) if hits else None  # the longest brand, then alphabetical
     c.cache["brand"] = hit
     return hit
+
+
+_BIG_BRANDS = frozenset(b for b in L.BRANDS if len(b) >= 5)
+_SHORT_BRANDS = frozenset(b for b in L.BRANDS if len(b) < 5)
+_MAX_BRAND = max(map(len, _BIG_BRANDS))
 
 
 @factor("risk_trademark_typo", "Risks", "risk", "Misspelling of a famous brand",
