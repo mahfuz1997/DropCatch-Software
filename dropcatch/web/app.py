@@ -23,6 +23,7 @@ from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
+from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
 
 log = logging.getLogger("dropcatch.web")
@@ -301,14 +302,17 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/watches")
     def add_watches(body: dict = Body(...)):
         mp = body.get("max_price")
+        names, bad = clean(lines(body.get("domains", "")))
+        if bad and not names:
+            raise HTTPException(400, f"not a domain name: {', '.join(bad[:5])}")
         try:
-            n = svc.watcher.add(lines(body.get("domains", "")), int(body.get("every_min", 15)), body["registrar"],
+            n = svc.watcher.add(names, int(body.get("every_min", 15)), body["registrar"],
                                 body.get("mode", "auto"), bool(body.get("auto_window", True)),
                                 float(mp) if mp not in (None, "") else None, coupon=body.get("coupon"),
                                 min_score=float(ms) if (ms := body.get("min_score")) not in (None, "") else None)
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
-        return {"added": n}
+        return {"added": n, "skipped": bad}
 
     # ------------------------------------------------------------------ domain scoring
     def _domains_from(body: dict) -> list[str]:

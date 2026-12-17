@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
 from .lifecycle import Stage
+from .names import clean, normalize
 from .notify import Notifier
 from .rdap import RdapClient
 from .registrars import CAUGHT
@@ -27,7 +28,9 @@ class RaceService:
 
     def start(self, domains: list[str], registrars: list[str], interval_ms: int, max_seconds: int = 600,
               coupon: str | None = None) -> int:
-        domains = list(dict.fromkeys(d.strip().lower() for d in domains if d.strip()))
+        domains, bad = clean(domains)
+        if bad:
+            raise ValueError(f"not a domain name: {', '.join(bad[:5])}")
         if not domains:
             raise ValueError("no domains given")
         if not registrars:
@@ -83,11 +86,14 @@ class Scheduler:
             source: str = "manual", coupon: str | None = None) -> int:
         if end_at <= start_at:
             raise ValueError("end time must be after start time")
+        name = normalize(domain)
+        if not name:
+            raise ValueError(f"not a domain name: {domain}")
         self.pool.get(registrar)  # validate now, not at drop time
         return self.db.x(
             "INSERT INTO schedules(domain, start_at, end_at, interval_ms, registrar, status, created_at, source, coupon) "
             "VALUES (?,?,?,?,?, 'queued', ?, ?, ?)",
-            (domain.strip().lower(), start_at.isoformat(), end_at.isoformat(), int(interval_ms), registrar,
+            (name, start_at.isoformat(), end_at.isoformat(), int(interval_ms), registrar,
              now_iso(), source, (coupon or "").strip()))
 
     def pause(self, sid: int, paused: bool) -> None:
@@ -185,10 +191,7 @@ class Watcher:
             min_score: float | None = None) -> int:
         self.pool.get(registrar)
         n = 0
-        for d in domains:
-            d = d.strip().lower().rstrip(".")
-            if not d or "." not in d:
-                continue
+        for d in clean(domains)[0]:
             try:
                 score = self.scorer.score(d).score
             except Exception:  # noqa: BLE001 - scoring is advisory; never block a watch on it

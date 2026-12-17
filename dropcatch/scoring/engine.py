@@ -61,9 +61,15 @@ def classify(sld: str) -> tuple[str, list[str]]:
 
 def context(domain: str, lookup: dict | None = None, metrics: dict | None = None, sales=None) -> Ctx:
     sld, tld = split_domain(domain)
+    name = f"{sld}.{tld}"
+    if sld.startswith("xn--"):  # judge the Unicode name the buyer sees, not its punycode spelling
+        try:
+            sld = sld.encode("ascii").decode("idna")
+        except UnicodeError:
+            pass
     kind, words = classify(sld)
     letters = re.sub(r"[^a-z]", "", sld)
-    return Ctx(f"{sld}.{tld}", sld, tld, letters, words, kind, lookup or {}, metrics or {}, sales=sales or None)
+    return Ctx(name, sld, tld, letters, words, kind, lookup or {}, metrics or {}, sales=sales or None)
 
 
 @dataclass

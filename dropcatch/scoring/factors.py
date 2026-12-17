@@ -865,7 +865,7 @@ def _(c):
         "A hyphenated name is worth a fraction of the unhyphenated one.",
         "-8 (one) or -15 (two or more)", "S11 S8")
 def _(c):
-    k = c.sld.count("-")
+    k = c.sld.removeprefix("xn--").count("-")
     return ((-8 if k == 1 else -15), f"{k} hyphen{'s' if k > 1 else ''}") if k else None
 
 

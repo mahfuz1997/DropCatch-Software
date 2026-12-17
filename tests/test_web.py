@@ -81,7 +81,7 @@ def test_schedule_window_crossing_midnight(client):
 
 def test_watch_and_price_endpoints(client):
     login(client)
-    assert client.post("/api/watches", json={"domains": "a.com, b.net", "registrar": "dryrun"}, headers=H).json() == {"added": 2}
+    assert client.post("/api/watches", json={"domains": "a.com, b.net", "registrar": "dryrun"}, headers=H).json() == {"added": 2, "skipped": []}
     assert len(client.get("/api/watches").json()) == 2
     assert client.post("/api/prices", json={"domains": "c.com", "source": "sedo", "every_min": 1}, headers=H).json() == {"added": 1}
     assert client.get("/api/prices").json()[0]["every_min"] == 5  # floor

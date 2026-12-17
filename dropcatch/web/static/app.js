@@ -143,6 +143,7 @@ function go(page) {
   if (p.poll) S.timer = setInterval(run(p.poll), p.every || 1000);
   return run(p.render)();
 }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") [...document.querySelectorAll(".modal")].pop()?.remove(); });
 $("#nav").onclick = (e) => { const a = e.target.closest("a[data-page]"); if (a) go(a.dataset.page); };
 
 const PAGE = {};
@@ -378,7 +379,7 @@ PAGE.watch = {
     });
     $("#w-add").onclick = run(async () => {
       const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value, coupon: $("#w-coupon").value.trim(), min_score: $("#w-minscore").value } });
-      $("#w-domains").value = ""; toast(`Watching ${r.added} domain(s)`); PAGE.watch.poll();
+      $("#w-domains").value = ""; toast(`Watching ${r.added} domain(s)` + (r.skipped?.length ? `; skipped ${r.skipped.length} line(s) that are not domain names: ${r.skipped.slice(0, 3).join(", ")}` : "")); PAGE.watch.poll();
     });
     if (S.prefillWatch) { $("#w-domains").value = S.prefillWatch; S.prefillWatch = ""; }
     PAGE.watch.poll();

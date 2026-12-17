@@ -116,9 +116,13 @@ def cmd_watch(args):
     db = DB(args.db)
     pool = RegistrarPool(db)
     n = Notifier(db)
+    from .names import clean
+    names, bad = clean(_read_domains(args))
+    for b in bad:
+        print(f"skipped (not a domain name): {b}", file=sys.stderr)
     try:
         added = Watcher(db, pool, n, None, Scheduler(db, pool, n)).add(
-            _read_domains(args), args.every, args.registrar, args.mode, not args.no_window, args.max_price,
+            names, args.every, args.registrar, args.mode, not args.no_window, args.max_price,
             min_score=args.min_score)
     except (KeyError, ValueError) as e:
         sys.exit(str(e))
@@ -144,7 +148,10 @@ def cmd_list(args):
 def cmd_race(args):
     db = DB(args.db)
     pool = RegistrarPool(db)
-    domains = _read_domains(args)
+    from .names import clean
+    domains, bad = clean(_read_domains(args))
+    if bad:
+        sys.exit(f"not a domain name: {', '.join(bad[:5])}")
     keys = args.registrar or [a["registrar"] for a in db.accounts(enabled_only=True)] or ["dryrun"]
 
     async def go():
