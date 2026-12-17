@@ -8,6 +8,7 @@ import asyncio
 import getpass
 import json
 import logging
+import os
 import sys
 from datetime import timedelta
 
@@ -128,6 +129,37 @@ def cmd_watch(args):
     except (KeyError, ValueError) as e:
         sys.exit(str(e))
     print(f"watching {added} domain(s); run `dropcatch serve` to keep them checked")
+
+
+def cmd_daily(args):
+    from .feeds import FeedService
+    from .scoring.service import ScoreService
+
+    db = DB(args.db)
+    feed = FeedService(db, ScoreService(db), None, None)
+    cfg = feed.config()
+    if args.min is not None:
+        cfg["min_score"] = args.min
+    if args.top is not None:
+        cfg["top"] = args.top
+    path = args.file
+    if not path:
+        import tempfile
+        fd, path = tempfile.mkstemp(prefix="dropcatch-godaddy-", suffix=".zip")
+        os.close(fd)
+        print("downloading GoDaddy's expired-auction list...", file=sys.stderr)
+        asyncio.run(feed._download(path))
+    try:
+        res = feed._score(path, cfg)
+    finally:
+        if not args.file:
+            os.remove(path)
+    print(f"scored {res['total']:,} names; {len(res['rows'])} at {cfg['min_score']}+", file=sys.stderr)
+    out = csv.writer(sys.stdout)
+    out.writerow(["domain", "score", "grade", "type", "auction", "price", "bids", "ends", "value", "link"])
+    for r in res["rows"]:
+        out.writerow([r["domain"], r["score"], r["grade"], r["type"], r.get("auction"), r.get("price"), r.get("bids"),
+                      r.get("ends"), r.get("value"), r.get("link")])
 
 
 def cmd_list(args):
@@ -257,6 +289,12 @@ def main(argv=None):
     s.add_argument("--sales", action="append", help="import a keyword or extension sales-stats CSV (e.g. NameBio's); "
                    "kept in the database for later runs. Repeatable")
     s.set_defaults(fn=cmd_score)
+
+    s = sub.add_parser("daily", help="download today's GoDaddy expired-auction list, score it, print the best (CSV)")
+    s.add_argument("--min", type=int, help="keep names scoring at least this (default: your daily-list setting, 75)")
+    s.add_argument("--top", type=int, help="keep at most this many (default: your daily-list setting, 100)")
+    s.add_argument("--file", help="use a list you already downloaded (all_expiring_auctions.json.zip)")
+    s.set_defaults(fn=cmd_daily)
 
     s = sub.add_parser("list", help="show watched domains and upcoming windows")
     s.set_defaults(fn=cmd_list)

@@ -471,7 +471,7 @@ PAGE.score = {
         <div class="grid g2">
           <label>Domains (paste a list, or any text or CSV that contains them)<textarea id="sc-text" placeholder="carinsurance.com&#10;dallasroofing.com&#10;zorvex.io"></textarea></label>
           <div class="stack">
-            <label>…or open a file (.txt, .csv, or a .zip of them, e.g. a daily deleting-domains list)<input id="sc-file" type="file" accept=".txt,.csv,.zip,.tsv,text/plain"></label>
+            <label>…or open a file (.txt, .csv, .json, or a .zip of them, e.g. a daily deleting-domains list)<input id="sc-file" type="file" accept=".txt,.csv,.json,.zip,.tsv,text/plain"></label>
             <div class="row gap"><button class="btn primary" id="sc-go">Score</button><button class="btn" id="sc-hist">Show saved scores</button><button class="btn ghost danger" id="sc-clear">Clear saved</button></div>
             <details><summary class="muted">Add numbers from other tools (backlinks, search volume, CPC, sales…)</summary>
               <p class="muted">Import a CSV with a <b>domain</b> column and any of: backlinks/BL, referring domains/RD, search volume, CPC, Wayback/WB year, snapshots, comps, TLD count, traffic, appraisal/EstiBot, end users, DA/DR, last sale, backorders, spam score, blacklisted, trademark. Those names then score with market signals too.</p>
@@ -487,6 +487,7 @@ PAGE.score = {
           </div>
         </div>
       </div>
+      <div class="card" id="fd-card"></div>
       <div id="sc-stats"></div>
       <div class="card" id="sc-results"><p class="muted">Paste or open a list to score it.</p></div>
     </div>`;
@@ -515,6 +516,40 @@ PAGE.score = {
     $("#sc-gate").onclick = run(async (e) => { const on = !e.target.classList.contains("on"); await api("/api/score/settings", { method: "PUT", body: { gate: on } }); e.target.classList.toggle("on", on); toast(on ? "Auto-register now skips low scores" : "Score gate off"); });
     $("#sc-gate-min").onchange = run(async (e) => { await api("/api/score/settings", { method: "PUT", body: { min_score: +e.target.value } }); toast("Saved"); });
     if (S.score.rows.length) PAGE.score.table();
+    PAGE.score.feed();
+  },
+  async feed() {
+    const box = $("#fd-card"); if (!box) return;
+    const { config: c, state: st } = await api("/api/feed");
+    const regs = (S.accounts || []).filter((a) => a.enabled);
+    const when = (t) => t ? new Date(t).toLocaleString() : "";
+    const status = st.running ? `<b>Running now…</b> downloading about 70 MB and scoring about a million names; this takes a minute or two.`
+      : st.finished ? (st.ok ? `Last run ${when(st.finished)}: scored <b>${(st.total || 0).toLocaleString()}</b> names, <b>${st.kept}</b> at ${c.min_score}+${st.watched ? `, ${st.watched} added to Auto-register` : ""}.`
+        : `<span class="err">Last run ${when(st.finished)} failed: ${esc(st.message)}</span>`) : `<span class="muted">Not run yet.</span>`;
+    box.innerHTML = `<div class="row between"><h3 style="margin:0">Daily list: GoDaddy expired auctions</h3>${toggle("fd-on", c.enabled)}</div>
+      <p class="muted">Every day, download GoDaddy's public list of expired and closeout auctions (about 1.1 million names, no account needed), score it, and keep the best. You can bid on them at GoDaddy now, or let Auto-register try to catch any that go unsold and drop.</p>
+      <div class="form">
+        <label>Run daily at (UTC hour)<input id="fd-hour" type="number" min="0" max="23" value="${c.hour_utc}"></label>
+        <label>Keep names scoring at least<input id="fd-min" type="number" min="0" max="100" value="${c.min_score}"></label>
+        <label>Keep at most<input id="fd-top" type="number" min="1" max="5000" value="${c.top}"></label>
+        <label class="inline"><input type="checkbox" id="fd-email" ${c.email ? "checked" : ""}> Email me the list</label>
+        <label class="inline"><input type="checkbox" id="fd-watch" ${c.auto_watch ? "checked" : ""}> Add them to Auto-register</label>
+        <label>…using<select id="fd-reg">${(regs.length ? regs : [{ registrar: "dryrun", label: "Dry run (simulated)" }]).map((a) => `<option value="${a.registrar}" ${a.registrar === c.watch_registrar ? "selected" : ""}>${esc(a.label || (S.registrars.find((r) => r.key === a.registrar) || {}).label || a.registrar)}</option>`).join("")}</select></label>
+      </div>
+      <div class="row gap" style="margin-top:8px"><button class="btn" id="fd-save">Save</button><button class="btn primary" id="fd-run" ${st.running ? "disabled" : ""}>Run now</button>${st.kept ? `<button class="btn ghost" id="fd-show">Show today's list</button>` : ""}</div>
+      <p id="fd-status" style="margin-bottom:0">${status}</p>`;
+    const body = () => ({ enabled: $("#fd-on").classList.contains("on"), hour_utc: +$("#fd-hour").value, min_score: +$("#fd-min").value, top: +$("#fd-top").value, email: $("#fd-email").checked, auto_watch: $("#fd-watch").checked, watch_registrar: $("#fd-reg").value });
+    const save = async () => api("/api/feed", { method: "PUT", body: body() });
+    $("#fd-on").onclick = run(async (e) => { e.target.classList.toggle("on"); await save(); toast(e.target.classList.contains("on") ? `Daily list on: runs every day at ${$("#fd-hour").value}:00 UTC` : "Daily list off"); });
+    $("#fd-save").onclick = run(async () => { await save(); toast("Saved"); });
+    $("#fd-run").onclick = run(async () => { await save(); await api("/api/feed/run", { method: "POST" }); toast("Downloading today's list…"); PAGE.score.feed(); });
+    $("#fd-show")?.addEventListener("click", run(async () => {
+      const r = await api("/api/feed?rows=true");
+      S.score.rows = r.state.rows || []; S.score.total = r.state.total || 0; S.score.grades = r.state.grades || null; S.score.sel = new Set();
+      PAGE.score.table();
+    }));
+    clearTimeout(S.feedTimer);
+    if (st.running) S.feedTimer = setTimeout(() => S.page === "score" && PAGE.score.feed(), 3000);
   },
   table() {
     const sc = S.score;
@@ -524,6 +559,7 @@ PAGE.score = {
     const grades = sc.grades ? { ...sc.grades } : {};
     if (!sc.grades) sc.rows.forEach((r) => { const g = r.grade || gradeOf(r.score); grades[g] = (grades[g] || 0) + 1; });
     $("#sc-stats").innerHTML = (sc.total > sc.rows.length ? `<div class="muted" style="margin-bottom:6px">Grades count all ${sc.total.toLocaleString()} names; the table lists the best ${sc.rows.length.toLocaleString()}.</div>` : "") + stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
+    const auc = sc.rows.some((r) => r.bids !== undefined);
     const opt = (vals, cur) => `<option value="">All</option>` + vals.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
     $("#sc-results").innerHTML = `
       <div class="form" style="margin-bottom:10px">
@@ -536,8 +572,8 @@ PAGE.score = {
         <button class="btn sm primary" data-send="watch">Watch &amp; auto-register</button><button class="btn sm" data-send="race">Race now</button>
         <button class="btn sm" id="sc-deep" title="Free RDAP lookups: age, registrar, nameservers and which other extensions are taken (max 50 names)">Deep check</button>
         <button class="btn sm ghost" id="sc-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th><input type="checkbox" id="sc-all"></th><th>Domain</th><th>Score</th><th>Type</th><th>Words</th><th>Verdict</th></tr></thead><tbody>
-      ${shown.slice(0, 1500).map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.domain)}" ${sc.sel.has(r.domain) ? "checked" : ""}></td><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td><td class="muted">${esc(Array.isArray(r.words) ? r.words.join(" + ") : (r.words || "").split(" ").join(" + "))}</td><td class="muted" style="font-size:12px">${esc(r.verdict)}</td></tr>`).join("") || `<tr><td colspan="6" class="muted">No names at this score. Lower the minimum.</td></tr>`}
+      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th><input type="checkbox" id="sc-all"></th><th>Domain</th><th>Score</th><th>Type</th><th>Words</th>${auc ? "<th>GoDaddy auction</th>" : ""}<th>Verdict</th></tr></thead><tbody>
+      ${shown.slice(0, 1500).map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.domain)}" ${sc.sel.has(r.domain) ? "checked" : ""}></td><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td><td class="muted">${esc(Array.isArray(r.words) ? r.words.join(" + ") : (r.words || "").split(" ").join(" + "))}</td>${auc ? `<td style="font-size:12px">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.auction || "")} ${esc(r.price || "")}</a>` : ""} · ${r.bids ?? 0} bids<br><span class="muted">ends ${esc(String(r.ends || "").slice(0, 16).replace("T", " "))} · value ${esc(r.value || "-")}</span></td>` : ""}<td class="muted" style="font-size:12px">${esc(r.verdict)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">No names at this score. Lower the minimum.</td></tr>`}
       </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}. Raise the minimum or filter to narrow it.</p>` : ""}${sc.total > sc.rows.length ? `<p class="muted">The list had ${sc.total.toLocaleString()} names; the best ${sc.rows.length.toLocaleString()} are listed. All are saved under "Show saved scores".</p>` : ""}`;
     const re = () => PAGE.score.table();
     $("#sc-min").oninput = (e) => { $("#sc-min-v").textContent = e.target.value; };
@@ -563,7 +599,7 @@ PAGE.score = {
       } finally { e.target.disabled = false; }
     });
     $("#sc-csv").onclick = () => {
-      const csvRows = [["domain", "score", "grade", "type", "words", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, Array.isArray(r.words) ? r.words.join(" ") : r.words || "", r.verdict])];
+      const csvRows = [["domain", "score", "grade", "type", "words", "verdict", "auction", "price", "bids", "ends", "value", "link"], ...shown.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, Array.isArray(r.words) ? r.words.join(" ") : r.words || "", r.verdict, r.auction, r.price, r.bids, r.ends, r.value, r.link])];
       const blob = new Blob([csvRows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "scored-domains.csv"; a.click();
     };
@@ -838,7 +874,7 @@ PAGE.settings = {
         <label class="inline"><input type="checkbox" data-g="smtp" data-k="starttls" ${s.smtp.starttls ? "checked" : ""}> STARTTLS</label>
         <button class="btn" id="st-test">Send test email</button></div>
         <div class="row gap" style="margin-top:12px"><span class="muted">Email me when:</span>
-        ${[["caught", "a domain is caught"], ["available", "a watched name frees up"], ["lost", "a name is lost"], ["price_change", "a price moves"]].map(([k, l]) => `<label class="inline"><input type="checkbox" data-g="notify" data-k="${k}" ${s.notify[k] ? "checked" : ""}> ${l}</label>`).join("")}</div></div>
+        ${[["caught", "a domain is caught"], ["available", "a watched name frees up"], ["lost", "a name is lost"], ["price_change", "a price moves"], ["daily_list", "the daily list is ready"]].map(([k, l]) => `<label class="inline"><input type="checkbox" data-g="notify" data-k="${k}" ${s.notify[k] ? "checked" : ""}> ${l}</label>`).join("")}</div></div>
       <div class="card"><h3>Marketplace keys (price alerts)</h3>
         <div class="form">${inp("sedo", "partner_id", "Sedo partner ID", s.sedo.partner_id)}${inp("sedo", "sign_key", "Sedo sign key", s.sedo.sign_key, "password")}${inp("godaddy_auctions", "api_key", "GoDaddy Auctions API key", s.godaddy_auctions.api_key, "password")}</div></div>
       <div class="card"><h3>Auto-armed drop windows</h3><p class="muted">When a watched name enters pending delete, a window is scheduled around its predicted drop.</p>

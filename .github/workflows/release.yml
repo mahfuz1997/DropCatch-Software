@@ -55,6 +55,12 @@ jobs:
           if ($bulk -ne 0) { Write-Error "DropCatch.exe could not score a million names"; exit 1 }
           if ((Get-Content $log -Raw) -match "one core instead") { Write-Error "worker processes failed in DropCatch.exe"; exit 1 }
           if (-not ((Get-Content $log -Raw) -match "window loaded \(edgechromium\)")) { Write-Error "DropCatch.exe did not open its window"; exit 1 }
+      - name: Daily list against GoDaddy's live file (informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\daily.db" daily --min 80 --top 5 2>&1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Build the installer
         shell: pwsh
         run: |

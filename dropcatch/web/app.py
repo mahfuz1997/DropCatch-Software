@@ -23,6 +23,7 @@ from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
+from ..feeds import FeedService
 from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
 
@@ -43,11 +44,12 @@ class Services:
         self.watcher = Watcher(db, self.pool, self.notifier, self.rdap, self.scheduler)
         self.prices = PriceService(db, self.pool, self.notifier)
         self.scores = ScoreService(db, self.rdap)
+        self.feed = FeedService(db, self.scores, self.watcher, self.notifier)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
-        self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices)]
+        self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed)]
 
     async def stop(self):
         for t in self.tasks:
@@ -508,7 +510,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ settings
     @app.get("/api/settings")
     def get_settings():
-        s = db.all_settings()
+        s = {k: v for k, v in db.all_settings().items() if not k.startswith("feed_")}
         for k in ("smtp", "sedo", "godaddy_auctions"):
             s[k] = mask(s[k])
         return s
@@ -516,7 +518,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.put("/api/settings")
     async def put_settings(body: dict = Body(...)):
         for k, v in body.items():
-            if k not in db.all_settings():
+            if k not in db.all_settings() or k.startswith("feed_"):
                 continue
             old = db.setting(k)
             if isinstance(v, dict) and isinstance(old, dict):
@@ -524,6 +526,29 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             db.set_setting(k, v)
             if k == "contact":
                 svc.pool.invalidate()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ daily list (GoDaddy expired auctions)
+    @app.get("/api/feed")
+    def feed_get(rows: bool = False):
+        st = svc.feed.state()
+        if not rows:
+            st = {k: v for k, v in st.items() if k != "rows"}
+        return {"config": svc.feed.config(), "state": st}
+
+    @app.put("/api/feed")
+    def feed_put(body: dict = Body(...)):
+        try:
+            return svc.feed.save_config(body)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e).strip("'")) from e
+
+    @app.post("/api/feed/run")
+    async def feed_run():
+        if svc.feed.running:
+            raise HTTPException(409, "already running")
+        asyncio.create_task(svc.feed.run())
+        await asyncio.sleep(0)
         return {"ok": True}
 
     @app.post("/api/settings/test-email")

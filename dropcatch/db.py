@@ -86,10 +86,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "contact": {},
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
-    "notify": {"caught": True, "available": True, "price_change": True, "lost": True},
+    "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "scoring": {"gate": True, "min_score": 62},
     "sales_files": {},
+    "feed_godaddy": {},
+    "feed_godaddy_state": {},
 }
 
 SECRET_KEYS = {"password", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
