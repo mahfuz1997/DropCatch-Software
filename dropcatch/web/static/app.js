@@ -701,12 +701,16 @@ PAGE.drops = {
         <label>Keep names scoring at least<input id="dr-kmin" type="number" min="0" max="100" value="${c.min_score}"></label>
         <label>Keep at most<input id="dr-top" type="number" min="1" max="5000" value="${c.top}"></label>
         <label>Ask the registry about the best<input id="dr-chk" type="number" min="0" max="2000" value="${c.check_top}"></label>
-        <label class="inline"><input type="checkbox" id="dr-email" ${c.email ? "checked" : ""}> Email me the list</label>
-        <label class="inline"><input type="checkbox" id="dr-auto" ${c.auto_register ? "checked" : ""}> Register free names scoring ${amin}+ by themselves</label>
-        <label class="inline"><input type="checkbox" id="dr-wexp" ${c.watch_expiring ? "checked" : ""}> Watch expiring names scoring at least <input id="dr-wmin" type="number" min="0" max="100" value="${c.watch_min}" style="width:60px"> (email when they drop)</label>
+        <label>Auto-buy minimum score<input id="dr-amin" type="number" min="0" max="100" value="${amin}"></label>
+        <label>Watch expiring names scoring at least<input id="dr-wmin" type="number" min="0" max="100" value="${c.watch_min}"></label>
         <label>Account for registering<select id="dr-acct">${regOptions(c.registrar)}</select></label>
       </div>
-      <p class="muted">The ${amin}+ minimum is the auto-register minimum under Domain scoring. Everything below it waits for you to review.</p>
+      <div class="stack" style="gap:6px;margin-top:10px">
+        <label class="inline"><input type="checkbox" id="dr-email" ${c.email ? "checked" : ""}> Email me the list</label>
+        <label class="inline"><input type="checkbox" id="dr-auto" ${c.auto_register ? "checked" : ""}> Register free names by themselves when they score at or above the auto-buy minimum</label>
+        <label class="inline"><input type="checkbox" id="dr-wexp" ${c.watch_expiring ? "checked" : ""}> Watch the best expiring names and email me when they drop</label>
+      </div>
+      <p class="muted">The auto-buy minimum is shared with Auto-register (also under Domain scoring). Nothing is bought by itself below it: those names wait for you to review. Each watch can still set its own minimum.</p>
       <div class="row gap"><button class="btn" id="dr-save">Save</button>
         <label class="btn ghost">Import a list file<input type="file" id="dr-file" accept=".csv,.txt,.zip" class="hidden"></label>
         <select id="dr-fkind"><option value="dropped">…of dropped names</option><option value="expiring">…of expiring names</option></select></div>`;
@@ -715,6 +719,11 @@ PAGE.drops = {
     const save = async (extra = {}) => { S.drops.cfg = await api("/api/drops", { method: "PUT", body: { ...body(), ...extra } }); };
     $("#dr-on").onclick = run(async (e) => { e.target.classList.toggle("on"); await save(); toast(e.target.classList.contains("on") ? `Daily drops on: runs every day at ${$("#dr-hour").value}:00 UTC` : "Daily drops off"); });
     $("#dr-save").onclick = run(async () => { await save(); toast("Saved"); });
+    $("#dr-amin").onchange = run(async (e) => {
+      const v = Math.min(100, Math.max(0, Math.round(+e.target.value)));
+      await api("/api/score/settings", { method: "PUT", body: { min_score: v } });
+      S.drops.amin = amin = v; e.target.value = v; toast(`Auto-buy minimum is now ${v}`);
+    });
     $("#dr-sadd").onclick = run(async () => { await save({ sources: [...sources(), { name: $("#dr-sname").value.trim(), url: $("#dr-surl").value.trim(), kind: $("#dr-skind").value, enabled: true }] }); toast("List added"); PAGE.drops.cfg(S.drops.cfg, st, amin); });
     $$("[data-sdel]").forEach((b) => (b.onclick = run(async () => { await save({ sources: sources().filter((_, i) => i !== +b.dataset.sdel) }); PAGE.drops.cfg(S.drops.cfg, st, amin); })));
     $("#dr-file").onchange = run(async (e) => {
