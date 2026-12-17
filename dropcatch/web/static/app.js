@@ -74,7 +74,7 @@ function filters(names, cur, attr) {
   return `<div class="tabs">${["", ...names].map((n) => `<span class="tab ${n === cur ? "on" : ""}" data-${attr}="${n}">${n ? n.replace("_", " ") : "all"}</span>`).join("")}</div>`;
 }
 function stats(pairs) {
-  return `<div class="stats">${pairs.map(([k, v, c = ""]) => `<div class="stat ${c}"><div class="k">${k}</div><div class="v">${v ?? 0}</div></div>`).join("")}</div>`;
+  return `<div class="stats">${pairs.map(([k, v, c = ""]) => `<div class="stat ${c}"><div class="k">${k}</div><div class="v">${typeof v === "number" ? v.toLocaleString() : (v ?? 0)}</div></div>`).join("")}</div>`;
 }
 
 // ---------------------------------------------------------------- theme
