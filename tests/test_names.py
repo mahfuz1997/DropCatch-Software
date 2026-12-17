@@ -50,3 +50,9 @@ def test_race_and_schedule_reject_bad_names(client, db):  # noqa: F811
         sch.add("bad name.com", now, now + timedelta(minutes=1), 100, "a")
     sid = sch.add("WWW.Good.COM", now, now + timedelta(minutes=1), 100, "a")
     assert db.one("SELECT domain FROM schedules WHERE id=?", (sid,))["domain"] == "good.com"
+
+
+def test_score_gate_is_on_by_default(db):
+    from dropcatch.scoring.service import ScoreService
+    assert db.setting("scoring")["gate"] is True
+    assert ScoreService(db).threshold(None) == 62

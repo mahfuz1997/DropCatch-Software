@@ -88,7 +88,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
-    "scoring": {"gate": False, "min_score": 62},
+    "scoring": {"gate": True, "min_score": 62},
     "sales_files": {},
 }
 
