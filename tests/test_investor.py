@@ -263,3 +263,28 @@ def test_feed_maps_the_extra_godaddy_fields():
     assert "semrushReferringDomains" not in METRIC_FIELDS  # spam-polluted: deliberately unused
     m = parse_metrics("domain,semrushSearchVolume,semrushCpc,keywordRegistrations\ncoffeeshop.net,900,2.5,14\n")
     assert m["coffeeshop.net"] == {"search_volume": 900, "cpc": 2.5, "keyword_regs": 14}
+
+
+# ------------------------------------------------------------------ Semrush authority feeds the SEO value
+def test_authority_score_lifts_weak_names_as_seo_assets():
+    d = "maplestreetbakery.com"
+    plain = score_domain(d, metrics={"authority_score": 2, "listed_age": 14})
+    linked = score_domain(d, metrics={"authority_score": 18, "listed_age": 14})
+    assert linked.score > plain.score and linked.score >= 62
+    assert "seo_used" in ids(linked) and "for its links" in linked.verdict
+    lean = score_domain(d, metrics={"authority_score": 18, "listed_age": 14}, lean=True)
+    assert (lean.score, lean.verdict) == (linked.score, linked.verdict)
+    # older sites with the same authority are worth a bit more
+    young = score_domain(d, metrics={"authority_score": 18, "listed_age": 1})
+    assert young.score < linked.score
+
+
+def test_adult_names_get_no_lift_from_links():
+    m = {"authority_score": 25, "listed_age": 15}
+    s = score_domain("hotpornvideoclub.com", metrics=m)
+    assert "seo_used" not in ids(s)
+
+
+def test_majestic_zeros_do_not_block_authority_path():
+    m = {"trust_flow": 0, "ref_domains": 0, "backlinks": 0, "authority_score": 20, "listed_age": 9}
+    assert "seo_used" in ids(score_domain("rollervalleyrink.com", metrics=m))

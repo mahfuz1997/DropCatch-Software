@@ -191,7 +191,10 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
         total = SOFT_TOP + (100 - SOFT_TOP) * math.tanh((total - SOFT_TOP) / (100 - SOFT_TOP))
     total = max(0.0, min(100.0, total))
     seo = c.cache.get("seo")
-    if seo and seo > total and not breaker:
+    if seo:  # link buyers shrug off half of the name's risks; an adult name gets no lift from its links
+        seo = None if any(f.id == "risk_adult" and got < 0 for f, got, _ in hits) else seo + risk / 2
+    seo_used = bool(seo and seo > total and not breaker)
+    if seo_used:
         total = seo
         rows.insert(0, {"id": "seo_used", "name": "Scored as an SEO asset", "category": "SEO signals", "pillar": "info",
                         "kind": "import", "points": 0, "note": f"its link value ({seo:.0f}) beats the name score"})
@@ -200,14 +203,18 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     total = round(total)
     rows.sort(key=lambda r: (r["pillar"] == "info", -abs(r["points"])))  # also sets the verdict's tie order
     g = grade_for(total)
-    verdict = _verdict(total, rows, breaker)
+    verdict = _verdict(total, rows, breaker, seo_used)
     return Score(c.domain, total, g, TYPE_LABELS.get(c.kind, c.kind) + (" (hyphenated)" if "-" in c.sld else ""),
                  c.words, {} if lean else pillars, [] if lean else rows, verdict, not has_market)
 
 
-def _verdict(score: int, rows: list[dict], breaker: bool) -> str:
+def _verdict(score: int, rows: list[dict], breaker: bool, seo_used: bool = False) -> str:
     if breaker:
         return "Avoid: trademark risk."
+    if seo_used:
+        head = ("Worth catching for its links" if score >= 62 else
+                "Marginal: some link value" if score >= 50 else "Skip")
+        return head + " (an SEO asset: the old site's links, not the name, carry the value)."
     worst = min((r for r in rows if r["pillar"] == "risk"), key=lambda r: r["points"], default=None)
     best = max((r for r in rows if r["pillar"] in ("words", "brand", "market")), key=lambda r: r["points"],
                default=None)

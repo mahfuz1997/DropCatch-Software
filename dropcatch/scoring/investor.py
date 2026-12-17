@@ -1008,15 +1008,25 @@ def _seo(c) -> float | None:
     """Value to expired-domain SEO buyers (0-100), after a 20% cut for Google's 2024 expired-domain abuse policy."""
     if "seo" not in c.cache:
         tf, rd, bl = _metric(c, "trust_flow"), _metric(c, "ref_domains"), _metric(c, "backlinks")
-        if tf is None and rd is None:
+        a = _metric(c, "authority_score")
+        if tf is None and rd is None and a is None:
             c.cache["seo"] = None
         else:
             s = _pts([(40, 60), (30, 50), (20, 38), (15, 28), (10, 18), (5, 8)], tf or 0)
             s += _pts([(500, 35), (200, 28), (100, 20), (50, 13), (20, 7), (5, 2)], rd or 0)
             if rd and bl and bl / rd > 50:
                 s *= 0.5
-            s -= 30 * (_metric(c, "spam_content") or 0)
-            c.cache["seo"] = max(0.0, min(100.0, s * 0.8))
+            s *= 0.8
+            # Semrush Authority Score filters spam links itself, so it stands on its own. GoDaddy's list now gives
+            # Majestic as zeros, and dropped names with AS 10-14 drew bids as often as names scoring 80-89.
+            if a and a >= 5:
+                y = c.lookup.get("age_years")
+                y = c.metrics.get("listed_age") if y is None else y
+                v = _pts([(25, 82), (20, 76), (15, 70), (10, 62), (5, 48)], a)
+                v += 6 if (y or 0) >= 15 else 3 if (y or 0) >= 5 else 0
+                s = max(s, v)
+            s -= 24 * (_metric(c, "spam_content") or 0)
+            c.cache["seo"] = max(0.0, min(100.0, s))
     return c.cache["seo"]
 
 
@@ -1078,8 +1088,9 @@ for _id, _name, _key, _desc, _tab in _imp_seo:
 
 
 @factor("seo_buyer_value", "SEO signals", "info", "Value to SEO buyers",
-        "Expired-domain SEO buyers pay for links, not the name. This separate score (after a 20% cut for Google's "
-        "2024 expired-domain abuse policy) replaces the name score when it's higher.",
+        "Expired-domain SEO buyers pay for links, not the name. This separate score, from Majestic links (after a "
+        "20% cut for Google's 2024 expired-domain abuse policy) or the Semrush Authority Score and site age, less "
+        "half the name's risks, replaces the name score when it's higher. Adult names get no lift.",
         "replaces the score when higher", "S25", kind="import")
 def _(c):
     s = _seo(c)

@@ -32,8 +32,12 @@ score      = name score + investor signals x min(1, (100 - name score)/50)  (gai
              so strong names with extra evidence (bids, sales) still rank above each other; then 0-100
 ```
 
-When imported backlink numbers give a higher value to an expired-domain SEO buyer than the score above, that value
-is used instead and the breakdown says so.
+Expired-domain SEO buyers pay for an old site's links, not its name. The app works out that value separately, from
+Majestic Trust Flow and referring domains (cut 20% for Google's 2024 expired-domain abuse policy) or from the Semrush
+Authority Score (5+ gives 48, 10+ 62, 15+ 70, 20+ 76, 25+ 82; +3 for a site 5+ years old, +6 for 15+). Half of the
+name's risk points are taken off it, and adult names get none. When that value beats the score above it is used
+instead, and the verdict and breakdown say the name is an SEO asset. On the 17 Dec 2026 GoDaddy list, dropped names
+with an Authority Score of 10-14 drew bids about as often as names scoring 80-89.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
@@ -490,7 +494,7 @@ licensed to use.
 | 199 | **Private blog network footprint** (`seo_pbn`) | Share of linking sites on the same IP block or nameservers (0-1): a link network Google penalises. Import it as column 'pbn_share'. | -10 to 0 | imported data | [S25](#sources) [S29](#sources) |
 | 200 | **Topic changed in its history** (`seo_topic_drift`) | 1 when archived pages show the site's subject changed (a hallmark of expired-domain abuse). Import it as column 'topic_drift'. | -10 to 0 | imported data | [S25](#sources) [S29](#sources) |
 | 201 | **Spam content in its past** (`seo_spam_content`) | Share of archived snapshots with gambling, pharma or slot content (0-1). Import it as column 'spam_content'. | -15 to 0 | imported data | [S25](#sources) [S29](#sources) |
-| 202 | **Value to SEO buyers** (`seo_buyer_value`) | Expired-domain SEO buyers pay for links, not the name. This separate score (after a 20% cut for Google's 2024 expired-domain abuse policy) replaces the name score when it's higher. | replaces the score when higher | imported data | [S25](#sources) |
+| 202 | **Value to SEO buyers** (`seo_buyer_value`) | Expired-domain SEO buyers pay for links, not the name. This separate score, from Majestic links (after a 20% cut for Google's 2024 expired-domain abuse policy) or the Semrush Authority Score and site age, less half the name's risks, replaces the name score when it's higher. Adult names get no lift. | replaces the score when higher | imported data | [S25](#sources) |
 | 203 | **Only worth its links** (`seo_only_asset`) | Strong links but a weak name: sell it to SEO buyers, don't hold it for end users. | not scored | imported data | [S25](#sources) |
 | 204 | **Visitors before it expired** (`seo_pageviews`) | Pageviews GoDaddy recorded on the expiring name: residual or type-in traffic. Halved when the link profile looks spammy. | 0 to +7 | imported data | [S24](#sources) |
 | 205 | **Traffic for the price** (`seo_pageviews_per_dollar`) | Pageviews per dollar of current price: cheap traffic. | 0 or +3 | imported data | [S24](#sources) |

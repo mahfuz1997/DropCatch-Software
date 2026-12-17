@@ -192,8 +192,12 @@ score      = name score + investor signals x min(1, (100 - name score)/50)  (gai
              so strong names with extra evidence (bids, sales) still rank above each other; then 0-100
 ```
 
-When imported backlink numbers give a higher value to an expired-domain SEO buyer than the score above, that value
-is used instead and the breakdown says so.
+Expired-domain SEO buyers pay for an old site's links, not its name. The app works out that value separately, from
+Majestic Trust Flow and referring domains (cut 20% for Google's 2024 expired-domain abuse policy) or from the Semrush
+Authority Score (5+ gives 48, 10+ 62, 15+ 70, 20+ 76, 25+ 82; +3 for a site 5+ years old, +6 for 15+). Half of the
+name's risk points are taken off it, and adult names get none. When that value beats the score above it is used
+instead, and the verdict and breakdown say the name is an SEO asset. On the 17 Dec 2026 GoDaddy list, dropped names
+with an Authority Score of 10-14 drew bids about as often as names scoring 80-89.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
