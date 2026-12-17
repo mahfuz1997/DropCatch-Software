@@ -9,12 +9,13 @@ name score = extension share + (length + words + brand shares) x m     from the 
       + sales & economics (-8 to +1)                        only when sales history is imported; mostly warnings
                                                             (the upside of a word's sales is in market signals)
       + risks (penalties)
-clamped to 0-100. A trademark hit caps it at 10. When backlink data gives an SEO-buyer value higher than the
+above 80 it bends toward 100 (tanh) rather than clipping, then 0-100. A trademark hit caps it at 10. When backlink data gives an SEO-buyer value higher than the
 result, that value is used instead (an expired-domain SEO buyer pays for links, not the name).
 Missing data never lowers a score.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -27,6 +28,7 @@ TYPE_LABELS = {
     "brandable": "Brandable", "mixed": "Letters + digits", "idn": "IDN",
 }
 DEAL_BREAKERS = {"risk_trademark", "risk_trademark_typo", "imp_trademark", "pol_brand_commerce", "pol_premium_renewal"}
+SOFT_TOP = 80.0     # above this the score bends toward 100 (tanh) rather than clipping at it
 SIGNAL_GAIN = 1.0   # share of the investor-signal points that count (tuned on real auction data)
 SIGNAL_SPAN = 50.0  # positive signals shrink as the name score nears 100: x (100 - score) / SPAN
 SOFT_PILLARS = {"market": -10.0, "econ": -8.0, "signals": -10.0}  # added on top of the name score; may go negative
@@ -184,7 +186,10 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
         pillars.pop("econ")
     risk = raw["risk"]
     pillars["risk"] = {"label": PILLARS["risk"][1], "points": round(risk, 1), "max": 0}
-    total = max(0.0, min(100.0, total + risk))
+    total += risk
+    if total > SOFT_TOP:  # bend the top instead of cutting it off, so strong names still rank against each other
+        total = SOFT_TOP + (100 - SOFT_TOP) * math.tanh((total - SOFT_TOP) / (100 - SOFT_TOP))
+    total = max(0.0, min(100.0, total))
     seo = c.cache.get("seo")
     if seo and seo > total and not breaker:
         total = seo

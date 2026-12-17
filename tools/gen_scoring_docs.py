@@ -187,7 +187,9 @@ checklist at the end is part of the catalogue.
 name score = extension share + (length + words + brand shares) x m           0-100, from the name alone
              m = 0.4 + 0.6 x extension/20, so a great word counts for less in a weak extension
 score      = name score + investor signals x min(1, (100 - name score)/50)  (gains; losses count in full)
-             + market signals + sales & economics + risks, clamped to 0-100
+             + market signals + sales & economics + risks
+             above 80 the score bends toward 100 (80 + 20 x tanh((s - 80)/20)) instead of being cut off,
+             so strong names with extra evidence (bids, sales) still rank above each other; then 0-100
 ```
 
 When imported backlink numbers give a higher value to an expired-domain SEO buyer than the score above, that value

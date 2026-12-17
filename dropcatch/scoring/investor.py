@@ -1447,7 +1447,7 @@ def _(c):
     w, pos, n, a, mx, s = max(ws, key=lambda x: x[4])
     if n == 0:
         return None
-    return (_pts([(100_000, 1), (10_000, 0)], mx) or -1), f"'{w}' as {pos} word sold for up to {_money(mx)}"
+    return (_pts([(100_000, 1)], mx) if mx >= 10_000 else -1), f"'{w}' as {pos} word sold for up to {_money(mx)}"
 
 
 @factor("sal_position_fit", "Sales history", "econ", "Word in its best position",
@@ -1566,7 +1566,7 @@ def _(c):
     p = _price(c)
     if p is None:
         return None
-    return (_pts([(10_000, 4), (5000, 3), (2000, 2), (800, 1), (250, 0)], p) or -2), f"about {_money(p)}"
+    return (_pts([(10_000, 4), (5000, 3), (2000, 2), (800, 1)], p) if p >= 250 else -2), f"about {_money(p)}"
 
 
 @factor("eco_sell_through", "Investment economics", "econ", "Expected yearly sell-through",

@@ -422,7 +422,7 @@ def _(c):
     if c.kind not in ("word", "words"):
         return None
     avg = sum(T.zipf(w) for w in c.words) / len(c.words)
-    return _pts([(4.5, 5), (4.0, 4), (3.5, 2), (3.0, 0)], avg) or -2, f"average frequency {avg:.1f}"
+    return (_pts([(4.5, 5), (4.0, 4), (3.5, 2)], avg) if avg >= 3.0 else -2), f"average frequency {avg:.1f}"
 
 
 @factor("word_function", "Words & meaning", "words", "Grammar word",
@@ -1060,7 +1060,7 @@ def _(c):
     y = c.lookup.get("age_years")
     if y is None:
         return None
-    return _pts([(20, 6), (10, 4), (5, 2), (1, 0)], y) or -2, f"{y:.0f} years"
+    return (_pts([(20, 6), (10, 4), (5, 2)], y) if y >= 1 else -2), f"{y:.0f} years"
 
 
 @factor("mkt_taken_tlds", "Market signals", "market", "Taken in other extensions",
