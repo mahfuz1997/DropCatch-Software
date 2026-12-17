@@ -28,7 +28,10 @@ TYPE_LABELS = {
     "brandable": "Brandable", "mixed": "Letters + digits", "idn": "IDN",
 }
 DEAL_BREAKERS = {"risk_trademark", "risk_trademark_typo", "imp_trademark", "pol_brand_commerce", "pol_premium_renewal"}
-SOFT_TOP = 80.0     # above this the score bends toward 100 (tanh) rather than clipping at it
+SOFT_TOP = 80.0
+# Hyphenated names keep 40% of every point above 50. On the 17 Dec 2026 GoDaddy list, hyphenated .coms scoring 70-89
+# drew bids as rarely as plain names scoring 40-60.
+HYPHEN_KNEE, HYPHEN_SLOPE = 50.0, 0.4     # above this the score bends toward 100 (tanh) rather than clipping at it
 SIGNAL_GAIN = 1.0   # share of the investor-signal points that count (tuned on real auction data)
 SIGNAL_SPAN = 50.0  # positive signals shrink as the name score nears 100: x (100 - score) / SPAN
 SOFT_PILLARS = {"market": -10.0, "econ": -8.0, "signals": -10.0}  # added on top of the name score; may go negative
@@ -189,6 +192,8 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     total += risk
     if total > SOFT_TOP:  # bend the top instead of cutting it off, so strong names still rank against each other
         total = SOFT_TOP + (100 - SOFT_TOP) * math.tanh((total - SOFT_TOP) / (100 - SOFT_TOP))
+    if "-" in c.sld and total > HYPHEN_KNEE:  # buyers shun hyphens far more than a flat penalty says
+        total = HYPHEN_KNEE + (total - HYPHEN_KNEE) * HYPHEN_SLOPE
     total = max(0.0, min(100.0, total))
     seo = c.cache.get("seo")
     if seo:  # link buyers shrug off half of the name's risks; an adult name gets no lift from its links

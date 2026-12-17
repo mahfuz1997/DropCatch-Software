@@ -102,7 +102,7 @@ async def test_watch_auto_registers_when_free(db):
     reg = FakeReg("a", [CAUGHT])
     n = NullNotifier()
     w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE), n)
-    w.add(["x.com"], 15, "a")
+    w.add(["x.com"], 15, "a", min_score=0)
     await w.check(db.one("SELECT id FROM watches")["id"])
     assert db.one("SELECT status FROM watches")["status"] == "secured"
     assert ("caught", "Secured x.com") in n.sent
@@ -126,7 +126,7 @@ async def test_watch_notify_only_does_not_register(db):
 async def test_watch_five_rejections_mark_lost(db):
     reg = FakeReg("a", [ERROR])
     w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE))
-    w.add(["x.com"], 15, "a")
+    w.add(["x.com"], 15, "a", min_score=0)
     wid = db.one("SELECT id FROM watches")["id"]
     for _ in range(MAX_REJECTIONS):
         await w.check(wid)
@@ -138,7 +138,7 @@ async def test_watch_five_rejections_mark_lost(db):
 async def test_watch_max_price(db):
     reg = FakeReg("a", [CAUGHT], price=99)
     w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE))
-    w.add(["x.com"], 15, "a", max_price=10)
+    w.add(["x.com"], 15, "a", max_price=10, min_score=0)
     await w.check(db.one("SELECT id FROM watches")["id"])
     assert reg.calls == 0 and "over your max" in db.one("SELECT note FROM watches")["note"]
 
@@ -148,7 +148,7 @@ async def test_pending_delete_arms_a_window(db):
     drop = now() + timedelta(days=2)
     st = DomainState("x.com", Stage.PENDING_DELETE, estimated_drop=drop, confidence="HIGH")
     w = watcher(db, FakeReg("a"), st)
-    w.add(["x.com"], 15, "a")
+    w.add(["x.com"], 15, "a", min_score=0)
     await w.check(db.one("SELECT id FROM watches")["id"])
     sched = db.q("SELECT * FROM schedules")
     assert len(sched) == 1 and sched[0]["source"] == "watch"

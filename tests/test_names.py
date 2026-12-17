@@ -55,4 +55,4 @@ def test_race_and_schedule_reject_bad_names(client, db):  # noqa: F811
 def test_score_gate_is_on_by_default(db):
     from dropcatch.scoring.service import ScoreService
     assert db.setting("scoring")["gate"] is True
-    assert ScoreService(db).threshold(None) == 62
+    assert ScoreService(db).threshold(None) == 95

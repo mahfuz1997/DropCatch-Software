@@ -1,0 +1,172 @@
+import io
+import zipfile
+from datetime import datetime, timezone
+
+import httpx
+import pytest
+import respx
+from conftest import FakePool, FakeReg, NullNotifier
+from test_web import H, client, login  # noqa: F401
+
+from dropcatch.db import DB
+from dropcatch.droplists import DEFAULT_SOURCES, DropListService, parse_list
+from dropcatch.jobs import Scheduler, Watcher
+from dropcatch.lifecycle import DomainState, Stage
+from dropcatch.registrars.base import CAUGHT
+from dropcatch.scoring.service import ScoreService
+
+DROPPED = DEFAULT_SOURCES[0]["url"]
+EXPIRING = DEFAULT_SOURCES[1]["url"]
+
+
+class StageRdap:
+    """Registry answers by name; anything not listed is registered."""
+
+    def __init__(self, stages):
+        self.stages, self.asked = stages, []
+
+    async def lookup_any(self, domain):
+        self.asked.append(domain)
+        st = self.stages.get(domain, Stage.ACTIVE)
+        if isinstance(st, Exception):
+            raise st
+        return DomainState(domain, st, estimated_drop=datetime(2026, 12, 22, 19, tzinfo=timezone.utc)
+                           if st == Stage.PENDING_DELETE else None)
+
+
+def service(db, stages, outcomes=(CAUGHT,)):
+    reg = FakeReg("a", outcomes)
+    pool = FakePool([reg])
+    n = NullNotifier()
+    rdap = StageRdap(stages)
+    w = Watcher(db, pool, n, rdap, Scheduler(db, pool, n))
+    return DropListService(db, ScoreService(db), w, n, rdap), n, reg
+
+
+def test_parse_list_reads_any_provider_format():
+    assert parse_list(b"Lawyer.com\nwww.petcare.com\n\nnot a name\n") == ["lawyer.com", "petcare.com"]
+    assert parse_list(b"Domain,BL,Price\ncarinsurance.com,5,$9\nlawyer.com,1,$9\n") == ["carinsurance.com", "lawyer.com"]
+    assert parse_list(b"\xef\xbb\xbfid;domainName;end\n1;petcare.com;x\n") == ["petcare.com"]
+    assert parse_list(b"lawyer.com,2026-12-17\npetcare.com,2026-12-17\n") == ["lawyer.com", "petcare.com"]  # no header
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("list.txt", "lawyer.com\n")
+    assert parse_list(buf.getvalue()) == ["lawyer.com"]
+
+
+def test_default_auto_buy_minimum_is_95(db):
+    assert ScoreService(db).settings()["min_score"] == 95
+
+
+def test_old_default_62_moves_to_95_once(tmp_path):
+    p = tmp_path / "old.db"
+    d = DB(p)
+    d.x("DELETE FROM settings WHERE key='migrated_min95'")
+    d.set_setting("scoring", {"gate": True, "min_score": 62})
+    assert DB(p).setting("scoring")["min_score"] == 95
+    d2 = DB(p)
+    d2.set_setting("scoring", {"gate": True, "min_score": 62})  # chosen again by the user: kept
+    assert DB(p).setting("scoring")["min_score"] == 62
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_run_finds_free_names_and_expiring_ones(db):
+    respx.get(DROPPED).mock(return_value=httpx.Response(200, text="lawyer.com\npetcare.com\nxqztvb.com\nzzqxj-kk.net\n"))
+    respx.get(EXPIRING).mock(return_value=httpx.Response(200, text="domain\ncarinsurance.com\nlawyer.com\n"))
+    svc, n, reg = service(db, {"lawyer.com": Stage.AVAILABLE, "petcare.com": Stage.ACTIVE,
+                               "carinsurance.com": Stage.PENDING_DELETE})
+    svc.save_config({"min_score": 60})
+    assert (await svc.run())["ok"]
+    st = svc.state()
+    rows = {r["domain"]: r for r in st["rows"]}
+    assert st["total"] == 5 and "xqztvb.com" not in rows
+    assert rows["lawyer.com"]["kind"] == "dropped"  # on both lists: it has dropped already
+    assert rows["lawyer.com"]["status"] == "available" and rows["petcare.com"]["status"] == "taken"
+    assert rows["carinsurance.com"]["status"] == "pending_delete" and rows["carinsurance.com"]["drop"].startswith("2026-12-22")
+    assert st["free"] == 1 and st["bought"] == 0 and reg.calls == 0  # auto-register is off by default
+    assert n.sent and n.sent[0][0] == "daily_list" and "1 good names" in n.sent[0][1]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_auto_register_only_at_or_above_the_minimum(db):
+    respx.get(DROPPED).mock(return_value=httpx.Response(200, text="lawyer.com\npetcare.com\n"))
+    respx.get(EXPIRING).mock(return_value=httpx.Response(200, text=""))
+    svc, _, reg = service(db, {"lawyer.com": Stage.AVAILABLE, "petcare.com": Stage.AVAILABLE})
+    svc.save_config({"auto_register": True, "registrar": "a", "min_score": 0})
+    scores = {r["domain"]: r["score"] for r in ScoreService(db).score_bulk(["lawyer.com", "petcare.com"], save=False)["rows"]}
+    svc.scores.save_settings(min_score=min(scores.values()) + 1)  # only the better one clears it
+    await svc.run()
+    rows = {r["domain"]: r for r in svc.state()["rows"]}
+    best = max(scores, key=scores.get)
+    other = min(scores, key=scores.get)
+    assert rows[best]["status"] == "secured" and rows[other]["status"] == "available"
+    assert reg.calls == 1 and svc.state()["bought"] == 1
+
+
+@pytest.mark.asyncio
+async def test_register_by_hand_ignores_the_gate_and_records_the_result(db):
+    svc, _, reg = service(db, {"bluewidget.com": Stage.AVAILABLE})
+    db.set_setting("droplists_state", {"rows": [{"domain": "bluewidget.com", "status": "available", "score": 40}]})
+    res = await svc.register("bluewidget.com", "a")
+    assert res["ok"] and reg.calls == 1
+    assert svc.state()["rows"][0]["status"] == "secured"
+    svc2, _, reg2 = service(db, {"taken.com": Stage.ACTIVE})
+    res = await svc2.register("taken.com", "a")
+    assert not res["ok"] and reg2.calls == 0  # the registry says it's held: no purchase attempt
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_watch_expiring_adds_notify_watches_but_keeps_yours(db):
+    respx.get(DROPPED).mock(return_value=httpx.Response(200, text=""))
+    respx.get(EXPIRING).mock(return_value=httpx.Response(200, text="lawyer.com\ncarinsurance.com\n"))
+    svc, _, _ = service(db, {"lawyer.com": Stage.REDEMPTION, "carinsurance.com": Stage.PENDING_DELETE})
+    svc.watcher.add(["lawyer.com"], 5, "a", mode="auto")
+    svc.save_config({"watch_expiring": True, "watch_min": 0, "registrar": "a", "min_score": 0})
+    await svc.run()
+    modes = {w["domain"]: w["mode"] for w in db.q("SELECT domain, mode FROM watches")}
+    assert modes == {"lawyer.com": "auto", "carinsurance.com": "notify"}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_broken_source_is_reported_and_the_rest_still_run(db):
+    respx.get(DROPPED).mock(return_value=httpx.Response(404))
+    respx.get(EXPIRING).mock(return_value=httpx.Response(200, text="lawyer.com\n"))
+    svc, _, _ = service(db, {"lawyer.com": RuntimeError("registry down")})
+    svc.save_config({"min_score": 0})
+    assert (await svc.run())["ok"]
+    st = svc.state()
+    assert [s["ok"] for s in st["sources"]] == [False, True] and "404" in st["sources"][0]["message"]
+    assert st["rows"][0]["status"] == "unknown"  # a failed lookup never reads as free
+
+
+@pytest.mark.asyncio
+async def test_imported_file_runs_without_downloading(db):
+    svc, _, _ = service(db, {"lawyer.com": Stage.AVAILABLE})
+    svc.save_config({"min_score": 0, "sources": []})
+    assert (await svc.run((b"Domain\nlawyer.com\n", "dropped", "export.csv")))["ok"]
+    st = svc.state()
+    assert st["imported"] == "export.csv" and st["rows"][0]["status"] == "available"
+
+
+def test_due_and_settings(db):
+    svc, _, _ = service(db, {})
+    svc.save_config({"enabled": True, "hour_utc": 4})
+    assert not svc.due(datetime(2026, 12, 17, 3, 59, tzinfo=timezone.utc))
+    assert svc.due(datetime(2026, 12, 17, 4, 0, tzinfo=timezone.utc))
+    with pytest.raises(ValueError):
+        svc.save_config({"sources": [{"url": "ftp://x/list.txt"}]})
+    with pytest.raises(KeyError):
+        svc.save_config({"auto_register": True, "registrar": "nope"})
+
+
+def test_drops_api(client):  # noqa: F811
+    login(client)
+    r = client.get("/api/drops", headers=H).json()
+    assert r["config"]["enabled"] is False and r["auto_min"] == 95 and len(r["config"]["sources"]) == 2
+    assert client.put("/api/drops", json={"hour_utc": 30}, headers=H).json()["hour_utc"] == 23
+    assert client.put("/api/drops", json={"auto_register": True, "registrar": "nope"}, headers=H).status_code == 400
+    assert "droplists" not in client.get("/api/settings", headers=H).json()

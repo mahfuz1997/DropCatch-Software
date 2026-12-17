@@ -1,0 +1,301 @@
+"""Daily drops: find valuable names you can register by hand.
+
+Each day this service downloads drop lists (names that dropped yesterday and are free again, and names that
+are expiring and will drop soon), scores every name, keeps the best, and checks the registry for each of
+them. "Dropped" names that the registry reports as free can be registered at the normal price, by hand
+with one click, or by the app on its own when they score at or above your auto-register minimum (95 by
+default). Names still expiring can be watched: the app emails you, or catches them, when they drop.
+
+Lists come from any address that serves a CSV or TXT file of names (a provider you subscribe to, or the
+free WhoisFreaks feed on GitHub) or from a file you import, such as a member export from a drop-list site.
+"""
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import logging
+import zipfile
+from datetime import datetime, timezone
+
+import httpx
+
+from .db import DB, now_iso
+from .names import clean
+from .notify import Notifier
+
+log = logging.getLogger("dropcatch.droplists")
+
+WF = "https://raw.githubusercontent.com/WhoisFreaks/daily-expired-and-dropped-domains/main/"
+DEFAULT_SOURCES = [
+    {"name": "WhoisFreaks free feed: dropped", "url": WF + "0-latest-free-dropped-domains.csv", "kind": "dropped",
+     "enabled": True},
+    {"name": "WhoisFreaks free feed: expiring", "url": WF + "0-latest-free-expired-domains.csv", "kind": "expiring",
+     "enabled": True},
+]
+DEFAULTS = {"enabled": False, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "email": True,
+            "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75}
+KINDS = ("dropped", "expiring")
+MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
+STAGE_STATUS = {"available": "available", "active": "taken", "grace": "expired", "redemption": "redemption",
+                "pending_delete": "pending_delete", "unknown": "unknown"}
+_DOMAIN_COLS = ("domain", "domainname", "domain name", "name", "domain_name", "url")
+
+
+def parse_list(raw: bytes) -> list[str]:
+    """Domain names from a CSV, TXT or zipped list, whatever the provider's columns are."""
+    if raw[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            member = next((n for n in z.namelist() if n.lower().endswith((".csv", ".txt"))), None)
+            if member is None:
+                raise ValueError("the zip has no .csv or .txt file")
+            raw = z.read(member)
+    text = raw.decode("utf-8-sig", "replace")
+    lines = text.splitlines()
+    if not lines:
+        return []
+    first = lines[0]
+    delim = next((d for d in (",", ";", "\t", "|") if d in first), None)
+    if delim:
+        rows = csv.reader(lines, delimiter=delim)
+        head = [h.strip().lower() for h in next(rows)]
+        col = next((head.index(c) for c in _DOMAIN_COLS if c in head), None)
+        items = [] if col is not None else [head[0]]  # no header row: the first line is a name
+        col = 0 if col is None else col
+        items += [r[col] for r in rows if len(r) > col]
+    else:
+        items = [ln.strip() for ln in lines]
+    return clean(items)[0]
+
+
+class DropListService:
+    """Runs at the hour you choose (UTC), when you press Run now, or when you import a list."""
+
+    def __init__(self, db: DB, scores, watcher, notifier: Notifier, rdap):
+        self.db, self.scores, self.watcher, self.notifier, self.rdap = db, scores, watcher, notifier, rdap
+        self.running = False
+
+    # ---------------------------------------------------------------- settings
+    def config(self) -> dict:
+        cfg = {**DEFAULTS, **(self.db.setting("droplists") or {})}
+        cfg["sources"] = cfg.get("sources") or [dict(s) for s in DEFAULT_SOURCES]
+        return cfg
+
+    def state(self) -> dict:
+        st = self.db.setting("droplists_state") or {}
+        return {**st, "running": self.running}
+
+    def auto_min(self) -> float:
+        return float(self.scores.settings()["min_score"])
+
+    def save_config(self, body: dict) -> dict:
+        cfg = self.config()
+        for k, v in body.items():
+            if k == "sources" and isinstance(v, list):
+                cfg["sources"] = self._sources(v)
+                continue
+            if k not in DEFAULTS or v is None:
+                continue
+            kind = type(DEFAULTS[k])
+            if kind is bool:
+                cfg[k] = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "on", "yes")
+            elif kind is str:
+                cfg[k] = str(v).strip()
+            else:
+                try:
+                    cfg[k] = kind(float(v))
+                except (TypeError, ValueError) as e:
+                    raise ValueError(f"{k}: not a number") from e
+        cfg["hour_utc"] = min(23, max(0, cfg["hour_utc"]))
+        cfg["min_score"] = min(100, max(0, cfg["min_score"]))
+        cfg["watch_min"] = min(100, max(0, cfg["watch_min"]))
+        cfg["top"] = min(5000, max(1, cfg["top"]))
+        cfg["check_top"] = min(2000, max(0, cfg["check_top"]))
+        if cfg["auto_register"] or cfg["watch_expiring"]:
+            self.watcher.pool.get(cfg["registrar"] or "dryrun")  # KeyError if no such account
+        self.db.set_setting("droplists", cfg)
+        return cfg
+
+    @staticmethod
+    def _sources(items: list) -> list[dict]:
+        out = []
+        for s in items:
+            url = str(s.get("url") or "").strip()
+            if not url:
+                continue
+            if not url.lower().startswith(("https://", "http://")):
+                raise ValueError(f"not a web address: {url}")
+            kind = s.get("kind") if s.get("kind") in KINDS else "dropped"
+            out.append({"name": str(s.get("name") or url.rsplit("/", 1)[-1])[:80], "url": url, "kind": kind,
+                        "enabled": bool(s.get("enabled", True))})
+        return out
+
+    def due(self, now: datetime | None = None) -> bool:
+        cfg = self.config()
+        if not cfg["enabled"] or self.running:
+            return False
+        now = now or datetime.now(timezone.utc)
+        last = (self.db.setting("droplists_state") or {}).get("ran_on")
+        return now.hour >= cfg["hour_utc"] and last != now.date().isoformat()
+
+    # ---------------------------------------------------------------- the daily run
+    async def _download(self, url: str) -> bytes:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
+            async with c.stream("GET", url, headers={"User-Agent": "DropCatch"}) as r:
+                r.raise_for_status()
+                buf = bytearray()
+                async for chunk in r.aiter_bytes(1 << 20):
+                    buf += chunk
+                    if len(buf) > MAX_BYTES:
+                        raise ValueError("the list is over 200 MB")
+        return bytes(buf)
+
+    def _score(self, names: dict[str, tuple[str, str]], cfg: dict) -> dict:
+        res = self.scores.score_bulk(list(names), keep=cfg["top"], min_score=cfg["min_score"])
+        rows = [{**r, "kind": names[r["domain"]][0], "source": names[r["domain"]][1], "status": "not checked"}
+                for r in res["rows"]]
+        return {"total": res["total"], "grades": res["grades"], "rows": rows}
+
+    async def check(self, rows: list[dict], limit: int) -> None:
+        """Ask the registry about the best `limit` rows, a few at a time."""
+        sem = asyncio.Semaphore(4)
+
+        async def one(r):
+            async with sem:
+                try:
+                    st = await self.rdap.lookup_any(r["domain"])
+                    r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
+                    r["drop"] = st.estimated_drop.isoformat() if st.estimated_drop else None
+                except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
+                    r["status"], r["drop"] = "unknown", None
+                    r["note"] = f"lookup failed: {e}"[:120]
+                r["checked"] = now_iso()
+
+        await asyncio.gather(*(one(r) for r in rows[:limit]))
+
+    async def _act(self, rows: list[dict], cfg: dict) -> tuple[int, int]:
+        """Auto-register free names at or above the minimum; watch the best expiring ones."""
+        reg = cfg["registrar"] or "dryrun"
+        bought = watched = 0
+        if cfg["auto_register"]:
+            limit = self.auto_min()
+            for r in rows:
+                if r["kind"] == "dropped" and r["status"] == "available" and r["score"] >= limit:
+                    res = await self.register(r["domain"], reg, min_score=limit)
+                    r["status"] = res.get("status", r["status"])
+                    bought += r["status"] == "secured"
+        if cfg["watch_expiring"]:
+            names = [r["domain"] for r in rows if r["kind"] == "expiring" and r["score"] >= cfg["watch_min"]
+                     and r["status"] not in ("taken", "available")]
+            have = {w["domain"] for w in self.db.q("SELECT domain FROM watches")}
+            names = [d for d in names if d not in have]  # never change a watch you set up yourself
+            if names:
+                watched = self.watcher.add(names, 60, reg, mode="notify")
+        return bought, watched
+
+    async def register(self, domain: str, registrar: str, min_score: float | None = 0) -> dict:
+        """Register a free name now through Auto-register, so every attempt is logged and emailed like the rest.
+
+        min_score 0 is your own click: no score gate. The daily run passes your auto-register minimum."""
+        self.watcher.add([domain], 60, registrar, mode="auto", auto_window=False, min_score=min_score)
+        w = self.db.one("SELECT id FROM watches WHERE domain=?", (domain.lower(),))
+        if not w:
+            return {"ok": False, "status": "unknown", "message": "not a domain name"}
+        await self.watcher.check(w["id"])
+        w = self.db.one("SELECT status, note FROM watches WHERE id=?", (w["id"],))
+        self._mark(domain, w["status"])
+        return {"ok": w["status"] == "secured", "status": w["status"], "message": w["note"] or ""}
+
+    def _mark(self, domain: str, status: str) -> None:
+        st = self.db.setting("droplists_state") or {}
+        for r in st.get("rows", []):
+            if r["domain"] == domain:
+                r["status"] = status
+        self.db.set_setting("droplists_state", st)
+
+    async def recheck(self, domains: list[str]) -> list[dict]:
+        st = self.db.setting("droplists_state") or {}
+        want = set(domains)
+        rows = [r for r in st.get("rows", []) if r["domain"] in want]
+        await self.check(rows, len(rows))
+        self.db.set_setting("droplists_state", st)
+        return rows
+
+    async def run(self, imported: tuple[bytes, str, str] | None = None) -> dict:
+        """Download every enabled list (or use the imported one), score, check, act, report."""
+        if self.running:
+            return {"ok": False, "message": "already running"}
+        self.running = True
+        cfg = self.config()
+        state = {"ran_on": datetime.now(timezone.utc).date().isoformat(), "started": now_iso()}
+        try:
+            names: dict[str, tuple[str, str]] = {}
+            report = []
+            lists = [(imported[0], imported[1], imported[2])] if imported else None
+            if lists is None:
+                lists = []
+                for s in cfg["sources"]:
+                    if not s.get("enabled", True):
+                        continue
+                    try:
+                        lists.append((await self._download(s["url"]), s["kind"], s["name"]))
+                    except Exception as e:  # noqa: BLE001 - one broken source must not stop the others
+                        report.append({"name": s["name"], "ok": False, "message": f"{type(e).__name__}: {e}"[:200]})
+            for raw, kind, name in lists:
+                got = await asyncio.to_thread(parse_list, raw)
+                for d in got:
+                    if d not in names or kind == "dropped":  # a name in both lists has dropped already
+                        names[d] = (kind, name)
+                report.append({"name": name, "ok": True, "names": len(got), "kind": kind})
+            if not names:
+                raise ValueError("no names in any list" + ("" if imported else ": check the sources"))
+            res = await asyncio.to_thread(self._score, names, cfg)
+            rows = res["rows"]
+            await self.check(rows, cfg["check_top"])
+            bought, watched = await self._act(rows, cfg)
+            free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
+            state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),
+                         free=len(free), bought=bought, watched=watched, rows=rows, sources=report,
+                         imported=imported[2] if imported else None, auto_min=self.auto_min(), message="")
+            if cfg["email"] and rows:
+                await self.notifier.send("daily_list", *self._email(state, cfg))
+            log.info("daily drops: scored %s names, kept %s, %s free to register", res["total"], len(rows), len(free))
+        except Exception as e:  # noqa: BLE001 - shown in the app; tomorrow's run or Run now tries again
+            log.exception("daily drops failed")
+            old = self.db.setting("droplists_state") or {}
+            state.update(ok=False, finished=now_iso(), message=f"{type(e).__name__}: {e}"[:300],
+                         rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"))
+        finally:
+            self.running = False
+        self.db.set_setting("droplists_state", state)
+        return {"ok": state["ok"], "message": state.get("message", "")}
+
+    @staticmethod
+    def _email(state: dict, cfg: dict) -> tuple[str, str]:
+        rows = state["rows"]
+        free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
+        soon = [r for r in rows if r["kind"] == "expiring" and r["status"] not in ("taken", "available")]
+        lines = [f"{len(free)} names scoring {cfg['min_score']}+ are free to register right now "
+                 f"(of {state['total']:,} names on today's lists).", ""]
+        lines += [f"{r['score']:>3} {r['grade']:<2}  {r['domain']}" for r in free[:100]]
+        if len(free) > 100:
+            lines.append(f"... and {len(free) - 100} more in the app.")
+        if state.get("bought"):
+            lines += ["", f"{state['bought']} scored {state.get('auto_min', 95):g}+ and were registered for you."]
+        if soon:
+            lines += ["", "Expiring soon (not free yet):"]
+            lines += [f"{r['score']:>3} {r['grade']:<2}  {r['domain']}"
+                      + (f"  drops {r['drop'][:10]}" if r.get("drop") else "") for r in soon[:30]]
+        if state.get("watched"):
+            lines += ["", f"{state['watched']} expiring names were added to Auto-register to email you when they drop."]
+        lines += ["", "Free names can be taken by anyone at any moment: register the ones you want soon."]
+        return f"Daily drops: {len(free)} good names free to register", "\n".join(lines)
+
+    async def loop(self) -> None:
+        while True:
+            try:
+                if self.due():
+                    await self.run()
+            except Exception:  # noqa: BLE001
+                log.exception("daily drops loop failed")
+            await asyncio.sleep(60)

@@ -6,7 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ACCENTS = ["#2f6fed", "#13915f", "#d9480f", "#9c36b5", "#c2255c"];
 const PAGES = {
-  race: "Manual race", schedule: "Scheduled windows", watch: "Auto-register",
+  drops: "Daily drops", race: "Manual race", schedule: "Scheduled windows", watch: "Auto-register",
   score: "Domain scoring", rules: "Scoring rules",
   prices: "Price alerts", check: "Availability checker", accounts: "Registrar accounts", settings: "Settings",
 };
@@ -16,6 +16,7 @@ const S = {
   race: { tab: "all", pool: null, runId: Number(localStorage.dcRun) || null, filter: "", domains: localStorage.dcDomains || "" },
   schedFilter: "", watchFilter: "", priceFilter: "",
   score: { rows: [], total: 0, min: Number(localStorage.dcScoreMin ?? 50), type: "", tld: "", q: "", sel: new Set() }, rulesCat: "",
+  drops: { view: "free", min: 0, q: "", tld: "" },
 };
 
 // ---------------------------------------------------------------- helpers
@@ -95,7 +96,7 @@ async function boot() {
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
   await loadMeta();
-  go(location.pathname.slice(1) || "race");
+  go(location.pathname.slice(1) || "drops");
   setInterval(tickClock, 250);
   setInterval(run(refreshSummary), 2000);
   refreshSummary();
@@ -133,7 +134,7 @@ async function refreshSummary() {
 
 // ---------------------------------------------------------------- router
 function go(page) {
-  if (!PAGES[page]) page = "race";
+  if (!PAGES[page]) page = "drops";
   S.page = page;
   history.replaceState(null, "", "/" + page);
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
@@ -604,6 +605,123 @@ PAGE.score = {
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "scored-domains.csv"; a.click();
     };
     bindScoreBadges();
+  },
+};
+
+// ---------------------------------------------------------------- daily drops: names to register by hand
+const DROP_ST = { available: "free now", taken: "taken", expired: "expired (grace)", redemption: "redemption", pending_delete: "pending delete", unknown: "unknown", "not checked": "not checked", secured: "registered", registering: "registering", lost: "lost" };
+PAGE.drops = {
+  async render() {
+    $("#page").innerHTML = `<div class="stack"><div id="dr-stats"></div><div class="card" id="dr-list"></div><div class="card" id="dr-cfg"></div></div>`;
+    await PAGE.drops.load();
+  },
+  async load() {
+    if (!$("#dr-list")) return;
+    const { config: c, state: st, auto_min: amin } = await api("/api/drops?rows=true");
+    S.drops.cfg = c; S.drops.st = st; S.drops.amin = amin;
+    const rows = st.rows || [];
+    const free = rows.filter((r) => r.kind === "dropped" && r.status === "available");
+    const soon = rows.filter((r) => r.kind === "expiring");
+    $("#dr-stats").innerHTML = stats([["Names on today's lists", (st.total || 0).toLocaleString()], ["Kept (score " + c.min_score + "+)", rows.length], ["Free to register now", free.length, "ok"], ["Expiring soon", soon.length], ["Registered for you", st.bought || 0]]);
+    PAGE.drops.cfg(c, st, amin);
+    PAGE.drops.table();
+    clearTimeout(S.dropTimer);
+    if (st.running) S.dropTimer = setTimeout(() => S.page === "drops" && PAGE.drops.load(), 3000);
+  },
+  table() {
+    const d = S.drops, ds = d.st || {}, rows = ds.rows || [];
+    const when = (t) => t ? new Date(t).toLocaleString() : "";
+    const views = [["free", "Free to register now"], ["expiring", "Expiring soon"], ["all", "Everything kept"]];
+    const pick = (r) => d.view === "free" ? r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status) : d.view === "expiring" ? r.kind === "expiring" : true;
+    const tlds = [...new Set(rows.map((r) => r.domain.split(".").slice(1).join(".")))].sort();
+    const shown = rows.filter((r) => pick(r) && r.score >= d.min && (!d.tld || r.domain.endsWith("." + d.tld)) && (!d.q || r.domain.includes(d.q)));
+    const status = ds.running ? `<b>Running now…</b> downloading the lists, scoring every name and asking the registry about the best ones.`
+      : ds.finished ? (ds.ok ? `Last run ${when(ds.finished)}${ds.imported ? ` (imported ${esc(ds.imported)})` : ""}.` : `<span class="err">Last run ${when(ds.finished)} failed: ${esc(ds.message)}</span>`) : `<span class="muted">No lists yet: press Run now, or import a list below.</span>`;
+    const regs = regOptions(d.cfg?.registrar);
+    $("#dr-list").innerHTML = `<div class="row between"><div class="tabs">${views.map(([k, l]) => `<span class="tab ${d.view === k ? "on" : ""}" data-dv="${k}">${l}</span>`).join("")}</div>
+        <div class="row gap"><button class="btn primary" id="dr-run" ${ds.running ? "disabled" : ""}>Run now</button></div></div>
+      <p style="margin:6px 0">${status}${(ds.sources || []).filter((x) => !x.ok).map((x) => `<br><span class="err">${esc(x.name)}: ${esc(x.message)}</span>`).join("")}</p>
+      <p class="muted" style="margin-top:0">${d.view === "free" ? "These dropped and the registry says nobody holds them: anyone can register them at the normal price, so pick the ones you want soon. Use Recheck before buying if the list is a few hours old." : d.view === "expiring" ? "Not free yet: these will drop if the owner doesn't renew. Watch a name and the app emails you, or catches it, when it drops." : "Every name kept from today's lists, best first."}</p>
+      <div class="row gap wrap"><label class="inline">Min score <input id="dr-min" type="number" min="0" max="100" value="${d.min}" style="width:70px"></label>
+        <label class="inline">Extension <select id="dr-tld"><option value="">all</option>${tlds.map((t) => `<option ${t === d.tld ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+        <label class="inline">Contains <input id="dr-q" value="${esc(d.q)}" style="width:120px"></label>
+        <label class="inline">Register with <select id="dr-reg">${regs}</select></label>
+        <button class="btn sm" id="dr-recheck">Recheck shown</button><button class="btn sm" id="dr-csv">Export CSV</button></div>
+      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th>Type</th><th>Registry</th><th>Drops</th><th>List</th><th>Verdict</th><th></th></tr></thead><tbody>
+      ${shown.slice(0, 1500).map((r) => `<tr><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td>
+        <td>${st(DROP_ST[r.status] || r.status)}${r.checked ? `<div class="muted" style="font-size:11px">${ago(r.checked)}</div>` : ""}</td>
+        <td class="muted">${r.drop ? esc(r.drop.slice(0, 10)) : ""}</td><td class="muted" style="font-size:12px">${esc(r.source || "")}</td>
+        <td class="muted" style="font-size:12px">${esc(r.verdict)}</td>
+        <td class="row gap">${r.status === "available" ? `<button class="btn sm primary" data-dreg="${esc(r.domain)}">Register</button>` : ""}
+          ${r.kind === "expiring" && !["available", "taken", "secured"].includes(r.status) ? `<button class="btn sm" data-dwatch="${esc(r.domain)}">Watch</button>` : ""}
+          <button class="btn sm ghost" data-dchk="${esc(r.domain)}">Recheck</button></td></tr>`).join("") || `<tr><td colspan="8" class="muted">${rows.length ? "Nothing here at this filter." : "Run the lists to see names."}</td></tr>`}
+      </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}.</p>` : ""}`;
+    const re = () => PAGE.drops.table();
+    $$("[data-dv]").forEach((t) => (t.onclick = () => { d.view = t.dataset.dv; re(); }));
+    $("#dr-min").onchange = (e) => { d.min = +e.target.value; re(); };
+    $("#dr-tld").onchange = (e) => { d.tld = e.target.value; re(); };
+    $("#dr-q").onchange = (e) => { d.q = e.target.value.trim().toLowerCase(); re(); };
+    $("#dr-run").onclick = run(async () => { await api("/api/drops/run", { method: "POST" }); toast("Downloading today's drop lists…"); setTimeout(() => PAGE.drops.load(), 800); });
+    const recheck = async (names) => {
+      const out = await api("/api/drops/recheck", { method: "POST", body: { domains: names } });
+      const by = Object.fromEntries(out.map((r) => [r.domain, r]));
+      d.st.rows = rows.map((r) => by[r.domain] || r); re();
+      return out;
+    };
+    $("#dr-recheck").onclick = run(async (e) => { const names = shown.slice(0, 300).map((r) => r.domain); if (!names.length) return; e.target.disabled = true; e.target.textContent = `Checking ${names.length}…`; try { await recheck(names); toast(`Rechecked ${names.length} name(s)`); } finally { e.target.disabled = false; } });
+    $$("[data-dchk]").forEach((b) => (b.onclick = run(async () => { b.disabled = true; const [r] = await recheck([b.dataset.dchk]); toast(`${r.domain}: ${DROP_ST[r.status] || r.status}`); })));
+    $$("[data-dreg]").forEach((b) => (b.onclick = run(async () => {
+      const reg = $("#dr-reg").value;
+      if (!confirm(`Register ${b.dataset.dreg} now with ${regLabel(reg)}? This buys the name.`)) return;
+      b.disabled = true; b.textContent = "Registering…";
+      const r = await api("/api/drops/register", { method: "POST", body: { domain: b.dataset.dreg, registrar: reg } });
+      toast(r.ok ? `Registered ${b.dataset.dreg}` : `${b.dataset.dreg}: ${r.status}${r.message ? " · " + r.message : ""}`);
+      PAGE.drops.load();
+    })));
+    $$("[data-dwatch]").forEach((b) => (b.onclick = run(async () => {
+      await api("/api/watches", { method: "POST", body: { domains: b.dataset.dwatch, every_min: 60, registrar: $("#dr-reg").value, mode: "notify", auto_window: false } });
+      b.disabled = true; b.textContent = "Watching"; toast(`Watching ${b.dataset.dwatch}: you'll get an email when it drops`);
+    })));
+    $("#dr-csv").onclick = () => {
+      const csvRows = [["domain", "score", "grade", "type", "registry", "drops", "list", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade, r.type, r.status, r.drop, r.source, r.verdict])];
+      const blob = new Blob([csvRows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "daily-drops.csv"; a.click();
+    };
+    bindScoreBadges();
+  },
+  cfg(c, st, amin) {
+    $("#dr-cfg").innerHTML = `<div class="row between"><h3 style="margin:0">Drop lists</h3><label class="inline">Run every day ${toggle("dr-on", c.enabled)}</label></div>
+      <p class="muted">Lists of names that dropped yesterday (free to register now) and names expiring soon. Add any address that serves a CSV or TXT list, such as a drop-list service you subscribe to, or import a file you downloaded yourself (an ExpiredDomains.net member export works).</p>
+      <table><thead><tr><th>Use</th><th>Name</th><th>Address</th><th>Kind</th><th></th></tr></thead><tbody id="dr-src">
+      ${c.sources.map((s, i) => `<tr><td><input type="checkbox" data-sen="${i}" ${s.enabled ? "checked" : ""}></td><td>${esc(s.name)}</td><td class="mono" style="font-size:11px;word-break:break-all">${esc(s.url)}</td><td>${esc(s.kind)}</td><td><button class="btn sm danger" data-sdel="${i}">×</button></td></tr>`).join("")}
+      <tr><td></td><td><input id="dr-sname" placeholder="Name"></td><td><input id="dr-surl" placeholder="https://…/list.csv" style="width:100%"></td><td><select id="dr-skind"><option value="dropped">dropped</option><option value="expiring">expiring</option></select></td><td><button class="btn sm" id="dr-sadd">Add</button></td></tr>
+      </tbody></table>
+      <div class="form" style="margin-top:10px">
+        <label>Run daily at (UTC hour)<input id="dr-hour" type="number" min="0" max="23" value="${c.hour_utc}"></label>
+        <label>Keep names scoring at least<input id="dr-kmin" type="number" min="0" max="100" value="${c.min_score}"></label>
+        <label>Keep at most<input id="dr-top" type="number" min="1" max="5000" value="${c.top}"></label>
+        <label>Ask the registry about the best<input id="dr-chk" type="number" min="0" max="2000" value="${c.check_top}"></label>
+        <label class="inline"><input type="checkbox" id="dr-email" ${c.email ? "checked" : ""}> Email me the list</label>
+        <label class="inline"><input type="checkbox" id="dr-auto" ${c.auto_register ? "checked" : ""}> Register free names scoring ${amin}+ by themselves</label>
+        <label class="inline"><input type="checkbox" id="dr-wexp" ${c.watch_expiring ? "checked" : ""}> Watch expiring names scoring at least <input id="dr-wmin" type="number" min="0" max="100" value="${c.watch_min}" style="width:60px"> (email when they drop)</label>
+        <label>Account for registering<select id="dr-acct">${regOptions(c.registrar)}</select></label>
+      </div>
+      <p class="muted">The ${amin}+ minimum is the auto-register minimum under Domain scoring. Everything below it waits for you to review.</p>
+      <div class="row gap"><button class="btn" id="dr-save">Save</button>
+        <label class="btn ghost">Import a list file<input type="file" id="dr-file" accept=".csv,.txt,.zip" class="hidden"></label>
+        <select id="dr-fkind"><option value="dropped">…of dropped names</option><option value="expiring">…of expiring names</option></select></div>`;
+    const sources = () => c.sources.map((s, i) => ({ ...s, enabled: $(`[data-sen="${i}"]`).checked }));
+    const body = () => ({ enabled: $("#dr-on").classList.contains("on"), hour_utc: +$("#dr-hour").value, min_score: +$("#dr-kmin").value, top: +$("#dr-top").value, check_top: +$("#dr-chk").value, email: $("#dr-email").checked, auto_register: $("#dr-auto").checked, watch_expiring: $("#dr-wexp").checked, watch_min: +$("#dr-wmin").value, registrar: $("#dr-acct").value, sources: sources() });
+    const save = async (extra = {}) => { S.drops.cfg = await api("/api/drops", { method: "PUT", body: { ...body(), ...extra } }); };
+    $("#dr-on").onclick = run(async (e) => { e.target.classList.toggle("on"); await save(); toast(e.target.classList.contains("on") ? `Daily drops on: runs every day at ${$("#dr-hour").value}:00 UTC` : "Daily drops off"); });
+    $("#dr-save").onclick = run(async () => { await save(); toast("Saved"); });
+    $("#dr-sadd").onclick = run(async () => { await save({ sources: [...sources(), { name: $("#dr-sname").value.trim(), url: $("#dr-surl").value.trim(), kind: $("#dr-skind").value, enabled: true }] }); toast("List added"); PAGE.drops.cfg(S.drops.cfg, st, amin); });
+    $$("[data-sdel]").forEach((b) => (b.onclick = run(async () => { await save({ sources: sources().filter((_, i) => i !== +b.dataset.sdel) }); PAGE.drops.cfg(S.drops.cfg, st, amin); })));
+    $("#dr-file").onchange = run(async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      await api("/api/drops/import", { method: "POST", body: { b64: await readFileB64(f), filename: f.name, kind: $("#dr-fkind").value } });
+      toast(`Scoring ${f.name}…`); setTimeout(() => PAGE.drops.load(), 800);
+    });
   },
 };
 

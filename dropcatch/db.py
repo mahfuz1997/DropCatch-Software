@@ -89,7 +89,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
-    "scoring": {"gate": True, "min_score": 62},
+    "scoring": {"gate": True, "min_score": 95},  # auto-buy only the very best; review the rest
+    "droplists": {},
+    "droplists_state": {},
     "sales_files": {},
     "feed_godaddy": {},
     "feed_godaddy_state": {},
@@ -137,6 +139,16 @@ class DB:
             have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if col not in have:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        # 0.6.3: the auto-buy minimum went from 62 to 95. Move databases still on the old default, once.
+        done = self.conn.execute("SELECT 1 FROM settings WHERE key='migrated_min95'").fetchone()
+        if not done:
+            row = self.conn.execute("SELECT value FROM settings WHERE key='scoring'").fetchone()
+            if row:
+                val = json.loads(row[0])
+                if isinstance(val, dict) and val.get("min_score") == 62:
+                    val["min_score"] = 95
+                    self.conn.execute("UPDATE settings SET value=? WHERE key='scoring'", (json.dumps(val),))
+            self.conn.execute("INSERT INTO settings(key, value) VALUES ('migrated_min95', 'true')")
 
     # ---- generic helpers ----
     def q(self, sql: str, args: tuple | list = ()) -> list[dict]:

@@ -288,3 +288,9 @@ def test_adult_names_get_no_lift_from_links():
 def test_majestic_zeros_do_not_block_authority_path():
     m = {"trust_flow": 0, "ref_domains": 0, "backlinks": 0, "authority_score": 20, "listed_age": 9}
     assert "seo_used" in ids(score_domain("rollervalleyrink.com", metrics=m))
+
+
+def test_hyphenated_names_keep_only_part_of_the_top():
+    # buyers shun hyphens: a strong two-word name loses most of its points above 50 when hyphenated
+    plain, hyph = score_domain("cyberphone.com"), score_domain("cyber-phone.com")
+    assert hyph.score < 62 <= plain.score

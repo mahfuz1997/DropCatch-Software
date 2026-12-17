@@ -23,6 +23,7 @@ from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
+from ..droplists import DropListService
 from ..feeds import FeedService
 from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
@@ -45,11 +46,13 @@ class Services:
         self.prices = PriceService(db, self.pool, self.notifier)
         self.scores = ScoreService(db, self.rdap)
         self.feed = FeedService(db, self.scores, self.watcher, self.notifier)
+        self.drops = DropListService(db, self.scores, self.watcher, self.notifier, self.rdap)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
-        self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed)]
+        self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
+                                                         self.drops)]
 
     async def stop(self):
         for t in self.tasks:
@@ -510,7 +513,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ settings
     @app.get("/api/settings")
     def get_settings():
-        s = {k: v for k, v in db.all_settings().items() if not k.startswith("feed_")}
+        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists"))}
         for k in ("smtp", "sedo", "godaddy_auctions"):
             s[k] = mask(s[k])
         return s
@@ -518,7 +521,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.put("/api/settings")
     async def put_settings(body: dict = Body(...)):
         for k, v in body.items():
-            if k not in db.all_settings() or k.startswith("feed_"):
+            if k not in db.all_settings() or k.startswith(("feed_", "droplists")):
                 continue
             old = db.setting(k)
             if isinstance(v, dict) and isinstance(old, dict):
@@ -550,6 +553,53 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         asyncio.create_task(svc.feed.run())
         await asyncio.sleep(0)
         return {"ok": True}
+
+    # ------------------------------------------------------------------ daily drops (hand-register lists)
+    @app.get("/api/drops")
+    def drops_get(rows: bool = False):
+        st = svc.drops.state()
+        if not rows:
+            st = {k: v for k, v in st.items() if k != "rows"}
+        return {"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()}
+
+    @app.put("/api/drops")
+    def drops_put(body: dict = Body(...)):
+        try:
+            return svc.drops.save_config(body)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e).strip("'")) from e
+
+    @app.post("/api/drops/run")
+    async def drops_run():
+        if svc.drops.running:
+            raise HTTPException(409, "already running")
+        asyncio.create_task(svc.drops.run())
+        await asyncio.sleep(0)
+        return {"ok": True}
+
+    @app.post("/api/drops/import")
+    async def drops_import(body: dict = Body(...)):
+        if svc.drops.running:
+            raise HTTPException(409, "already running")
+        kind = body.get("kind") if body.get("kind") in ("dropped", "expiring") else "dropped"
+        try:
+            raw = base64.b64decode(body["b64"])
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, "file could not be read") from e
+        asyncio.create_task(svc.drops.run((raw, kind, str(body.get("filename") or "imported list")[:80])))
+        await asyncio.sleep(0)
+        return {"ok": True}
+
+    @app.post("/api/drops/recheck")
+    async def drops_recheck(body: dict = Body(...)):
+        return await svc.drops.recheck([str(d).lower() for d in body.get("domains", [])][:500])
+
+    @app.post("/api/drops/register")
+    async def drops_register(body: dict = Body(...)):
+        try:
+            return await svc.drops.register(str(body["domain"]).lower(), body.get("registrar") or "dryrun")
+        except KeyError as e:
+            raise HTTPException(400, f"no such account: {e}") from e
 
     @app.post("/api/settings/test-email")
     async def test_email():

@@ -214,7 +214,7 @@ class ScoreService:
         self.db.x("DELETE FROM score_factors")
 
     def settings(self) -> dict:
-        return {**{"gate": False, "min_score": 62}, **(self.db.setting("scoring") or {})}
+        return {**{"gate": False, "min_score": 95}, **(self.db.setting("scoring") or {})}
 
     def save_settings(self, gate: bool | None = None, min_score: float | None = None) -> dict:
         s = self.settings()

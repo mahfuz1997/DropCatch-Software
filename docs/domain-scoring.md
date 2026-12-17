@@ -29,7 +29,9 @@ name score = extension share + (length + words + brand shares) x m           0-1
 score      = name score + investor signals x min(1, (100 - name score)/50)  (gains; losses count in full)
              + market signals + sales & economics + risks
              above 80 the score bends toward 100 (80 + 20 x tanh((s - 80)/20)) instead of being cut off,
-             so strong names with extra evidence (bids, sales) still rank above each other; then 0-100
+             so strong names with extra evidence (bids, sales) still rank above each other
+             a hyphenated name keeps 40% of every point above 50 (on the 17 Dec 2026 GoDaddy list, hyphenated
+             .coms scoring 70-89 drew bids as rarely as plain names scoring 40-60); then 0-100
 ```
 
 Expired-domain SEO buyers pay for an old site's links, not its name. The app works out that value separately, from
