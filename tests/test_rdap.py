@@ -81,7 +81,8 @@ async def test_registry_record_fields():
                    {"eventAction": "expiration", "eventDate": "2028-09-14T04:00:00Z"}],
         "nameservers": [{"ldhName": "NS1.EXAMPLE.NET"}, {"ldhName": "ns2.example.net"}],
         "secureDNS": {"delegationSigned": True},
-        "entities": [{"roles": ["registrar"], "handle": "292",
+        "entities": [{"roles": ["registrant"], "vcardArray": ["vcard", [["fn", {}, "text", "Example Holdings LLC"]]]},
+                     {"roles": ["registrar"], "handle": "292",
                       "publicIds": [{"type": "IANA Registrar ID", "identifier": "292"}],
                       "vcardArray": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Example Registrar Inc."]]]}],
     }
@@ -91,7 +92,7 @@ async def test_registry_record_fields():
     assert st.registered.isoformat() == "1997-09-15T04:00:00+00:00"
     assert st.registrar == "Example Registrar Inc." and st.registrar_iana_id == "292"
     assert st.nameservers == ["ns1.example.net", "ns2.example.net"]
-    assert st.dnssec is True
+    assert st.dnssec is True and st.registrant_org == "Example Holdings LLC"
     assert st.server == "https://rdap.verisign.com/com/v1"
     assert st.timeline()[0]["start"].startswith("1997-09-15")
     await c.aclose()

@@ -75,6 +75,8 @@ async def test_run_scores_emails_and_watches(db):
     assert lawyer["bids"] == 1 and lawyer["auction"] == "Bid" and lawyer["value"] == "$1,200"
     assert st["watched"] == len(kept) and {w["domain"] for w in db.q("SELECT domain FROM watches")} == set(kept)
     assert n.sent and n.sent[0][0] == "daily_list" and "70+" in n.sent[0][1]
+    memory = db.setting("feed_godaddy_bids")  # names with bids are remembered for the momentum signals
+    assert memory["lawyer.com"][0] == 1 and "carinsurance.com" not in memory
 
 
 @pytest.mark.asyncio

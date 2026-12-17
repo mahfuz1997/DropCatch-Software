@@ -107,6 +107,9 @@ class RdapClient:
         if "delegationSigned" in sec:
             st.dnssec = bool(sec["delegationSigned"])
         for ent in data.get("entities", []):
+            if "registrant" in ent.get("roles", []) and not st.registrant_org:
+                st.registrant_org = _vcard_name(ent)
+        for ent in data.get("entities", []):
             if "registrar" in ent.get("roles", []):
                 st.registrar = _vcard_name(ent) or ent.get("handle", "")
                 for pid in ent.get("publicIds", []):

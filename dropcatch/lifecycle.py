@@ -80,6 +80,7 @@ class DomainState:
     nameservers: list[str] = field(default_factory=list)
     dnssec: bool | None = None
     server: str = ""
+    registrant_org: str = ""
 
     def timeline(self) -> list[dict]:
         """Lifecycle stages with their projected start/end, from the expiry date."""

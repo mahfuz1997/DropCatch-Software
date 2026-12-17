@@ -13,6 +13,7 @@ import os
 import re
 import tempfile
 import zipfile
+from array import array
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -26,7 +27,13 @@ GODADDY_URL = "https://inventory.auctions.godaddy.com/all_expiring_auctions.json
 DEFAULTS = {"enabled": False, "hour_utc": 6, "min_score": 75, "top": 100, "email": True,
             "auto_watch": False, "watch_registrar": "", "watch_every_min": 60}
 _FIELD = re.compile(r'^\s*"(\w+)"\s*:\s*(.*?),?\s*$')
-KEEP = ("domainName", "link", "auctionType", "auctionEndTime", "price", "numberOfBids", "valuation", "domainAge")
+KEEP = ("domainName", "link", "auctionType", "auctionEndTime", "price", "numberOfBids", "valuation", "domainAge",
+        "pageviews", "majesticTf", "majesticBacklinks", "majesticReferringDomains", "exactMatchTlds")
+# GoDaddy field -> the metric the scoring factors read
+METRIC_FIELDS = {"numberOfBids": "bids", "price": "auction_price", "valuation": "appraisal", "pageviews": "pageviews",
+                 "majesticTf": "trust_flow", "majesticBacklinks": "backlinks",
+                 "majesticReferringDomains": "ref_domains", "exactMatchTlds": "tld_count", "domainAge": "listed_age"}
+_TYPE = {"bid": 1, "buynow": 2, "closeout": 3, "offer": 4}
 
 
 def _value(raw: str):
@@ -65,6 +72,71 @@ def read_records(path: str, wanted: set[str] | None = None):
                         rec["domainName"] = ""  # skip the rest of this record cheaply
                         continue
                     rec[m.group(1)] = _value(m.group(2))
+
+
+def _num(v) -> float:
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).replace("$", "").replace(",", "") or 0)
+    except ValueError:
+        return 0.0
+
+
+class AuctionMetrics:
+    """Every name's auction numbers, kept compactly (a million names fit in about 150 MB)."""
+    COLS = (*METRIC_FIELDS.values(), "auction_type", "end_ts")
+
+    def __init__(self):
+        self.index: dict[str, int] = {}
+        self.cols = {k: array("d") for k in self.COLS}
+
+    def add(self, rec: dict) -> None:
+        name = rec.get("domainName")
+        if not name or name in self.index:
+            return
+        self.index[name] = len(self.index)
+        for f, k in METRIC_FIELDS.items():
+            self.cols[k].append(_num(rec.get(f, 0)))
+        self.cols["auction_type"].append(_TYPE.get(str(rec.get("auctionType", "")).lower().replace(" ", ""), 0))
+        end = 0.0
+        try:
+            end = datetime.fromisoformat(str(rec.get("auctionEndTime", "")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+        self.cols["end_ts"].append(end)
+
+    def names(self) -> list[str]:
+        return list(self.index)
+
+    def get(self, name: str, now: float, memory: dict) -> dict:
+        i = self.index.get(name)
+        if i is None:
+            return {}
+        out = {k: self.cols[k][i] for k in METRIC_FIELDS.values()}
+        t = self.cols["auction_type"][i]
+        if t:
+            out["auction_type"] = t
+        end = self.cols["end_ts"][i]
+        if end:
+            e = datetime.fromtimestamp(end, timezone.utc)
+            out.update(hours_left=round((end - now) / 3600, 1), end_hour_utc=e.hour, end_weekday=e.weekday())
+        if name in memory:
+            prev, first = memory[name]
+            out["prev_bids"] = prev
+            out["days_seen"] = max(1, (datetime.fromtimestamp(now, timezone.utc).date()
+                                       - datetime.fromisoformat(first).date()).days + 1)
+        return out
+
+    def for_part(self, now: float, memory: dict):
+        return lambda part: {d: self.get(d, now, memory) for d in part}
+
+
+def read_metrics(path: str) -> AuctionMetrics:
+    m = AuctionMetrics()
+    for rec in read_records(path):
+        m.add(rec)
+    return m
 
 
 def read_names(path: str) -> list[str]:
@@ -138,8 +210,17 @@ class FeedService:
         return n
 
     def _score(self, path: str, cfg: dict) -> dict:
-        names = read_names(path)
-        res = self.scores.score_bulk(names, keep=cfg["top"], min_score=cfg["min_score"])
+        """Score every name with its auction numbers (bids, price, GoDaddy value, traffic, Majestic, age)."""
+        met = read_metrics(path)
+        memory = self.db.setting("feed_godaddy_bids") or {}
+        now = datetime.now(timezone.utc)
+        res = self.scores.score_bulk(met.names(), keep=cfg["top"], min_score=cfg["min_score"],
+                                     metrics_for=met.for_part(now.timestamp(), memory))
+        today = now.date().isoformat()
+        bids = met.cols["bids"]
+        self.db.set_setting("feed_godaddy_bids", {d: [bids[i], memory.get(d, [0, today])[1]]
+                                                  for d, i in met.index.items() if bids[i] > 0})
+        del met
         details = {r["domainName"]: r for r in read_records(path, {x["domain"] for x in res["rows"]})}
         rows = []
         for r in res["rows"]:

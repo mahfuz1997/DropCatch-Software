@@ -1,0 +1,99 @@
+"""Bundled word resources for the investor parameters (see data/NOTICE.md for sources and licences).
+
+Each table loads once per process, on first use.
+"""
+from __future__ import annotations
+
+import gzip
+from functools import lru_cache
+
+from .text import DATA
+
+LANGS = ("de", "fr", "it", "pt", "nl")
+
+
+@lru_cache(maxsize=1)
+def wordnet() -> dict[str, tuple[str, int, str, bool]]:
+    """word -> (parts of speech 'anrv', number of senses, lexicographer file of first noun sense, multi-word entry)."""
+    out = {}
+    with gzip.open(DATA / "wordnet.tsv.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            w, pos, n, lex, phrase = line.rstrip("\n").split("\t")
+            out[w] = (pos, int(n), lex, phrase == "1")
+    return out
+
+
+def wn(word: str) -> tuple[str, int, str, bool] | None:
+    return wordnet().get(word)
+
+
+@lru_cache(maxsize=1)
+def cmu() -> dict[str, str]:
+    """word -> ARPAbet phones of its first pronunciation, with stress digits (0, 1, 2) on vowels."""
+    out = {}
+    with gzip.open(DATA / "cmudict.tsv.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            w, _, ph = line.rstrip("\n").partition("\t")
+            out[w] = ph
+    return out
+
+
+@lru_cache(maxsize=1)
+def homophones() -> dict[str, tuple[str, ...]]:
+    """phones (without stress) -> words pronounced that way."""
+    idx: dict[str, list[str]] = {}
+    for w, ph in cmu().items():
+        idx.setdefault("".join(c for c in ph if not c.isdigit()), []).append(w)
+    return {k: tuple(v) for k, v in idx.items() if len(v) > 1}
+
+
+@lru_cache(maxsize=1)
+def valence() -> dict[str, float]:
+    out = {}
+    with open(DATA / "valence.tsv", encoding="utf-8") as f:
+        for line in f:
+            w, _, v = line.rstrip("\n").partition("\t")
+            out[w] = float(v)
+    return out
+
+
+@lru_cache(maxsize=8)
+def foreign(lang: str) -> dict[str, float]:
+    """word (folded to ASCII) -> Zipf frequency, for de/fr/it/pt/nl."""
+    out = {}
+    with gzip.open(DATA / f"words_{lang}.tsv.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            w, _, z = line.rstrip("\n").partition("\t")
+            out[w] = float(z)
+    return out
+
+
+@lru_cache(maxsize=1)
+def bad_foreign() -> frozenset[str]:
+    return frozenset((DATA / "bad_foreign.txt").read_text(encoding="utf-8").split())
+
+
+@lru_cache(maxsize=1)
+def common_suffixes() -> frozenset[str]:
+    """Endings (4-6 letters) of common English words of 6+ letters: the second half of a blend (groupon)."""
+    from .text import english
+    out = set()
+    for w, z in english().items():
+        if z >= 3.8 and len(w) >= 6 and w.isalpha():
+            for k in (4, 5, 6):
+                if len(w) > k:
+                    out.add(w[-k:])
+    return frozenset(out)
+
+
+@lru_cache(maxsize=1)
+def common_prefixes() -> frozenset[str]:
+    """Starts (5-7 letters) of common English words, to spot arbitrary truncations (insura)."""
+    from .text import english
+    out = set()
+    for w, z in english().items():
+        if z >= 3.8 and len(w) >= 7 and w.isalpha():
+            for k in (5, 6, 7):
+                if len(w) > k:
+                    out.add(w[:k])
+    return frozenset(out)

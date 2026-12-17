@@ -25,6 +25,43 @@ Two-word phrase counts (log10) from **wordsegment 1.3.1** by Grant Jenks
 Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>). Its bigram counts come from Peter Norvig's
 processing of the Google Web Trillion Word Corpus ("Natural Language Corpus Data", in *Beautiful Data*, 2009).
 
+## words_de.tsv.gz, words_fr.tsv.gz, words_it.tsv.gz, words_pt.tsv.gz, words_nl.tsv.gz
+
+Word frequencies (Zipf 3.0 and up) from the "small" lists of **wordfreq 3.1.1** by Robyn Speer
+(<https://github.com/rspeer/wordfreq>), accents folded to ASCII (German also as ae/oe/ue/ss). Licensed under
+CC BY-SA 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>), like the English and Spanish files above.
+
+## wordnet.tsv.gz
+
+Derived from **WordNet 3.0**, Princeton University (<https://wordnet.princeton.edu/>): for each single-word lemma,
+its parts of speech, number of senses, the lexicographer file of its first noun sense, and whether it is a
+multi-word entry. WordNet 3.0 Copyright 2006 by Princeton University. All rights reserved. THIS SOFTWARE AND
+DATABASE IS PROVIDED "AS IS" AND PRINCETON UNIVERSITY MAKES NO REPRESENTATIONS OR WARRANTIES, EXPRESS OR IMPLIED.
+Used under the WordNet 3.0 license (<https://wordnet.princeton.edu/license-and-commercial-use>), which permits use,
+copying, modification and distribution for any purpose, without fee, with this notice.
+
+## cmudict.tsv.gz
+
+First pronunciation of each word in **The CMU Pronouncing Dictionary** (<https://github.com/cmusphinx/cmudict>).
+Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved. Redistributed under its BSD-style license:
+redistributions must retain this copyright notice; the name of Carnegie Mellon University may not be used to
+endorse products derived from it. THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY "AS IS" AND ANY EXPRESSED
+OR IMPLIED WARRANTIES ARE DISCLAIMED.
+
+## valence.tsv
+
+Word valence (-4 to +4) from the **VADER** sentiment lexicon by C.J. Hutto
+(<https://github.com/cjhutto/vaderSentiment>). Copyright (c) 2016 C.J. Hutto. MIT License: permission is granted,
+free of charge, to deal in it without restriction, provided this notice is included. Provided "as is", without
+warranty of any kind.
+
+## bad_foreign.txt
+
+Offensive words in German, French, Italian, Portuguese, Dutch and Spanish from the **List of Dirty, Naughty, Obscene,
+and Otherwise Bad Words** (<https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words>),
+licensed under Creative Commons Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>). Folded to ASCII,
+spaces removed, words of 4+ letters.
+
 ## No sales data is bundled
 
 Sales statistics (e.g. NameBio's keyword and extension stats) are never shipped with DropCatch. You can import your

@@ -27,6 +27,8 @@ PILLARS = {  # name: (cap in factor points, label)
     "words": (25, "Words & meaning"),
     "brand": (15, "Brandability"),
     "market": (25, "Market signals"),  # added on top, not weighted
+    "econ": (1, "Sales & economics"),  # added on top, from imported sales history: mostly penalties (see engine)
+    "signals": (10, "Investor signals"),  # added on top, with less room near the top of the scale
     "risk": (0, "Risks"),
     "info": (0, "Notes"),
 }
@@ -828,13 +830,16 @@ def _brand_hit(c) -> str | None:
 
 
 def _find_brand(c) -> str | None:
+    if "brand" in c.cache:
+        return c.cache["brand"]
     s = c.sld.replace("-", "")
+    hit = None
     for b in L.BRANDS:
-        if len(b) >= 5 and b in s:
-            return b
-        if len(b) < 5 and (b == s or b in c.words):
-            return b
-    return None
+        if (len(b) >= 5 and b in s) or (len(b) < 5 and (b == s or b in c.words)):
+            hit = b
+            break
+    c.cache["brand"] = hit
+    return hit
 
 
 @factor("risk_trademark_typo", "Risks", "risk", "Misspelling of a famous brand",
@@ -1336,3 +1341,7 @@ manual("chk_drop_competition", "Due diligence", "Competition for the drop",
        "Backorders at big drop-catch services mean you'll likely be outbid; catch the names they skip.", "S17")
 
 FACTOR_BY_ID = {f.id: f for f in FACTORS}
+
+
+# The investor parameters register themselves into FACTORS (second catalogue).
+from . import investor  # noqa: E402,F401

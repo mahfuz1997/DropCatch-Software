@@ -63,6 +63,93 @@ SRC = {
     "S19": ("GoDaddy Auctions public expired-auction inventory, 17 December 2026 (1,097,969 names): bid rates by name "
             "type, length and word count, used to check the short-name, numeric, brandable and word-count points",
             ["https://auctions.godaddy.com/"]),
+    "S20": ("Marketplace sold-keyword charts: Afternic monthly top keywords (2025-2026) and Atom's 2025 root-word report",
+            ["https://domainnamewire.com/2025/07/08/12-month-analysis-which-keywords-are-most-popular-in-afternic-domain-sales/",
+             "https://domainnamewire.com/2025/04/07/agent-jumps-into-top-keywords-at-afternic/",
+             "https://tldinvestors.com/2025/12/atom-releases-data-on-the-root-words-that-drove-the-most-sales-in-2025.html",
+             "https://www.billhartzer.com/domain-names/the-hidden-pattern-in-afternics-best-selling-domains/"]),
+    "S21": ("Lead values by trade and end-user sale reports: what a customer is worth to the business that would buy the name",
+            ["https://pipelineon.com/blog/cost-per-lead-by-trade-2026/",
+             "https://leadsmartinc.com/news/press-pay-per-call-benchmark-august-2026",
+             "https://webfx.com/blog/home-services/home-services-marketing-benchmarks/",
+             "https://domainnamewire.com/2026/12/15/twenty-new-end-user-domain-sales-up-to-55000/"]),
+    "S22": ("Startup naming studies: word patterns of funded startups and Y Combinator companies, dated suffixes and prefixes",
+            ["https://tldinvestors.com/2025/05/forbes-what-5000-startup-domains-reveal-about-naming-in-2025.html",
+             "https://hackernoon.com/what-2393-y-combinator-startups-reveal-about-the-future-of-ai",
+             "https://dn.org/the-end-of-the-ly-craze-and-the-next-suffix-wave/",
+             "https://dn.org/underused-try-get-join-prefixes-in-domain-strategy/",
+             "https://news.crunchbase.com/venture/startup-names-trends-cool/"]),
+    "S23": ("Psychology of names: processing fluency (Alter & Oppenheimer), sound symbolism, concrete language and recall",
+            ["https://www.princeton.edu/news/2006/05/29/study-stock-performance-tied-ease-pronouncing-companys-name",
+             "https://ideas.repec.org/a/oup/jconrs/v34y2007i3p406-414.html",
+             "https://daily.jstor.org/whats-brand-name-sounds-persuasion",
+             "https://www.marketingweek.com/strong-memories-concrete-language/",
+             "https://safe-frankfurt.de/de/publikationen/working-papers/details/publicationname/alphabetic-bias-investor-recognition-and-trading-behavior.html"]),
+    "S24": ("Expired-auction behaviour: GoDaddy auction fields, bidding, closeouts and auction timing",
+            ["https://www.godaddy.com/resources/news/evaluate-expired-domains-godaddy-auctions-revamped-domain-details-page",
+             "https://domainnamewire.com/2021/01/15/godaddy-to-change-closeout-auction-pricing/",
+             "https://www.namepros.com/blog/who-bids-on-high-value-domain-auctions.1220609/",
+             "https://dn.org/expired-auction-volume-curves-when-competition-is-lowest/",
+             "https://www.thedomains.com/2018/11/24/you-have-to-pay-attention-to-what-time-you-close-your-auction/"]),
+    "S25": ("Expired domains for SEO: Majestic Trust Flow, backlink vetting and Google's 2024 expired-domain abuse policy",
+            ["https://de.majestic.com/flow-metric-scores",
+             "https://www.domavest.com/2026/08/analyzing-backlink-profiles-for-expired.html",
+             "https://developers.google.com/search/blog/2024/03/core-update-spam-policies",
+             "https://techcrunch.com/2022/04/23/seo-scammers-buy-expired-domains-vexing-google-trust"]),
+    "S26": ("Portfolio economics: sell-through rates, holding costs, break-even pricing, lease-to-own, wholesale vs retail",
+            ["https://www.namepros.com/threads/sell-through-rates.1193687/",
+             "https://dn.org/break-even-sale-price-in-domain-name-investing-renewal-fees-holding-time-and-target-margin/",
+             "https://dn.org/the-hidden-weight-of-carrying-costs-in-domain-name-investing-roi/",
+             "https://domainnamewire.com/2026/06/01/lease-to-own-statistics-from-a-large-domain-portfolio/",
+             "https://domaindetails.com/kb/domain-investing/wholesale-vs-retail-domain-pricing",
+             "https://dnchase.com/article/high-value-liquid-asset-sales-2-letter-and-3-letter-com-price-floors",
+             "https://www.afternic.com/legal/agreements/pricing-and-fees"]),
+    "S27": ("Market trends: dollar volume over time from NameBio data, extension booms and busts (.ai, .io), market cycles",
+            ["https://www.namepros.com/blog/2025-domain-name-market-dollar-volume-trends-based-on-namebio-data.1374269/",
+             "https://www.escrow.com/news/articles/ai_domains_triple_in_value",
+             "https://www.namepros.com/threads/from-3-010-in-2016-to-just-331-in-2025-jhn-nets-stunning-89-fall.1364513/",
+             "https://domainnamewire.com/2026/03/04/escrow-com-released-domain-investment-indexes-for-q3-and-q4/"]),
+    "S28": ("Registry lifecycle and drop-catching research: EPP status codes, renewals, re-registration and residual trust",
+            ["https://www.icann.org/resources/pages/epp-status-codes-2014-06-16-en",
+             "https://www.rfc-editor.org/rfc/rfc8056.html",
+             "https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/lauinger",
+             "https://www.researchgate.net/publication/324507981_Panning_for_goldcom_Understanding_the_Dynamics_of_Domain_Dropcatching",
+             "https://seo.domains/seo-resources/domain-lifecycle/why-some-domains-skip-drop/",
+             "https://welivesecurity.com/2018/09/11/abandoning-domain-name-research-shows"]),
+    "S29": ("Abuse and reputation: Spamhaus DBL, abuse.ch, abused expired government domains, domain-reputation studies",
+            ["https://check.spamhaus.org/faqs/domain-blocklist/", "https://threatfox.abuse.ch/faq/",
+             "https://blog.talosintelligence.com/domain-dumpster-diving/",
+             "https://www.gamblingnews.com/news/offshore-gambling-sites-nick-expired-gov-domains-to-misdirect-visitors/",
+             "https://www.securitee.org/files/domainreputation_oakland2022.pdf"]),
+    "S30": ("Disputes and policy: WIPO UDRP statistics and overview 3.0, typosquatting research, reverse hijacking",
+            ["https://www.wipo.int/en/web/amc/domain-name-disputes/overview/3.0",
+             "https://domainnamewire.com/2026/01/15/wipo-handles-record-number-of-domain-disputes-in-2025/",
+             "https://www.ndss-symposium.org/ndss-paper/repairing-trust-in-domain-name-disputes-practices-insights-from-a-quarter-centurys-worth-of-squabbles/",
+             "https://domainnamewire.com/2026/01/06/2025-in-review-reverse-domain-name-hijacking/"]),
+    "S31": ("Registry pricing and extension risk: premium renewals, price rises, the .io / Chagos question",
+            ["https://www.networksolutions.com/blog/why-are-new-tlds-expensive/",
+             "https://thedomains.com/2019/01/11/club-domain-registration-renewal-prices-to-rise-in-2019-2020-and-2021",
+             "https://www.icann.org/en/blogs/details/the-chagos-archipelago-and-the-io-domain-14-11-2024-en",
+             "https://www.eurodns.com/blog/end-of-io-domain"]),
+    "S32": ("The Chinese market: pinyin names, lucky and unlucky numbers, short-name price floors",
+            ["https://mediaoptions.com/blog/understanding-numeric-domain-value-in-chinese-culture/",
+             "https://tldinvestors.com/2019/09/the-best-pinyin-domains.html",
+             "https://dn.org/numeric-domains-liquidity-lessons-from-the-chinese-market/",
+             "https://qz.com/581248/chinas-latest-investment-craze-is-short-domain-names"]),
+    "S33": ("End-user demand datasets: USPTO trademark files, SEC company names, European buyers of generic names",
+            ["https://www.uspto.gov/trademarks/trademark-updates-and-announcements/trademark-bulk-data-us-patent-and-trademark-office",
+             "https://www.uspto.gov/ip-policy/economic-research/research-datasets/trademark-case-files-dataset",
+             "https://www.sec.gov/Archives/edgar/cik-lookup-data.txt",
+             "https://www.entrepreneur.com/growing-a-business/why-european-companies-are-buying-up-premium-us-domains/500900"]),
+    "S34": ("Academic studies of domain prices: hedonic and regression models of what words, length and meaning are worth",
+            ["https://www.researchgate.net/publication/236989855_Valuable_Words_The_Price_Dynamics_of_Internet_Domain_Names",
+             "https://link.springer.com/article/10.1007/s11146-016-9547-2", "https://arxiv.org/pdf/2212.08879",
+             "https://www.domavest.com/2026/04/using-regression-analysis-to-study.html",
+             "https://opensea.io/blog/articles/predicting-ens-domain-value"]),
+    "S35": ("Comparable sales: reported-sales archives and how investors use keyword comps",
+            ["https://mail.dnjournal.com/archive/domainsales-archive.htm",
+             "https://www.namepros.com/blog/number-crunching-looking-beyond-reported-domain-name-sales-volumes.1358364/",
+             "https://namebio.com/"]),
 }
 KINDS = {"auto": "from the name", "lookup": "free registry lookup", "import": "imported data", "manual": "your own check"}
 DESC = {"extension": ".com first, then .ai/.org/.net/.io/.co; liquidity and renewal cost",
@@ -91,16 +178,22 @@ checklist at the end is part of the catalogue.
 """]
     for k, w in PILLAR_WEIGHTS.items():
         o.append(f"| {PILLARS[k][1]} | {w / sum(PILLAR_WEIGHTS.values()) * 100:.0f}% | {DESC[k]} |\n")
-    o.append("""| Market signals | added on top (-10 to +25) | registry age, other extensions taken, backlinks, search volume, keyword and extension sales (only when known) |
-| Risks | subtracted | trademarks, typos, hyphens, digits, negative words, spam history |
+    o.append("""| Market signals | added on top (-10 to +25) | registry age, other extensions taken, backlinks, search volume, auction bids, keyword and extension sales (only when known) |
+| Investor signals | added on top (-10 to +10) | meaning, sound, word-building, languages and end-user demand; gains shrink as the name score nears 100 |
+| Sales & economics | added on top (-8 to +1) | price, sell-through and holding-cost estimates from your imported sales history; mostly warnings, since a word's sales upside is already in market signals |
+| Risks | subtracted | trademarks, typos, hyphens, digits, negative words, spam history, policy and registry risk |
 
 ```
 name score = extension share + (length + words + brand shares) x m           0-100, from the name alone
              m = 0.4 + 0.6 x extension/20, so a great word counts for less in a weak extension
-score      = name score + market signals + risks, clamped to 0-100
+score      = name score + investor signals x min(1, (100 - name score)/50)  (gains; losses count in full)
+             + market signals + sales & economics + risks, clamped to 0-100
 ```
 
-A famous trademark, or a one-letter misspelling of one, caps the score at 10. Missing market data never lowers a
+When imported backlink numbers give a higher value to an expired-domain SEO buyer than the score above, that value
+is used instead and the breakdown says so.
+
+A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
 **A** 75+, **B** 62+, **C** 50+, **D** 35+, **F** below.
 
@@ -129,9 +222,19 @@ with a `domain` column and any of these headers:
         o.append(f"| {k} | {', '.join(v)} |\n")
     o.append("""
 **Sales statistics** (Domain scoring → *Real sales statistics*, or `dropcatch score --sales file.csv`):
-* keyword stats: a `keyword` column with `exact_`, `start_`, `end_` and `middle_` `sale_count` / `price_avg` columns;
-* extension stats: an `extension` column with `1y_sale_count`, `1y_price_avg`, `all_retail_price_avg`,
-  `all_wholesale_price_avg`.
+* keyword stats: a `keyword` column with `exact_`, `start_`, `end_` and `middle_` `sale_count` / `price_avg` columns,
+  and when present `price_max` and `price_stddev` (record sale and price spread) and `1y_sale_count` /
+  `5y_sale_count` (the keyword's trend);
+* extension stats: an `extension` column with any of the time windows (`all_`, `5y_`, `3y_`, `2y_`, `1y_`, `3m_`,
+  `1m_`, `1w_`) and splits (`all_retail_`, `all_wholesale_`) of `sale_count`, `price_sum`, `price_avg`,
+  `price_max`, `price_stddev`. Every column is kept, so the extension's history is scored.
+
+The *Sales & economics* parameters turn these into a price estimate (a lognormal fit of the words' sales), a yearly
+sell-through rate, expected value per year after renewals, break-even, payback and how long a name can be held.
+
+**Auction files.** The daily GoDaddy list adds bids, price, auction type, end time, page views and Majestic numbers
+to every name automatically, and remembers yesterday's bids for the momentum signals. A CSV from another tool can
+carry the same columns (`numberOfBids`, `price`, `auctionType`, `auctionEndTime`, `majesticTf`, ...).
 
 NameBio's keyword and extension stats files have this layout. The data stays in your database; import only files you are
 licensed to use.
@@ -155,7 +258,12 @@ licensed to use.
 * Two-word phrase counts: [wordsegment](https://github.com/grantjenks/python-wordsegment) 1.3.1 by Grant Jenks,
   Apache 2.0, derived from Peter Norvig's counts of the Google Web Trillion Word Corpus.
 * Cities of 100,000+ people: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
-* The word lists in `dropcatch/scoring/lexicon.py` are hand-made judgement calls based on the sources above. Renewal
+* Word senses and parts of speech: [WordNet 3.0](https://wordnet.princeton.edu/), Princeton University, WordNet licence.
+* Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), BSD licence.
+* Word sentiment: [VADER](https://github.com/cjhutto/vaderSentiment) lexicon, MIT licence.
+* German, French, Italian, Portuguese and Dutch word frequencies: wordfreq 3.1.1, CC BY-SA 4.0.
+* Offensive words in other languages: [LDNOOBW](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), CC BY 4.0.
+* The word lists in `dropcatch/scoring/lexicon.py` and `investor_lists.py` are hand-made judgement calls based on the sources above. Renewal
   prices there are approximate.
 
 See `dropcatch/scoring/data/NOTICE.md` for the licence terms.

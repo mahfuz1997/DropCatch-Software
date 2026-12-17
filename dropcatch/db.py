@@ -73,9 +73,10 @@ CREATE INDEX IF NOT EXISTS domain_scores_score ON domain_scores(score);
 CREATE TABLE IF NOT EXISTS domain_metrics (domain TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
 -- Sales statistics you import (e.g. NameBio keyword / extension stats). Never shipped with the app.
 CREATE TABLE IF NOT EXISTS sales_keywords (
-    keyword TEXT NOT NULL, position TEXT NOT NULL, n REAL NOT NULL, avg REAL NOT NULL, PRIMARY KEY(keyword, position));
+    keyword TEXT NOT NULL, position TEXT NOT NULL, n REAL NOT NULL, avg REAL NOT NULL, mx REAL, sd REAL,
+    PRIMARY KEY(keyword, position));
 CREATE TABLE IF NOT EXISTS sales_tlds (
-    tld TEXT PRIMARY KEY, n_1y REAL, avg_1y REAL, n_all REAL, retail_avg REAL, wholesale_avg REAL);
+    tld TEXT PRIMARY KEY, n_1y REAL, avg_1y REAL, n_all REAL, retail_avg REAL, wholesale_avg REAL, data TEXT);
 """
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -92,6 +93,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sales_files": {},
     "feed_godaddy": {},
     "feed_godaddy_state": {},
+    "feed_godaddy_bids": {},  # names that had bids in the last file: [bids, first seen] for momentum
 }
 
 SECRET_KEYS = {"password", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
@@ -127,7 +129,8 @@ class DB:
 
     # Columns added after a release: older databases get them on open.
     ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT"),
-                     ("watches", "min_score", "REAL"), ("watches", "score", "INTEGER")]
+                     ("watches", "min_score", "REAL"), ("watches", "score", "INTEGER"),
+                     ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:

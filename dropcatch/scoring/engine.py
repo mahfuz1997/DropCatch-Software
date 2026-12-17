@@ -4,8 +4,14 @@ name score = extension share + (length + words + brand shares) x m     from the 
   each pillar's points are scaled to its weight: extension 20, length 10, words & meaning 35, brandability 10
   (then /75 x 100), and m = 0.4 + 0.6 x extension/20 (1.0 for .com): the extension scales the rest
       + market signals (-10 to +25)                         only when lookup or imported data exists
+      + investor signals (-10 to +10)                       meaning, sound, demand, language; gains shrink
+                                                            near the top: x (100 - name score) / 50, at most x1
+      + sales & economics (-8 to +1)                        only when sales history is imported; mostly warnings
+                                                            (the upside of a word's sales is in market signals)
       + risks (penalties)
-clamped to 0-100. A trademark hit caps it at 10. Missing data never lowers a score.
+clamped to 0-100. A trademark hit caps it at 10. When backlink data gives an SEO-buyer value higher than the
+result, that value is used instead (an expired-domain SEO buyer pays for links, not the name).
+Missing data never lowers a score.
 """
 from __future__ import annotations
 
@@ -20,7 +26,10 @@ TYPE_LABELS = {
     "numeric": "Numeric", "short": "Short letters", "word": "Dictionary word", "words": "Keywords",
     "brandable": "Brandable", "mixed": "Letters + digits", "idn": "IDN",
 }
-DEAL_BREAKERS = {"risk_trademark", "risk_trademark_typo", "imp_trademark"}
+DEAL_BREAKERS = {"risk_trademark", "risk_trademark_typo", "imp_trademark", "pol_brand_commerce", "pol_premium_renewal"}
+SIGNAL_GAIN = 1.0   # share of the investor-signal points that count (tuned on real auction data)
+SIGNAL_SPAN = 50.0  # positive signals shrink as the name score nears 100: x (100 - score) / SPAN
+SOFT_PILLARS = {"market": -10.0, "econ": -8.0, "signals": -10.0}  # added on top of the name score; may go negative
 _LABEL_RE = re.compile(r"^[a-z0-9-]{1,63}$")
 
 
@@ -98,18 +107,26 @@ def valid(domain: str) -> bool:
         and re.fullmatch(r"[a-z]{2,24}(\.[a-z]{2,3})?|xn--[a-z0-9-]+", tld) is not None
 
 
+_PLAN: list = [None, None, None]  # (weights, enabled, plan): reused while the settings don't change
+
+
+def _plan(weights: dict, enabled: dict) -> list[tuple[Factor, float]]:
+    """The factors to run with their weights, worked out once per settings (a bulk run scores millions)."""
+    if _PLAN[2] is None or _PLAN[0] != weights or _PLAN[1] != enabled:
+        _PLAN[:] = [dict(weights), dict(enabled),
+                    [(f, float(weights.get(f.id, 1.0))) for f in FACTORS
+                     if f.fn is not None and enabled.get(f.id, True)]]
+    return _PLAN[2]
+
+
 def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: dict | None = None,
                  metrics: dict | None = None, enabled: dict[str, bool] | None = None, sales=None) -> Score:
     """weights: factor id -> multiplier (1.0 default); enabled: factor id -> on/off."""
     c = context(domain, lookup, metrics, sales)
-    weights = weights or {}
-    enabled = enabled or {}
     raw = {p: 0.0 for p in PILLARS}
     rows = []
     breaker = False
-    for f in FACTORS:
-        if f.fn is None or not enabled.get(f.id, True):
-            continue
+    for f, w in _plan(weights or {}, enabled or {}):
         try:
             res = f.fn(c)
         except Exception as e:  # a broken factor must never stop a batch
@@ -117,10 +134,10 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
         if res is None:
             continue
         pts, note = res
-        w = float(weights.get(f.id, 1.0))
         got = round(pts * w, 2)
         raw[f.pillar] += got
-        if f.id in DEAL_BREAKERS and got < 0:
+        if (f.id in DEAL_BREAKERS and got < 0 and (f.id != "pol_premium_renewal" or got <= -30)) \
+                or (f.id == "pol_tranco_near" and got <= -25):
             breaker = True
         rows.append({"id": f.id, "name": f.name, "category": f.category, "pillar": f.pillar,
                      "kind": f.kind, "points": got, "note": note})
@@ -129,7 +146,7 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     for p, (cap, label) in PILLARS.items():
         if p in ("risk", "info"):
             continue
-        low = -10.0 if p == "market" else 0.0
+        low = SOFT_PILLARS.get(p, 0.0)
         pillars[p] = {"label": label, "points": round(max(low, min(cap, raw[p])), 1), "max": cap}
     if c.kind in ("numeric", "short"):
         # number and letter names are valued on pattern, not on how they sound: brandability follows that value
@@ -142,12 +159,25 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     for p, w in PILLAR_WEIGHTS.items():
         pillars[p]["weight"] = w
     has_market = any(r["pillar"] == "market" for r in rows)
+    sig = pillars["signals"]["points"]
+    if not any(r["pillar"] == "signals" for r in rows):
+        pillars.pop("signals")
+    base += SIGNAL_GAIN * (sig * min(1.0, max(0.0, (100 - base) / SIGNAL_SPAN)) if sig > 0 else sig)
     total = base + pillars["market"]["points"] if has_market else base
     if not has_market:
         pillars.pop("market")
+    if any(r["pillar"] == "econ" for r in rows):
+        total += pillars["econ"]["points"]
+    else:
+        pillars.pop("econ")
     risk = raw["risk"]
     pillars["risk"] = {"label": PILLARS["risk"][1], "points": round(risk, 1), "max": 0}
     total = max(0.0, min(100.0, total + risk))
+    seo = c.cache.get("seo")
+    if seo and seo > total and not breaker:
+        total = seo
+        rows.insert(0, {"id": "seo_used", "name": "Scored as an SEO asset", "category": "SEO signals", "pillar": "info",
+                        "kind": "import", "points": 0, "note": f"its link value ({seo:.0f}) beats the name score"})
     if breaker:
         total = min(total, 10.0)
     total = round(total)

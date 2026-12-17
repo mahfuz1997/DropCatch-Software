@@ -20,24 +20,66 @@ DOMAIN_RE = re.compile(r"(?<![a-z0-9.-])((?:xn--)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z
 
 # Header names other tools use for the same number. Keys are what the factors read.
 METRIC_SYNONYMS = {
-    "backlinks": ["backlinks", "bl", "links", "external links", "majestic bl", "total backlinks"],
-    "ref_domains": ["ref_domains", "referring domains", "rd", "refdomains", "ref domains", "domain pop", "dp"],
+    "backlinks": ["backlinks", "bl", "links", "external links", "majestic bl", "total backlinks", "majesticbacklinks"],
+    "ref_domains": ["ref_domains", "referring domains", "rd", "refdomains", "ref domains", "domain pop", "dp",
+                    "majesticreferringdomains"],
     "search_volume": ["search_volume", "search volume", "volume", "sv", "searches", "monthly searches", "avg monthly searches"],
     "cpc": ["cpc", "cost per click", "top of page bid (high range)", "avg cpc"],
     "archive_year": ["archive_year", "wayback", "wb", "archive", "birth", "first seen", "aby", "archive birth year"],
     "snapshots": ["snapshots", "wayback snapshots", "archive snapshots", "acr"],
     "comps": ["comps", "comparable", "comparables", "comparable sales", "namebio"],
-    "tld_count": ["tld_count", "tld", "tlds", "tld count", "tlds registered", "extensions"],
+    "tld_count": ["tld_count", "tld", "tlds", "tld count", "tlds registered", "extensions", "exactmatchtlds"],
     "traffic": ["traffic", "visits", "type-in", "type in traffic", "monthly visits"],
-    "appraisal": ["appraisal", "estibot", "godaddy appraisal", "gdv", "value", "valuation"],
+    "appraisal": ["appraisal", "estibot", "godaddy appraisal", "gdv", "value", "valuation", "govalue"],
     "end_users": ["end_users", "end users", "businesses", "companies", "buyers"],
-    "authority": ["authority", "da", "dr", "domain authority", "domain rating", "tf", "trust flow", "cf"],
+    "authority": ["authority", "da", "dr", "domain authority", "domain rating", "cf"],
+    "trust_flow": ["trust_flow", "tf", "trust flow", "majestictf", "majestic tf"],
     "last_sale": ["last_sale", "last sale", "sale price", "sold", "previous sale"],
     "backorders": ["backorders", "backorder", "bids", "bidders"],
     "spam_score": ["spam_score", "spam score", "spam"],
     "blacklisted": ["blacklisted", "blacklist", "blocklisted", "unsafe"],
     "trademark": ["trademark", "tm", "tm conflict"],
+    # auction files (GoDaddy's expired-auction inventory uses these column names)
+    "bids": ["numberofbids", "number of bids", "bid count", "auction bids"],
+    "auction_price": ["auction_price", "price", "current price", "auction price", "current bid", "min bid"],
+    "pageviews": ["pageviews", "page views"],
+    "listed_age": ["listed_age", "domainage", "domain age", "age"],
+    "auction_type": ["auction_type", "auctiontype", "auction type", "listing type"],
+    "auction_end": ["auction_end", "auctionendtime", "auction end", "end time", "ends"],
 }
+# Investor parameters you can import under their own names (docs/domain-scoring.md lists what each means).
+for _k in ("tm_count", "sec_count", "tm_growth", "zone_count", "prefixed_taken", "alt_tld_active", "pbn_share",
+           "topic_drift", "spam_content", "churn", "catch_history", "cert_count", "dangling", "ex_gov", "cluster_size",
+           "malware_months", "dbl_listed", "disposable_email", "brand_ppc", "tranco_near_rank", "tld_abuse_rate",
+           "tm_after_creation", "renewal_price", "reserved", "pattern_change_3y", "portfolio_share",
+           "portfolio_avg_renewal", "best_tld", "unsold_drops", "acq_cost", "hours_left", "days_seen", "prev_bids"):
+    METRIC_SYNONYMS.setdefault(_k, [_k])
+AUCTION_TYPES = {"bid": 1, "auction": 1, "buynow": 2, "buy now": 2, "bin": 2, "closeout": 3, "expiredcloseout": 3,
+                 "offer": 4, "makeoffer": 4}
+
+
+def auction_metrics(vals: dict, now: datetime | None = None) -> dict:
+    """Turn auction text fields (type, end time) into the numbers the factors read."""
+    out = dict(vals)
+    t = out.pop("auction_type", None)
+    if isinstance(t, str):
+        code = AUCTION_TYPES.get(t.strip().lower().replace("_", ""))
+        if code:
+            out["auction_type"] = code
+    elif t is not None:
+        out["auction_type"] = t
+    end = out.pop("auction_end", None)
+    if isinstance(end, str) and end:
+        try:
+            e = datetime.fromisoformat(end.replace("Z", "+00:00"))
+            e = e if e.tzinfo else e.replace(tzinfo=timezone.utc)
+            now = now or datetime.now(timezone.utc)
+            out["hours_left"] = round((e - now).total_seconds() / 3600, 1)
+            out["end_hour_utc"] = e.astimezone(timezone.utc).hour
+            out["end_weekday"] = e.astimezone(timezone.utc).weekday()
+        except ValueError:
+            pass
+    return out
 _HEADER = {s: key for key, names in METRIC_SYNONYMS.items() for s in names}
 
 
@@ -112,7 +154,7 @@ def parse_metrics(text: str) -> dict[str, dict]:
     if not rows:
         return {}
     head = [h.strip().lower() for h in rows[0]]
-    dcol = next((i for i, h in enumerate(head) if h in ("domain", "domain name", "name", "url", "domains")), 0)
+    dcol = next((i for i, h in enumerate(head) if h in ("domain", "domain name", "domainname", "name", "url", "domains")), 0)
     cols = {i: _HEADER[h] for i, h in enumerate(head) if h in _HEADER and i != dcol}
     out: dict[str, dict] = {}
     for r in rows[1:]:
@@ -125,9 +167,13 @@ def parse_metrics(text: str) -> dict[str, dict]:
         vals = {}
         for i, key in cols.items():
             if i < len(r):
+                if key in ("auction_type", "auction_end"):
+                    vals[key] = r[i].strip()
+                    continue
                 n = _number(r[i])
                 if n is not None:
                     vals[key] = n
+        vals = auction_metrics(vals)
         if vals:
             out[f"{sld}.{tld}"] = vals
     return out
@@ -259,7 +305,7 @@ class ScoreService:
     SAVE_MIN = 50
 
     def score_bulk(self, domains: list[str], save: bool = True, keep: int | None = 5000,
-                   min_score: float = 0) -> dict:
+                   min_score: float = 0, metrics_for=None) -> dict:
         """Score a list of any size (tested to 1,000,000) on every CPU core.
 
         Returns {"total", "grades" (over the whole list), "rows" (best `keep` at or above min_score)}.
@@ -276,7 +322,12 @@ class ScoreService:
         stamp = now_iso()
 
         def extra(part):
-            return self._lookups(part), self._all_metrics(part)
+            mets = self._all_metrics(part)
+            if metrics_for is not None:  # numbers that came with the list (e.g. an auction file)
+                for d, m in metrics_for(part).items():
+                    if m:
+                        mets[d] = {**m, **mets.get(d, {})}
+            return self._lookups(part), mets
 
         def on_batch(rows):
             if not save:
@@ -318,8 +369,15 @@ class ScoreService:
             out["registrar"] = st.registrar or ""
             out["nameservers"] = st.nameservers or []
             out["dnssec"] = bool(st.dnssec)
+            out["statuses"] = list(st.statuses or [])
+            for key, val in (("created", st.registered), ("expires", st.expires), ("updated", st.last_changed)):
+                if val:
+                    out[key] = val.isoformat()
+            if st.registrant_org:
+                out["registrant_org"] = st.registrant_org
         except Exception as e:  # noqa: BLE001 - a failed lookup just means fewer signals
             out["error"] = str(e)[:200]
+        out.update(await self._dns(domain, out.get("nameservers") or []))
         if cross_tlds:
             others = [t for t in L.CHECK_TLDS if t != tld]
             sem = asyncio.Semaphore(4)
@@ -336,6 +394,32 @@ class ScoreService:
             out["taken_list"] = sorted(t for t, v in known.items() if v)
             if "com" in known:
                 out["com_taken"] = known["com"]
+                if known["com"] and tld != "com":
+                    try:
+                        out["com_nameservers"] = (await self.rdap.lookup(f"{sld}.com")).nameservers or []
+                    except Exception:  # noqa: BLE001
+                        pass
+        return out
+
+    DOH = "https://cloudflare-dns.com/dns-query"
+
+    async def _dns(self, domain: str, nameservers: list[str]) -> dict:
+        """Mail and web records over DNS-over-HTTPS: was the name really used? Failures just mean no signal."""
+        client = getattr(self.rdap, "_client", None)  # the app's own HTTP client (no client: no DNS signals)
+        if client is None:
+            return {}
+        out: dict = {}
+        try:
+            for rtype, key in (("MX", "mx"), ("A", "a_record")):
+                r = await client.get(self.DOH, params={"name": domain, "type": rtype},
+                                     headers={"accept": "application/dns-json"}, timeout=5)
+                if r.status_code == 200:
+                    out[key] = bool(r.json().get("Answer"))
+        except Exception:  # noqa: BLE001
+            return {}
+        ns = " ".join(nameservers).lower()
+        if any(p in ns for p in L.PARKING_NS) or any(p in ns for p in ("expired", "pendingrenewaldeletion", "parking")):
+            out["parked_ip"] = True
         return out
 
     def history(self, limit: int = 500, min_score: int = 0, q: str = "") -> list[dict]:

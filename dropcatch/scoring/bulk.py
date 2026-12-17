@@ -24,6 +24,16 @@ PARALLEL_FROM = 20_000  # below this, starting worker processes costs more than 
 _W: dict = {}
 
 
+class _Last(str):
+    """Orders names in reverse, so the heap's weakest entry among equal scores is the alphabetically last one:
+    the kept rows then match a full sort by (score desc, name asc)."""
+    def __lt__(self, other):
+        return str.__gt__(self, other)
+
+    def __gt__(self, other):
+        return str.__lt__(self, other)
+
+
 def _init(weights: dict, enabled: dict, sales) -> None:
     _W.update(weights=weights, enabled=enabled, sales=sales)
 
@@ -63,9 +73,9 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
             if keep is None:
                 every.append(r)
             elif len(best) < keep:
-                heapq.heappush(best, (r[1], r[0], r))
-            elif r[1] > best[0][0]:
-                heapq.heapreplace(best, (r[1], r[0], r))
+                heapq.heappush(best, (r[1], _Last(r[0]), r))
+            elif best[0][:2] < (r[1], _Last(r[0])):
+                heapq.heapreplace(best, (r[1], _Last(r[0]), r))
 
     def batches():
         for i in range(0, len(names), BATCH):

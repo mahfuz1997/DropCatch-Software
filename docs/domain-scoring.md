@@ -1,4 +1,4 @@
-# Domain scoring: 120 parameters domain investors use
+# Domain scoring: 267 parameters domain investors use
 
 DropCatch scores every name from 0 to 100 the way a domain investor would judge it, so you only catch
 names you can resell. Scoring runs **offline**: no AI, no paid service, no account. It uses the name itself, word
@@ -18,16 +18,22 @@ checklist at the end is part of the catalogue.
 | Length & shape | 13% | characters, words, syllables |
 | Words & meaning | 47% | real words and phrases, commercial keywords, cities, numeric and short-letter value |
 | Brandability | 13% | pronounceability, radio test, rhythm, coined names |
-| Market signals | added on top (-10 to +25) | registry age, other extensions taken, backlinks, search volume, keyword and extension sales (only when known) |
-| Risks | subtracted | trademarks, typos, hyphens, digits, negative words, spam history |
+| Market signals | added on top (-10 to +25) | registry age, other extensions taken, backlinks, search volume, auction bids, keyword and extension sales (only when known) |
+| Investor signals | added on top (-10 to +10) | meaning, sound, word-building, languages and end-user demand; gains shrink as the name score nears 100 |
+| Sales & economics | added on top (-8 to +1) | price, sell-through and holding-cost estimates from your imported sales history; mostly warnings, since a word's sales upside is already in market signals |
+| Risks | subtracted | trademarks, typos, hyphens, digits, negative words, spam history, policy and registry risk |
 
 ```
 name score = extension share + (length + words + brand shares) x m           0-100, from the name alone
              m = 0.4 + 0.6 x extension/20, so a great word counts for less in a weak extension
-score      = name score + market signals + risks, clamped to 0-100
+score      = name score + investor signals x min(1, (100 - name score)/50)  (gains; losses count in full)
+             + market signals + sales & economics + risks, clamped to 0-100
 ```
 
-A famous trademark, or a one-letter misspelling of one, caps the score at 10. Missing market data never lowers a
+When imported backlink numbers give a higher value to an expired-domain SEO buyer than the score above, that value
+is used instead and the breakdown says so.
+
+A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
 **A** 75+, **B** 62+, **C** 50+, **D** 35+, **F** below.
 
@@ -51,28 +57,78 @@ with a `domain` column and any of these headers:
 
 | Number | Accepted headers |
 |---|---|
-| backlinks | backlinks, bl, links, external links, majestic bl, total backlinks |
-| ref_domains | ref_domains, referring domains, rd, refdomains, ref domains, domain pop, dp |
+| backlinks | backlinks, bl, links, external links, majestic bl, total backlinks, majesticbacklinks |
+| ref_domains | ref_domains, referring domains, rd, refdomains, ref domains, domain pop, dp, majesticreferringdomains |
 | search_volume | search_volume, search volume, volume, sv, searches, monthly searches, avg monthly searches |
 | cpc | cpc, cost per click, top of page bid (high range), avg cpc |
 | archive_year | archive_year, wayback, wb, archive, birth, first seen, aby, archive birth year |
 | snapshots | snapshots, wayback snapshots, archive snapshots, acr |
 | comps | comps, comparable, comparables, comparable sales, namebio |
-| tld_count | tld_count, tld, tlds, tld count, tlds registered, extensions |
+| tld_count | tld_count, tld, tlds, tld count, tlds registered, extensions, exactmatchtlds |
 | traffic | traffic, visits, type-in, type in traffic, monthly visits |
-| appraisal | appraisal, estibot, godaddy appraisal, gdv, value, valuation |
+| appraisal | appraisal, estibot, godaddy appraisal, gdv, value, valuation, govalue |
 | end_users | end_users, end users, businesses, companies, buyers |
-| authority | authority, da, dr, domain authority, domain rating, tf, trust flow, cf |
+| authority | authority, da, dr, domain authority, domain rating, cf |
+| trust_flow | trust_flow, tf, trust flow, majestictf, majestic tf |
 | last_sale | last_sale, last sale, sale price, sold, previous sale |
 | backorders | backorders, backorder, bids, bidders |
 | spam_score | spam_score, spam score, spam |
 | blacklisted | blacklisted, blacklist, blocklisted, unsafe |
 | trademark | trademark, tm, tm conflict |
+| bids | numberofbids, number of bids, bid count, auction bids |
+| auction_price | auction_price, price, current price, auction price, current bid, min bid |
+| pageviews | pageviews, page views |
+| listed_age | listed_age, domainage, domain age, age |
+| auction_type | auction_type, auctiontype, auction type, listing type |
+| auction_end | auction_end, auctionendtime, auction end, end time, ends |
+| tm_count | tm_count |
+| sec_count | sec_count |
+| tm_growth | tm_growth |
+| zone_count | zone_count |
+| prefixed_taken | prefixed_taken |
+| alt_tld_active | alt_tld_active |
+| pbn_share | pbn_share |
+| topic_drift | topic_drift |
+| spam_content | spam_content |
+| churn | churn |
+| catch_history | catch_history |
+| cert_count | cert_count |
+| dangling | dangling |
+| ex_gov | ex_gov |
+| cluster_size | cluster_size |
+| malware_months | malware_months |
+| dbl_listed | dbl_listed |
+| disposable_email | disposable_email |
+| brand_ppc | brand_ppc |
+| tranco_near_rank | tranco_near_rank |
+| tld_abuse_rate | tld_abuse_rate |
+| tm_after_creation | tm_after_creation |
+| renewal_price | renewal_price |
+| reserved | reserved |
+| pattern_change_3y | pattern_change_3y |
+| portfolio_share | portfolio_share |
+| portfolio_avg_renewal | portfolio_avg_renewal |
+| best_tld | best_tld |
+| unsold_drops | unsold_drops |
+| acq_cost | acq_cost |
+| hours_left | hours_left |
+| days_seen | days_seen |
+| prev_bids | prev_bids |
 
 **Sales statistics** (Domain scoring → *Real sales statistics*, or `dropcatch score --sales file.csv`):
-* keyword stats: a `keyword` column with `exact_`, `start_`, `end_` and `middle_` `sale_count` / `price_avg` columns;
-* extension stats: an `extension` column with `1y_sale_count`, `1y_price_avg`, `all_retail_price_avg`,
-  `all_wholesale_price_avg`.
+* keyword stats: a `keyword` column with `exact_`, `start_`, `end_` and `middle_` `sale_count` / `price_avg` columns,
+  and when present `price_max` and `price_stddev` (record sale and price spread) and `1y_sale_count` /
+  `5y_sale_count` (the keyword's trend);
+* extension stats: an `extension` column with any of the time windows (`all_`, `5y_`, `3y_`, `2y_`, `1y_`, `3m_`,
+  `1m_`, `1w_`) and splits (`all_retail_`, `all_wholesale_`) of `sale_count`, `price_sum`, `price_avg`,
+  `price_max`, `price_stddev`. Every column is kept, so the extension's history is scored.
+
+The *Sales & economics* parameters turn these into a price estimate (a lognormal fit of the words' sales), a yearly
+sell-through rate, expected value per year after renewals, break-even, payback and how long a name can be held.
+
+**Auction files.** The daily GoDaddy list adds bids, price, auction type, end time, page views and Majestic numbers
+to every name automatically, and remembers yesterday's bids for the momentum signals. A CSV from another tool can
+carry the same columns (`numberOfBids`, `price`, `auctionType`, `auctionEndTime`, `majesticTf`, ...).
 
 NameBio's keyword and extension stats files have this layout. The data stays in your database; import only files you are
 licensed to use.
@@ -95,7 +151,7 @@ licensed to use.
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
 | 7 | **Length of the name** (`len_chars`) | Shorter names are rarer, easier to remember and sell more often. | 15 (1-3 chars) down to 0 (19+) | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S9](#sources) |
-| 8 | **Number of words** (`len_words`) | One or two words is the sweet spot; three needs everything else to be perfect; four or more rarely sells. | +1 to -14 | from the name | [S4](#sources) [S10](#sources) [S19](#sources) |
+| 8 | **Number of words** (`len_words`) | One or two words is the sweet spot. Three-word .coms draw bids a third as often as two-word ones; four or more rarely sell. Taken straight off the score. | 0, -10 (three), -15 (four), -20 (five or more) | from the name | [S4](#sources) [S10](#sources) [S19](#sources) |
 | 9 | **Syllables** (`len_syllables`) | Fewer syllables are easier to say and remember. | +2 to -2 | from the name | [S8](#sources) |
 | 10 | **Total typed length** (`len_total`) | Name plus extension; very long addresses are rarely typed. | 0 or -2 | from the name | [S8](#sources) |
 | 11 | **Three or more identical characters in a row** (`len_repeats`) | Hard to read in word names (e.g. 'baaad'); fine in numeric and letter patterns. | 0 or -2 | from the name | [S12](#sources) |
@@ -177,8 +233,8 @@ licensed to use.
 |---|---|---|---|---|---|
 | 63 | **Contains a famous brand** (`risk_trademark`) | A distinctive trademark in the name invites a UDRP complaint and loss of the domain. | -40 and the score is capped at 10 | from the name | [S16](#sources) [S11](#sources) |
 | 64 | **Misspelling of a famous brand** (`risk_trademark_typo`) | Typosquatting a brand (gooogle, amazom) is the clearest UDRP loss. | -40 and the score is capped at 10 | from the name | [S16](#sources) |
-| 65 | **Misspelling of a common word** (`risk_typo`) | Typo names have little end-user value. Short coined brands one letter from a word lose less. | 0, -8 (coined, 6 letters or fewer) or -25 | from the name | [S11](#sources) [S19](#sources) |
-| 66 | **Hyphens** (`risk_hyphen`) | A hyphenated name is worth a fraction of the unhyphenated one. | -8 (one) or -15 (two or more); -25 if it splits one word | from the name | [S11](#sources) [S8](#sources) |
+| 65 | **Misspelling of a common word** (`risk_typo`) | Typo names have little end-user value. Short coined brands one letter from a word lose less. | 0 (coined, 5 letters or fewer), -8 (coined, 6 letters) or -25 | from the name | [S11](#sources) [S19](#sources) |
+| 66 | **Hyphens** (`risk_hyphen`) | A hyphenated name is worth a fraction of the unhyphenated one. | -8 (one) or -15 (two or more); -50 if it splits one word | from the name | [S11](#sources) [S8](#sources) |
 | 67 | **Digits mixed with letters** (`risk_mixed_digits`) | Letters plus numbers fail the radio test (except well-known forms like 247 or 360). | 0 or -6 | from the name | [S11](#sources) [S8](#sources) |
 | 68 | **Digits standing in for words** (`risk_digit_words`) | 4u, 2day, b4: the listener can't tell how to spell it. | 0 or -5 | from the name | [S11](#sources) [S8](#sources) |
 | 69 | **Adult term** (`risk_adult`) | Adult keywords sell for high prices, but many marketplaces, ad networks and payment processors refuse them, so fewer buyers can act. Set the weight to 0 if adult names are your niche. | 0 or -3 | from the name | [S11](#sources) [S18](#sources) |
@@ -289,6 +345,223 @@ licensed to use.
 | 119 | **Your maximum price** (`chk_max_bid`) | Decide the most you'll pay: wholesale resale is often 40-60% of retail, and most names take years to sell. | not scored: check it yourself | your own check | [S5](#sources) [S11](#sources) |
 | 120 | **Competition for the drop** (`chk_drop_competition`) | Backorders at big drop-catch services mean you'll likely be outbid; catch the names they skip. | not scored: check it yourself | your own check | [S17](#sources) |
 
+### Meaning
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 121 | **Concrete words** (`sem_concrete`) | Names made of things you can picture (apple, rocket, harbor) are recalled better than abstract ideas (notion, quality). Uses WordNet's noun classes. | +2 / -1 | from the name | [S23](#sources) [S34](#sources) |
+| 122 | **Positive or negative tone** (`sem_valence`) | Average sentiment of the words (VADER lexicon): positive, trustworthy words (bright, happy, trust) help; soft negatives (dull, lonely, gloomy) hurt even when they aren't offensive. | +1 / -3 | from the name | [S23](#sources) [S34](#sources) |
+| 123 | **Strong or alarming words** (`sem_dominance`) | High-alarm words (panic, chaos) put off brand buyers. (Strength words like titan showed no lift in bid data.) | 0 or -1 | from the name | [S23](#sources) |
+| 124 | **Word-type pattern** (`sem_pos_pattern`) | Noun + noun (coffeeshop), adjective + noun (bluesky) and verb + noun (paybill) are how products are named; noun + adjective or adjective + adjective (bluebright) read as broken English. Uses WordNet. | +2 / -2 | from the name | [S22](#sources) [S34](#sources) |
+| 125 | **Words in the wrong order** (`sem_word_order`) | People say 'red car', not 'car red': when the reverse order is far more common, buyers want that one. | 0 or -3 | from the name | [S1](#sources) [S22](#sources) |
+| 126 | **Ends in a category word** (`sem_category_head`) | Commercial names usually end in what the business is: -hub, -labs, -pay, -health, -capital, -group. These endings recur in reported sales. | +1 to +2 | from the name | [S20](#sources) |
+| 127 | **A real compound word** (`sem_compound`) | Joined words that form an established compound or term (sunflower, firewall, realestate) are worth more than an ad-hoc pair. | 0 or +2 | from the name | [S34](#sources) |
+| 128 | **Many meanings, many buyers** (`sem_polysemy`) | A word with several everyday senses (spring, bank, pilot) has buyers in several industries; a single technical sense narrows the market. | +1 / -1 | from the name | [S34](#sources) |
+| 129 | **Names a product category** (`sem_product_class`) | The main word is a thing people buy (shoes, coffee, boats, paint) rather than a feeling or quality. Retail and e-commerce are the largest group of domain buyers. | 0 or +1 | from the name | [S33](#sources) [S34](#sources) |
+| 130 | **Word that keeps selling** (`sem_proven_root`) | Words that appear month after month in marketplace sales charts: home, group, bet and ai were in every monthly top-20 for a year; health, fund, one, hub and agent close behind. | +1 to +2 | from the name | [S20](#sources) |
+| 131 | **AI-agent vocabulary** (`sem_agentic`) | agent, agentic, copilot, workflow, llm: the fastest-growing AI words in registrations and sales. | 0 or +1 | from the name | [S20](#sources) [S22](#sources) |
+| 132 | **'AI' tacked onto a .com** (`sem_ai_decay`) | Explicit 'ai' in new startup names fell about 42% from 2023 to 2026: the bonus for word+ai.com is fading. | -1 to -2 | from the name | [S22](#sources) |
+| 133 | **Boom-and-bust keyword** (`sem_volatile_root`) | crypto, token, dao, defi, coin: prices swing with the market (bet went from 5th to 18th in a month). | 0 or -2 | from the name | [S20](#sources) [S27](#sources) |
+
+### End-user demand
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 134 | **Ad-restricted industry** (`dem_ad_restricted`) | Pharmacy, loans, casino, CBD, crypto: these businesses can't easily buy search ads, so a keyword domain is worth more to them. (The regulated-industry risk still applies.) | 0 or +2 | from the name | [S21](#sources) |
+| 135 | **Valuable service leads** (`dem_lead_value`) | How much a lead for the service costs: roofing, solar and injury law leads cost $200+; cleaning leads a few dollars. Lead-gen buyers pay for names in expensive trades. | +1 to +4 | from the name | [S21](#sources) |
+| 136 | **Emergency service** (`dem_emergency`) | emergency / same-day / 24-hour plus a service: urgent calls pay the most per lead. | 0 or +2 | from the name | [S21](#sources) |
+| 137 | **Buyer-intent word** (`dem_leadgen_intent`) | service + quotes / estimate / cost / near me: the words people type when ready to buy. | 0 or +1 | from the name | [S21](#sources) |
+| 138 | **Directory or comparison site** (`dem_portal`) | category + compare / finder / directory / reviews: lead-gen portals are steady buyers. | 0 or +2 | from the name | [S21](#sources) |
+| 139 | **High-ticket product** (`dem_high_ticket`) | mortgage, yacht, implants, luxury, realty: one customer is worth thousands, so buyers pay more for names. | 0 or +1 | from the name | [S21](#sources) |
+| 140 | **Industrial / B2B word** (`dem_b2b`) | Industrial firms (valves, forklifts, freight, packaging) buy exact-match names and rarely haggle. | 0 or +1 | from the name | [S33](#sources) |
+| 141 | **Health and wellness tone** (`dem_wellness`) | health was in Afternic's top-20 sold keywords 11 months of 12; calm, sleep, therapy follow. | 0 or +2 | from the name | [S20](#sources) |
+| 142 | **Kids and family** (`dem_family`) | kids, baby, family, toys: a broad consumer market. | 0 or +1 | from the name | [S33](#sources) |
+| 143 | **Eco and green** (`dem_eco`) | eco, green, carbon, renewable: steady demand from energy and consumer brands. | 0 or +0.5 | from the name | [S33](#sources) |
+
+### Meaning
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 144 | **Tied to a dated event** (`sem_event`) | worldcup2026, election2028: valuable before the event, worthless after it. | +1 / -3 | from the name | [S11](#sources) |
+
+### End-user demand
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 145 | **Newly legal market** (`dem_reg_opening`) | sportsbook, telehealth, psilocybin, stablecoin: new legal markets create new buyers. | 0 or +1 | from the name | [S33](#sources) |
+
+### Sound & spelling
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 146 | **Stress on the first syllable** (`snd_stress`) | English brand names stressed up front (TAR-get, AP-ple) are easier to say and remember. | 0 or +1 | from the name | [S23](#sources) [S34](#sources) |
+| 147 | **Strong opening sound** (`snd_plosive`) | Names that start with p, b, t, d, k or g (Pepsi, Kodak, Google) are punchy and memorable. | 0 or +1 | from the name | [S23](#sources) |
+| 148 | **Sound fits the industry** (`snd_category_fit`) | Front vowels and soft sounds (i, e, f, s) feel small, fast and light; back vowels and stops (o, u, k, g) feel big and strong. A match with the industry helps. | +1 / -1 | from the name | [S23](#sources) |
+| 149 | **Open vowel ending** (`snd_vowel_ending`) | Invented names ending in a, o, i or u (Hulu, Roku, Nokia) are easy to say. | 0 or +1 | from the name | [S23](#sources) |
+| 150 | **One way to spell it** (`snd_spellings`) | Say it on the phone: how many ways could someone write it down? (ph/f, c/k, ee/ea, double letters...) | +1 / -2 | from the name | [S23](#sources) |
+| 151 | **A more common word sounds the same** (`snd_homophone`) | If the name sounds like a more common word (pear / pair, nite / night), buyers type the other one. | 0 or -2 | from the name | [S23](#sources) [S34](#sources) |
+| 152 | **Clunky letter sequence** (`snd_fluency`) | Easy-to-read names sell better (pronounceable stock tickers earned more on day one). Catches names in the grey zone between fluent and gibberish. | 0 or +1 | from the name | [S23](#sources) |
+| 153 | **Easily confused with words** (`snd_neighbours`) | An invented name one letter away from several common words gets misheard and mistyped. | 0 or -1 | from the name | [S23](#sources) |
+| 154 | **Starts with A, B or C** (`snd_early_alpha`) | Alphabetical lists put A-names first: a small attention edge. | 0 or +0.5 | from the name | [S23](#sources) |
+| 155 | **Easy to type** (`str_keyboard`) | Letters that alternate hands type fast; the same finger twice in a row (ce, my, ed) slows typing. | +1 / -1 | from the name | [S23](#sources) |
+| 156 | **Hard-to-read i/l runs** (`str_il_cluster`) | Three or more thin letters in a row (illi, lil1) blur together in logos and address bars. | 0 or -2 | from the name | [S12](#sources) |
+| 157 | **Wordmark shape** (`str_descenders`) | Many letters that hang below the line (g, j, p, q, y) make a cluttered logo. | 0 or -1 | from the name | [S12](#sources) |
+| 158 | **Letter palindrome or ambigram** (`str_letter_palindrome`) | Reads the same backwards (level, abba) or upside down (suns, pod): memorable and logo-friendly. | 0 or +2 | from the name | [S12](#sources) |
+
+### Structure
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 159 | **Splits two ways** (`str_segmentation`) | If the letters also split into other words (nowhere = now here / no where), people misread it. | 0 or -2 | from the name | [S12](#sources) |
+| 160 | **Letters blend at the join** (`str_boundary_digraph`) | hothouse, pothole, mishap: the join forms 'th', 'sh', 'ph' or 'ng' and changes how it's read. | 0 or -2 | from the name | [S12](#sources) |
+| 161 | **Dated naming trend** (`str_dated_affix`) | -ly, -ify, -ster, -zilla and e-/i- prefixes peaked a decade ago: 600,000 .com names already end in -ly. | -2 | from the name | [S22](#sources) |
+| 162 | **get- / try- / use- prefix** (`str_command_prefix`) | Only about half of startups get their exact .com; prefixed names are the fallback and sell for roughly half of the bare word. | -1 to -2 | from the name | [S22](#sources) |
+| 163 | **'the' prefix** (`str_article_prefix`) | 'the' is the most frequent word in sold names (thebakery, theguide). | +1 | from the name | [S20](#sources) |
+| 164 | **Filler words** (`str_filler`) | global, central, world, zone, 247, express: padding that adds length but no meaning. | -2 to -5 | from the name | [S11](#sources) |
+| 165 | **Clever blend** (`str_blend`) | An invented name built from two recognisable words (groupon = group + coupon) reads as a brand with meaning. | 0 or +2 | from the name | [S22](#sources) |
+| 166 | **Latin or Greek root** (`str_latin_root`) | Coined names built on two roots like bio, terra, nova, lux, vita sound established. | 0 or +1 | from the name | [S22](#sources) |
+| 167 | **Natural or awkward short form** (`str_clipping`) | Accepted clips (auto, info, promo, bio) are fine; chopped-off words (insura, financ) look like mistakes. | +1 / -1 | from the name | [S12](#sources) |
+| 168 | **Roman numeral or company suffix** (`str_numeral_suffix`) | -ii, -iii, -corp, -intl, -mgmt at the end: reads like a second-choice name. | 0 or -2 | from the name | [S11](#sources) |
+| 169 | **Length and extension together** (`str_tld_length`) | Names of 1 to 5 characters sell for about 1.6 times the market average in strong extensions; for long names the .com premium shrinks, so .net and .org close the gap. | +1 to +2 | from the name | [S27](#sources) |
+
+### Languages & markets
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 170 | **Chinese pinyin name** (`lang_pinyin`) | Spells one or two Mandarin syllables (yi, haoren, jinfu): Chinese buyers pay well for short pinyin, especially lucky syllables. | +1 to +5 | from the name | [S32](#sources) |
+| 171 | **Chinese lucky number pattern** (`lang_cn_numbers`) | 168 (prosperity all the way), 518, 520, 888: Chinese buyers pay up; 14 and 74 sound like 'death'. | +2 / -2 | from the name | [S32](#sources) |
+| 172 | **European generic word** (`lang_euro_generic`) | A common German, French, Italian, Portuguese or Dutch word that isn't English (ferienhaus, voyage, seguros). European end users buy their own language's generics; ferienhaus.de sold for $414,156. | +2 to +4 | from the name | [S33](#sources) [S34](#sources) |
+| 173 | **Rude in another language** (`lang_foreign_vulgar`) | Offensive in German, French, Italian, Portuguese, Dutch or Spanish: a problem for global buyers. | 0 or -4 | from the name | [S34](#sources) |
+| 174 | **Understood in many languages** (`lang_cognate`) | Words spelled the same in English and three or more major languages (hotel, taxi, radio, pizza) have a global buyer pool. | 0 or +2 | from the name | [S33](#sources) [S34](#sources) |
+
+### End-user demand
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 175 | **Live trademarks using the word** (`dem_tm_count`) | How many live USPTO trademarks contain the main word: many companies are potential buyers. Import it as column 'tm_count'. | +1 to +6 | imported data | [S33](#sources) |
+| 176 | **Public companies using the word** (`dem_sec_count`) | How many SEC EDGAR registrant names contain the word. Import it as column 'sec_count'. | +1 to +3 | imported data | [S33](#sources) |
+| 177 | **Trademark filings growing** (`dem_tm_growth`) | New trademark filings with the word in the last 3 years compared with the 3 before (1.0 = flat). Import it as column 'tm_growth'. | +0 to +3 | imported data | [S33](#sources) |
+| 178 | **Names registered with the word** (`dem_zone_count`) | How many .com names contain the word as a part (from zone files): a busy word has buyers. Import it as column 'zone_count'. | +1 to +4 | imported data | [S33](#sources) |
+| 179 | **Startup on a prefixed version** (`dem_prefixed_taken`) | get/try/use + this word in .com is registered (1): that company is a natural buyer for the bare name. Import it as column 'prefixed_taken'. | +2 to +2 | imported data | [S22](#sources) |
+| 180 | **Brand live on .ai / .io** (`dem_alt_tld_active`) | The same name (or name+ai) runs a site on .ai or .io (1): an upgrade buyer for the .com. Import it as column 'alt_tld_active'. | +4 to +4 | imported data | [S22](#sources) |
+| 181 | **.com is a working business** (`dem_com_developed`) | For a .net/.org/.io name: a .com that runs a real site means a business may want the match; a free .com means buyers will pick that instead. | -4 / +1 | free registry lookup | [S5](#sources) [S28](#sources) |
+| 182 | **Obvious search term** (`dem_obvious_term`) | Very common words and phrases (insurance, car rental) get unsolicited offers: buyers come to you. | 0 or +0.5 | from the name | [S1](#sources) [S26](#sources) |
+
+### Auction signals
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 183 | **Bids already placed** (`auc_bids`) | Real bidders are the strongest demand signal in an auction file (a lower bound: bids after the snapshot are missing). | 0 to +10 | imported data | [S24](#sources) |
+| 184 | **Early or fast bidding** (`auc_conviction`) | Investors avoid bidding early (it starts wars), so bids with days to go, or bids arriving fast, show conviction. | +2 to +4 | imported data | [S24](#sources) |
+| 185 | **Passed over by bidders** (`auc_passed_over`) | No bids with under 12 hours left, or already in closeout: the market has looked and declined. | -4 to -6 | imported data | [S24](#sources) |
+| 186 | **Auction type** (`auc_type`) | A bid auction is normal; Buy Now means no one bid at the start price; closeout means it went unsold. | 0 to -4 | imported data | [S24](#sources) |
+| 187 | **Price against GoDaddy's estimate** (`auc_price_value`) | Current price divided by GoDaddy's valuation. Valuations of $1,399-1,499 are a known floor that says little, so they count less. | +3 / -3 | imported data | [S24](#sources) |
+| 188 | **Bids and estimate agree** (`auc_bids_value`) | Many bids and a high estimate confirm each other; a high estimate nobody bids on near the end doesn't. | +3 / -3 | imported data | [S24](#sources) |
+| 189 | **Broad or narrow interest** (`auc_price_per_bid`) | Many small bids mean broad interest; a high price from very few bids means two people fighting. | +2 / -2 | imported data | [S24](#sources) |
+| 190 | **Bids rising since yesterday** (`auc_momentum`) | Compares today's bids with yesterday's file: rising interest is a strong buy signal. | 0 to +3 | imported data | [S24](#sources) |
+| 191 | **Ends at a quiet time** (`auc_off_peak`) | Auctions ending overnight in the US or on weekends draw fewer bidders: a buying chance, not a value signal. | not scored | imported data | [S24](#sources) |
+| 192 | **Estimate per character** (`auc_value_per_char`) | GoDaddy's estimate divided by length: a tie-breaker that favours short names with high estimates. | +1 / -1 | imported data | [S24](#sources) |
+
+### SEO signals
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 193 | **Majestic Trust Flow** (`seo_trust_flow`) | Link quality from Majestic. Expired-domain buyers screen for Trust Flow of 10-20+. | 0 to +9 | imported data | [S25](#sources) |
+| 194 | **Backlinks per linking site** (`seo_link_ratio`) | Many links from few sites (50+ each) means sitewide or network links: a spam footprint. | +2 to -5 | imported data | [S25](#sources) |
+| 195 | **Strong links from few sites** (`seo_tf_per_site`) | High Trust Flow from a handful of sites can be one great link, or a manipulated profile: verify it. | 0 or +1 | imported data | [S25](#sources) |
+| 196 | **Private blog network footprint** (`seo_pbn`) | Share of linking sites on the same IP block or nameservers (0-1): a link network Google penalises. Import it as column 'pbn_share'. | -10 to 0 | imported data | [S25](#sources) [S29](#sources) |
+| 197 | **Topic changed in its history** (`seo_topic_drift`) | 1 when archived pages show the site's subject changed (a hallmark of expired-domain abuse). Import it as column 'topic_drift'. | -10 to 0 | imported data | [S25](#sources) [S29](#sources) |
+| 198 | **Spam content in its past** (`seo_spam_content`) | Share of archived snapshots with gambling, pharma or slot content (0-1). Import it as column 'spam_content'. | -15 to 0 | imported data | [S25](#sources) [S29](#sources) |
+| 199 | **Value to SEO buyers** (`seo_buyer_value`) | Expired-domain SEO buyers pay for links, not the name. This separate score (after a 20% cut for Google's 2024 expired-domain abuse policy) replaces the name score when it's higher. | replaces the score when higher | imported data | [S25](#sources) |
+| 200 | **Only worth its links** (`seo_only_asset`) | Strong links but a weak name: sell it to SEO buyers, don't hold it for end users. | not scored | imported data | [S25](#sources) |
+| 201 | **Visitors before it expired** (`seo_pageviews`) | Pageviews GoDaddy recorded on the expiring name: residual or type-in traffic. Halved when the link profile looks spammy. | 0 to +7 | imported data | [S24](#sources) |
+| 202 | **Traffic for the price** (`seo_pageviews_per_dollar`) | Pageviews per dollar of current price: cheap traffic. | 0 or +3 | imported data | [S24](#sources) |
+
+### Registry & history
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 203 | **Where it is in the drop cycle** (`reg_lifecycle`) | Pending delete will drop in days; redemption usually drops; an auto-renew past expiry means the registrar holds it for its own auction. | +3 to -2 | free registry lookup | [S28](#sources) |
+| 204 | **Already renewed** (`reg_renewed`) | The expiry date moved forward, or the record changed in the last week with a later expiry: the owner kept it and it will not drop. | -2 to -10 | free registry lookup | [S28](#sources) |
+| 205 | **Suspended by the registry** (`reg_hold`) | serverHold or clientHold means the name was switched off, often for abuse or non-payment disputes. | -4 to -15 | free registry lookup | [S28](#sources) |
+| 206 | **Continuously registered** (`reg_age_ratio`) | Registry creation date compared with GoDaddy's age: if the registry says it's much younger, it dropped before (and dropped names are twice as likely to have been abused). | +2 / -2 | free registry lookup | [S28](#sources) |
+| 207 | **Registered before 2000** (`reg_pre2000`) | Continuously held since the 1990s: early names are disproportionately strong. | 0 or +3 | free registry lookup | [S4](#sources) |
+| 208 | **Who held it** (`reg_registrar_class`) | A corporate brand-protection registrar (MarkMonitor, CSC) means a company owned it; drop-catch and investor registrars mean it already cycled through investors. | +2 / -1 | free registry lookup | [S28](#sources) |
+| 209 | **Ran on real hosting** (`reg_hosting_ns`) | Nameservers at Cloudflare, AWS, Shopify, Wix...: it ran a real site, so it may carry type-in traffic. | +2 / -1 | free registry lookup | [S28](#sources) |
+| 210 | **Email was in use** (`reg_email`) | Mail records mean people emailed this name: real past use, but you will receive the previous owner's mail. Never turn on catch-all for it. | +2 / -5 | free registry lookup | [S29](#sources) |
+| 211 | **Pointed to a real site** (`reg_live_site`) | Resolved to an address that isn't a parking page before it expired. | 0 or +1 | free registry lookup | [S28](#sources) |
+| 212 | **Owned by a named company** (`reg_registrant_org`) | The registry record shows a company name (not privacy): a business let it go. | 0 or +1 | free registry lookup | [S28](#sources) |
+| 213 | **Dropped and re-registered before** (`reg_churn`) | How many times the name was deleted and registered again (zone history). Import it as column 'churn'. | -8 to -3 | imported data | [S28](#sources) |
+| 214 | **Caught at the drop before** (`reg_catch_history`) | 1 if it was caught on its delete day before (investors fought for it); -1 if caught then deleted within a year. Import it as column 'catch_history'. | -3 to +3 | imported data | [S28](#sources) |
+| 215 | **Certificates issued** (`reg_cert_history`) | Number of TLS certificates in public logs (crt.sh): a site really ran on it. Import it as column 'cert_count'. | +1 to +3 | imported data | [S28](#sources) |
+| 216 | **Other domains depend on it** (`reg_dangling`) | 1 if other domains still use it as a nameserver or CNAME target: traffic you inherit and a security duty. Import it as column 'dangling'. | -5 to -5 | imported data | [S28](#sources) |
+| 217 | **Previously a government or school site** (`reg_ex_gov`) | 1 if archived pages show a government, school or council owned it: attracts abuse reports and gambling-spam buyers. Import it as column 'ex_gov'. | -10 to -10 | imported data | [S29](#sources) |
+| 218 | **Part of a portfolio dump** (`reg_cluster`) | Names expiring together from the same owner: a portfolio being let go (mixed signal). Import it as column 'cluster_size'. | +1 to +1 | imported data | [S24](#sources) |
+| 219 | **Malware or phishing history** (`reg_malware_age`) | Months since it last appeared on a malware or phishing feed (URLhaus, ThreatFox, PhishTank). Import it as column 'malware_months'. | -20 to -5 | imported data | [S29](#sources) |
+| 220 | **On a spam blocklist** (`reg_dbl`) | 1 if listed on a domain blocklist (licensed Spamhaus DBL or similar): email from it won't deliver. Import it as column 'dbl_listed'. | -15 to -15 | imported data | [S29](#sources) |
+| 221 | **On disposable-email lists** (`reg_disposable`) | 1 if listed as a throwaway email domain. Import it as column 'disposable_email'. | -10 to -10 | imported data | [S29](#sources) |
+| 222 | **Parked with brand ads before** (`reg_brand_ppc`) | 1 if old parked pages showed ads for a brand: evidence a complainant can use. Import it as column 'brand_ppc'. | -5 to -5 | imported data | [S30](#sources) |
+
+### Sales history
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 223 | **Dollar depth of the weakest word** (`sal_depth`) | Total reported sales (count x average) of the weakest word in its position. On a day's GoDaddy list, two-word .coms whose weaker word had $100k+ of sales drew bids 6 times as often as those under $10k. | -2 to +4 | imported data | [S18](#sources) [S35](#sources) |
+| 224 | **Typical price of each word** (`sal_typical_price`) | The typical (median-like) sale price of each word in its position, ignoring the single record sale. The weakest word sets the level. | -1 to +3 | imported data | [S18](#sources) [S35](#sources) |
+| 225 | **Record sale with these words** (`sal_record`) | The highest reported sale using these words in these positions: the upside a buyer can imagine. | -1 to +1 | imported data | [S18](#sources) [S35](#sources) |
+| 226 | **Word in its best position** (`sal_position_fit`) | Some words sell at the start (pay-), others at the end (-hub). A word used where it rarely sells loses value; one used where it sells for more gains. | +1 / -2 | imported data | [S18](#sources) [S35](#sources) |
+| 227 | **The word sold on its own** (`sal_exact_comps`) | A one-word name whose word has sold by itself (exact match) before: direct comparable sales. | +1 to +3 | imported data | [S18](#sources) |
+| 228 | **The whole term has sold** (`sal_compound_comps`) | The joined term itself (realestate, carinsurance) appears in sales: comparables exist for this exact phrase. | 0 or +3 | imported data | [S18](#sources) [S35](#sources) |
+| 229 | **Chance of a $5,000+ sale** (`sal_upper_tail`) | Share of this word's sales estimated above $5,000, from the spread of its prices. | 0 or +1 | imported data | [S18](#sources) [S26](#sources) |
+| 230 | **Big sales happen** (`sal_dispersion`) | Prices for the word vary a lot (a few big sales among many small ones). On the auction list, wide spreads went with more bidding. | 0 or +1 | imported data | [S35](#sources) |
+| 231 | **How many sales use the word** (`sal_buyer_breadth`) | Sales of the main word in any position: a broad buyer pool. | -1 to +1 | imported data | [S18](#sources) |
+| 232 | **Word selling more than before** (`sal_kw_momentum`) | Sales of the word in the last year against its 5-year average (needs a keyword file with yearly columns). | -3 to +3 | imported data | [S27](#sources) |
+
+### Investment economics
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 233 | **Estimated resale price** (`eco_price`) | What the name would typically sell for to an end user, estimated from its words' sales, the extension's price level and length (or a pattern floor for short .coms). | -2 to +4 | imported data | [S18](#sources) [S26](#sources) |
+| 234 | **Expected yearly sell-through** (`eco_sell_through`) | The chance it sells in a given year. Portfolios average 1-2% a year; deep keywords, short names and liquid extensions sell more often. | -2 to +2 | imported data | [S26](#sources) |
+| 235 | **Expected profit per year held** (`eco_ev_year`) | Chance of selling x price after a 15% commission, minus the renewal fee. | -3 to +3 | imported data | [S26](#sources) |
+| 236 | **Sell-through needed to break even** (`eco_break_even`) | Renewal fee divided by the net sale price: a $200 name needs about 4% a year just to pay its renewals. | -4 to +2 | imported data | [S26](#sources) |
+| 237 | **Payback multiple** (`eco_payback`) | Estimated price divided by what it costs to get plus three years of renewals. | -3 to +2 | imported data | [S26](#sources) |
+| 238 | **Expected years to sell** (`eco_hold_years`) | One divided by the sell-through rate: how long you're likely to hold it. | -2 to +1 | imported data | [S26](#sources) |
+| 239 | **Fits a Buy Now price** (`eco_bin_band`) | Names worth $1,000-5,000 sell well at a fixed Buy Now price; under $300 barely covers fees. | -1 / +1 | imported data | [S26](#sources) |
+| 240 | **Suits lease-to-own** (`eco_lease_to_own`) | $2,500-25,000 commercial names in liquid extensions sell on payment plans, at about 35% higher average prices than Buy Now (59% of plans complete). | 0 or +2 | imported data | [S26](#sources) |
+| 241 | **What you could dump it for** (`eco_liquidation`) | Wholesale value (what other investors pay): the downside protection if no end user comes. | -1 to +2 | imported data | [S26](#sources) |
+| 242 | **Retail over wholesale** (`eco_retail_spread`) | How much more end users pay than investors in this extension: a wide spread rewards holding for retail. | 0 or -1 | imported data | [S26](#sources) |
+| 243 | **Liquid .com pattern** (`eco_floor_class`) | LLL, NNN, NNNN, CVCV and premium LLLL .coms trade between investors at known floors: easy to resell. | 0 or +2 | from the name | [S26](#sources) |
+| 244 | **Pattern prices falling** (`eco_floor_drawdown`) | Median price of this pattern over 3 years (-0.3 = down 30%). JHN.net fell from $3,010 to $331. | 0 or -3 | imported data | [S26](#sources) |
+| 245 | **Investor-only extension** (`eco_wholesale_market`) | Most sales in this extension are cheap trades between investors: hard to reach end users. | 0 or -2 | imported data | [S26](#sources) |
+| 246 | **Keyword's best-selling extension** (`eco_best_extension`) | 1 if this extension is where the keyword sells best, 0 if it sells far better elsewhere. | -2 / +2 | imported data | [S18](#sources) |
+| 247 | **This exact name's sales history** (`eco_name_history`) | A past sale above today's cost is a strong comparable; repeated unsold drops are a warning. | -3 to +4 | imported data | [S18](#sources) [S24](#sources) |
+| 248 | **Extension sales trend** (`eco_tld_momentum`) | Dollar sales in the extension last year against its yearly average over the 4 years before, compared with .com's own trend: falling behind .com is a warning sign. | -2 to 0 | imported data | [S27](#sources) |
+| 249 | **Extension hot right now** (`eco_tld_recent`) | Sales in the last 3 months (x4) against the last year: an extension that is cooling off. | 0 or -1 | imported data | [S27](#sources) |
+| 250 | **Extension prices rising or falling** (`eco_tld_price_trend`) | Average sale price in the extension last year against its 5-year average. | -1 / +1 | imported data | [S27](#sources) |
+| 251 | **End users buy in this extension** (`eco_tld_end_users`) | Share of the extension's sales that went to end users (retail) rather than investors. | -1 / +1 | imported data | [S26](#sources) |
+| 252 | **Market cycle** (`eco_market_cycle`) | The whole market's .com prices last year against the 5-year average: buy cheaper in downturns, expect less when it's hot... the index tracks tech stocks. | -1 / +1 | imported data | [S27](#sources) |
+| 253 | **Too many like it in your portfolio** (`eco_niche_concentration`) | Share of your portfolio already in the same keyword or extension (0-1): concentration risk. | 0 to -4 | imported data | [S26](#sources) |
+| 254 | **Renewal above your usual** (`eco_renewal_burden`) | Renewal fee more than 3x your portfolio's average (import 'portfolio_avg_renewal'). | 0 or -2 | imported data | [S26](#sources) |
+
+### Policy & legal
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 255 | **One typo from a top website** (`pol_tranco_near`) | Rank of a top-100k website one typo away (from the Tranco list; import as 'tranco_near_rank'). About 99% of typosquats are one edit away, and complainants win most disputes. | -10 to -30 | imported data | [S30](#sources) |
+| 256 | **Brand plus login / shop / pay** (`pol_brand_commerce`) | A famous brand next to login, shop, pay, wallet or support is a phishing pattern: certain to be lost in a dispute and often blocked. | -20 | from the name | [S30](#sources) |
+| 257 | **Sounds official** (`pol_authority`) | gov, police, passport, irs, dmv: impersonating authorities draws takedowns and complaints. | -6 to -10 | from the name | [S29](#sources) |
+| 258 | **Crypto-scam wording** (`pol_crypto_scam`) | airdrop, giveaway, recover, walletconnect with crypto words: classic scam names, blocked quickly. | -5 to -12 | from the name | [S29](#sources) [S30](#sources) |
+| 259 | **Abused extension** (`pol_tld_abuse`) | Extensions with the highest abuse rates get blocked by filters and email providers. | -2 to -8 | from the name | [S29](#sources) |
+| 260 | **Sanctioned place** (`pol_sanctions`) | Names tied to embargoed regions (Crimea, North Korea, Iran, Syria): registrars and payment processors may refuse them. | 0 or -6 | from the name | [S30](#sources) |
+| 261 | **Protected product name** (`pol_geo_indication`) | champagne, cognac, feta, parmigiano: protected geographic names whose owners police them. | 0 or -6 | from the name | [S30](#sources) |
+| 262 | **Illegal claim or product** (`pol_regulated_claim`) | 'no prescription', 'cure', firearms, or gambling aimed where it's illegal. | -4 to -12 | from the name | [S30](#sources) |
+| 263 | **Trademark filed after the name** (`pol_trademark_after`) | 1 if an exact-match trademark was filed after the name was first created: catching it resets the creation date, so the owner can claim bad faith. | 0 or -5 | imported data | [S30](#sources) |
+| 264 | **Premium renewal or reserved** (`pol_premium_renewal`) | Registry premium names renew at many times the normal price; reserved names can't be registered at all. | -10 to -30 | imported data | [S31](#sources) |
+| 265 | **Registry price risk** (`pol_registry_risk`) | Extensions whose prices are uncapped and have been raised, or whose future is uncertain (.io). | -1 to -3 | from the name | [S31](#sources) |
+| 266 | **Few owners renew in this extension** (`pol_renewal_retention`) | When most registrations aren't renewed (.xyz, .online, .top renew in the 20s% vs ~75% for .com), the aftermarket is thin. | 0 or -2 | from the name | [S31](#sources) |
+| 267 | **Safe generic word** (`pol_generic_defensible`) | A plain dictionary word with no famous-brand overlap is hard to take in a dispute: reverse hijacking findings hit a record in 2025. | +1 to +2 | from the name | [S30](#sources) |
+
 ## Sources
 
 * **S1**: Dynadot: What makes a domain valuable. <https://www.dynadot.com/hub/domain-investing/what-makes-domain-valuable>
@@ -310,6 +583,22 @@ licensed to use.
 * **S17**: Wikipedia: domain drop catching and drop lists; 'Game of Registrars' drop-catch study (arXiv 1706.09335). <https://en.wikipedia.org/wiki/Domain_drop_catching> · <https://en.wikipedia.org/wiki/Domain_name_drop_list> · <https://arxiv.org/pdf/1706.09335>
 * **S18**: Aggregated retail sales statistics per keyword and per extension (NameBio stats files, December 2026). Used to check the built-in extension table, keyword lists and penalties; the data itself is not shipped. You can import your own copy to score with it. <https://namebio.com/>
 * **S19**: GoDaddy Auctions public expired-auction inventory, 17 December 2026 (1,097,969 names): bid rates by name type, length and word count, used to check the short-name, numeric, brandable and word-count points. <https://auctions.godaddy.com/>
+* **S20**: Marketplace sold-keyword charts: Afternic monthly top keywords (2025-2026) and Atom's 2025 root-word report. <https://domainnamewire.com/2025/07/08/12-month-analysis-which-keywords-are-most-popular-in-afternic-domain-sales/> · <https://domainnamewire.com/2025/04/07/agent-jumps-into-top-keywords-at-afternic/> · <https://tldinvestors.com/2025/12/atom-releases-data-on-the-root-words-that-drove-the-most-sales-in-2025.html> · <https://www.billhartzer.com/domain-names/the-hidden-pattern-in-afternics-best-selling-domains/>
+* **S21**: Lead values by trade and end-user sale reports: what a customer is worth to the business that would buy the name. <https://pipelineon.com/blog/cost-per-lead-by-trade-2026/> · <https://leadsmartinc.com/news/press-pay-per-call-benchmark-august-2026> · <https://webfx.com/blog/home-services/home-services-marketing-benchmarks/> · <https://domainnamewire.com/2026/12/15/twenty-new-end-user-domain-sales-up-to-55000/>
+* **S22**: Startup naming studies: word patterns of funded startups and Y Combinator companies, dated suffixes and prefixes. <https://tldinvestors.com/2025/05/forbes-what-5000-startup-domains-reveal-about-naming-in-2025.html> · <https://hackernoon.com/what-2393-y-combinator-startups-reveal-about-the-future-of-ai> · <https://dn.org/the-end-of-the-ly-craze-and-the-next-suffix-wave/> · <https://dn.org/underused-try-get-join-prefixes-in-domain-strategy/> · <https://news.crunchbase.com/venture/startup-names-trends-cool/>
+* **S23**: Psychology of names: processing fluency (Alter & Oppenheimer), sound symbolism, concrete language and recall. <https://www.princeton.edu/news/2006/05/29/study-stock-performance-tied-ease-pronouncing-companys-name> · <https://ideas.repec.org/a/oup/jconrs/v34y2007i3p406-414.html> · <https://daily.jstor.org/whats-brand-name-sounds-persuasion> · <https://www.marketingweek.com/strong-memories-concrete-language/> · <https://safe-frankfurt.de/de/publikationen/working-papers/details/publicationname/alphabetic-bias-investor-recognition-and-trading-behavior.html>
+* **S24**: Expired-auction behaviour: GoDaddy auction fields, bidding, closeouts and auction timing. <https://www.godaddy.com/resources/news/evaluate-expired-domains-godaddy-auctions-revamped-domain-details-page> · <https://domainnamewire.com/2021/01/15/godaddy-to-change-closeout-auction-pricing/> · <https://www.namepros.com/blog/who-bids-on-high-value-domain-auctions.1220609/> · <https://dn.org/expired-auction-volume-curves-when-competition-is-lowest/> · <https://www.thedomains.com/2018/11/24/you-have-to-pay-attention-to-what-time-you-close-your-auction/>
+* **S25**: Expired domains for SEO: Majestic Trust Flow, backlink vetting and Google's 2024 expired-domain abuse policy. <https://de.majestic.com/flow-metric-scores> · <https://www.domavest.com/2026/08/analyzing-backlink-profiles-for-expired.html> · <https://developers.google.com/search/blog/2024/03/core-update-spam-policies> · <https://techcrunch.com/2022/04/23/seo-scammers-buy-expired-domains-vexing-google-trust>
+* **S26**: Portfolio economics: sell-through rates, holding costs, break-even pricing, lease-to-own, wholesale vs retail. <https://www.namepros.com/threads/sell-through-rates.1193687/> · <https://dn.org/break-even-sale-price-in-domain-name-investing-renewal-fees-holding-time-and-target-margin/> · <https://dn.org/the-hidden-weight-of-carrying-costs-in-domain-name-investing-roi/> · <https://domainnamewire.com/2026/06/01/lease-to-own-statistics-from-a-large-domain-portfolio/> · <https://domaindetails.com/kb/domain-investing/wholesale-vs-retail-domain-pricing> · <https://dnchase.com/article/high-value-liquid-asset-sales-2-letter-and-3-letter-com-price-floors> · <https://www.afternic.com/legal/agreements/pricing-and-fees>
+* **S27**: Market trends: dollar volume over time from NameBio data, extension booms and busts (.ai, .io), market cycles. <https://www.namepros.com/blog/2025-domain-name-market-dollar-volume-trends-based-on-namebio-data.1374269/> · <https://www.escrow.com/news/articles/ai_domains_triple_in_value> · <https://www.namepros.com/threads/from-3-010-in-2016-to-just-331-in-2025-jhn-nets-stunning-89-fall.1364513/> · <https://domainnamewire.com/2026/03/04/escrow-com-released-domain-investment-indexes-for-q3-and-q4/>
+* **S28**: Registry lifecycle and drop-catching research: EPP status codes, renewals, re-registration and residual trust. <https://www.icann.org/resources/pages/epp-status-codes-2014-06-16-en> · <https://www.rfc-editor.org/rfc/rfc8056.html> · <https://www.usenix.org/conference/usenixsecurity17/technical-sessions/presentation/lauinger> · <https://www.researchgate.net/publication/324507981_Panning_for_goldcom_Understanding_the_Dynamics_of_Domain_Dropcatching> · <https://seo.domains/seo-resources/domain-lifecycle/why-some-domains-skip-drop/> · <https://welivesecurity.com/2018/09/11/abandoning-domain-name-research-shows>
+* **S29**: Abuse and reputation: Spamhaus DBL, abuse.ch, abused expired government domains, domain-reputation studies. <https://check.spamhaus.org/faqs/domain-blocklist/> · <https://threatfox.abuse.ch/faq/> · <https://blog.talosintelligence.com/domain-dumpster-diving/> · <https://www.gamblingnews.com/news/offshore-gambling-sites-nick-expired-gov-domains-to-misdirect-visitors/> · <https://www.securitee.org/files/domainreputation_oakland2022.pdf>
+* **S30**: Disputes and policy: WIPO UDRP statistics and overview 3.0, typosquatting research, reverse hijacking. <https://www.wipo.int/en/web/amc/domain-name-disputes/overview/3.0> · <https://domainnamewire.com/2026/01/15/wipo-handles-record-number-of-domain-disputes-in-2025/> · <https://www.ndss-symposium.org/ndss-paper/repairing-trust-in-domain-name-disputes-practices-insights-from-a-quarter-centurys-worth-of-squabbles/> · <https://domainnamewire.com/2026/01/06/2025-in-review-reverse-domain-name-hijacking/>
+* **S31**: Registry pricing and extension risk: premium renewals, price rises, the .io / Chagos question. <https://www.networksolutions.com/blog/why-are-new-tlds-expensive/> · <https://thedomains.com/2019/01/11/club-domain-registration-renewal-prices-to-rise-in-2019-2020-and-2021> · <https://www.icann.org/en/blogs/details/the-chagos-archipelago-and-the-io-domain-14-11-2024-en> · <https://www.eurodns.com/blog/end-of-io-domain>
+* **S32**: The Chinese market: pinyin names, lucky and unlucky numbers, short-name price floors. <https://mediaoptions.com/blog/understanding-numeric-domain-value-in-chinese-culture/> · <https://tldinvestors.com/2019/09/the-best-pinyin-domains.html> · <https://dn.org/numeric-domains-liquidity-lessons-from-the-chinese-market/> · <https://qz.com/581248/chinas-latest-investment-craze-is-short-domain-names>
+* **S33**: End-user demand datasets: USPTO trademark files, SEC company names, European buyers of generic names. <https://www.uspto.gov/trademarks/trademark-updates-and-announcements/trademark-bulk-data-us-patent-and-trademark-office> · <https://www.uspto.gov/ip-policy/economic-research/research-datasets/trademark-case-files-dataset> · <https://www.sec.gov/Archives/edgar/cik-lookup-data.txt> · <https://www.entrepreneur.com/growing-a-business/why-european-companies-are-buying-up-premium-us-domains/500900>
+* **S34**: Academic studies of domain prices: hedonic and regression models of what words, length and meaning are worth. <https://www.researchgate.net/publication/236989855_Valuable_Words_The_Price_Dynamics_of_Internet_Domain_Names> · <https://link.springer.com/article/10.1007/s11146-016-9547-2> · <https://arxiv.org/pdf/2212.08879> · <https://www.domavest.com/2026/04/using-regression-analysis-to-study.html> · <https://opensea.io/blog/articles/predicting-ens-domain-value>
+* **S35**: Comparable sales: reported-sales archives and how investors use keyword comps. <https://mail.dnjournal.com/archive/domainsales-archive.htm> · <https://www.namepros.com/blog/number-crunching-looking-beyond-reported-domain-name-sales-volumes.1358364/> · <https://namebio.com/>
 
 ## Bundled data
 
@@ -317,7 +606,12 @@ licensed to use.
 * Two-word phrase counts: [wordsegment](https://github.com/grantjenks/python-wordsegment) 1.3.1 by Grant Jenks,
   Apache 2.0, derived from Peter Norvig's counts of the Google Web Trillion Word Corpus.
 * Cities of 100,000+ people: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
-* The word lists in `dropcatch/scoring/lexicon.py` are hand-made judgement calls based on the sources above. Renewal
+* Word senses and parts of speech: [WordNet 3.0](https://wordnet.princeton.edu/), Princeton University, WordNet licence.
+* Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), BSD licence.
+* Word sentiment: [VADER](https://github.com/cjhutto/vaderSentiment) lexicon, MIT licence.
+* German, French, Italian, Portuguese and Dutch word frequencies: wordfreq 3.1.1, CC BY-SA 4.0.
+* Offensive words in other languages: [LDNOOBW](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), CC BY 4.0.
+* The word lists in `dropcatch/scoring/lexicon.py` and `investor_lists.py` are hand-made judgement calls based on the sources above. Renewal
   prices there are approximate.
 
 See `dropcatch/scoring/data/NOTICE.md` for the licence terms.
