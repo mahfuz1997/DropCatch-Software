@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime
 
@@ -80,7 +81,11 @@ class RdapClient:
     async def lookup(self, domain: str) -> DomainState:
         domain = domain.strip().lower().rstrip(".")
         url = f"{await self.server_for(domain)}domain/{domain}"
-        r = await self._client.get(url)
+        try:
+            r = await self._client.get(url)
+        except httpx.TransportError:  # the registry dropped a reused connection (1-2% under load): ask once more
+            await asyncio.sleep(0.2)
+            r = await self._client.get(url)
         if r.status_code == 404:
             return DomainState(domain, Stage.AVAILABLE, note="not found in registry", raw={"status": 404})
         if r.status_code == 429:

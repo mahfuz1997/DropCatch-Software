@@ -117,3 +117,17 @@ DNSSEC: signedDelegation
     assert st.registrar == "Example Registrar, LLC" and st.registrar_iana_id == "1234"
     assert st.nameservers == ["ns1.example.net", "ns2.example.net"]
     assert st.dnssec is True
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_a_dropped_connection_is_asked_once_more():
+    route = respx.get(URL + "held.com").mock(side_effect=[
+        httpx.RemoteProtocolError("Server disconnected without sending a response."),
+        httpx.Response(200, json={"status": ["active"], "events": []})])
+    c = RdapClient()
+    assert (await c.lookup("held.com")).stage is Stage.ACTIVE and route.call_count == 2
+    respx.get(URL + "down.com").mock(side_effect=httpx.ConnectError("refused"))
+    with pytest.raises(httpx.ConnectError):  # twice in a row: the caller sees the failure, never "available"
+        await c.lookup("down.com")
+    await c.aclose()
