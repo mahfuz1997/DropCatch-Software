@@ -1,0 +1,25 @@
+# Alternative to Docker: run DropCatch with systemd (see deploy/vps/README.md, "Without Docker").
+[Unit]
+Description=DropCatch (server mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dropcatch
+Group=dropcatch
+WorkingDirectory=/var/lib/dropcatch
+Environment=DROPCATCH_DB=/var/lib/dropcatch/dropcatch.db
+Environment=DROPCATCH_HOST=127.0.0.1
+Environment=DROPCATCH_PORT=3000
+EnvironmentFile=-/etc/dropcatch.env
+ExecStart=/opt/dropcatch/venv/bin/python /opt/dropcatch/src/deploy/vps/vps_server.py serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/dropcatch
+
+[Install]
+WantedBy=multi-user.target

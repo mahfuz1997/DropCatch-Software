@@ -1,0 +1,20 @@
+# HTTPS for DropCatch. Caddy gets and renews a free Let's Encrypt certificate for $DOMAIN by itself.
+{
+	email {$EMAIL}
+}
+
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	request_body {
+		max_size 250MB
+	}
+	reverse_proxy dropcatch:3000 {
+		transport http {
+			read_timeout 15m
+		}
+	}
+}

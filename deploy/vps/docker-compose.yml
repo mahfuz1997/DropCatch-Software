@@ -1,0 +1,37 @@
+# DropCatch on a VPS with automatic HTTPS. From this folder:
+#   cp .env.example .env   (set DOMAIN and EMAIL)
+#   docker compose up -d --build
+#   docker compose exec dropcatch python /app/vps_server.py admin     (create your admin login)
+# (sudo ./install.sh does all of this for you)
+services:
+  dropcatch:
+    build:
+      context: ../..
+      dockerfile: deploy/vps/Dockerfile
+    image: dropcatch:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data            # database, sales/ CSVs and backups/ live here on the VPS
+    expose:
+      - "3000"                  # reachable only through Caddy, never directly from the internet
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - dropcatch
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # HTTPS certificates
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

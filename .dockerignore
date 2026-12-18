@@ -1,0 +1,9 @@
+# Only the app goes into the image: never databases, sales statistics or build output.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!dropcatch/
+!deploy/vps/vps_server.py
+dropcatch/**/__pycache__
+dropcatch/**/*.pyc
