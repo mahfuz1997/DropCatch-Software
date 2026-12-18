@@ -84,6 +84,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "watch_enabled": True,
     "price_enabled": True,
     "smtp": {"host": "", "port": 587, "username": "", "password": "", "from": "", "to": "", "starttls": True},
+    "telegram": {"bot_token": "", "chat_id": "", "enabled": True},
     "contact": {},
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
@@ -99,7 +100,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 SECRET_KEYS = {"password", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
-               "secret_access_key", "access_key_secret", "session_token"}
+               "secret_access_key", "access_key_secret", "session_token", "bot_token"}
 
 
 def now_iso() -> str:

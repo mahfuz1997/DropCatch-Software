@@ -25,7 +25,7 @@ own registrar account.
 | **Availability checker** | A plain verdict (available, taken, expired, redemption, pending delete), an estimated drop date with a confidence label, the lifecycle timeline with what each stage means, and the registry record: registrar and IANA ID, created/expiry/changed dates, nameservers, DNSSEC, the server that answered, and the raw RDAP/WHOIS answer. Every lookup is kept in a history table with totals; send any result straight to a watch, a scheduled window or a manual race. |
 | **Coupons** | Registrars and marketplaces hand out promo codes now and then. Dynadot, Namecheap, NameSilo, Openprovider and Alibaba Cloud take them through their APIs (marked 🏷 on the accounts screen). Set a default coupon on the account, or a coupon on any one race, window or watch. If the registrar refuses a code, DropCatch retries straight away at the normal price, so an expired coupon can't cost you the drop (switch that off per account if you'd rather not buy without the discount). Other registrars' APIs have no coupon field: GoDaddy, Spaceship, Porkbun, Gandi, Enom, Joker, Route 53, GNAME, ConnectReseller, Above.com and EPP; Name.com's is documented as not working yet. |
 | **Registrar accounts** | Credentials per registrar, a *Test* button, on/off switches, and drag-to-reorder. |
-| **Settings** | Registrant contact, SMTP (any server, or Gmail with an app password), which events get emailed, marketplace keys, and the auto-armed window defaults. |
+| **Settings** | Registrant contact, SMTP (any server, or Gmail with an app password), **Telegram alerts** (your own bot from @BotFather; the app finds your chat ID for you), which events alert you, marketplace keys, and the auto-armed window defaults. |
 
 Also: an admin login (created on first run), light and dark themes with five accent colours, and a UTC clock on every screen.
 
@@ -94,7 +94,7 @@ dropcatch serve                 # http://127.0.0.1:3000
 Open the console in your browser, create the admin login, then:
 
 1. **Registrar accounts**: add your API keys.
-2. **Settings**: add your registrant contact and SMTP details, and send a test email.
+2. **Settings**: add your registrant contact and SMTP details, and send a test email. For alerts on your phone, add a Telegram bot token, press **Find my chat ID**, and send a test message.
 3. Queue your first drop: race a list, schedule a window, or watch the registry.
 
 On a VPS, keep it running with systemd or `tmux`. The console listens on
@@ -158,7 +158,7 @@ dropcatch/
   prices.py       price sources and alerts
   lifecycle.py    stage classification, drop estimate, confidence, timeline
   rdap.py whois.py  registry lookups
-  notify.py       SMTP email
+  notify.py       alerts: SMTP email and Telegram
   scoring/        offline domain scoring: factors.py, investor.py and industry.py (the 333 parameters), engine.py, text.py (word
                   splitting, pronounceability), lexicon.py (word lists), service.py (app glue), data/
   auth.py db.py   admin login, SQLite storage

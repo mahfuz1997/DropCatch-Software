@@ -516,7 +516,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/settings")
     def get_settings():
         s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists", "closeouts"))}
-        for k in ("smtp", "sedo", "godaddy_auctions"):
+        for k in ("smtp", "sedo", "godaddy_auctions", "telegram"):
             s[k] = mask(s[k])
         return s
 
@@ -637,10 +637,34 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.post("/api/settings/test-email")
     async def test_email():
-        err = await svc.notifier.send("test", "Test email", "Your DropCatch email settings work.", force=True)
+        err = await svc.notifier.send("test", "Test email", "Your DropCatch email settings work.", force=True,
+                                      channels=("email",))
         if err:
-            raise HTTPException(400, err)
+            raise HTTPException(400, err.removeprefix("email: "))
         return {"ok": True}
+
+    @app.post("/api/settings/test-telegram")
+    async def test_telegram():
+        err = await svc.notifier.send("test", "Test message", "Your DropCatch Telegram alerts work.", force=True,
+                                      channels=("telegram",))
+        if err:
+            raise HTTPException(400, err.removeprefix("telegram: "))
+        return {"ok": True}
+
+    @app.post("/api/settings/telegram-chat")
+    async def telegram_chat():
+        """Fill in the chat ID from the last message sent to the bot."""
+        from ..notify import _hide, telegram_find_chat, token_problem
+        cfg = db.setting("telegram")
+        problem = token_problem(cfg.get("bot_token", ""))
+        if problem:
+            raise HTTPException(400, problem)
+        try:
+            found = await telegram_find_chat(cfg["bot_token"])
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, _hide(str(e), cfg["bot_token"])) from e
+        db.set_setting("telegram", {**cfg, "chat_id": found["chat_id"]})
+        return {"ok": True, **found}
 
     # ------------------------------------------------------------------ UI
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

@@ -1104,8 +1104,13 @@ PAGE.settings = {
         <div class="form">${inp("smtp", "host", "Host", s.smtp.host)}${inp("smtp", "port", "Port", s.smtp.port, "number")}${inp("smtp", "username", "Username", s.smtp.username)}${inp("smtp", "password", "Password", s.smtp.password, "password")}${inp("smtp", "from", "From", s.smtp.from)}${inp("smtp", "to", "Send alerts to", s.smtp.to)}
         <label class="inline"><input type="checkbox" data-g="smtp" data-k="starttls" ${s.smtp.starttls ? "checked" : ""}> STARTTLS</label>
         <button class="btn" id="st-test">Send test email</button></div>
-        <div class="row gap" style="margin-top:12px"><span class="muted">Email me when:</span>
+        <div class="row gap" style="margin-top:12px"><span class="muted">Alert me (email and Telegram) when:</span>
         ${[["caught", "a domain is caught"], ["available", "a watched name frees up"], ["lost", "a name is lost"], ["price_change", "a price moves"], ["daily_list", "the daily list is ready"]].map(([k, l]) => `<label class="inline"><input type="checkbox" data-g="notify" data-k="${k}" ${s.notify[k] ? "checked" : ""}> ${l}</label>`).join("")}</div></div>
+      <div class="card"><h3>Telegram</h3><p class="muted">Get every alert on your phone too. In Telegram, message <b>@BotFather</b>, send <code>/newbot</code> and copy the token it gives you. Paste it here and save, open your new bot and press <b>Start</b>, then press <b>Find my chat ID</b>. For a group or channel, add the bot to it and send a message there first.</p>
+        <div class="form">${inp("telegram", "bot_token", "Bot token", s.telegram.bot_token, "password")}${inp("telegram", "chat_id", "Chat ID", s.telegram.chat_id)}
+        <label class="inline"><input type="checkbox" data-g="telegram" data-k="enabled" ${s.telegram.enabled !== false ? "checked" : ""}> Send alerts to Telegram</label>
+        <div class="row gap"><button class="btn" id="tg-find">Find my chat ID</button><button class="btn" id="tg-test">Send test message</button></div></div>
+        <p class="muted">The alerts you tick under Email are sent here too.</p></div>
       <div class="card"><h3>Marketplace keys (price alerts)</h3>
         <div class="form">${inp("sedo", "partner_id", "Sedo partner ID", s.sedo.partner_id)}${inp("sedo", "sign_key", "Sedo sign key", s.sedo.sign_key, "password")}${inp("godaddy_auctions", "api_key", "GoDaddy Auctions API key", s.godaddy_auctions.api_key, "password")}</div></div>
       <div class="card"><h3>Auto-armed drop windows</h3><p class="muted">When a watched name enters pending delete, a window is scheduled around its predicted drop.</p>
@@ -1122,6 +1127,13 @@ PAGE.settings = {
     };
     $("#st-save").onclick = run(async () => { await api("/api/settings", { method: "PUT", body: collect() }); toast("Settings saved"); });
     $("#st-test").onclick = run(async () => { await api("/api/settings", { method: "PUT", body: collect() }); await api("/api/settings/test-email", { method: "POST" }); toast("Test email sent"); });
+    $("#tg-find").onclick = run(async () => {
+      await api("/api/settings", { method: "PUT", body: collect() });
+      const r = await api("/api/settings/telegram-chat", { method: "POST" });
+      $('[data-g="telegram"][data-k="chat_id"]').value = r.chat_id;
+      toast(`Chat found${r.name ? ": " + r.name : ""}. Press Send test message.`);
+    });
+    $("#tg-test").onclick = run(async () => { await api("/api/settings", { method: "PUT", body: collect() }); await api("/api/settings/test-telegram", { method: "POST" }); toast("Test message sent to Telegram"); });
   },
 };
 
