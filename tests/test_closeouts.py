@@ -51,17 +51,31 @@ async def test_tld_count_counts_only_registries_that_answered():
     assert rows[0]["tlds"] == 3 and rows[1]["tlds"] == 4 and "tlds" not in rows[2]  # kept, and limited to the best 2
 
 
-def test_dynadot_answers_are_read_whatever_their_shape():
-    nested = {"GetExpiredCloseoutDomainsResponse": {"ResponseCode": 0, "Status": "success", "ExpiredCloseoutDomains": [
-        {"DomainName": "Lawyer.com", "Price": "15.00", "EndTime": "2026-12-20"}, {"DomainName": "petcare.com"}]}}
-    recs, err = parse_dynadot(nested)
-    assert err is None and [r["domain"] for r in recs] == ["lawyer.com", "petcare.com"]
-    assert recs[0]["price"] == "15.00" and recs[0]["ends"] == "2026-12-20"
-    flat, _ = parse_dynadot({"status": "success", "data": {"closeouts": [{"domain": "bluewidget.com", "current_price": 5}]}})
-    assert flat == [{"domain": "bluewidget.com", "price": 5, "ends": None}]
-    _, err = parse_dynadot({"Response": {"ResponseCode": "-1", "Error": "invalid key"}})
-    assert err == "invalid key"
-    assert parse_dynadot({"GetExpiredCloseoutDomainsResponse": {"ResponseCode": 0}}) == ([], None)  # empty list
+def item(name, price="1500", **kw):
+    """One record in the shape Dynadot's REST API answers with (checked against the live API on 18 Dec 2026)."""
+    return {"domain_name": name, "domain_name_utf": name, "current_price": price, "is_idn": "No",
+            "end_time_stamp": 1797713981000, "renewal_price": "880", "expired_revenue": "0",
+            "estibot_appraisal": "3500", "inbound_links": 0, "monthly_visitors": 1, "currency": price,
+            "is_active": "Yes", "auction_id": 48933098, "closeout_id": 33956083, "age": 1,
+            "current_price_usd": int(price), "price_usd": int(price), **kw}
+
+
+def page(*items):
+    return {"code": 200, "message": "Success", "data": {"closeout_item_list": list(items)}}
+
+
+def test_dynadot_answers_are_read_from_the_real_format():
+    recs, err = parse_dynadot(page(item("Lawyer.com"), item("petcare.app", "500", estibot_appraisal="-1",
+                                                             monthly_visitors=-1, age=8)))
+    assert err is None and [r["domain"] for r in recs] == ["lawyer.com", "petcare.app"]
+    r = recs[0]
+    assert (r["price"], r["renewal"], r["value"], r["links"], r["visitors"], r["age"]) == (15.0, 8.8, 35.0, 0, 1, 1)
+    assert r["ends"] == "2026-12-19T20:59:41Z"  # end_time_stamp is in milliseconds
+    assert recs[1]["price"] == 5.0 and recs[1]["value"] is None and recs[1]["visitors"] is None  # -1 means unknown
+    _, err = parse_dynadot({"code": 401, "message": "Unauthorized",
+                            "error": {"description": "The IP 1.2.3.4 is not authorized to access the API."}})
+    assert err == "The IP 1.2.3.4 is not authorized to access the API."
+    assert parse_dynadot(page()) == ([], None)
 
 
 @pytest.mark.asyncio
@@ -100,18 +114,19 @@ async def test_dynadot_closeouts_need_your_account_then_page_through(db):
     with pytest.raises(ValueError):
         svc.save_config({"dynadot": True})
     db.save_account("dynadot", {"api_key": "k", "currency": "USD"})
-    page0 = {"GetExpiredCloseoutDomainsResponse": {"ResponseCode": 0, "Status": "success", "CloseoutDomains": [
-        {"Domain": f"name{i}x.com", "Price": "30"} for i in range(99)] + [{"Domain": "lawyerpro.com", "Price": "15"}]}}
-    page1 = {"GetExpiredCloseoutDomainsResponse": {"ResponseCode": 0, "CloseoutDomains": [{"Domain": "carshop.com", "Price": "5"}]}}
-    route = respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page0), httpx.Response(200, json=page1)])
+    big = [item(f"name{i}x.com", "3000") for i in range(999)] + [item("lawyerpro.com")]
+    route = respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page(*big)),
+                                                     httpx.Response(200, json=page(item("carshop.com", "500")))])
     svc.save_config({"dynadot": True, "min_score": 0, "tld_top": 5})
     assert (await svc.run("dynadot"))["ok"]
-    assert route.call_count == 2 and route.calls[0].request.url.params["command"] == "get_expired_closeout_domains"
-    assert route.calls[1].request.url.params["page_index"] == "1"
+    assert route.call_count == 2 and route.calls[0].request.headers["authorization"] == "Bearer k"
+    assert "k" not in route.calls[0].request.url.params.values()  # the key goes in a header, never the address
+    assert route.calls[1].request.url.params["page"] == "2" and route.calls[1].request.url.params["page_size"] == "1000"
     st = svc.state("dynadot")
     rows = {r["domain"]: r for r in st["rows"]}
-    assert st["total"] == 101 and rows["carshop.com"]["price"] == "5"
-    assert rows["lawyerpro.com"]["price"] == "15" and rows["lawyerpro.com"]["tlds"] == 2
+    assert st["total"] == 1001 and rows["carshop.com"]["price"] == 5.0
+    assert rows["lawyerpro.com"]["price"] == 15.0 and rows["lawyerpro.com"]["value"] == 35.0
+    assert rows["lawyerpro.com"]["tlds"] == 2
     assert sum(r.get("tlds") is not None for r in st["rows"]) == 5  # only the best 5 are looked up
 
 
@@ -120,9 +135,10 @@ async def test_dynadot_closeouts_need_your_account_then_page_through(db):
 async def test_a_dynadot_refusal_keeps_the_old_list(db):
     db.save_account("dynadot", {"api_key": "bad"})
     db.set_setting("closeouts_state", {"dynadot": {"rows": [{"domain": "kept.com", "score": 60}], "total": 1}})
-    respx.get(DYNADOT_API).mock(return_value=httpx.Response(200, json={"Response": {"ResponseCode": "-1", "Error": "invalid key"}}))
+    respx.get(DYNADOT_API).mock(return_value=httpx.Response(401, json={
+        "code": 401, "message": "Unauthorized", "error": {"description": "The IP 1.2.3.4 is not authorized to access the API."}}))
     res = await service(db).run("dynadot")
-    assert not res["ok"] and "invalid key" in res["message"]
+    assert not res["ok"] and "not authorized" in res["message"]
     assert service(db).state("dynadot")["rows"][0]["domain"] == "kept.com"
 
 
@@ -147,3 +163,22 @@ def test_closeouts_api(client):  # noqa: F811
     assert client.post("/api/closeouts/run", json={"source": "dynadot"}, headers=H).status_code == 400
     assert client.post("/api/closeouts/run", json={"source": "sedo"}, headers=H).status_code == 400
     assert "closeouts" not in client.get("/api/settings", headers=H).json()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_dynadot_past_the_last_page_is_a_server_error_and_ends_the_list(db):
+    db.save_account("dynadot", {"api_key": "k", "currency": "USD"})
+    full = [item(f"name{i}x.com") for i in range(1000)]
+    respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page(*full)), httpx.Response(500, json={
+        "code": 500, "message": "Internal Server Error", "error": {"description": "Error get the closeout list, please try again."}})])
+    recs = await service(db).fetch_dynadot("k", "USD")
+    assert len(recs) == 1000
+
+
+def test_dynadot_numbers_reach_the_scoring_engine():
+    from dropcatch.closeouts import dynadot_metrics
+    recs, _ = parse_dynadot(page(item("lawyer.com", inbound_links=40, monthly_visitors=300), item("x.app", estibot_appraisal="-1")))
+    m = dynadot_metrics({r["domain"]: r for r in recs})(["lawyer.com", "x.app"])
+    assert m["lawyer.com"] == {"appraisal": 35.0, "backlinks": 40, "pageviews": 300, "listed_age": 1}
+    assert "appraisal" not in m["x.app"]

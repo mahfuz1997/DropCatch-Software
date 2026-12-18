@@ -750,6 +750,7 @@ PAGE.drops = {
 
 // ---------------------------------------------------------------- expired closeouts (GoDaddy, Dynadot)
 const money = (p) => { const n = parseFloat(String(p ?? "").replace(/[^0-9.]/g, "")); return isNaN(n) ? null : n; };
+const cash = (v) => (typeof v === "number" ? "$" + v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : (v ?? ""));
 PAGE.closeouts = {
   async render() {
     $("#page").innerHTML = `<div class="stack"><div id="co-stats"></div><div class="card" id="co-list"></div><div class="card" id="co-cfg"></div></div>`;
@@ -791,10 +792,10 @@ PAGE.closeouts = {
         <label class="inline">Contains <input id="co-q" value="${esc(c.q)}" style="width:120px"></label>
         <label class="inline">Sort <select id="co-sort">${[["score", "best score"], ["tlds", "most TLDs taken"], ["price", "lowest price"]].map(([k, l]) => `<option value="${k}" ${c.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <button class="btn sm" id="co-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th>Price</th><th title="Same name registered in other extensions">TLDs</th>${c.src === "godaddy" ? "<th>GoDaddy value</th><th>Age</th>" : ""}<th>Ends</th><th>Type</th><th>Verdict</th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th>Price</th><th title="Same name registered in other extensions">TLDs</th><th title="Estibot's appraisal, as the list gives it">${c.src === "godaddy" ? "GoDaddy value" : "Estibot value"}</th><th>Age</th><th>Ends</th><th>Type</th><th>Verdict</th></tr></thead><tbody>
       ${shown.slice(0, 1500).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${scoreBadge(x.score, x.domain)}</td>
-        <td class="mono">${esc(x.price ?? "")}${x.currency && x.currency !== "USD" ? " " + esc(x.currency) : ""}</td>${tldCell(x)}
-        ${c.src === "godaddy" ? `<td class="mono muted">${esc(x.value || "")}</td><td class="muted">${x.age ? esc(x.age) + "y" : ""}</td>` : ""}
+        <td class="mono">${esc(cash(x.price))}${x.currency && x.currency !== "USD" ? " " + esc(x.currency) : ""}</td>${tldCell(x)}
+        <td class="mono muted">${esc(x.value ? cash(x.value) : "")}</td><td class="muted">${x.age ? esc(x.age) + "y" : ""}</td>
         <td class="muted" style="font-size:12px">${esc(String(x.ends || "").slice(0, 16).replace("T", " "))}</td><td>${esc(x.type)}</td><td class="muted" style="font-size:12px">${esc(x.verdict)}</td></tr>`).join("")
         || `<tr><td colspan="9" class="muted">${rows.length ? "Nothing here at this filter." : "Run the list to see names."}</td></tr>`}
       </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}.</p>` : ""}`;

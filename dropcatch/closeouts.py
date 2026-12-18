@@ -4,7 +4,7 @@ fixed low price, first come, first served. Two separate lists:
 * GoDaddy: the public closeout_listings.json.zip inventory file (about 270,000 names, Buy Now from $5, no account
   needed), with GoDaddy's own value, traffic, age and "same name taken in N other extensions" for every name.
 * Dynadot: the get_expired_closeout_domains command of Dynadot's API, using the API key of your Dynadot account
-  in Registrar accounts. Dynadot's price drops day by day ($30, $15, $5).
+  in Registrar accounts (read through Dynadot's REST API, the key sent in a header). The price drops day by day ($30, $15, $5).
 
 Each list is scored the same way as everything else, the best names are kept with their price, and you buy the
 ones you like at the registrar (closeouts are not hand-registrations, so the app never buys them by itself).
@@ -27,16 +27,15 @@ from .tldcount import count_rows
 log = logging.getLogger("dropcatch.closeouts")
 
 GODADDY_URL = "https://inventory.auctions.godaddy.com/closeout_listings.json.zip"
-DYNADOT_API = "https://api.dynadot.com/api3.json"
+DYNADOT_API = "https://api.dynadot.com/restful/v2/aftermarket/get_expired_closeout_domains"
 SOURCES = {"godaddy": "GoDaddy closeouts", "dynadot": "Dynadot expired closeouts"}
 DEFAULTS = {"enabled": False, "hour_utc": 15, "min_score": 50, "top": 500, "email": True, "godaddy": True,
             "dynadot": False, "tld_top": 100}
 # A closeout has no bids by definition: leave the auction-bid numbers out so they don't drag every name down.
 _AUCTION_ONLY = {"bids", "auction_price", "prev_bids", "days_seen", "hours_left", "end_hour_utc", "end_weekday",
                  "auction_type"}
-_DOMAIN_KEYS = ("domain", "domain_name", "domainname", "name", "utf_name", "ascii_name")
-DYNADOT_PAGE = 100
-DYNADOT_MAX_PAGES = 500
+DYNADOT_PAGE = 1000  # the largest page Dynadot serves; the whole list (about 57,000 names) is ~57 pages
+DYNADOT_MAX_PAGES = 300
 
 
 def _closeout_metrics(met: AuctionMetrics):
@@ -45,52 +44,61 @@ def _closeout_metrics(met: AuctionMetrics):
     return part
 
 
-def _find_list(obj, depth: int = 0) -> list[dict] | None:
-    """The first list of records that look like domains, wherever Dynadot puts it in the answer."""
-    if depth > 6:
+def _cents(v) -> float | None:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
         return None
-    if isinstance(obj, list):
-        if obj and all(isinstance(x, dict) for x in obj) and any(
-                k.lower() in _DOMAIN_KEYS for x in obj[:3] for k in x):
-            return obj
-        for x in obj:
-            got = _find_list(x, depth + 1)
-            if got is not None:
-                return got
-    elif isinstance(obj, dict):
-        for v in obj.values():
-            got = _find_list(v, depth + 1)
-            if got is not None:
-                return got
-    return None
+    return round(n / 100, 2) if n >= 0 else None
 
 
-def _field(rec: dict, *needles: str):
-    for k, v in rec.items():
-        if any(n in k.lower() for n in needles):
-            return v
-    return None
+def _known(v) -> float | None:
+    """Dynadot writes -1 for "not known"."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
 
 
-def parse_dynadot(data: dict) -> tuple[list[dict], str | None]:
-    """(records, error). Records are {domain, price, ends}; error is Dynadot's message when it refused."""
+def parse_dynadot(data) -> tuple[list[dict], str | None]:
+    """(records, error) from Dynadot's REST answer:
+    {"code":200,"message":"Success","data":{"closeout_item_list":[{"domain_name":..., "current_price":"1500", ...}]}}.
+    Prices and the Estibot appraisal are in cents of the account currency; -1 means unknown. On a refusal the answer is
+    {"code":401,"message":"Unauthorized","error":{"description":"..."}}."""
     if not isinstance(data, dict):
         return [], "Dynadot's answer was not JSON"
-    resp = next((v for k, v in data.items() if k.endswith("Response") and isinstance(v, dict)), data)
-    code, status = resp.get("ResponseCode"), str(resp.get("Status", "")).lower()
-    if (code is not None and str(code) != "0") or status in ("error", "failed", "failure"):
-        return [], str(resp.get("Error") or f"Dynadot answered with code {code}")
-    found = _find_list(data)
-    if found is None:
-        return [], None
+    code = data.get("code")
+    if code is not None and str(code) != "200":
+        err = data.get("error") if isinstance(data.get("error"), dict) else {}
+        return [], str(err.get("description") or data.get("message") or f"Dynadot answered with code {code}")
+    items = (data.get("data") or {}).get("closeout_item_list") or []
     out = []
-    for rec in found:
-        name = next((rec[k] for k in rec if k.lower() in _DOMAIN_KEYS and rec[k]), None)
+    for it in items:
+        name = str(it.get("domain_name") or "").strip().lower().rstrip(".")
         if not name:
             continue
-        out.append({"domain": str(name).strip().lower().rstrip("."), "price": _field(rec, "price"),
-                    "ends": _field(rec, "end", "expir", "time", "date")})
+        end = _known(it.get("end_time_stamp"))
+        out.append({
+            "domain": name,
+            "price": _cents(it.get("current_price")),
+            "renewal": _cents(it.get("renewal_price")),
+            "value": _cents(it.get("estibot_appraisal")),
+            "age": _known(it.get("age")),
+            "links": _known(it.get("inbound_links")),
+            "visitors": _known(it.get("monthly_visitors")),
+            "ends": datetime.fromtimestamp(end / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if end else None,
+        })
     return out, None
+
+
+def dynadot_metrics(by: dict[str, dict]):
+    """Dynadot's listing numbers in the scoring engine's terms (the GoDaddy file has the same kinds of number)."""
+    keys = {"value": "appraisal", "links": "backlinks", "visitors": "pageviews", "age": "listed_age"}
+
+    def part(names):
+        return {d: {m: by[d][k] for k, m in keys.items() if by.get(d, {}).get(k) is not None} for d in names}
+    return part
 
 
 class CloseoutService:
@@ -193,25 +201,21 @@ class CloseoutService:
 
     async def fetch_dynadot(self, key: str, currency: str, client: httpx.AsyncClient | None = None) -> list[dict]:
         own = client is None
-        client = client or httpx.AsyncClient(timeout=60)
+        client = client or httpx.AsyncClient(timeout=90)
         out: dict[str, dict] = {}
         try:
-            for page in range(DYNADOT_MAX_PAGES):
-                r = await client.get(DYNADOT_API, params={"key": key, "command": "get_expired_closeout_domains",
-                                                         "currency": currency, "page_index": page,
-                                                         "count_per_page": DYNADOT_PAGE})
+            for page in range(1, DYNADOT_MAX_PAGES + 1):
+                r = await client.get(DYNADOT_API, params={"page": page, "page_size": DYNADOT_PAGE, "currency": currency},
+                                     headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
                 try:
                     data = r.json()
                 except ValueError:
                     raise RuntimeError(f"Dynadot answered HTTP {r.status_code} without JSON") from None
+                if r.status_code >= 500 and out:
+                    break  # Dynadot answers a page past the end with a server error
                 recs, err = parse_dynadot(data)
                 if err:
                     raise RuntimeError(f"Dynadot: {err}")
-                if not recs:
-                    if page == 0:
-                        keys = ", ".join(list(data)[:5]) if isinstance(data, dict) else type(data).__name__
-                        log.warning("Dynadot closeouts: no names found in the answer (top-level keys: %s)", keys)
-                    break
                 new = [x for x in recs if x["domain"] not in out]
                 for x in new:
                     out[x["domain"]] = x
@@ -227,9 +231,10 @@ class CloseoutService:
         key, currency = self.dynadot_key()
         recs = await self.fetch_dynadot(key, currency)
         by = {x["domain"]: x for x in recs}
-        res = await asyncio.to_thread(self.scores.score_bulk, list(by), True, cfg["top"], cfg["min_score"])
-        rows = [{**r, "price": by.get(r["domain"], {}).get("price"), "ends": by.get(r["domain"], {}).get("ends"),
-                 "currency": currency} for r in res["rows"]]
+        res = await asyncio.to_thread(self.scores.score_bulk, list(by), True, cfg["top"], cfg["min_score"],
+                                      dynadot_metrics(by))
+        rows = [{**r, **{k: v for k, v in by.get(r["domain"], {}).items() if k != "domain"}, "currency": currency}
+                for r in res["rows"]]
         await count_rows(self.rdap, rows, cfg["tld_top"])
         for r in rows:
             if r.get("tlds") is not None:
