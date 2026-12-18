@@ -181,6 +181,28 @@ class DropListService:
         history.record(self.db, "drops", [{"domain": r["domain"], "status": r["status"]} for r in rows[:limit]
                                           if r.get("kind") == "dropped" and r["status"] in ("available", "taken")])
 
+    async def follow_up(self, limit: int = 150) -> int:
+        """Ask the registry again about names that were free 3-14 days ago: were they caught? This is what the
+        'catch rate of names like it' parameter learns from. A failed lookup is skipped, never counted."""
+        from . import history
+        names = history.followup_due(self.db, limit=limit)
+        sem = asyncio.Semaphore(4)
+        got: list[dict] = []
+
+        async def one(d):
+            async with sem:
+                try:
+                    st = await self.rdap.lookup_any(d)
+                except Exception:  # noqa: BLE001
+                    return
+                status = STAGE_STATUS.get(st.stage.value, "unknown")
+                if status in ("available", "taken"):
+                    got.append({"domain": d, "status": status})
+
+        await asyncio.gather(*(one(d) for d in names))
+        history.record(self.db, history.FOLLOWUP, got)
+        return len(got)
+
     async def _act(self, rows: list[dict], cfg: dict) -> tuple[int, int]:
         """Auto-register free names at or above the minimum; watch the best expiring ones."""
         reg = cfg["registrar"] or "dryrun"
@@ -263,9 +285,10 @@ class DropListService:
             # other extensions of the same name: free and expiring names only, the rest are someone else's
             await count_rows(self.rdap, [r for r in rows if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
             bought, watched = await self._act(rows, cfg)
+            followed = await self.follow_up()
             free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
             state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),
-                         free=len(free), bought=bought, watched=watched, rows=rows, sources=report,
+                         free=len(free), bought=bought, watched=watched, followed=followed, rows=rows, sources=report,
                          imported=imported[2] if imported else None, auto_min=self.auto_min(), message="")
             if cfg["email"] and rows:
                 await self.notifier.send("daily_list", *self._email(state, cfg))

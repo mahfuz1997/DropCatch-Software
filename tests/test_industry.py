@@ -38,14 +38,19 @@ def test_name_history_remembers_closeouts_cycles_drops_and_growth(db):
     assert (row["price"], row["refs"]) == (15, 41)
 
 
-def test_catch_rates_need_a_recheck_and_siblings_count_other_extensions(db):
+def test_catch_rates_count_only_planned_follow_ups_and_siblings_count_other_extensions(db):
     rows = [{"domain": f"n{i}abc.com", "status": "available"} for i in range(40)]
     history.record(db, "drops", rows, "2026-12-01")
-    history.record(db, "drops", [{"domain": r["domain"], "status": "taken" if i < 12 else "available"}
-                                 for i, r in enumerate(rows)], "2026-12-02")
-    history.record(db, "drops", [{"domain": "unchecked.com", "status": "available"}], "2026-12-02")
-    rates = history.catch_rates(db)
-    assert rates[history.segment("n1abc.com")] == (12, 40)
+    # still on a later free list: survivors by definition, so they must not make the kind look never caught
+    history.record(db, "drops", rows, "2026-12-02")
+    assert history.catch_rates(db) == {}
+    due = history.followup_due(db, day="2026-12-06")
+    assert len(due) == 40 and history.followup_due(db, day="2026-12-03") == []  # under 3 days: too soon
+    history.record(db, history.FOLLOWUP, [{"domain": d, "status": "taken" if i < 12 else "available"}
+                                          for i, d in enumerate(due)], "2026-12-06")
+    assert history.catch_rates(db)[history.segment("n1abc.com")] == (12, 40)
+    assert history.followup_due(db, day="2026-12-07") == []  # each name is followed up once
+    assert history.followup_due(db, day="2026-12-20") == []  # over 14 days: too late to say
     assert history.siblings(["cool.com", "cool.net", "cool.org", "solo.com"]) == {"cool.com": 2, "cool.net": 2,
                                                                                     "cool.org": 2}
 
@@ -53,6 +58,10 @@ def test_catch_rates_need_a_recheck_and_siblings_count_other_extensions(db):
 def test_history_and_closeout_numbers_move_the_score():
     tired = {"hist_closeout_steps": 3, "hist_floor_unsold": 1, "drop_days": 12, "closeout_price": 5}
     _, h = hits("tourkansas.com", metrics=tired)
+    common = {"seg_followed": 300, "seg_caught": 9, "seg_base": 0.03}
+    assert "seg_catch_rate" not in hits("bluewidget.com", metrics=common)[1]  # the usual rate: no points
+    hot = {"seg_followed": 300, "seg_caught": 40, "seg_base": 0.03}
+    assert hits("bluewidget.com", metrics=hot)[1]["seg_catch_rate"] == 4
     assert h["auc_closeout_depth"] == -3 and h["hist_market_rejection"] == -4 and h["drop_unclaimed_days"] == -3
     paying = {"revenue": 2, "closeout_price": 5, "closeout_renewal": 11, "pageviews": 60}
     _, h = hits("tourkansas.com", metrics=paying)

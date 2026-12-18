@@ -185,3 +185,17 @@ def test_second_level_endings_are_scored_not_dropped():
     assert split_domain("shop.us.com") == ("shop", "us.com")
     res = ScoreService(DB(":memory:")).score_bulk(["carworld.in.net", "lawyer.com", "example.co.uk"], save=False)
     assert res["total"] == 3
+
+
+@pytest.mark.asyncio
+async def test_follow_up_asks_again_about_names_free_days_ago(db):
+    from datetime import date, timedelta
+
+    from dropcatch import history
+    day = (date.today() - timedelta(days=5)).isoformat()
+    history.record(db, "drops", [{"domain": d, "status": "available"} for d in ("caught.com", "stillfree.com", "down.com")], day)
+    svc, _, _ = service(db, {"stillfree.com": Stage.AVAILABLE, "down.com": httpx.ConnectError("no answer")})
+    assert await svc.follow_up() == 2  # a failed lookup is skipped, never counted
+    got = {r["domain"]: r["status"] for r in db.q("SELECT domain, status FROM name_history WHERE source=?", (history.FOLLOWUP,))}
+    assert got == {"caught.com": "taken", "stillfree.com": "available"}
+    assert history.enrich(db, ["stillfree.com"])["stillfree.com"]["drop_days"] == 5

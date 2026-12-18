@@ -83,20 +83,33 @@ def _cycles(days: list[str]) -> list[list[str]]:
     return out
 
 
-def catch_rates(db) -> dict[str, tuple[int, int]]:
-    """segment -> (dropped names later seen taken, dropped names followed up) from Daily drops' rechecks."""
+FOLLOWUP = "drops_followup"
+FOLLOW_MIN_DAYS, FOLLOW_MAX_DAYS = 3, 14
+
+
+def followup_due(db, day: str | None = None, limit: int = 150) -> list[str]:
+    """Dropped names first seen free 3-14 days ago and not yet followed up, for an unbiased catch rate.
+
+    Without this the only free names seen again are those still on later free lists, which are by definition the
+    ones nobody took: every kind of name would look never caught."""
     ensure(db)
-    seen: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    for r in db.q("SELECT domain, day, status FROM name_history WHERE source='drops' ORDER BY day"):
-        seen[r["domain"]].append((r["day"], r["status"] or ""))
+    t = date.fromisoformat(day or today())
+    lo, hi = ((t - timedelta(days=FOLLOW_MAX_DAYS)).isoformat(), (t - timedelta(days=FOLLOW_MIN_DAYS)).isoformat())
+    rows = db.q("SELECT domain, MIN(day) first FROM name_history WHERE source='drops' AND status='available' "
+                "GROUP BY domain HAVING first BETWEEN ? AND ? AND domain NOT IN "
+                "(SELECT domain FROM name_history WHERE source=?) ORDER BY first LIMIT ?", (lo, hi, FOLLOWUP, limit))
+    return [r["domain"] for r in rows]
+
+
+def catch_rates(db) -> dict[str, tuple[int, int]]:
+    """segment -> (followed-up drops found taken, drops followed up), from Daily drops' planned follow-ups only."""
+    ensure(db)
     out: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for d, obs in seen.items():
-        first = next((i for i, (_, s) in enumerate(obs) if s == "available"), None)
-        if first is None or first == len(obs) - 1:
-            continue  # never seen free, or not followed up yet
-        seg = out[segment(d)]
+    for r in db.q(f"SELECT domain, MAX(status='taken') caught FROM name_history WHERE source='{FOLLOWUP}' "
+                  "AND status IN ('available','taken') GROUP BY domain"):
+        seg = out[segment(r["domain"])]
         seg[1] += 1
-        seg[0] += any(s == "taken" for _, s in obs[first + 1:])
+        seg[0] += r["caught"]
     return {k: (v[0], v[1]) for k, v in out.items()}
 
 
@@ -112,13 +125,16 @@ def enrich(db, names: list[str], now: str | None = None, rates: dict | None = No
                       part):
             rows[r["domain"]].append(r)
     rates = catch_rates(db) if rates is None and rows else (rates or {})
+    tot = [sum(v[0] for v in rates.values()), sum(v[1] for v in rates.values())]
+    base = tot[0] / tot[1] if tot[1] >= 100 and tot[0] else 0.0  # all follow-ups: what "usual" means here
     out: dict[str, dict] = {}
     for d in names:
         h = rows.get(d)
         m: dict = {}
         seg = rates.get(segment(d))
-        if seg and seg[1] >= 30:
+        if seg and seg[1] >= 30 and base:
             m["seg_caught"], m["seg_followed"] = seg
+            m["seg_base"] = base
         if not h:
             if m:
                 out[d] = m
@@ -131,7 +147,7 @@ def enrich(db, names: list[str], now: str | None = None, rates: dict | None = No
             if any(r["price"] <= FLOOR_PRICE and r["day"] < now for r in co):
                 m["hist_floor_unsold"] = 1
         # earlier expiry cycles (a name back in the lists 6-18 months later failed to sell or renew)
-        cyc = _cycles([r["day"] for r in h if r["source"] != "drops"])
+        cyc = _cycles([r["day"] for r in h if r["source"] not in ("drops", FOLLOWUP)])
         if len(cyc) > 1:
             m["hist_cycles"] = len(cyc) - 1
             m["hist_prev_bids"] = max((r["bids"] or 0) for r in h if r["day"] <= cyc[-2][-1])
@@ -156,7 +172,7 @@ def enrich(db, names: list[str], now: str | None = None, rates: dict | None = No
         if old_kw:
             m["hist_kwregs_old"] = old_kw[0]
         # drops: days a dropped name has lain free
-        dr = [r for r in h if r["source"] == "drops"]
+        dr = [r for r in h if r["source"] in ("drops", FOLLOWUP)]
         if dr and (dr[-1]["status"] or "") == "available":
             first = next((r["day"] for r in dr if r["status"] == "available"), None)
             if first and (t - date.fromisoformat(first)).days >= 1:  # the drop day itself is not a refusal yet

@@ -77,16 +77,17 @@ def _(c):
 
 
 @factor("seg_catch_rate", "Drop & market history", "market", "Catch rate of names like it",
-        "How often names of the same kind (pattern and length) that dropped were registered again, from Daily drops' "
-        "own rechecks, against the ~10% .com base rate. Needs 30 followed-up drops of that kind.",
+        "How often dropped names of the same kind (pattern and length) were registered by someone within two weeks, "
+        "from Daily drops' own follow-up checks, against the rate for all names followed up. Needs 30 follow-ups of "
+        "that kind and 100 in all; the kind's rate is pulled towards the overall rate until it has many.",
         "-2 to +4", "S36", kind="import")
 def _(c):
-    n, k = _m(c, "seg_followed"), _m(c, "seg_caught")
-    if not n or n < 30:
+    n, k, base = _m(c, "seg_followed"), _m(c, "seg_caught"), _m(c, "seg_base")
+    if not n or n < 30 or not base:
         return None
-    rate = (k + 3) / (n + 30)  # shrunk towards the 10% base rate
-    ratio = rate / 0.10
-    p = 4 if ratio >= 5 else 2 if ratio >= 2 else -2 if ratio < 0.3 else 0
+    rate = (k + 30 * base) / (n + 30)
+    ratio = rate / base
+    p = 4 if ratio >= 3 else 2 if ratio >= 1.6 else -2 if ratio < 0.4 else 0
     return (p, f"{int(k)} of {int(n)} similar drops were caught ({ratio:.1f}x the usual rate)") if p else None
 
 
