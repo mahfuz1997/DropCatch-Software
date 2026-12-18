@@ -261,7 +261,8 @@ ADULT = {"sex", "porn", "porno", "xxx", "nude", "nudes", "naked", "milf", "escor
 # Swear words: unlike adult terms (a real niche), almost nobody resells them. NameBio all-time: "fuck" 34
 # sales, "shit" 11, "bitch" 6, against hundreds for "sex" or ordinary words.
 PROFANITY = {"fuck", "fucking", "fucker", "shit", "shitty", "bitch", "bitches", "cunt", "asshole", "bastard",
-             "motherfucker", "dickhead", "piss", "wanker", "twat", "fart", "farts"}
+             "motherfucker", "dickhead", "piss", "wanker", "twat", "fart", "farts",
+             "shite", "crap", "crappy", "bullshit", "arse", "arsehole"}
 
 REGULATED = {"casino", "casinos", "poker", "bet", "bets", "betting", "slots", "gamble", "gambling", "lottery",
              "cbd", "cannabis", "weed", "marijuana", "vape", "vapes", "kratom", "pills", "rx", "steroids",

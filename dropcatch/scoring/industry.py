@@ -15,7 +15,7 @@ from . import investor_lists as I
 from . import lexdata as X
 from . import lexicon as L
 from . import text as T
-from .factors import _city, _find_brand, _metric, factor
+from .factors import _city, _find_brand, _metric, factor, profane
 from .investor import _price
 
 
@@ -30,7 +30,7 @@ def _refs(c) -> float | None:
 
 def _tainted(c) -> bool:
     """A profane, adult or grim word in the name: no bonus from the name-quality parameters below."""
-    return any(w in L.PROFANITY or w in L.ADULT or w in L.NEGATIVE for w in c.words)
+    return bool(profane(c)) or any(w in L.ADULT or w in L.NEGATIVE for w in c.words)
 
 
 def _traffic(c) -> float | None:
@@ -1006,7 +1006,7 @@ def _(c):
     sacred = next((w for w in c.words if w in N.SACRED), None)
     if not sacred:
         return None
-    bad = next((w for w in c.words if w in L.ADULT or w in L.PROFANITY or w in L.NEGATIVE or w in N.ALCOHOL_PORK),
+    bad = next((w for w in c.words if w in L.ADULT or w in profane(c) or w in L.NEGATIVE or w in N.ALCOHOL_PORK),
                None)
     return (-8, f"'{sacred}' beside '{bad}'") if bad else None
 

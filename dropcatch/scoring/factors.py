@@ -986,12 +986,30 @@ def _(c):
     return (-3, f"'{hit}': fewer places to sell") if hit else None
 
 
+def profane(c) -> list[str]:
+    """Swear words in the name, leaving out a split real word: "crappie" (a fish) is not "crap" + "pie",
+    "polymerscrap" is scrap and "crapshoot" is craps."""
+    if "profane" not in c.cache:
+        ws, eng = c.words, T.english()
+        def split_word(i, w):  # "crappie", "scrap" (polymerscrap), "scrapper" (christmascrapper)
+            nxt = ws[i + 1] if i + 1 < len(ws) else ""
+            prev = ws[i - 1] if i > 0 else ""
+            tries = [w + nxt, prev + w] if nxt or prev else []
+            if prev:
+                tries += [prev[-1] + w, prev[-1] + w + nxt]
+            if len(nxt) > 3 and nxt[1:] in eng:
+                tries.append(w + nxt[0])  # "craps" + "hoot" (crapshoot: a gamble)
+            return any(t != w and t in eng for t in tries)
+        c.cache["profane"] = [w for i, w in enumerate(ws) if w in L.PROFANITY and not split_word(i, w)]
+    return c.cache["profane"]
+
+
 @factor("risk_profanity", "Risks", "risk", "Swear word",
         "Swear words shut out nearly every business buyer, marketplace and ad network, and unlike adult terms there "
         "is no niche that pays for them: NameBio shows a few dozen sales ever.",
         "0 or -20", "S11")
 def _(c):
-    hit = next((w for w in c.words if w in L.PROFANITY), None)
+    hit = next(iter(profane(c)), None)
     return (-20, f"'{hit}': almost no one resells swear words") if hit else None
 
 

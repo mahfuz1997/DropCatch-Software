@@ -237,3 +237,12 @@ def test_a_name_ending_on_and_or_for_is_not_a_phrase():
     assert score_domain("interiorand.com").score < 60
     for d in ("login.com", "checkin.com", "addon.com", "goto.com", "carsandmore.com", "rockandroll.com"):
         assert score_domain(d).score >= 55, d  # real names ending on in/on/to, and "and" in the middle, keep their credit
+
+
+def test_british_swear_words_are_penalised_but_split_real_words_are_not():
+    from dropcatch.scoring.engine import score_domain
+    for bad, clean in (("shitewear.com", "smartwear.com"), ("crapwear.com", "capwear.com"), ("arsewear.com", "artwear.com")):
+        assert score_domain(bad).score + 15 < score_domain(clean).score, bad
+    # "crappie" is a fish, "scrap" is scrap: the word splitter's crap + pie / polymers + crap are not swearing
+    for d in ("crappie.com", "polymerscrap.com", "christmascrapper.com"):
+        assert not any(f["id"] == "risk_profanity" for f in score_domain(d).factors), d
