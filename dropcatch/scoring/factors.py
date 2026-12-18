@@ -429,10 +429,14 @@ def _(c):
 @factor("word_function", "Words & meaning", "words", "Grammar word",
         "their, were, quite: frequent words with no subject, alone, inside a name or leading it (areair, orgift). Nouns "
         "and verbs a business could be named after sell far better.",
-        "0 or -8", "S1 S10")
+        "0 to -12", "S1 S10")
 def _(c):
     if c.kind == "word" and c.words[0] in L.FUNCTION_WORDS:
         return -8, f"'{c.words[0]}' is a grammar word"
+    if c.kind == "words" and c.words[0] in _NEVER_LEAD:
+        # 330 such names in GoDaddy's 17 Dec expiring list drew no bids (1.7 expected); "of voice" counts on
+        # the web come from "tone of voice", so the phrase credit is no help here
+        return -12, f"no name starts with '{c.words[0]}'"
     if c.kind == "words":
         inner = [w for w in c.words[1:] if w in L.FUNCTION_WORDS and w not in L.SUFFIXES_GOOD]
         if inner:
@@ -449,6 +453,7 @@ def _(c):
 
 
 # A preposition can lead a business name (forsale, athome, ontime, instyle); other grammar words can't (areair, orgift).
+_NEVER_LEAD = {"of", "and", "or", "nor", "than", "but"}
 _LEAD_OK = {"in", "on", "at", "for", "to", "by", "with", "up", "out", "off", "over", "into", "from", "under"}
 
 
@@ -570,6 +575,17 @@ def _(c):
 def _(c):
     hit = next((w for w in c.words if w in L.TRENDING), None)
     return (3, f"'{hit}'") if hit else None
+
+
+@factor("word_stutter", "Words & meaning", "words", "Stutter",
+        "A word that repeats the end of the one before (downloadload, homelessless, leisuresure) reads as a typo. "
+        "None of 80 such names in GoDaddy's 17 Dec expiring list drew a bid.",
+        "0 or -10", "S1")
+def _(c):
+    for a, b in zip(c.words, c.words[1:]):
+        if len(b) >= 3 and a != b and a.endswith(b) and b not in L.FUNCTION_WORDS:
+            return -10, f"'{b}' repeats the end of '{a}'"
+    return None
 
 
 @factor("word_crowded", "Words & meaning", "words", "Crowded trend",
@@ -971,6 +987,16 @@ def _(c):
 def _(c):
     hit = next((w for w in c.words if w in L.REGULATED), None)
     return (-1, f"'{hit}': licensed buyers only") if hit else None
+
+
+@factor("risk_rx_drug", "Risks", "risk", "Prescription drug",
+        "Valium, Xanax, tramadol: the words of spam pharmacies. Brand names are trademarks, and every such name "
+        "faces ad bans and pharmacy licensing, so no legitimate buyer pays for one.",
+        "0 or -15", "S11 S18")
+def _(c):
+    hit = next((w for w in c.words if w in L.RX_DRUGS), None) or next(
+        (d for d in L.RX_DRUGS if d != "ambien" and d in c.letters), None)  # ambien sits inside 'ambient'
+    return (-15, f"'{hit}': a prescription drug") if hit else None
 
 
 @factor("risk_hidden_word", "Risks", "risk", "Unintended reading",

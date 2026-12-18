@@ -211,6 +211,7 @@ BRANDS = {
     "xfinity", "sony", "panasonic", "lenovo", "dell", "hewlettpackard", "nikon",
     "gopro", "fitbit", "garmin", "bose", "skype", "yahoo", "bing", "wikipedia", "craigslist",
     "etsy", "shopify", "wordpress", "godaddy", "namecheap", "aliexpress", "alibaba", "temu", "shein",
+    "valium", "xanax", "adderall", "percocet", "vicodin", "levitra", "oxycontin", "klonopin", "propecia",
     "zara", "uniqlo", "sephora", "loreal", "maybelline", "colgate", "gillette", "pampers", "viagra",
     "cialis", "zillow", "mclaren", "spacex", "ozempic", "bestbuy", "homedepot", "wholefoods", "bankofamerica", "foxnews",
     "nytimes", "washingtonpost", "footlocker", "victoriassecret", "dollartree", "autozone", "walgreens",
@@ -224,7 +225,7 @@ BRANDS = {
 }
 # Brands whose one-letter-off spellings are ordinary names (cybercat, startlink, neuralinc, eezy): the
 # brand itself still counts, but near misses are not treated as typosquats.
-BRAND_NO_TYPO = {"cybercab", "starlink", "neuralink", "yeezy"}
+BRAND_NO_TYPO = {"cybercab", "starlink", "neuralink", "yeezy", "valium", "xanax", "adderall", "percocet", "vicodin", "levitra", "oxycontin", "klonopin", "propecia"}
 
 # Famous brands that are also ordinary words: fine as the word ("apple pie"), risky next to the
 # brand's own trade ("amazonshop", "appleiphone"). Scored as a smaller, non-fatal risk.
@@ -265,6 +266,11 @@ PROFANITY = {"fuck", "fucking", "fucker", "shit", "shitty", "bitch", "bitches", 
 REGULATED = {"casino", "casinos", "poker", "bet", "bets", "betting", "slots", "gamble", "gambling", "lottery",
              "cbd", "cannabis", "weed", "marijuana", "vape", "vapes", "kratom", "pills", "rx", "steroids",
              "pharmacy", "viagra", "cialis", "tobacco", "cigar", "cigars", "firearms", "ammo"}
+
+# Prescription drugs sold by spam pharmacies: brand names are trademarks, all face ad bans and pharmacy licensing.
+RX_DRUGS = {"valium", "xanax", "adderall", "ambien", "percocet", "vicodin", "levitra", "oxycontin", "klonopin",
+            "tramadol", "oxycodone", "hydrocodone", "alprazolam", "diazepam", "lorazepam", "clonazepam",
+            "phentermine", "propecia", "kamagra", "zolpidem"}
 
 # --------------------------------------------------------------------------- shape
 PREFIXES_GOOD = {"get", "try", "go", "my", "the", "hey", "join", "use", "hello", "meet"}

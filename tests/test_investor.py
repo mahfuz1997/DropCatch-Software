@@ -317,3 +317,19 @@ def test_calibration_from_the_expiring_auction_bids():
     assert s("forcameras.com") < 70 < s("forsale.com") and s("athome.com") > 85
     # swear words: almost no resale market, unlike adult terms
     assert s("fuckdog.com") < 62 and "risk_profanity" not in ids("crapshoot.com") and "risk_profanity" not in ids("sexshop.com")
+
+
+def test_closeout_audit_function_word_starts_stutters_and_drugs():
+    """From the Dynadot closeout list of 18 Dec 2026, checked against GoDaddy's 17 Dec expiring-auction bids."""
+    from dropcatch.scoring.engine import score_domain
+    s = lambda d: score_domain(d).score
+    ids = lambda d: {f["id"] for f in score_domain(d).factors}
+    # no name starts with of/and/or, however often the words meet on the web ("tone of voice")
+    assert s("ofvoice.com") < 65 and s("orgift.com") < 70 and s("forsale.com") > 85
+    # a word that repeats the end of the one before reads as a typo; a grammar word or a real compound doesn't
+    assert "word_stutter" in ids("downloadload.com") and "word_stutter" in ids("homelessless.com")
+    assert "word_stutter" not in ids("landandinvestment.com") and "word_stutter" not in ids("carcare.com")
+    assert s("carcare.com") > 90
+    # prescription drugs: spam-pharmacy words; brand names are trademarks; no harm to ordinary lookalikes
+    assert s("valiumonline.com") <= 10 and s("buyxanax.com") <= 10 and "risk_rx_drug" in ids("tramadolshop.com")
+    assert s("ambient.com") > 70 and "risk_rx_drug" not in ids("ketamineclinic.com")
