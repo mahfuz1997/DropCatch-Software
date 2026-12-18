@@ -221,3 +221,13 @@ def test_sales_files_are_imported_on_start(tmp_path):
     assert auto_import(db, sales_dirs(tmp_path / "d.db")) == ["kw.csv: 3 keywords"]
     assert auto_import(db, sales_dirs(tmp_path / "d.db")) == []          # unchanged: skipped
     assert ScoreService(db).sales_summary()["keywords"] == 3
+
+
+def test_a_name_ending_on_and_or_for_is_not_a_phrase():
+    # "interior and" is common on the web only inside longer phrases; 33 such names in GoDaddy's 1.1M list, no bids
+    for d in ("interiorand.com", "giftsfor.com", "bookofthe.com"):
+        ids = {f["id"]: f["points"] for f in score_domain(d).factors}
+        assert "word_phrase" not in ids, d
+    assert score_domain("interiorand.com").score < 60
+    for d in ("login.com", "checkin.com", "addon.com", "goto.com", "carsandmore.com", "rockandroll.com"):
+        assert score_domain(d).score >= 55, d  # real names ending on in/on/to, and "and" in the middle, keep their credit

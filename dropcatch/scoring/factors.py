@@ -395,12 +395,19 @@ def _(c):
     return {2: 2, 3: 0}[len(c.words)], " + ".join(c.words) + " (no clear buyer)"
 
 
+# a name can't end on these: "interior and" is common on the web only as the start of a longer phrase.
+# Kept to words of 3+ letters that can't be the tail of a misread brand (sent+an, carolinian+a, oil+my,
+# terry+nor), and in, on, up, to stay allowed: login, addon, checkin, goto are real names.
+_NEVER_END = {"and", "the", "of", "for", "from", "than", "your", "their"}
+
+
 def _phrase_strength(c) -> float:
-    """Weakest adjacent pair's web frequency (log10), 0 when any pair isn't a common phrase."""
+    """Weakest adjacent pair's web frequency (log10), 0 when any pair isn't a common phrase or the name
+    ends on a word that only starts a phrase."""
     if "phrase" not in c.cache:
         ws = c.words
-        c.cache["phrase"] = min((T.phrase(ws[i], ws[i + 1]) for i in range(len(ws) - 1)), default=0.0) \
-            if c.kind == "words" else 0.0
+        c.cache["phrase"] = 0.0 if c.kind != "words" or ws[-1] in _NEVER_END else \
+            min((T.phrase(ws[i], ws[i + 1]) for i in range(len(ws) - 1)), default=0.0)
     return c.cache["phrase"]
 
 
