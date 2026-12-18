@@ -294,3 +294,11 @@ def test_hyphenated_names_keep_only_part_of_the_top():
     # buyers shun hyphens: a strong two-word name loses most of its points above 50 when hyphenated
     plain, hyph = score_domain("cyberphone.com"), score_domain("cyber-phone.com")
     assert hyph.score < 62 <= plain.score
+
+
+def test_newer_product_brands_are_trademarks_but_their_near_misses_are_not():
+    from dropcatch.scoring.engine import score_domain
+    for d in ("cybercabrome.com", "cybertruckrental.com", "starlinkdrones.com", "lobubu.com"):
+        assert score_domain(d).score <= 10, d  # brand (or a knock-off spelling of one) caps the score
+    for d in ("cybercat.com", "startlink.com", "neuralinc.com"):
+        assert score_domain(d).score > 40, d  # one letter from a product brand, but an ordinary name

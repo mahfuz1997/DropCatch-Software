@@ -870,7 +870,7 @@ def _(c):
     return (-40, f"one letter off '{hits[0]}'") if hits else None
 
 
-_LONG_BRANDS = tuple(sorted(b for b in L.BRANDS if len(b) >= 5))
+_LONG_BRANDS = tuple(sorted(b for b in L.BRANDS if len(b) >= 5 and b not in L.BRAND_NO_TYPO))
 
 
 @factor("risk_typo", "Risks", "risk", "Misspelling of a common word",

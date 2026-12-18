@@ -219,7 +219,12 @@ BRANDS = {
     "grubhub", "ubereats", "instacart", "venmo", "cashapp", "squarespace", "wix",
     "mailchimp", "hubspot", "zendesk", "atlassian", "github", "gitlab", "stackoverflow", "duolingo", "peloton",
     "chipotle", "dunkin", "wendys", "tacobell", "pizzahut", "krispykreme", "wegovy", "pfizer", "moderna", "redbull", "heineken", "budweiser", "marlboro",
+    "cybertruck", "cybercab", "starlink", "neuralink", "yeezy", "airjordan", "mounjaro", "zepbound", "powerball",
+    "megamillions", "labubu", "deepseek",
 }
+# Brands whose one-letter-off spellings are ordinary names (cybercat, startlink, neuralinc, eezy): the
+# brand itself still counts, but near misses are not treated as typosquats.
+BRAND_NO_TYPO = {"cybercab", "starlink", "neuralink", "yeezy"}
 
 # Famous brands that are also ordinary words: fine as the word ("apple pie"), risky next to the
 # brand's own trade ("amazonshop", "appleiphone"). Scored as a smaller, non-fatal risk.
