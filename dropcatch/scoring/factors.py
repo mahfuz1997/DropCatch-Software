@@ -441,6 +441,10 @@ def _(c):
         if first in L.FUNCTION_WORDS and first not in _LEAD_OK and first not in L.PREFIXES_GOOD \
                 and first not in L.PREFIXES_WEAK:
             return -4, f"starts with the grammar word '{first}'"
+        if first in _LEAD_OK and first not in L.PREFIXES_GOOD and _phrase_strength(c) < 5.5:
+            # forsale, athome, intouch are phrases people use; forcameras, ontitle, withspeed are not
+            # (GoDaddy expiring list: 3 bids where their scores predicted 11)
+            return -8, f"'{first} {' '.join(c.words[1:])}' is not a phrase people use"
     return None
 
 
@@ -568,6 +572,20 @@ def _(c):
     return (3, f"'{hit}'") if hit else None
 
 
+@factor("word_crowded", "Words & meaning", "words", "Crowded trend",
+        "Names built on today's buzzwords (...ai, ...hub, ...labs, smart..., solar...) flood the drop lists. In GoDaddy's "
+        "expiring auctions, 'ai' compounds drew about a sixth of the bids of names with the same score, and other "
+        "buzzword or startup-suffix compounds under half; plain two-word names drew as expected.",
+        "0, -6 or -14", "S6 S14")
+def _(c):
+    if len(c.words) < 2:
+        return None
+    if "ai" in c.words:
+        return -14, "an 'ai' compound: buyers already have thousands to choose from"
+    hit = next((w for w in c.words if w in L.TRENDING or w in L.SUFFIXES_GOOD), None)
+    return (-6, f"'{hit}' compound: a crowded style") if hit else None
+
+
 @factor("word_fading", "Words & meaning", "words", "Fading fad",
         "Terms whose moment has passed (NFT, metaverse...).",
         "0 or -4", "S14")
@@ -641,8 +659,8 @@ def _(c):
         "A common Spanish word reaches a 500-million-speaker market.",
         "0 or +6", "S6")
 def _(c):
-    if c.kind in ("word", "words", "numeric", "short") or not c.letters:
-        return None
+    if c.kind in ("word", "words", "numeric", "short") or len(c.letters) < 4 or c.letters != c.sld:
+        return None  # digits or hyphens: 'ml4659' is not the Spanish word 'ml'
     z = T.spanish().get(c.letters, 0)
     return (6, f"'{c.letters}' (Spanish, frequency {z:.1f})") if z >= 3.5 else None
 
@@ -927,6 +945,15 @@ def _(c):
 def _(c):
     hit = next((w for w in c.words if w in L.ADULT), None)
     return (-3, f"'{hit}': fewer places to sell") if hit else None
+
+
+@factor("risk_profanity", "Risks", "risk", "Swear word",
+        "Swear words shut out nearly every business buyer, marketplace and ad network, and unlike adult terms there "
+        "is no niche that pays for them: NameBio shows a few dozen sales ever.",
+        "0 or -20", "S11")
+def _(c):
+    hit = next((w for w in c.words if w in L.PROFANITY), None)
+    return (-20, f"'{hit}': almost no one resells swear words") if hit else None
 
 
 @factor("risk_negative", "Risks", "risk", "Negative meaning",

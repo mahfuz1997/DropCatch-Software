@@ -302,3 +302,18 @@ def test_newer_product_brands_are_trademarks_but_their_near_misses_are_not():
         assert score_domain(d).score <= 10, d  # brand (or a knock-off spelling of one) caps the score
     for d in ("cybercat.com", "startlink.com", "neuralinc.com"):
         assert score_domain(d).score > 40, d  # one letter from a product brand, but an ordinary name
+
+
+def test_calibration_from_the_expiring_auction_bids():
+    from dropcatch.scoring.engine import score_domain
+    s = lambda d: score_domain(d).score
+    # letters + digits are not Spanish words ('ml4659' was scored as Spanish 'ml')
+    ids = lambda d: {f["id"] for f in score_domain(d).factors}
+    assert "word_spanish" not in ids("ml4659.com") and "word_spanish" in ids("zapatos.com")
+    # buzzword compounds flood the lists: an 'ai' compound no longer outscores its plain word
+    assert s("mobsterai.com") < s("mobster.com") and s("careserveai.com") < s("careserve.com")
+    assert "word_crowded" in ids("jewelryhub.com") and "word_crowded" not in ids("jewelrypool.com")
+    # a leading preposition needs a real phrase behind it
+    assert s("forcameras.com") < 70 < s("forsale.com") and s("athome.com") > 85
+    # swear words: almost no resale market, unlike adult terms
+    assert s("fuckdog.com") < 62 and "risk_profanity" not in ids("crapshoot.com") and "risk_profanity" not in ids("sexshop.com")
