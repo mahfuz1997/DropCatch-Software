@@ -7,8 +7,8 @@ Generic gTLD lifecycle (ICANN / Verisign style):
 
 Once a domain is in ``pendingDelete`` it cannot be renewed or restored, so
 the drop date is predictable to the day. Registries delete in a batch.
-Verisign (.com/.net) now deletes in the morning: on 18 Dec 2026 RDAP saw names
-deleted at 12:15-12:40 UTC, and drop catchers re-registered names at 12:19-12:37
+Verisign (.com/.net) now starts its delete run at about 12:00 UTC: on 18 Dec 2026
+RDAP saw names deleted at 12:15-12:40 UTC, and drop catchers re-registered names at 12:19-12:37
 UTC on five days (11-18 Dec). No name pending that day was deleted in the old
 19:00 window. Names that entered pendingDelete at ~09:30 on 12 Dec dropped on
 18 Dec, so .com/.net wait one more delete run after the 5 days.
@@ -53,8 +53,8 @@ class TldPolicy:
 DEFAULT_POLICY = TldPolicy()
 
 TLD_POLICIES: dict[str, TldPolicy] = {
-    "com": TldPolicy(drop_hour_utc=12, drop_minute_utc=15, delete_run_delay_days=1),
-    "net": TldPolicy(drop_hour_utc=12, drop_minute_utc=15, delete_run_delay_days=1),
+    "com": TldPolicy(drop_hour_utc=12, drop_minute_utc=0, delete_run_delay_days=1),
+    "net": TldPolicy(drop_hour_utc=12, drop_minute_utc=0, delete_run_delay_days=1),
     "org": TldPolicy(drop_hour_utc=18, drop_minute_utc=0),
     "info": TldPolicy(drop_hour_utc=18),
     "biz": TldPolicy(drop_hour_utc=18),

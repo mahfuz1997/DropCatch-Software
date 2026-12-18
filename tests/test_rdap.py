@@ -29,7 +29,7 @@ async def test_pending_delete_parsed_and_raw_kept():
     c = RdapClient()
     st = await c.lookup("dropping.com")
     assert st.stage is Stage.PENDING_DELETE
-    assert st.estimated_drop.isoformat() == "2026-12-20T12:15:00+00:00"
+    assert st.estimated_drop.isoformat() == "2026-12-20T12:00:00+00:00"
     assert st.raw == body
     await c.aclose()
 
