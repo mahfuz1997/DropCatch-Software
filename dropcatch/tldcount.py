@@ -13,17 +13,42 @@ from .scoring import lexicon as L
 from .scoring.engine import split_domain
 
 
+RETRY_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before asking a rate-limited registry again (a per-minute quota)
+PER_SERVER = 2                 # lookups at once per registry server (.ai and .info share one, and it limits hard)
+_server_sems: dict[tuple[int, str], asyncio.Semaphore] = {}  # per event loop and server
+
+
+async def _server_sem(rdap, name: str) -> asyncio.Semaphore:
+    try:
+        key = await rdap.server_for(name)
+    except Exception:  # noqa: BLE001 - no known server: the lookup itself will say so
+        key = name.rsplit(".", 1)[-1]
+    key = (id(asyncio.get_running_loop()), key)
+    sem = _server_sems.get(key)
+    if sem is None:
+        sem = _server_sems[key] = asyncio.Semaphore(PER_SERVER)
+    return sem
+
+
 async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None) -> dict:
     sld, tld = split_domain(domain)
     others = [t for t in L.CHECK_TLDS if t != tld]
     sem = sem or asyncio.Semaphore(4)
 
     async def one(t):
-        async with sem:
-            try:
-                return t, (await rdap.lookup(f"{sld}.{t}")).stage.value != "available"
-            except Exception:  # noqa: BLE001 - unknown, not free and not taken
-                return t, None
+        name = f"{sld}.{t}"
+        per = await _server_sem(rdap, name) if hasattr(rdap, "server_for") else None
+        for wait in (*RETRY_WAITS, None):
+            async with sem:
+                try:
+                    if per is None:
+                        return t, (await rdap.lookup(name)).stage.value != "available"
+                    async with per:
+                        return t, (await rdap.lookup(name)).stage.value != "available"
+                except Exception as e:  # noqa: BLE001 - unknown, not free and not taken
+                    if wait is None or "rate limited" not in str(e):
+                        return t, None
+            await asyncio.sleep(wait)  # outside the slots, so other lookups go on meanwhile
 
     res = dict(await asyncio.gather(*(one(t) for t in others)))
     taken = sorted(t for t, v in res.items() if v)
