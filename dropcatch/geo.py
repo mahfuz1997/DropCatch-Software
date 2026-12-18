@@ -1,0 +1,644 @@
+"""City + service domains: a place (city, county, country, state, island, region) followed by a local or travel
+service, such as KuwaitDiving.com, CaymanCarRental.com, MallorcaPrivateChef.com or AustinPlumber.com. Local
+businesses, lead-generation sites and tour operators buy them.
+
+Both word lists live in the database, so you can add, switch off and import your own:
+
+* geo_places: about 200,000 built-in places (GeoNames via geonamescache, CC BY 4.0: every place of 500+ people,
+  every US county, all countries and US states) plus about 400 islands, regions and resort towns
+  (geo_lists.DESTINATIONS).
+* geo_services: the last word of a service phrase ("diving", "rental", "chef", "plumber"; "pestcontrol"), by
+  category. The words before it can be any real words: "scuba diving", "luxury villa", "private guide".
+
+A name matches when it is a place followed by a service phrase: city first, then the service (KuwaitDiving, not
+DivingKuwait). Places that are also everyday words (Nice, Mobile, Reading, small
+towns called Hope or Liberty) are marked "common word", and matches on villages or short town names that are mostly
+word fragments are marked "doubtful"; both are hidden by default and you can show them, or change a place's mark.
+
+Two ways to use it, on the City + service page:
+
+* Find: scan today's lists (the daily drop lists, GoDaddy closeouts, Dynadot closeouts, optionally GoDaddy's 1.1M
+  expiring auctions) for such names, score them and ask the registry about the free/dropping ones.
+* Generate: build place x service names yourself and ask the registry which are free to register.
+"""
+from __future__ import annotations
+
+import asyncio
+import gzip
+import logging
+import os
+import tempfile
+from datetime import datetime, timezone
+
+from . import geo_lists as G
+from .db import DB, now_iso
+from .scoring import lexicon as L
+from .scoring import text as T
+
+log = logging.getLogger("dropcatch.geo")
+
+SEED_VERSION = 1  # bump when the built-in lists change: missing entries are added, your edits are kept
+KINDS = ("city", "county", "state", "country", "destination")
+MAX_GENERATE = 3000
+SHORT_MIN_POP = 100_000  # a town of 3-5 letters smaller than this is mostly a word fragment ("mut", "ales")
+SMALL_TOWN = 5_000       # villages: the name is real but few businesses there buy a domain
+
+
+def doubtful(name: str, kind: str, pop: int) -> bool:
+    """A match on this place is probably not about the place: a tiny village, or a short town name that is mostly
+    a fragment of other words. Shown, but marked, so you can hide them."""
+    if kind in ("country", "state", "destination", "county"):
+        return False
+    return pop < SMALL_TOWN or (len(name) < 6 and pop < SHORT_MIN_POP)
+FIND_SOURCES = {"drops": "Daily drop lists", "godaddy_closeouts": "GoDaddy closeouts",
+                "dynadot": "Dynadot closeouts", "godaddy_auctions": "GoDaddy expiring auctions (1.1M names)"}
+DEFAULTS = {"sources": {"drops": True, "godaddy_closeouts": True, "dynadot": True, "godaddy_auctions": False},
+            "check_top": 300, "keep": 5000, "enabled": False, "hour_utc": 16}
+_NOT_MODIFIER = L.FUNCTION_WORDS - {"and"}
+
+# Place names that are first of all everyday words or first names: a hit is usually not about the place.
+COMMON = {
+    "man", "nice", "san", "sale", "male", "surprise", "van", "mobile", "split", "sector", "orange", "independence",
+    "universal", "bush", "enterprise", "bath", "warren", "oral", "commonwealth", "springs", "paradise", "metro",
+    "marathon", "tours", "norman", "nancy", "hub", "derby", "delta", "buffalo", "logan", "hail", "chad", "reading",
+    "mary", "george", "jackson", "elizabeth", "victoria", "lincoln", "kennedy", "hamilton", "ann", "tyler",
+    "charlotte", "madison", "kent", "brandon", "newton", "gilbert", "henderson", "richardson", "montgomery", "leon",
+    "vladimir", "phoenix", "batman", "toyota", "guinea", "turkey", "jordan", "reunion", "jersey",
+    "lagos", "zion", "carmel", "coach", "best", "mission", "union", "liberty", "hope", "opportunity", "eureka",
+    "harmony", "concord", "temple", "normal", "plain", "plains", "college", "university", "center", "centre",
+    "park", "garden", "gardens", "york", "angeles", "salem", "aurora", "chester",
+    "dover", "jasper", "eagle", "pleasant", "fairfield", "franklin", "clinton",
+    "marion", "milton", "auburn", "ashland", "dayton", "troy", "sparta", "jupiter", "venus", "mars",
+    "lafayette", "beaumont", "pierre", "laurel", "manor", }
+
+
+def norm(s: str) -> str:
+    return "".join(ch for ch in str(s).lower() if "a" <= ch <= "z")
+
+
+def _common(name: str, kind: str, pop: int) -> bool:
+    if name in COMMON:
+        return True
+    if kind in ("country", "state"):
+        return False
+    z = T.zipf(name)
+    return (z >= 3.0 and pop < 100_000) or (z >= 3.9 and pop < 500_000)
+
+
+def builtin_places() -> list[tuple]:
+    """(name, kind, cc, pop, region, common) for every built-in place."""
+    from .scoring.text import DATA
+    rows: dict[str, tuple] = {}
+    with gzip.open(DATA / "geo_places.tsv.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            name, kind, cc, pop, region = line.rstrip("\n").split("\t")
+            rows[name] = (name, kind, cc, int(pop), region)
+    for name, cc in G.DESTINATIONS.items():
+        old = rows.get(name)  # a curated destination beats a small town, or a town of the same name elsewhere (Bali, IN)
+        if old is None or old[1] in ("city", "county") and (old[3] < 100_000 or old[2] != cc):
+            rows[name] = (name, "destination", cc, rows.get(name, (0, 0, 0, 0))[3], "")
+    return [(*r, int(name in COMMON or _common(name, r[1], r[3]) if r[1] != "destination" else name in COMMON))
+            for name, r in rows.items()]
+
+
+def builtin_services() -> list[tuple]:
+    return sorted(G.SERVICE_CATEGORY.items())
+
+
+def seed(db: DB, force: bool = False) -> dict:
+    """Add the built-in places and services that are missing (all of them on first run). Your own entries and your
+    changes to built-in ones (switched off, common-word mark) are kept."""
+    if not force and (db.setting("geo_seed") or 0) >= SEED_VERSION:
+        return {"places": 0, "services": 0}
+    with db.lock:
+        db.conn.execute("BEGIN")
+        try:
+            a = db.conn.total_changes
+            db.conn.executemany("INSERT OR IGNORE INTO geo_places(name, kind, cc, pop, region, common) "
+                                "VALUES (?, ?, ?, ?, ?, ?)", builtin_places())
+            b = db.conn.total_changes
+            db.conn.executemany("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)",
+                                builtin_services())
+            c = db.conn.total_changes
+            db.conn.execute("COMMIT")
+        except Exception:
+            db.conn.execute("ROLLBACK")
+            raise
+    db.set_setting("geo_seed", SEED_VERSION)
+    return {"places": b - a, "services": c - b}
+
+
+CATEGORY_VALUE = {"Legal": 25, "Travel & activities": 22, "Health & beauty": 20, "Real estate": 20,
+                  "Home services": 20, "Auto & transport": 14, "Food & events": 14, "Business & local": 10}
+
+
+def geo_value(m: dict, domain: str) -> int:
+    """0-100: how good a city + service name is as a local / travel lead-generation name, apart from the general
+    score (these names often score low there, being long and specific). Bigger places, high-value services
+    (legal, travel, health, home services), .com or the place's own country extension, one-word services, no
+    hyphen and a short label rank first. Everyday-word places and doubtful matches rank last."""
+    kind, pop = m.get("place_kind"), m.get("pop") or 0
+    place = {"country": 30, "destination": 26, "state": 24, "county": 18}.get(kind)
+    if place is None:
+        place = 30 if pop >= 1_000_000 else 26 if pop >= 300_000 else 22 if pop >= 100_000 else \
+            16 if pop >= 30_000 else 10 if pop >= 5_000 else 4
+    label, _, tld = domain.partition(".")
+    ext = 20 if tld == "com" else 12 if tld == (m.get("cc") or "").lower() or tld == "co.uk" and m.get("cc") == "GB" \
+        else 10 if tld in ("net", "org", "co") else 4
+    words = len(str(m.get("service", "")).split())
+    clean = (0 if "-" in label else 10) + {1: 15, 2: 10}.get(words, 5) + (5 if len(label) <= 15 else 0)
+    v = place + CATEGORY_VALUE.get(m.get("category", ""), 12) + ext + clean
+    v -= 20 if m.get("common") else 0
+    v -= 25 if m.get("doubtful") else 0
+    return max(0, min(100, v))
+
+
+class Index:
+    """The enabled places and services, in memory for fast matching."""
+
+    def __init__(self, places: dict[str, tuple], services: dict[str, str]):
+        self.places, self.services = places, services
+        self.max_service = max((len(w) for w in services), default=0)
+
+    @classmethod
+    def load(cls, db: DB) -> "Index":
+        places = {r["name"]: (r["kind"], r["cc"] or "", r["pop"] or 0, r["region"] or "", bool(r["common"]))
+                  for r in db.q("SELECT name, kind, cc, pop, region, common FROM geo_places WHERE enabled=1")}
+        services = {r["word"]: r["category"] for r in db.q("SELECT word, category FROM geo_services WHERE enabled=1")}
+        return cls(places, services)
+
+    def phrase(self, s: str) -> tuple[str, ...] | None:
+        """s as a service phrase (its last word or words a service), or None."""
+        if s in self.services:
+            return (s,)
+        seg = T.segment(s)
+        if not seg:
+            return None
+        ws = list(seg)
+        for k in (3, 2, 1):  # the longest ending that is a service: "pest control" before "control"
+            if len(ws) >= k and "".join(ws[-k:]) in self.services:
+                head, mods = "".join(ws[-k:]), ws[:-k]
+                if len(mods) <= 2 and not any(w in _NOT_MODIFIER for w in mods):
+                    return (*mods, head)
+                return None
+        return None
+
+    def match(self, sld: str) -> dict | None:
+        """The place and the service in a name's label ("caymancarrental"), or None."""
+        s = sld.lower().replace("-", "")
+        if not s.isalpha() or len(s) < 6:
+            return None
+        best = None
+        for i in range(3, len(s) - 1):
+            place, rest = s[:i], s[i:]
+            p = self.places.get(place)
+            if p is None:
+                continue
+            ph = self.phrase(rest)
+            if not ph:
+                continue
+            weak = doubtful(place, p[0], p[2])
+            # a sure place beats a doubtful one, then the longer ("caymanislands" over "cayman"), then the bigger
+            key = (not weak, not p[4], len(place), p[2])
+            if best is None or key > best[0]:
+                best = (key, place, p, ph, weak)
+        if best is None:
+            return None
+        _, place, (kind, cc, pop, region, common), ph, weak = best
+        return {"place": place, "place_kind": kind, "cc": cc, "pop": pop, "region": region, "common": common,
+                "doubtful": weak, "service": " ".join(ph), "category": self.services.get(ph[-1], "")}
+
+
+class GeoService:
+    def __init__(self, db: DB, scores, rdap, drops, closeouts, feed):
+        self.db, self.scores, self.rdap = db, scores, rdap
+        self.drops, self.closeouts, self.feed = drops, closeouts, feed
+        self.running: set[str] = set()
+        self.progress: dict[str, str] = {}
+        self._index: Index | None = None
+
+    # ---------------------------------------------------------------- settings and state
+    def config(self) -> dict:
+        cfg = {**DEFAULTS, **(self.db.setting("geo") or {})}
+        cfg["sources"] = {**DEFAULTS["sources"], **(cfg.get("sources") or {})}
+        return cfg
+
+    def save_config(self, body: dict) -> dict:
+        cfg = self.config()
+        for k, v in body.items():
+            if k == "sources" and isinstance(v, dict):
+                cfg["sources"].update({s: bool(x) for s, x in v.items() if s in FIND_SOURCES})
+            elif k in ("check_top", "keep", "hour_utc"):
+                n = int(v)
+                lo, hi = {"check_top": (0, 2000), "keep": (100, 20000), "hour_utc": (0, 23)}[k]
+                if not lo <= n <= hi:
+                    raise ValueError(f"{k} must be {lo}-{hi}")
+                cfg[k] = n
+            elif k == "enabled":
+                cfg[k] = bool(v)
+        self.db.set_setting("geo", cfg)
+        return cfg
+
+    def state(self, rows: bool = True) -> dict:
+        st = self.db.setting("geo_state") or {}
+        out = {}
+        for part in ("find", "gen"):
+            x = dict(st.get(part) or {})
+            if not rows:
+                x.pop("rows", None)
+            out[part] = {**x, "running": part in self.running, "progress": self.progress.get(part, "")}
+        return out
+
+    def _save(self, part: str, value: dict) -> None:
+        st = self.db.setting("geo_state") or {}
+        st[part] = value
+        self.db.set_setting("geo_state", st)
+
+    def index(self) -> Index:
+        if self._index is None:
+            seed(self.db)
+            self._index = Index.load(self.db)
+        return self._index
+
+    def changed(self) -> None:
+        self._index = None
+
+    # ---------------------------------------------------------------- the word lists
+    def lists_summary(self) -> dict:
+        seed(self.db)
+        kinds = {r["kind"]: r["n"] for r in self.db.q(
+            "SELECT kind, COUNT(*) n FROM geo_places WHERE enabled=1 GROUP BY kind")}
+        cats = {r["category"]: r["n"] for r in self.db.q(
+            "SELECT category, COUNT(*) n FROM geo_services WHERE enabled=1 GROUP BY category")}
+        one = lambda sql: self.db.one(sql)["n"]  # noqa: E731
+        return {"places": one("SELECT COUNT(*) n FROM geo_places WHERE enabled=1"), "kinds": kinds,
+                "places_off": one("SELECT COUNT(*) n FROM geo_places WHERE enabled=0"),
+                "places_custom": one("SELECT COUNT(*) n FROM geo_places WHERE custom=1"),
+                "places_common": one("SELECT COUNT(*) n FROM geo_places WHERE enabled=1 AND common=1"),
+                "services": one("SELECT COUNT(*) n FROM geo_services WHERE enabled=1"), "categories": cats,
+                "services_off": one("SELECT COUNT(*) n FROM geo_services WHERE enabled=0"),
+                "services_custom": one("SELECT COUNT(*) n FROM geo_services WHERE custom=1"),
+                "countries": [r["cc"] for r in self.db.q(
+                    "SELECT cc, SUM(pop) p FROM geo_places WHERE cc != '' GROUP BY cc ORDER BY p DESC")]}
+
+    def places(self, q: str = "", kind: str = "", cc: str = "", min_pop: int = 0, common: str = "",
+               enabled: str = "", custom: bool = False, limit: int = 200, offset: int = 0,
+               order: str = "pop") -> dict:
+        seed(self.db)
+        where, args = [], []
+        if q:
+            where.append("name LIKE ?"); args.append(f"%{norm(q)}%")
+        if kind:
+            where.append("kind=?"); args.append(kind)
+        if cc:
+            where.append("cc=?"); args.append(cc.upper())
+        if min_pop:
+            where.append("pop>=?"); args.append(int(min_pop))
+        if common in ("0", "1"):
+            where.append("common=?"); args.append(int(common))
+        if enabled in ("0", "1"):
+            where.append("enabled=?"); args.append(int(enabled))
+        if custom:
+            where.append("custom=1")
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        total = self.db.one(f"SELECT COUNT(*) n FROM geo_places{w}", args)["n"]
+        sort = "name" if order == "name" else "pop DESC, name"
+        rows = self.db.q(f"SELECT * FROM geo_places{w} ORDER BY {sort} LIMIT ? OFFSET ?",
+                         [*args, max(1, min(int(limit), 5000)), max(0, int(offset))])
+        return {"total": total, "rows": rows}
+
+    def add_places(self, text: str, kind: str = "destination", cc: str = "") -> dict:
+        """One place a line: "name", or "name, kind, country code, population"."""
+        added, updated, bad = 0, 0, []
+        for line in str(text).splitlines():
+            parts = [p.strip() for p in line.replace("\t", ",").split(",")]
+            if not parts or not parts[0]:
+                continue
+            name = norm(parts[0])
+            k = (parts[1].lower() if len(parts) > 1 and parts[1] else kind) or "destination"
+            c = (parts[2].upper() if len(parts) > 2 and parts[2] else cc.upper())[:3]
+            try:
+                pop = int(float(parts[3])) if len(parts) > 3 and parts[3] else 0
+            except ValueError:
+                pop = 0
+            if len(name) < 3 or k not in KINDS:
+                bad.append(line.strip()[:60]); continue
+            had = self.db.one("SELECT name FROM geo_places WHERE name=?", (name,))
+            self.db.x("INSERT INTO geo_places(name, kind, cc, pop, region, common, enabled, custom) "
+                      "VALUES (?, ?, ?, ?, '', 0, 1, 1) ON CONFLICT(name) DO UPDATE SET kind=excluded.kind, "
+                      "cc=CASE WHEN excluded.cc != '' THEN excluded.cc ELSE cc END, "
+                      "pop=MAX(pop, excluded.pop), enabled=1", (name, k, c, pop))
+            updated += bool(had); added += not had
+        self.changed()
+        return {"added": added, "updated": updated, "bad": bad}
+
+    def set_place(self, name: str, enabled: bool | None = None, common: bool | None = None) -> None:
+        if not self.db.one("SELECT name FROM geo_places WHERE name=?", (name,)):
+            raise KeyError(name)
+        if enabled is not None:
+            self.db.x("UPDATE geo_places SET enabled=? WHERE name=?", (int(enabled), name))
+        if common is not None:
+            self.db.x("UPDATE geo_places SET common=? WHERE name=?", (int(common), name))
+        self.changed()
+
+    def delete_place(self, name: str) -> str:
+        """Your own entries are deleted; built-in ones are switched off (an update would bring them back)."""
+        row = self.db.one("SELECT custom FROM geo_places WHERE name=?", (name,))
+        if not row:
+            raise KeyError(name)
+        if row["custom"]:
+            self.db.x("DELETE FROM geo_places WHERE name=?", (name,))
+        else:
+            self.db.x("UPDATE geo_places SET enabled=0 WHERE name=?", (name,))
+        self.changed()
+        return "deleted" if row["custom"] else "switched off"
+
+    def services(self, q: str = "", category: str = "") -> list[dict]:
+        seed(self.db)
+        where, args = [], []
+        if q:
+            where.append("word LIKE ?"); args.append(f"%{norm(q)}%")
+        if category:
+            where.append("category=?"); args.append(category)
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        return self.db.q(f"SELECT * FROM geo_services{w} ORDER BY category, word", args)
+
+    def add_services(self, text: str, category: str = "Business & local") -> dict:
+        """One service a line: "word or phrase" or "phrase, category". Phrases are stored without spaces."""
+        added, bad = 0, []
+        cats = set(G.SERVICES) | {r["category"] for r in self.db.q("SELECT DISTINCT category FROM geo_services")}
+        for line in str(text).replace(";", "\n").splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            word = norm(parts[0]) if parts else ""
+            cat = parts[1] if len(parts) > 1 and parts[1] else category
+            if len(word) < 2:
+                if line.strip():
+                    bad.append(line.strip()[:60])
+                continue
+            cat = next((c for c in cats if c.lower() == cat.lower()), cat.strip()[:40] or "Business & local")
+            self.db.x("INSERT INTO geo_services(word, category, enabled, custom) VALUES (?, ?, 1, 1) "
+                      "ON CONFLICT(word) DO UPDATE SET category=excluded.category, enabled=1", (word, cat))
+            added += 1
+        self.changed()
+        return {"added": added, "bad": bad}
+
+    def set_service(self, word: str, enabled: bool) -> None:
+        if not self.db.one("SELECT word FROM geo_services WHERE word=?", (word,)):
+            raise KeyError(word)
+        self.db.x("UPDATE geo_services SET enabled=? WHERE word=?", (int(enabled), word))
+        self.changed()
+
+    def delete_service(self, word: str) -> str:
+        row = self.db.one("SELECT custom FROM geo_services WHERE word=?", (word,))
+        if not row:
+            raise KeyError(word)
+        if row["custom"]:
+            self.db.x("DELETE FROM geo_services WHERE word=?", (word,))
+        else:
+            self.db.x("UPDATE geo_services SET enabled=0 WHERE word=?", (word,))
+        self.changed()
+        return "deleted" if row["custom"] else "switched off"
+
+    def restore(self) -> dict:
+        """Add back built-in entries you deleted and switch every built-in entry on again; your own stay."""
+        got = seed(self.db, force=True)
+        self.db.x("UPDATE geo_places SET enabled=1 WHERE custom=0")
+        self.db.x("UPDATE geo_services SET enabled=1 WHERE custom=0")
+        self.changed()
+        return got
+
+    # ---------------------------------------------------------------- find: scan today's lists
+    def _match_all(self, items: dict[str, dict]) -> dict[str, dict]:
+        idx = self.index()
+        out = {}
+        for d, info in items.items():
+            sld, _, tld = d.partition(".")
+            m = idx.match(sld)
+            if m:
+                out[d] = {**info, **m, "geo": geo_value(m, d)}
+        return out
+
+    def _scan_file(self, path: str, source: str, kind: str) -> tuple[int, dict[str, dict]]:
+        from .feeds import other_tlds, read_records
+        idx = self.index()
+        n, out = 0, {}
+        for r in read_records(path):
+            n += 1
+            d = r["domainName"]
+            m = idx.match(d.partition(".")[0])
+            if m:
+                out[d] = {"source": source, "kind": kind, "price": r.get("price"), "value": r.get("valuation"),
+                          "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
+                          "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m,
+                          "geo": geo_value(m, d)}
+        return n, out
+
+    async def _download_file(self, url: str) -> str:
+        fd, path = tempfile.mkstemp(prefix="dropcatch-geo-", suffix=".zip")
+        os.close(fd)
+        try:
+            await self.closeouts._download(url, path)
+        except Exception:
+            os.remove(path)
+            raise
+        return path
+
+    async def run_find(self) -> dict:
+        if "find" in self.running:
+            return {"ok": False, "message": "already running"}
+        self.running.add("find")
+        cfg = self.config()
+        state = {"started": now_iso()}
+        try:
+            found: dict[str, dict] = {}
+            report = []
+            src = cfg["sources"]
+
+            async def step(key, coro):
+                self.progress["find"] = f"Reading {FIND_SOURCES[key]}…"
+                try:
+                    total, got = await coro
+                    for d, info in got.items():
+                        found.setdefault(d, info)
+                    report.append({"source": key, "name": FIND_SOURCES[key], "ok": True, "names": total,
+                                   "found": len(got)})
+                except Exception as e:  # noqa: BLE001 - one broken source must not stop the others
+                    log.warning("geo find: %s failed: %s", key, e)
+                    report.append({"source": key, "name": FIND_SOURCES[key], "ok": False,
+                                   "message": f"{e}"[:200] or type(e).__name__})
+
+            if src.get("drops"):
+                await step("drops", self._from_drops())
+            if src.get("godaddy_closeouts"):
+                await step("godaddy_closeouts", self._from_godaddy(self.closeouts.godaddy_url, "godaddy_closeouts",
+                                                                   "closeout"))
+            if src.get("dynadot") and self.db.account("dynadot"):
+                await step("dynadot", self._from_dynadot())
+            if src.get("godaddy_auctions"):
+                await step("godaddy_auctions", self._from_godaddy(self.feed.url, "godaddy_auctions", "auction"))
+            if not report:
+                raise ValueError("no list is switched on")
+            self.progress["find"] = f"Scoring {len(found):,} names…"
+            rows = await asyncio.to_thread(self._score, found, cfg["keep"])
+            free_like = [r for r in rows if r["kind"] in ("dropped", "expiring")]
+            self.progress["find"] = f"Asking the registry about {min(len(free_like), cfg['check_top'])} names…"
+            await self.check(free_like, cfg["check_top"])
+            state.update(ok=True, finished=now_iso(), total=sum(r.get("names", 0) for r in report), found=len(found),
+                         rows=rows, sources=report, message="")
+        except Exception as e:  # noqa: BLE001 - shown in the UI; the old list stays
+            log.exception("city + service scan failed")
+            old = (self.db.setting("geo_state") or {}).get("find") or {}
+            state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__,
+                         rows=old.get("rows", []), sources=old.get("sources", []))
+        finally:
+            self.running.discard("find")
+            self.progress.pop("find", None)
+        self._save("find", state)
+        return {"ok": state["ok"], "message": state.get("message", "")}
+
+    async def _from_drops(self) -> tuple[int, dict]:
+        from .droplists import parse_list
+        items: dict[str, dict] = {}
+        n = 0
+        for s in self.drops.config()["sources"]:
+            if not s.get("enabled", True):
+                continue
+            got = await asyncio.to_thread(parse_list, await self.drops._download(s["url"]))
+            n += len(got)
+            for d in got:
+                if d not in items or s["kind"] == "dropped":
+                    items[d] = {"source": "drops", "kind": s["kind"], "list": s["name"]}
+        return n, await asyncio.to_thread(self._match_all, items)
+
+    async def _from_godaddy(self, url: str, source: str, kind: str) -> tuple[int, dict]:
+        path = await self._download_file(url)
+        try:
+            return await asyncio.to_thread(self._scan_file, path, source, kind)
+        finally:
+            os.remove(path)
+
+    async def _from_dynadot(self) -> tuple[int, dict]:
+        key, cur = self.closeouts.dynadot_key()
+        recs = await self.closeouts.fetch_dynadot(key, cur)
+        items = {r["domain"]: {"source": "dynadot", "kind": "closeout", "price": r.get("price"),
+                               "value": r.get("value"), "ends": r.get("ends"), "age": r.get("age"),
+                               "currency": cur} for r in recs}
+        return len(recs), await asyncio.to_thread(self._match_all, items)
+
+    def _score(self, found: dict[str, dict], keep: int) -> list[dict]:
+        if not found:
+            return []
+        res = self.scores.score_bulk(list(found), save=False, keep=None)
+        rows = []
+        for r in res["rows"]:
+            info = found.get(r["domain"], {})
+            rows.append({**r, **info, "status": info.get("status") or (
+                "for sale" if info.get("kind") == "closeout" else "auction" if info.get("kind") == "auction"
+                else "not checked")})
+        rows.sort(key=lambda r: (-r.get("geo", 0), -r["score"]))
+        return rows[:keep]
+
+    async def check(self, rows: list[dict], limit: int) -> None:
+        from .droplists import STAGE_STATUS
+        sem = asyncio.Semaphore(6)
+        done = [0]
+
+        async def one(r):
+            async with sem:
+                try:
+                    st = await self.rdap.lookup_any(r["domain"])
+                    r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
+                    dropping = st.stage.value in ("grace", "redemption", "pending_delete")
+                    r["drop"] = st.estimated_drop.isoformat() if dropping and st.estimated_drop else None
+                except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
+                    r["status"], r["drop"] = "unknown", None
+                    r["note"] = f"lookup failed: {e}"[:120]
+                done[0] += 1
+
+        await asyncio.gather(*(one(r) for r in rows[:max(0, limit)]))
+
+    # ---------------------------------------------------------------- generate: place x service, free or not
+    @staticmethod
+    def combos(places: list[str], services: list[str], tld: str = "com") -> list[dict]:
+        tld = norm(tld) or "com"
+        ps = list(dict.fromkeys(norm(p) for p in places if len(norm(p)) >= 2))
+        ss = list(dict.fromkeys(norm(s) for s in services if len(norm(s)) >= 2))
+        out, seen = [], set()
+        for p in ps:
+            for s in ss:
+                d = f"{p}{s}.{tld}"
+                if d not in seen and len(p + s) <= 63:
+                    seen.add(d)
+                    out.append({"domain": d, "place": p, "service": s})
+        return out
+
+    async def run_generate(self, places: list[str], services: list[str], tld: str = "com") -> dict:
+        if "gen" in self.running:
+            return {"ok": False, "message": "already running"}
+        rows = self.combos(places, services, tld)
+        if not rows:
+            raise ValueError("add at least one place and one service")
+        if len(rows) > MAX_GENERATE:
+            raise ValueError(f"{len(rows):,} names: at most {MAX_GENERATE:,} at a time (fewer places or services)")
+        self.running.add("gen")
+        state = {"started": now_iso(), "tld": tld}
+        try:
+            sem = asyncio.Semaphore(8)
+            done = [0]
+
+            async def one(r):
+                async with sem:
+                    try:
+                        st = await self.rdap.lookup_any(r["domain"])
+                        from .droplists import STAGE_STATUS
+                        r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
+                        dropping = st.stage.value in ("grace", "redemption", "pending_delete")
+                        r["drop"] = st.estimated_drop.isoformat() if dropping and st.estimated_drop else None
+                    except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
+                        r["status"], r["drop"] = "unknown", None
+                        r["note"] = f"lookup failed: {e}"[:120]
+                    done[0] += 1
+                    self.progress["gen"] = f"Checked {done[0]:,} of {len(rows):,} names…"
+
+            await asyncio.gather(*(one(r) for r in rows))
+            idx = self.index()
+            for r in rows:
+                label = r["domain"].partition(".")[0]
+                m = idx.match(label) or {"place": r["place"], "service": r["service"], "place_kind": "",
+                                         "category": "", "pop": 0}
+                r.update({k: v for k, v in m.items() if k not in ("place", "service")}, geo=geo_value(m, r["domain"]))
+            scored = await asyncio.to_thread(
+                lambda: {x["domain"]: x for x in self.scores.score_bulk([r["domain"] for r in rows], save=False,
+                                                                        keep=None)["rows"]})
+            for r in rows:
+                s = scored.get(r["domain"], {})
+                r.update(score=s.get("score", 0), grade=s.get("grade"), verdict=s.get("verdict"), type=s.get("type"))
+            rows.sort(key=lambda r: (r["status"] != "available", -r["geo"], -r["score"]))
+            state.update(ok=True, finished=now_iso(), total=len(rows),
+                         free=sum(r["status"] == "available" for r in rows), rows=rows, message="")
+        except Exception as e:  # noqa: BLE001
+            log.exception("city + service generate failed")
+            state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__, rows=[])
+        finally:
+            self.running.discard("gen")
+            self.progress.pop("gen", None)
+        self._save("gen", state)
+        return {"ok": state["ok"], "message": state.get("message", "")}
+
+    # ---------------------------------------------------------------- daily scan
+    def due(self, now: datetime | None = None) -> bool:
+        cfg = self.config()
+        if not cfg["enabled"]:
+            return False
+        now = now or datetime.now(timezone.utc)
+        last = ((self.db.setting("geo_state") or {}).get("find") or {}).get("started", "")
+        return now.hour >= cfg["hour_utc"] and not last.startswith(now.date().isoformat())
+
+    async def loop(self) -> None:
+        while True:
+            try:
+                if self.due():
+                    await self.run_find()
+            except Exception:  # noqa: BLE001
+                log.exception("city + service loop failed")
+            await asyncio.sleep(60)

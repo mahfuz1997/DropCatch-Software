@@ -18,6 +18,13 @@ geonamescache 3.0.2 package. Licensed under Creative Commons Attribution 4.0
 (<https://creativecommons.org/licenses/by/4.0/>). Filtered to cities of 100,000+ people and lower-cased
 with spaces removed. Country and US-state names are from the same package.
 
+## geo_places.tsv.gz
+
+Place names, populations, country codes and regions from **GeoNames** (<https://www.geonames.org/>), via the
+geonamescache 3.0.2 package (cities500, US counties, countries and US states; built by tools/gen_geo_places.py).
+Licensed under Creative Commons Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>). Lower-cased,
+accents folded to ASCII, spaces removed.
+
 ## phrases_en.tsv.gz
 
 Two-word phrase counts (log10) from **wordsegment 1.3.1** by Grant Jenks

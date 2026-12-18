@@ -77,6 +77,15 @@ CREATE TABLE IF NOT EXISTS sales_keywords (
     PRIMARY KEY(keyword, position));
 CREATE TABLE IF NOT EXISTS sales_tlds (
     tld TEXT PRIMARY KEY, n_1y REAL, avg_1y REAL, n_all REAL, retail_avg REAL, wholesale_avg REAL, data TEXT);
+-- Place + service finder: places and service words (built-in ones are added on first use; yours are custom=1).
+CREATE TABLE IF NOT EXISTS geo_places (
+    name TEXT PRIMARY KEY, kind TEXT NOT NULL, cc TEXT NOT NULL DEFAULT '', pop INTEGER NOT NULL DEFAULT 0,
+    region TEXT NOT NULL DEFAULT '', common INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+    custom INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS geo_places_cc ON geo_places(cc, pop);
+CREATE TABLE IF NOT EXISTS geo_services (
+    word TEXT PRIMARY KEY, category TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+    custom INTEGER NOT NULL DEFAULT 0);
 """
 
 DEFAULT_SETTINGS: dict[str, Any] = {

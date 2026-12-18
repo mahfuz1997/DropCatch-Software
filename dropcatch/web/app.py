@@ -26,6 +26,8 @@ from ..registrars import REGISTRARS
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..feeds import FeedService
+from .. import geo as GEO
+from ..geo import GeoService
 from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
 
@@ -49,12 +51,13 @@ class Services:
         self.feed = FeedService(db, self.scores, self.watcher, self.notifier)
         self.drops = DropListService(db, self.scores, self.watcher, self.notifier, self.rdap)
         self.closeouts = CloseoutService(db, self.scores, self.pool, self.notifier, self.rdap)
+        self.geo = GeoService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
-                                                         self.drops, self.closeouts)]
+                                                         self.drops, self.closeouts, self.geo)]
 
     async def stop(self):
         for t in self.tasks:
@@ -587,6 +590,100 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         asyncio.create_task(svc.closeouts.run(source))
         await asyncio.sleep(0)
         return {"ok": True}
+
+    # ------------------------------------------------------------------ city + service names
+    def _geo_err(e):
+        return HTTPException(404 if isinstance(e, KeyError) else 400, str(e).strip("'"))
+
+    @app.get("/api/geo")
+    def geo_get(rows: bool = False):
+        from ..geo_lists import PRESETS, SERVICES
+        return {"config": svc.geo.config(), "state": svc.geo.state(rows=rows), "sources": GEO.FIND_SOURCES,
+                "dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(),
+                "presets": PRESETS, "categories": list(SERVICES), "kinds": list(GEO.KINDS),
+                "max_generate": GEO.MAX_GENERATE}
+
+    @app.put("/api/geo")
+    def geo_put(body: dict = Body(...)):
+        try:
+            return svc.geo.save_config(body)
+        except (KeyError, ValueError, TypeError) as e:
+            raise _geo_err(e) from e
+
+    @app.post("/api/geo/find")
+    async def geo_find():
+        if "find" in svc.geo.running:
+            raise HTTPException(409, "already running")
+        asyncio.create_task(svc.geo.run_find())
+        await asyncio.sleep(0)
+        return {"ok": True}
+
+    @app.post("/api/geo/generate")
+    async def geo_generate(body: dict = Body(...)):
+        if "gen" in svc.geo.running:
+            raise HTTPException(409, "already running")
+        places, services = lines(body.get("places") or ""), lines(body.get("services") or "")
+        tld = str(body.get("tld") or "com").strip(". ").lower()
+        n = len(svc.geo.combos(places, services, tld))
+        if not n:
+            raise HTTPException(400, "add at least one place and one service")
+        if n > GEO.MAX_GENERATE:
+            raise HTTPException(400, f"{n:,} names: at most {GEO.MAX_GENERATE:,} at a time")
+        asyncio.create_task(svc.geo.run_generate(places, services, tld))
+        await asyncio.sleep(0)
+        return {"ok": True, "names": n}
+
+    @app.get("/api/geo/places")
+    def geo_places(q: str = "", kind: str = "", cc: str = "", min_pop: int = 0, common: str = "", enabled: str = "",
+                   custom: bool = False, limit: int = 200, offset: int = 0, order: str = "pop"):
+        return svc.geo.places(q, kind, cc, min_pop, common, enabled, custom, limit, offset, order)
+
+    @app.post("/api/geo/places")
+    def geo_places_add(body: dict = Body(...)):
+        return svc.geo.add_places(str(body.get("text") or ""), str(body.get("kind") or "destination"),
+                                  str(body.get("cc") or ""))
+
+    @app.patch("/api/geo/places/{name}")
+    def geo_place_set(name: str, body: dict = Body(...)):
+        try:
+            svc.geo.set_place(name, body.get("enabled"), body.get("common"))
+        except KeyError as e:
+            raise _geo_err(e) from e
+        return {"ok": True}
+
+    @app.delete("/api/geo/places/{name}")
+    def geo_place_del(name: str):
+        try:
+            return {"ok": True, "result": svc.geo.delete_place(name)}
+        except KeyError as e:
+            raise _geo_err(e) from e
+
+    @app.get("/api/geo/services")
+    def geo_services(q: str = "", category: str = ""):
+        return {"rows": svc.geo.services(q, category)}
+
+    @app.post("/api/geo/services")
+    def geo_services_add(body: dict = Body(...)):
+        return svc.geo.add_services(str(body.get("text") or ""), str(body.get("category") or "Business & local"))
+
+    @app.patch("/api/geo/services/{word}")
+    def geo_service_set(word: str, body: dict = Body(...)):
+        try:
+            svc.geo.set_service(word, bool(body.get("enabled")))
+        except KeyError as e:
+            raise _geo_err(e) from e
+        return {"ok": True}
+
+    @app.delete("/api/geo/services/{word}")
+    def geo_service_del(word: str):
+        try:
+            return {"ok": True, "result": svc.geo.delete_service(word)}
+        except KeyError as e:
+            raise _geo_err(e) from e
+
+    @app.post("/api/geo/restore")
+    def geo_restore():
+        return svc.geo.restore()
 
     # ------------------------------------------------------------------ daily drops (hand-register lists)
     @app.get("/api/drops")
