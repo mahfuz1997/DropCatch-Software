@@ -115,11 +115,11 @@ async def test_dynadot_closeouts_need_your_account_then_page_through(db):
         svc.save_config({"dynadot": True})
     db.save_account("dynadot", {"api_key": "k", "currency": "USD"})
     big = [item(f"name{i}x.com", "3000") for i in range(999)] + [item("lawyerpro.com")]
-    route = respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page(*big)),
-                                                     httpx.Response(200, json=page(item("carshop.com", "500")))])
+    pages = [httpx.Response(200, json=page(*big)), httpx.Response(200, json=page(item("carshop.com", "500")))]
+    route = respx.get(DYNADOT_API).mock(side_effect=pages * 2)  # the list is read twice
     svc.save_config({"dynadot": True, "min_score": 0, "tld_top": 5})
     assert (await svc.run("dynadot"))["ok"]
-    assert route.call_count == 2 and route.calls[0].request.headers["authorization"] == "Bearer k"
+    assert route.call_count == 4 and route.calls[0].request.headers["authorization"] == "Bearer k"
     assert "k" not in route.calls[0].request.url.params.values()  # the key goes in a header, never the address
     assert route.calls[1].request.url.params["page"] == "2" and route.calls[1].request.url.params["page_size"] == "1000"
     st = svc.state("dynadot")
@@ -170,10 +170,24 @@ def test_closeouts_api(client):  # noqa: F811
 async def test_dynadot_past_the_last_page_is_a_server_error_and_ends_the_list(db):
     db.save_account("dynadot", {"api_key": "k", "currency": "USD"})
     full = [item(f"name{i}x.com") for i in range(1000)]
-    respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page(*full)), httpx.Response(500, json={
-        "code": 500, "message": "Internal Server Error", "error": {"description": "Error get the closeout list, please try again."}})])
+    end = httpx.Response(500, json={"code": 500, "message": "Internal Server Error",
+                                    "error": {"description": "Error get the closeout list, please try again."}})
+    respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page(*full)), end] * 2)
     recs = await service(db).fetch_dynadot("k", "USD")
     assert len(recs) == 1000
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_dynadot_names_skipped_when_the_list_shifts_are_read_on_the_second_pass(db, monkeypatch):
+    import dropcatch.closeouts as co
+    monkeypatch.setattr(co, "DYNADOT_PAGE", 3)
+    a, b, c, d, e = (item(f"n{i}.com") for i in range(5))
+    # first pass: the list shifts after page 1 and "n3" falls between the pages; the second pass reads it whole
+    respx.get(DYNADOT_API).mock(side_effect=[httpx.Response(200, json=page(a, b, c)), httpx.Response(200, json=page(e)),
+                                             httpx.Response(200, json=page(a, b, c)), httpx.Response(200, json=page(d, e))])
+    recs = await service(db).fetch_dynadot("k", "USD")
+    assert sorted(r["domain"] for r in recs) == ["n0.com", "n1.com", "n2.com", "n3.com", "n4.com"]
 
 
 def test_dynadot_numbers_reach_the_scoring_engine():

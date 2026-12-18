@@ -37,6 +37,7 @@ _AUCTION_ONLY = {"bids", "auction_price", "prev_bids", "days_seen", "hours_left"
                  "auction_type"}
 DYNADOT_PAGE = 1000  # the largest page Dynadot serves; the whole list (about 57,000 names) is ~57 pages
 DYNADOT_MAX_PAGES = 300
+DYNADOT_PASSES = 2  # see fetch_dynadot
 
 
 def _closeout_metrics(met: AuctionMetrics):
@@ -207,28 +208,35 @@ class CloseoutService:
                 pass
 
     async def fetch_dynadot(self, key: str, currency: str, client: httpx.AsyncClient | None = None) -> list[dict]:
+        """The whole closeout list, read twice. Dynadot pages by position in a list that changes while it is read:
+        on 18 Dec a 13:06 pull skipped 52 names in a row when the list shifted under it. A second pass fills such
+        gaps (a skip rarely lands in the same place twice) and picks up names listed in between."""
         own = client is None
         client = client or httpx.AsyncClient(timeout=90)
         out: dict[str, dict] = {}
         try:
-            for page in range(1, DYNADOT_MAX_PAGES + 1):
-                r = await client.get(DYNADOT_API, params={"page": page, "page_size": DYNADOT_PAGE, "currency": currency},
-                                     headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
-                try:
-                    data = r.json()
-                except ValueError:
-                    raise RuntimeError(f"Dynadot answered HTTP {r.status_code} without JSON") from None
-                if r.status_code >= 500 and out:
-                    break  # Dynadot answers a page past the end with a server error
-                recs, err = parse_dynadot(data)
-                if err:
-                    raise RuntimeError(f"Dynadot: {err}")
-                new = [x for x in recs if x["domain"] not in out]
-                for x in new:
-                    out[x["domain"]] = x
-                if not new or len(recs) < DYNADOT_PAGE:
-                    break
-                await asyncio.sleep(1)  # one request at a time on regular Dynadot accounts
+            for _ in range(DYNADOT_PASSES):
+                prev: list[str] = []
+                for page in range(1, DYNADOT_MAX_PAGES + 1):
+                    if out:
+                        await asyncio.sleep(1)  # one request at a time on regular Dynadot accounts
+                    r = await client.get(DYNADOT_API, params={"page": page, "page_size": DYNADOT_PAGE, "currency": currency},
+                                         headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+                    try:
+                        data = r.json()
+                    except ValueError:
+                        raise RuntimeError(f"Dynadot answered HTTP {r.status_code} without JSON") from None
+                    if r.status_code >= 500 and out:
+                        break  # Dynadot answers a page past the end with a server error
+                    recs, err = parse_dynadot(data)
+                    if err:
+                        raise RuntimeError(f"Dynadot: {err}")
+                    names = [x["domain"] for x in recs]
+                    for x in recs:
+                        out.setdefault(x["domain"], x)
+                    if not recs or names == prev or len(recs) < DYNADOT_PAGE:
+                        break  # the end, or a server that ignores the page number
+                    prev = names
         finally:
             if own:
                 await client.aclose()
