@@ -175,6 +175,11 @@ class DropListService:
                 r["checked"] = now_iso()
 
         await asyncio.gather(*(one(r) for r in rows[:limit]))
+        # remember what the registry said about dropped names: how long they lie free, and how often a kind of
+        # name is caught, feed later scores (history.enrich)
+        from . import history
+        history.record(self.db, "drops", [{"domain": r["domain"], "status": r["status"]} for r in rows[:limit]
+                                          if r.get("kind") == "dropped" and r["status"] in ("available", "taken")])
 
     async def _act(self, rows: list[dict], cfg: dict) -> tuple[int, int]:
         """Auto-register free names at or above the minimum; watch the best expiring ones."""

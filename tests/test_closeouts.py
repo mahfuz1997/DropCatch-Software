@@ -180,5 +180,6 @@ def test_dynadot_numbers_reach_the_scoring_engine():
     from dropcatch.closeouts import dynadot_metrics
     recs, _ = parse_dynadot(page(item("lawyer.com", inbound_links=40, monthly_visitors=300), item("x.app", estibot_appraisal="-1")))
     m = dynadot_metrics({r["domain"]: r for r in recs})(["lawyer.com", "x.app"])
-    assert m["lawyer.com"] == {"appraisal": 35.0, "backlinks": 40, "pageviews": 300, "listed_age": 1}
+    assert m["lawyer.com"] == {"appraisal": 35.0, "backlinks": 40, "pageviews": 300, "listed_age": 1, "revenue": 0,
+                               "closeout_price": 15.0, "closeout_renewal": 8.8}
     assert "appraisal" not in m["x.app"]

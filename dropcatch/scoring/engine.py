@@ -209,13 +209,15 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     seo = c.cache.get("seo")
     if seo:  # link buyers shrug off half of the name's risks; an adult name gets no lift from its links
         seo = None if any(f.id == "risk_adult" and got < 0 for f, got, _ in hits) else seo + risk / 2
-    seo_used = bool(seo and seo > total and not breaker)
+    seo_used = bool(seo and seo > total and not breaker and "cap" not in c.cache)
     if seo_used:
         total = seo
         rows.insert(0, {"id": "seo_used", "name": "Scored as an SEO asset", "category": "SEO signals", "pillar": "info",
                         "kind": "import", "points": 0, "note": f"its link value ({seo:.0f}) beats the name score"})
     if breaker:
         total = min(total, 10.0)
+    if "cap" in c.cache:  # a factor that vetoes the name outright (child safety) caps it lower still
+        total = min(total, float(c.cache["cap"]))
     total = round(total)
     rows.sort(key=lambda r: (r["pillar"] == "info", -abs(r["points"])))  # also sets the verdict's tie order
     g = grade_for(total)

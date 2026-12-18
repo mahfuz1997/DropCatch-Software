@@ -242,6 +242,12 @@ class FeedService:
             rows.append({**r, "auction": d.get("auctionType"), "price": d.get("price"), "bids": d.get("numberOfBids"),
                          "value": d.get("valuation"), "ends": d.get("auctionEndTime"), "age": d.get("domainAge"),
                          "link": d.get("link"), **other_tlds(d.get("exactMatchTlds"))})
+        from . import history
+        history.record(self.db, "godaddy_auction",
+                       [{"domain": r["domain"], "price": details.get(r["domain"], {}).get("price"),
+                         "bids": details.get(r["domain"], {}).get("numberOfBids"),
+                         "refs": details.get(r["domain"], {}).get("majesticReferringDomains"),
+                         "kwregs": details.get(r["domain"], {}).get("keywordRegistrations")} for r in res["rows"]])
         return {"total": res["total"], "grades": res["grades"], "rows": rows}
 
     async def run(self) -> dict:

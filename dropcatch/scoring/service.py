@@ -295,7 +295,9 @@ class ScoreService:
         d = f"{sld}.{tld}"
         if lookup is None:
             lookup = self._lookups([d]).get(d, {})
-        s = score_domain(d, weights=w, enabled=en, lookup=lookup, metrics=self.metrics(d), sales=self.sales())
+        from .. import history
+        s = score_domain(d, weights=w, enabled=en, lookup=lookup,
+                         metrics={**history.enrich(self.db, [d]).get(d, {}), **self.metrics(d)}, sales=self.sales())
         if save:
             self.db.x(self._UPSERT, self._row(s, lookup))
         return s
@@ -324,8 +326,17 @@ class ScoreService:
         save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
         stamp = now_iso()
 
+        from .. import history
+        sib = history.siblings(names)
+        rates = history.catch_rates(self.db)
+
         def extra(part):
             mets = self._all_metrics(part)
+            for d, m in history.enrich(self.db, part, rates=rates).items():
+                mets[d] = {**m, **mets.get(d, {})}
+            for d in part:
+                if d in sib:
+                    mets.setdefault(d, {})["siblings"] = sib[d]
             if metrics_for is not None:  # numbers that came with the list (e.g. an auction file)
                 for d, m in metrics_for(part).items():
                     if m:

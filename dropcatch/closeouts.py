@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from . import history
 from .db import DB, now_iso
 from .feeds import AuctionMetrics, other_tlds, read_metrics, read_records
 from .notify import Notifier
@@ -87,6 +88,7 @@ def parse_dynadot(data) -> tuple[list[dict], str | None]:
             "age": _known(it.get("age")),
             "links": _known(it.get("inbound_links")),
             "visitors": _known(it.get("monthly_visitors")),
+            "revenue": _cents(it.get("expired_revenue")),  # parking revenue a month, in cents like the prices
             "ends": datetime.fromtimestamp(end / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if end else None,
         })
     return out, None
@@ -94,7 +96,8 @@ def parse_dynadot(data) -> tuple[list[dict], str | None]:
 
 def dynadot_metrics(by: dict[str, dict]):
     """Dynadot's listing numbers in the scoring engine's terms (the GoDaddy file has the same kinds of number)."""
-    keys = {"value": "appraisal", "links": "backlinks", "visitors": "pageviews", "age": "listed_age"}
+    keys = {"value": "appraisal", "links": "backlinks", "visitors": "pageviews", "age": "listed_age",
+            "revenue": "revenue", "price": "closeout_price", "renewal": "closeout_renewal"}
 
     def part(names):
         return {d: {m: by[d][k] for k, m in keys.items() if by.get(d, {}).get(k) is not None} for d in names}
@@ -184,6 +187,10 @@ class CloseoutService:
             d = details.get(r["domain"], {})
             rows.append({**r, "price": d.get("price"), "value": d.get("valuation"), "ends": d.get("auctionEndTime"),
                          "age": d.get("domainAge"), "link": d.get("link"), **other_tlds(d.get("exactMatchTlds"))})
+        history.record(self.db, "godaddy_closeout",
+                       [{"domain": r["domain"], "price": details.get(r["domain"], {}).get("price"),
+                         "refs": details.get(r["domain"], {}).get("majesticReferringDomains"),
+                         "kwregs": details.get(r["domain"], {}).get("keywordRegistrations")} for r in res["rows"]])
         return {"total": res["total"], "grades": res["grades"], "rows": rows}
 
     async def _godaddy(self, cfg: dict) -> dict:
@@ -239,6 +246,8 @@ class CloseoutService:
         for r in rows:
             if r.get("tlds") is not None:
                 r["tld_source"] = "registry lookups"
+        history.record(self.db, "dynadot", [{"domain": r["domain"], "price": r.get("price"), "refs": r.get("links")}
+                                            for r in rows])
         return {**res, "rows": rows}
 
     # ---------------------------------------------------------------- run

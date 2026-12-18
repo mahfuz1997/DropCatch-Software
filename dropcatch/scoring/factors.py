@@ -1418,3 +1418,6 @@ FACTOR_BY_ID = {f.id: f for f in FACTORS}
 
 # The investor parameters register themselves into FACTORS (second catalogue).
 from . import investor  # noqa: E402,F401
+
+# The domain-industry parameters (December 2026 research) register themselves the same way (third catalogue).
+from . import industry  # noqa: E402,F401
