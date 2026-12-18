@@ -340,8 +340,8 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 111 | **Keyword sales history** (`imp_keyword_sales`) | How often names with these words, in this position (start, end, or the whole name), have sold at retail, and for how much. Needs keyword sales statistics imported on the Domain scoring screen (e.g. NameBio's). | -6 to +9 | imported data | [S18](#sources) |
-| 112 | **Extension sales volume** (`imp_extension_sales`) | Reported sales in this extension over the last year: how liquid it really is. Adjusts the built-in extension estimate. Needs extension statistics imported on the Domain scoring screen. | -3 to +1 | imported data | [S18](#sources) |
+| 111 | **Keyword sales history** (`imp_keyword_sales`) | How often names with these words, in this position (start, end, or the whole name), have sold at retail, and for how much. Needs keyword sales statistics imported on the Domain scoring screen (e.g. NameBio's). | -6 to +9 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) |
+| 112 | **Extension sales volume** (`imp_extension_sales`) | Reported sales in this extension over the last year: how liquid it really is. Adjusts the built-in extension estimate. Needs extension statistics imported on the Domain scoring screen. | -3 to +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) |
 
 ### Due diligence
 
@@ -534,30 +534,30 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 230 | **Dollar depth of the weakest word** (`sal_depth`) | Total reported sales (count x average) of the weakest word in its position. On a day's GoDaddy list, two-word .coms whose weaker word had $100k+ of sales drew bids 6 times as often as those under $10k. | -2 to +4 | imported data | [S18](#sources) [S35](#sources) |
-| 231 | **Typical price of each word** (`sal_typical_price`) | The typical (median-like) sale price of each word in its position, ignoring the single record sale. The weakest word sets the level. | -1 to +3 | imported data | [S18](#sources) [S35](#sources) |
-| 232 | **Record sale with these words** (`sal_record`) | The highest reported sale using these words in these positions: the upside a buyer can imagine. | -1 to +1 | imported data | [S18](#sources) [S35](#sources) |
-| 233 | **Word in its best position** (`sal_position_fit`) | Some words sell at the start (pay-), others at the end (-hub). A word used where it rarely sells loses value; one used where it sells for more gains. | +1 / -2 | imported data | [S18](#sources) [S35](#sources) |
+| 230 | **Dollar depth of the weakest word** (`sal_depth`) | Total reported sales (count x average) of the weakest word in its position. On a day's GoDaddy list, two-word .coms whose weaker word had $100k+ of sales drew bids 6 times as often as those under $10k. | -2 to +4 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) [S35](#sources) |
+| 231 | **Typical price of each word** (`sal_typical_price`) | The typical (median-like) sale price of each word in its position, ignoring the single record sale. The weakest word sets the level. | -1 to +3 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) [S35](#sources) |
+| 232 | **Record sale with these words** (`sal_record`) | The highest reported sale using these words in these positions: the upside a buyer can imagine. | -1 to +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) [S35](#sources) |
+| 233 | **Word in its best position** (`sal_position_fit`) | Some words sell at the start (pay-), others at the end (-hub). A word used where it rarely sells loses value; one used where it sells for more gains. | +1 / -2 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) [S35](#sources) |
 | 234 | **The word sold on its own** (`sal_exact_comps`) | A one-word name whose word has sold by itself (exact match) before: direct comparable sales. | +1 to +3 | imported data | [S18](#sources) |
 | 235 | **The whole term has sold** (`sal_compound_comps`) | The joined term itself (realestate, carinsurance) appears in sales: comparables exist for this exact phrase. | 0 or +3 | imported data | [S18](#sources) [S35](#sources) |
-| 236 | **Chance of a $5,000+ sale** (`sal_upper_tail`) | Share of this word's sales estimated above $5,000, from the spread of its prices. | 0 or +1 | imported data | [S18](#sources) [S26](#sources) |
-| 237 | **Big sales happen** (`sal_dispersion`) | Prices for the word vary a lot (a few big sales among many small ones). On the auction list, wide spreads went with more bidding. | 0 or +1 | imported data | [S35](#sources) |
-| 238 | **How many sales use the word** (`sal_buyer_breadth`) | Sales of the main word in any position: a broad buyer pool. | -1 to +1 | imported data | [S18](#sources) |
+| 236 | **Chance of a $5,000+ sale** (`sal_upper_tail`) | Share of this word's sales estimated above $5,000, from the spread of its prices. | 0 or +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) [S26](#sources) |
+| 237 | **Big sales happen** (`sal_dispersion`) | Prices for the word vary a lot (a few big sales among many small ones). On the auction list, wide spreads went with more bidding. | 0 or +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S35](#sources) |
+| 238 | **How many sales use the word** (`sal_buyer_breadth`) | Sales of the main word in any position: a broad buyer pool. | -1 to +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) |
 | 239 | **Word selling more than before** (`sal_kw_momentum`) | Sales of the word in the last year against its 5-year average (needs a keyword file with yearly columns). | -3 to +3 | imported data | [S27](#sources) |
 
 ### Investment economics
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 240 | **Estimated resale price** (`eco_price`) | What the name would typically sell for to an end user, estimated from its words' sales, the extension's price level and length (or a pattern floor for short .coms). | -2 to +4 | imported data | [S18](#sources) [S26](#sources) |
+| 240 | **Estimated resale price** (`eco_price`) | What the name would typically sell for to an end user, estimated from its words' sales, the extension's price level and length (or a pattern floor for short .coms). | -2 to +4 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S18](#sources) [S26](#sources) |
 | 241 | **Expected yearly sell-through** (`eco_sell_through`) | The chance it sells in a given year. Portfolios average 1-2% a year; deep keywords, short names and liquid extensions sell more often. | -2 to +2 | imported data | [S26](#sources) |
 | 242 | **Expected profit per year held** (`eco_ev_year`) | Chance of selling x price after a 15% commission, minus the renewal fee. | -3 to +3 | imported data | [S26](#sources) |
 | 243 | **Sell-through needed to break even** (`eco_break_even`) | Renewal fee divided by the net sale price: a $200 name needs about 4% a year just to pay its renewals. | -4 to +2 | imported data | [S26](#sources) |
-| 244 | **Payback multiple** (`eco_payback`) | Estimated price divided by what it costs to get plus three years of renewals. | -3 to +2 | imported data | [S26](#sources) |
+| 244 | **Payback multiple** (`eco_payback`) | Estimated price divided by what it costs to get plus three years of renewals. | -3 to +2 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S26](#sources) |
 | 245 | **Expected years to sell** (`eco_hold_years`) | One divided by the sell-through rate: how long you're likely to hold it. | -2 to +1 | imported data | [S26](#sources) |
-| 246 | **Fits a Buy Now price** (`eco_bin_band`) | Names worth $1,000-5,000 sell well at a fixed Buy Now price; under $300 barely covers fees. | -1 / +1 | imported data | [S26](#sources) |
-| 247 | **Suits lease-to-own** (`eco_lease_to_own`) | $2,500-25,000 commercial names in liquid extensions sell on payment plans, at about 35% higher average prices than Buy Now (59% of plans complete). | 0 or +2 | imported data | [S26](#sources) |
-| 248 | **What you could dump it for** (`eco_liquidation`) | Wholesale value (what other investors pay): the downside protection if no end user comes. | -1 to +2 | imported data | [S26](#sources) |
+| 246 | **Fits a Buy Now price** (`eco_bin_band`) | Names worth $1,000-5,000 sell well at a fixed Buy Now price; under $300 barely covers fees. | -1 / +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S26](#sources) |
+| 247 | **Suits lease-to-own** (`eco_lease_to_own`) | $2,500-25,000 commercial names in liquid extensions sell on payment plans, at about 35% higher average prices than Buy Now (59% of plans complete). | 0 or +2 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S26](#sources) |
+| 248 | **What you could dump it for** (`eco_liquidation`) | Wholesale value (what other investors pay): the downside protection if no end user comes. | -1 to +2 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S26](#sources) |
 | 249 | **Retail over wholesale** (`eco_retail_spread`) | How much more end users pay than investors in this extension: a wide spread rewards holding for retail. | 0 or -1 | imported data | [S26](#sources) |
 | 250 | **Liquid .com pattern** (`eco_floor_class`) | LLL, NNN, NNNN, CVCV and premium LLLL .coms trade between investors at known floors: easy to resell. | 0 or +2 | from the name | [S26](#sources) |
 | 251 | **Pattern prices falling** (`eco_floor_drawdown`) | Median price of this pattern over 3 years (-0.3 = down 30%). JHN.net fell from $3,010 to $331. | 0 or -3 | imported data | [S26](#sources) |
@@ -613,7 +613,7 @@ licensed to use.
 |---|---|---|---|---|---|
 | 287 | **Parking revenue against cost** (`dyn_revenue_yield`) | Dynadot's expired-name revenue for a year against the price plus renewal: a closeout that pays for itself. | 0 to +5 | imported data | [S38](#sources) |
 | 288 | **Revenue per visitor** (`dyn_revenue_per_visitor`) | Revenue per monthly visitor separates commercial type-in traffic from bots: 2 cents or more is real; a thousand visitors earning nothing are not. | -3 to +2 | imported data | [S38](#sources) |
-| 289 | **Appraisal against our estimate** (`appraisal_model_gap`) | The list's appraisal (GoDaddy's or EstiBot's) against this engine's own sales-based price: agreement backs both; an appraisal over 5x ours is the usual automated over-estimate. | -2 to +1 | imported data | [S38](#sources) |
+| 289 | **Appraisal against our estimate** (`appraisal_model_gap`) | The list's appraisal (GoDaddy's or EstiBot's) against this engine's own sales-based price: agreement backs both; an appraisal over 5x ours is the usual automated over-estimate. | -2 to +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S38](#sources) |
 | 290 | **Traffic without links** (`seo_traffic_per_link`) | Visitors per linking site: 50+ visitors a month with almost no links is type-in demand for the name itself; hundreds of links and no traffic is a dead shell. | -2 to +3 | imported data | [S38](#sources) |
 | 291 | **Links without trust** (`seo_trust_mismatch`) | Authority and Majestic Trust Flow that agree back each other (the Trust/Citation Flow check SEO buyers make first). Low Trust Flow behind big numbers still drew bids in GoDaddy's file, so it is not marked down. | 0 or +1 | imported data | [S38](#sources) |
 | 292 | **Links for its age** (`seo_link_age_balance`) | Linking sites per year of age: a young name with hundreds was link-blasted; a steady few a year is a real site. (Old names with no links still drew bids in GoDaddy's file: age sells on its own.) | -2 to +2 | imported data | [S38](#sources) |
@@ -637,8 +637,8 @@ licensed to use.
 |---|---|---|---|---|---|
 | 301 | **Its industry selling more or less** (`vert_momentum`) | Sales in the last year against the 5-year average, pooled over every keyword of the name's industry: words with too few sales of their own still get a trend (needs yearly columns in the keyword file). | -3 to +3 | imported data | [S37](#sources) |
 | 302 | **Its industry's price level** (`vert_price_tier`) | The industry's average sale price against all keywords', for names whose own words have under 5 sales. | -2 to +2 | imported data | [S37](#sources) |
-| 303 | **Sales per registration** (`sal_kw_sell_through`) | The keyword's sales over the registrations containing it: the closest offline proxy for the chance that an owner of such a name sells. | -3 to +3 | imported data | [S40](#sources) |
-| 304 | **Plural or singular for this word** (`sal_variant_ratio`) | For words with sales in both forms, how the form used sells against the other: some words sell better plural (news, kids), most singular. | -2 to +1 | imported data | [S37](#sources) |
+| 303 | **Sales per registration** (`sal_kw_sell_through`) | The keyword's sales over the registrations containing it: the closest offline proxy for the chance that an owner of such a name sells. | -3 to +3 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S40](#sources) |
+| 304 | **Plural or singular for this word** (`sal_variant_ratio`) | For words with sales in both forms, how the form used sells against the other: some words sell better plural (news, kids), most singular. | -2 to +1 (weight 0 by default: shows its note, adds no points; see Rules) | imported data | [S37](#sources) |
 | 305 | **A word that stopped selling** (`sal_kw_dormant`) | A word with ten or more sales on record but almost none in the last five years: the market moved on (the metaverse pattern). | 0 or -3 | imported data | [S37](#sources) |
 
 ### Buyer fit

@@ -89,7 +89,11 @@ def test_sales_v2_keeps_record_spread_and_trend(svc, db):
 def test_sales_and_economics_factors(svc):
     s = svc.score("coffeeshop.com")
     sal = ids(s, "sal_")
-    assert sal["sal_depth"] > 0 and "sal_record" in sal and "sal_typical_price" in sal
+    # these run and explain themselves but start at weight 0 (they didn't predict bids); weight 1 brings the points back
+    assert sal["sal_depth"] == 0 and "sal_record" in sal and "sal_typical_price" in sal
+    svc.set_factor("sal_depth", weight=1)
+    assert ids(svc.score("coffeeshop.com"), "sal_")["sal_depth"] > 0
+    assert svc.catalog()["factors"][[f.id for f in FACTORS].index("sal_record")]["weight"] == 0
     eco = {f["id"]: f for f in s.factors if f["id"].startswith("eco_")}
     assert {"eco_price", "eco_sell_through", "eco_ev_year", "eco_break_even"} <= set(eco)
     assert "$" in eco["eco_price"]["note"]

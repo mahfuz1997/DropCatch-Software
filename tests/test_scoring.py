@@ -193,6 +193,11 @@ def test_sales_stats_import_and_scoring(db):
     assert svc.sales_summary() == {"keywords": 3, "extensions": 2}
     good = svc.score("bluestar.com")
     assert good.score > before and not good.offline_only
+    # keyword/extension sales start at weight 0 (no lift on real bids); at weight 1 they score as before
+    assert any(f["id"] == "imp_keyword_sales" and f["points"] == 0 and f["note"] for f in good.factors)
+    svc.set_factor("imp_keyword_sales", weight=1)
+    svc.set_factor("imp_extension_sales", weight=1)
+    good = svc.score("bluestar.com")
     assert any(f["id"] == "imp_keyword_sales" and f["points"] > 0 for f in good.factors)
     bad = svc.score("clothswait.com")
     assert any(f["id"] == "imp_keyword_sales" and f["points"] < 0 for f in bad.factors)
@@ -200,6 +205,7 @@ def test_sales_stats_import_and_scoring(db):
     with pytest.raises(ValueError):
         svc.import_sales("foo,bar\n1,2\n")
     svc.clear_sales()
+    svc.reset()
     assert svc.score("bluestar.com").score == before
 
 

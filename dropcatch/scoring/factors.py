@@ -85,6 +85,22 @@ class Factor:
 
 FACTORS: list[Factor] = []
 
+# Factors that start at weight 0: they still run and show their note in a name's breakdown (typical price, sales
+# depth...), but add no points unless you raise the weight on the Rules page. Checked on 18 Dec 2026 against real
+# GoDaddy bids (1.1M names, plus a forward test on names that drew their first bids a day later): at an equal score
+# without sales data, names these factors lifted drew no more bids than names they didn't (0.6x to 1.0x), so with
+# NameBio imported they crowded weak names into 90+ (534 names at 90+ vs 161 without sales data, half as many with
+# bids). Comparable sales, sell-through, break-even, yearly value and end-user extensions did predict bids and
+# keep their full weight.
+DEFAULT_WEIGHTS: dict[str, float] = {f: 0.0 for f in (
+    "imp_keyword_sales", "imp_extension_sales", "sal_kw_sell_through", "sal_typical_price", "sal_depth", "sal_record",
+    "sal_position_fit", "sal_variant_ratio", "sal_dispersion", "sal_buyer_breadth", "sal_upper_tail", "eco_price",
+    "eco_bin_band", "eco_liquidation", "eco_payback", "eco_lease_to_own", "appraisal_model_gap")}
+
+
+def default_weight(fid: str) -> float:
+    return DEFAULT_WEIGHTS.get(fid, 1.0)
+
 
 def factor(id, category, pillar, name, description, points, source, kind="auto"):
     def wrap(fn):

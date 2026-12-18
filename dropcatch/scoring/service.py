@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from ..db import DB, now_iso
 from . import lexicon as L
 from .engine import Score, score_domain, split_domain, valid
-from .factors import FACTORS, PILLARS
+from .factors import FACTORS, PILLARS, default_weight
 from .sales import SalesStats
 
 DOMAIN_RE = re.compile(r"(?<![a-z0-9.-])((?:xn--)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:[a-z]{2,24}|xn--[a-z0-9-]+)(?:\.[a-z]{2,3})?)(?![a-z0-9-])",
@@ -197,14 +197,14 @@ class ScoreService:
         for f in FACTORS:
             items.append({"id": f.id, "category": f.category, "pillar": f.pillar, "name": f.name,
                           "description": f.description, "kind": f.kind, "points": f.points, "source": f.source,
-                          "weight": w.get(f.id, 1.0), "enabled": en.get(f.id, True), "scored": f.fn is not None})
+                          "weight": w.get(f.id, default_weight(f.id)), "enabled": en.get(f.id, True), "scored": f.fn is not None})
         return {"factors": items, "pillars": {k: {"label": v[1], "max": v[0]} for k, v in PILLARS.items()},
                 "settings": self.settings()}
 
     def set_factor(self, fid: str, weight: float | None = None, enabled: bool | None = None) -> None:
         if fid not in {f.id for f in FACTORS}:
             raise KeyError(fid)
-        cur = self.db.one("SELECT weight, enabled FROM score_factors WHERE id=?", (fid,)) or {"weight": 1.0, "enabled": 1}
+        cur = self.db.one("SELECT weight, enabled FROM score_factors WHERE id=?", (fid,)) or {"weight": default_weight(fid), "enabled": 1}
         w = cur["weight"] if weight is None else max(0.0, min(5.0, float(weight)))
         e = cur["enabled"] if enabled is None else int(bool(enabled))
         self.db.x("INSERT INTO score_factors(id, weight, enabled) VALUES (?,?,?) "

@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 
 from . import text as T
-from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, Factor
+from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, Factor, default_weight
 
 GRADES = [(85, "A+"), (75, "A"), (62, "B"), (50, "C"), (35, "D"), (0, "F")]
 TYPE_LABELS = {
@@ -133,7 +133,7 @@ def _plan(weights: dict, enabled: dict, look: bool, data: bool) -> list[tuple[Fa
     key = (look, data)
     hit = _PLAN.get(key)
     if hit is None or hit[0] != weights or hit[1] != enabled:
-        plan = [(f, float(weights.get(f.id, 1.0)), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
+        plan = [(f, float(weights.get(f.id, default_weight(f.id))), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
                 if f.fn is not None and enabled.get(f.id, True)
                 and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)]
         hit = _PLAN[key] = (dict(weights), dict(enabled), plan)

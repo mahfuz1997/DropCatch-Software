@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from dropcatch.scoring import FACTORS, PILLARS
-from dropcatch.scoring.factors import PILLAR_WEIGHTS
+from dropcatch.scoring.factors import PILLAR_WEIGHTS, default_weight
 from dropcatch.scoring.service import METRIC_SYNONYMS
 
 SRC = {
@@ -290,7 +290,8 @@ licensed to use.
             cat = f.category
             o.append(f"\n### {cat}\n\n| # | Parameter | How it's measured | Points | Data | Sources |\n|---|---|---|---|---|---|\n")
         srcs = " ".join(f"[{s}](#sources)" for s in f.source.split())
-        o.append(f"| {i} | **{f.name}** (`{f.id}`) | {f.description} | {f.points} | {KINDS[f.kind]} | {srcs} |\n")
+        pts = f"{f.points} (weight 0 by default: shows its note, adds no points; see Rules)" if default_weight(f.id) == 0 else f.points
+        o.append(f"| {i} | **{f.name}** (`{f.id}`) | {f.description} | {pts} | {KINDS[f.kind]} | {srcs} |\n")
     o.append("\n## Sources\n\n")
     for k, (title, urls) in SRC.items():
         o.append(f"* **{k}**: {title}. " + " · ".join(f"<{u}>" for u in urls) + "\n")
