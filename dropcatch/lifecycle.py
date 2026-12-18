@@ -6,8 +6,12 @@ Generic gTLD lifecycle (ICANN / Verisign style):
                -> pendingDelete (5d) -> DROP (released to the public)
 
 Once a domain is in ``pendingDelete`` it cannot be renewed or restored, so
-the drop date is predictable to the day. Registries delete in a batch;
-Verisign (.com/.net) typically runs its daily drop around 19:00 UTC.
+the drop date is predictable to the day. Registries delete in a batch.
+Verisign (.com/.net) now deletes in the morning: on 18 Dec 2026 RDAP saw names
+deleted at 12:15-12:40 UTC, and drop catchers re-registered names at 12:19-12:37
+UTC on five days (11-18 Dec). No name pending that day was deleted in the old
+19:00 window. Names that entered pendingDelete at ~09:30 on 12 Dec dropped on
+18 Dec, so .com/.net wait one more delete run after the 5 days.
 """
 
 from __future__ import annotations
@@ -34,16 +38,23 @@ class TldPolicy:
     # Hour (UTC) the registry's daily delete batch usually starts.
     drop_hour_utc: int = 19
     drop_minute_utc: int = 0
+    # Delete runs that pass after pending_delete_days before the name goes (Verisign: one).
+    delete_run_delay_days: int = 0
     # The registry renews an expired name for a year by itself and the registrar has grace_days
     # to delete it (gTLDs). The registry record then shows next year's expiry.
     auto_renew: bool = True
+
+    @property
+    def pending_days(self) -> int:
+        """Days from entering pendingDelete to the delete run that frees the name."""
+        return self.pending_delete_days + self.delete_run_delay_days
 
 
 DEFAULT_POLICY = TldPolicy()
 
 TLD_POLICIES: dict[str, TldPolicy] = {
-    "com": TldPolicy(drop_hour_utc=19),
-    "net": TldPolicy(drop_hour_utc=19),
+    "com": TldPolicy(drop_hour_utc=12, drop_minute_utc=15, delete_run_delay_days=1),
+    "net": TldPolicy(drop_hour_utc=12, drop_minute_utc=15, delete_run_delay_days=1),
     "org": TldPolicy(drop_hour_utc=18, drop_minute_utc=0),
     "info": TldPolicy(drop_hour_utc=18),
     "biz": TldPolicy(drop_hour_utc=18),
@@ -90,15 +101,15 @@ class DomainState:
         t0 = self.expires
         if self.stage is Stage.GRACE and self.estimated_drop:  # also right when the registry auto-renewed it
             t0 = min(t0, self.estimated_drop - timedelta(
-                days=p.grace_days + p.redemption_days + p.pending_delete_days))
+                days=p.grace_days + p.redemption_days + p.pending_days))
         g_end = t0 + timedelta(days=p.grace_days)
         r_end = g_end + timedelta(days=p.redemption_days)
         if self.stage is Stage.PENDING_DELETE and self.estimated_drop:
-            r_end = self.estimated_drop - timedelta(days=p.pending_delete_days)
+            r_end = self.estimated_drop - timedelta(days=p.pending_days)
         elif self.stage is Stage.REDEMPTION and self.last_changed:
             g_end = self.last_changed
             r_end = g_end + timedelta(days=p.redemption_days)
-        drop = self.estimated_drop or (r_end + timedelta(days=p.pending_delete_days))
+        drop = self.estimated_drop or (r_end + timedelta(days=p.pending_days))
         start = self.registered if self.registered and self.registered < t0 else None
         rows = [
             ("active", start, t0),
@@ -148,7 +159,7 @@ def classify(
         state.stage = Stage.PENDING_DELETE
         if last_changed:
             # lastChanged marks entry into pendingDelete.
-            drop_day = last_changed + timedelta(days=policy.pending_delete_days)
+            drop_day = last_changed + timedelta(days=policy.pending_days)
             state.estimated_drop = _at_drop_time(drop_day, policy)
             state.note = "pendingDelete: drop date is firm"
             state.confidence = "HIGH"
@@ -160,7 +171,7 @@ def classify(
                 state.confidence = "MEDIUM"
         elif expires:
             drop_day = expires + timedelta(
-                days=policy.grace_days + policy.redemption_days + policy.pending_delete_days
+                days=policy.grace_days + policy.redemption_days + policy.pending_days
             )
             state.estimated_drop = _at_drop_time(drop_day, policy)
             state.note = "pendingDelete: no lastChanged, estimated from expiry"
@@ -171,7 +182,7 @@ def classify(
         state.stage = Stage.REDEMPTION
         start = last_changed or (expires + timedelta(days=policy.grace_days) if expires else None)
         if start:
-            drop_day = start + timedelta(days=policy.redemption_days + policy.pending_delete_days)
+            drop_day = start + timedelta(days=policy.redemption_days + policy.pending_days)
             state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "redemption: owner may still restore"
         state.confidence = "MEDIUM"
@@ -185,7 +196,7 @@ def classify(
         # (expired-name auctions run in this window). Count from the real expiry.
         state.stage = Stage.GRACE
         drop_day = renewed_from + timedelta(
-            days=policy.grace_days + policy.redemption_days + policy.pending_delete_days
+            days=policy.grace_days + policy.redemption_days + policy.pending_days
         )
         state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = (f"expired {renewed_from:%Y-%m-%d} and auto-renewed by the registry; the registrar can still "
@@ -196,7 +207,7 @@ def classify(
     if expires and expires <= now:
         state.stage = Stage.GRACE
         drop_day = expires + timedelta(
-            days=policy.grace_days + policy.redemption_days + policy.pending_delete_days
+            days=policy.grace_days + policy.redemption_days + policy.pending_days
         )
         state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "expired, in grace: drop is a worst-case estimate; owner may renew"
@@ -206,7 +217,7 @@ def classify(
     state.stage = Stage.ACTIVE
     if expires:
         drop_day = expires + timedelta(
-            days=policy.grace_days + policy.redemption_days + policy.pending_delete_days
+            days=policy.grace_days + policy.redemption_days + policy.pending_days
         )
         state.estimated_drop = _at_drop_time(drop_day, policy)
         state.note = "active: drops only if not renewed"

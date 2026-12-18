@@ -129,7 +129,7 @@ dropcatch watch -f shortlist.csv --registrar dynadot --min-score 95
 | Grace | 0–45 days | yes, renew |
 | Redemption | 30 days | yes, restore for a fee |
 | **Pending delete** | **5 days** | **no: the drop date is fixed** |
-| Dropped | in the registry's daily delete batch (~19:00 UTC for Verisign) | first to register wins |
+| Dropped | in the registry's daily delete batch (~12:15 UTC for Verisign .com/.net) | first to register wins |
 
 The checker's confidence label follows from that: **HIGH** once pending delete
 has started, **MEDIUM** in redemption, **LOW** in grace, **PROJECTED** before
