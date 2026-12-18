@@ -41,6 +41,15 @@ METRIC_FIELDS = {"numberOfBids": "bids", "price": "auction_price", "valuation": 
 _TYPE = {"bid": 1, "buynow": 2, "closeout": 3, "offer": 4}
 
 
+def other_tlds(n) -> dict:
+    """GoDaddy's exactMatchTlds (from Estibot) counts every extension where the exact name is registered, this
+    one included (184,000 of 273,000 closeouts show 1). The app shows other extensions, as its own lookups do."""
+    if n is None or n == "":
+        return {}
+    n = int(_num(n))
+    return {"tlds": max(0, n - 1), "tlds_all": n, "tld_source": "estibot"}
+
+
 def _value(raw: str):
     raw = raw.strip()
     if raw.startswith('"'):
@@ -232,7 +241,7 @@ class FeedService:
             d = details.get(r["domain"], {})
             rows.append({**r, "auction": d.get("auctionType"), "price": d.get("price"), "bids": d.get("numberOfBids"),
                          "value": d.get("valuation"), "ends": d.get("auctionEndTime"), "age": d.get("domainAge"),
-                         "link": d.get("link")})
+                         "link": d.get("link"), **other_tlds(d.get("exactMatchTlds"))})
         return {"total": res["total"], "grades": res["grades"], "rows": rows}
 
     async def run(self) -> dict:

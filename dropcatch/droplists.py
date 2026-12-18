@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import httpx
 
 from .db import DB, now_iso
+from .tldcount import count_rows
 from .names import clean
 from .notify import Notifier
 
@@ -33,7 +34,7 @@ DEFAULT_SOURCES = [
     {"name": "WhoisFreaks free feed: expiring", "url": WF + "0-latest-free-expired-domains.csv", "kind": "expiring",
      "enabled": True},
 ]
-DEFAULTS = {"enabled": False, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "email": True,
+DEFAULTS = {"enabled": False, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
             "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75}
 KINDS = ("dropped", "expiring")
 MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
@@ -111,6 +112,7 @@ class DropListService:
         cfg["watch_min"] = min(100, max(0, cfg["watch_min"]))
         cfg["top"] = min(5000, max(1, cfg["top"]))
         cfg["check_top"] = min(2000, max(0, cfg["check_top"]))
+        cfg["tld_top"] = min(1000, max(0, cfg["tld_top"]))
         if cfg["auto_register"] or cfg["watch_expiring"]:
             self.watcher.pool.get(cfg["registrar"] or "dryrun")  # KeyError if no such account
         self.db.set_setting("droplists", cfg)
@@ -253,6 +255,8 @@ class DropListService:
             res = await asyncio.to_thread(self._score, names, cfg)
             rows = res["rows"]
             await self.check(rows, cfg["check_top"])
+            # other extensions of the same name: free and expiring names only, the rest are someone else's
+            await count_rows(self.rdap, [r for r in rows if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
             bought, watched = await self._act(rows, cfg)
             free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
             state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),

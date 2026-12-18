@@ -23,6 +23,7 @@ from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
+from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..feeds import FeedService
 from ..names import clean
@@ -47,12 +48,13 @@ class Services:
         self.scores = ScoreService(db, self.rdap)
         self.feed = FeedService(db, self.scores, self.watcher, self.notifier)
         self.drops = DropListService(db, self.scores, self.watcher, self.notifier, self.rdap)
+        self.closeouts = CloseoutService(db, self.scores, self.pool, self.notifier, self.rdap)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
-                                                         self.drops)]
+                                                         self.drops, self.closeouts)]
 
     async def stop(self):
         for t in self.tasks:
@@ -513,7 +515,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ settings
     @app.get("/api/settings")
     def get_settings():
-        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists"))}
+        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists", "closeouts"))}
         for k in ("smtp", "sedo", "godaddy_auctions"):
             s[k] = mask(s[k])
         return s
@@ -521,7 +523,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.put("/api/settings")
     async def put_settings(body: dict = Body(...)):
         for k, v in body.items():
-            if k not in db.all_settings() or k.startswith(("feed_", "droplists")):
+            if k not in db.all_settings() or k.startswith(("feed_", "droplists", "closeouts")):
                 continue
             old = db.setting(k)
             if isinstance(v, dict) and isinstance(old, dict):
@@ -551,6 +553,38 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if svc.feed.running:
             raise HTTPException(409, "already running")
         asyncio.create_task(svc.feed.run())
+        await asyncio.sleep(0)
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ expired closeouts (GoDaddy, Dynadot)
+    @app.get("/api/closeouts")
+    def closeouts_get(rows: bool = False):
+        st = svc.closeouts.state()
+        if not rows:
+            st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
+        return {"config": svc.closeouts.config(), "state": st, "sources": CLOSEOUT_SOURCES,
+                "dynadot_account": bool(db.account("dynadot"))}
+
+    @app.put("/api/closeouts")
+    def closeouts_put(body: dict = Body(...)):
+        try:
+            return svc.closeouts.save_config(body)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e).strip("'")) from e
+
+    @app.post("/api/closeouts/run")
+    async def closeouts_run(body: dict = Body(...)):
+        source = str(body.get("source", ""))
+        if source not in CLOSEOUT_SOURCES:
+            raise HTTPException(400, "source must be godaddy or dynadot")
+        if source in svc.closeouts.running:
+            raise HTTPException(409, "already running")
+        if source == "dynadot":
+            try:
+                svc.closeouts.dynadot_key()
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        asyncio.create_task(svc.closeouts.run(source))
         await asyncio.sleep(0)
         return {"ok": True}
 
