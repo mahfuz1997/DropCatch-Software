@@ -68,7 +68,7 @@ async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None) ->
     res = dict(await asyncio.gather(*(one(t) for t in others)))
     taken = sorted(t for t, v in res.items() if v)
     return {"tlds": len(taken), "tld_list": taken, "tld_checked": sum(v is not None for v in res.values()),
-            "tld_of": len(others), "tld_bonus": bonus(taken)}
+            "tld_of": len(others), "tld_bonus": bonus(taken), "tld_answered": sorted(t for t, v in res.items() if v is not None)}
 
 
 async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 8) -> None:
@@ -83,3 +83,22 @@ async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 8) -
     from . import dnscount  # the quick count over the top 50 extensions runs alongside the precise one
     await asyncio.gather(asyncio.gather(*(one(r) for r in todo)),
                          dnscount.count_rows(getattr(rdap, "_client", None), rows, limit))
+    for r in rows[:max(0, limit)]:
+        merge(r)
+
+
+def merge(r: dict) -> None:
+    """One count for the TLDs column: the registry answer where a registry answered (exact), DNS for the rest of
+    the top 50 (approximate). tlds / all_list / all_checked / all_of; the registry-only fields stay as they are."""
+    if r.get("tld_list") is None or r.get("tld_answered") is None:
+        return
+    from .dnscount import TOP_TLDS
+    reg_ans, reg_taken = set(r["tld_answered"]), set(r["tld_list"])
+    dns_ans, dns_taken = set(r.get("dns_answered") or []), set(r.get("dns_list") or [])
+    own = r["domain"].rsplit(".", 1)[-1]
+    taken = reg_taken | {t for t in dns_taken if t not in reg_ans}
+    order = {t: i for i, t in enumerate((*L.CHECK_TLDS, *TOP_TLDS))}
+    r["all_list"] = sorted(taken, key=lambda t: order.get(t, 999))
+    r["all_checked"] = len(reg_ans | dns_ans)
+    r["all_of"] = len({*L.CHECK_TLDS, *(TOP_TLDS if "dns_answered" in r else ())} - {own})
+    r["tlds"] = len(taken)

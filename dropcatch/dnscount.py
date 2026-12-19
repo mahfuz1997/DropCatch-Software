@@ -73,7 +73,8 @@ class DnsCounter:
         res = dict(zip(others, await asyncio.gather(*(self._q(f"{sld}.{t}") for t in others))))
         taken = sorted((t for t, v in res.items() if v), key=self.tlds.index)
         return {"dns_tlds": len(taken), "dns_list": taken, "dns_checked": sum(v is not None for v in res.values()),
-                "dns_of": len([t for t in self.tlds if t != tld])}
+                "dns_of": len([t for t in self.tlds if t != tld]),
+                "dns_answered": [t for t, v in res.items() if v is not None]}
 
 
 async def count_rows(client: httpx.AsyncClient | None, rows: list[dict], limit: int) -> None:

@@ -56,3 +56,16 @@ def test_bonus_for_major_extensions_is_shown_beside_the_score_not_in_it():
     assert _bonus_note({"tld_bonus": 0, "tld_list": []}) == ""
     # the score itself does not change with the extensions found
     assert score_domain("pubfleet.com").score == score_domain("pubfleet.com", metrics={"taken_list": ["ai", "io"]}).score
+
+
+def test_one_count_for_the_tlds_column_registry_first_then_dns():
+    r = {"domain": "krbf.com", "tld_list": ["org"], "tld_answered": ["net", "org", "io", "ai", "co", "info"],
+         "dns_list": ["org", "xyz", "de", "net"], "dns_answered": ["net", "org", "xyz", "de", "us", "uk"]}
+    tldcount.merge(r)
+    # .net: the registry said free, so DNS's "taken" does not count; .xyz and .de come from DNS
+    assert r["all_list"] == ["org", "xyz", "de"] and r["tlds"] == 3
+    assert r["all_checked"] == 10  # net org io ai co info at the registries, xyz de us uk over DNS
+    assert r["all_of"] == 49
+    plain = {"domain": "x.com", "tld_list": [], "tld_answered": ["net"]}
+    tldcount.merge(plain)
+    assert plain["tlds"] == 0 and plain["all_of"] == len(tldcount.L.CHECK_TLDS) - 1

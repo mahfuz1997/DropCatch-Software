@@ -632,16 +632,17 @@ function bonusTag(r) {
 // the registries, and says how many answered.
 function tldCell(r) {
   if (r.tlds === undefined || r.tlds === null) return `<td class="muted" title="Not counted: only the best names are looked up">–</td>`;
+  const n = +r.tlds;
+  const color = n >= 5 ? "var(--ok,#13915f)" : n >= 2 ? "inherit" : "var(--muted,#888)";
+  if (Array.isArray(r.all_list)) {  // one count: registries where they answer (exact), DNS for the rest of the top 50
+    const tip = `Taken in ${n} of the ${r.all_checked} extensions that answered${r.all_list.length ? ": ." + r.all_list.join(", .") : ""}.`
+      + ` .net .org .io .ai .co .info .biz .app are asked at their registries (exact); the rest of the top 50 over DNS (a name registered without nameservers reads as free).`
+      + (r.all_checked < r.all_of ? ` ${r.all_of - r.all_checked} didn't answer.` : "") + (tldBonus(r) ? ` Bonus +${tldBonus(r)} beside the score (not in it).` : "");
+    return `<td class="mono" title="${esc(tip)}" style="white-space:nowrap"><b style="color:${color}">${n}</b><span class="muted">/${r.all_checked}</span></td>`;
+  }
   const tip = r.tld_list ? `Other extensions taken (of .com .net .org .io .ai .co .info .biz .us .app): ${r.tld_list.join(", ") || "none"}${r.tld_checked < r.tld_of ? ` (${r.tld_of - r.tld_checked} registries didn't answer)` : ""}${tldBonus(r) ? `. Bonus +${tldBonus(r)} (shown beside the score, not in it)` : ""}`
     : `Registered in ${r.tlds} other extension(s), any extension (Estibot's count in GoDaddy's file)`;
-  const n = +r.tlds;
-  return `<td class="mono" title="${esc(tip)}"><b style="color:${n >= 5 ? "var(--ok,#13915f)" : n >= 2 ? "inherit" : "var(--muted,#888)"}">${n}</b>${r.tld_list && r.tld_checked < r.tld_of ? `<span class="muted">/${r.tld_checked}</span>` : ""}${dnsLine(r)}</td>`;
-}
-// The quick count over the 50 most-used extensions (DNS): approximate, so shown apart from the registry count.
-function dnsLine(r) {
-  if (r.dns_tlds === undefined || r.dns_tlds === null) return "";
-  const tip = `About ${r.dns_tlds} of the top 50 extensions have this name in DNS${r.dns_list && r.dns_list.length ? ": ." + r.dns_list.join(", .") : ""}. Approximate: asked of a public DNS resolver, not the registries (${r.dns_checked} of ${r.dns_of} answered; a name registered without nameservers reads as free).`;
-  return `<div class="muted" style="font-size:11px;white-space:nowrap" title="${esc(tip)}">≈${r.dns_tlds} of top 50</div>`;
+  return `<td class="mono" title="${esc(tip)}"><b style="color:${color}">${n}</b>${r.tld_list && r.tld_checked < r.tld_of ? `<span class="muted">/${r.tld_checked}</span>` : ""}</td>`;
 }
 const DROP_ST = { available: "free now", taken: "taken", expired: "expired (grace)", redemption: "redemption", pending_delete: "pending delete", unknown: "unknown", "not checked": "not checked", secured: "registered", registering: "registering", lost: "lost" };
 PAGE.drops = {
@@ -719,7 +720,7 @@ PAGE.drops = {
       b.disabled = true; b.textContent = "Watching"; toast(`Watching ${b.dataset.dwatch}: you'll get an email when it drops`);
     })));
     $("#dr-csv").onclick = () => {
-      const csvRows = [["domain", "score", "grade", "bonus", "tlds_taken", "tlds_list", "top50_dns", "top50_dns_list", "type", "registry", "drops", "list", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, (r.tld_list || []).join(" "), r.dns_tlds ?? "", (r.dns_list || []).join(" "), r.type, r.status, r.drop, r.source, r.verdict])];
+      const csvRows = [["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "list", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop, r.source, r.verdict])];
       const blob = new Blob([csvRows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "daily-drops.csv"; a.click();
     };
