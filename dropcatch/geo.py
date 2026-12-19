@@ -53,6 +53,9 @@ FIND_SOURCES = {"drops": "Daily drop lists", "godaddy_closeouts": "GoDaddy close
 DEFAULTS = {"sources": {"drops": True, "godaddy_closeouts": True, "dynadot": True, "godaddy_auctions": True},
             "check_top": 300, "keep": 5000, "enabled": False, "hour_utc": 16}
 _NOT_MODIFIER = L.FUNCTION_WORDS - {"and"}
+# Words that follow a possessive place: "atlantas top latin dj" is Atlanta's top Latin DJ, not "stop latin dj".
+_AFTER_POSSESSIVE = {"top", "best", "finest", "premier", "leading", "favorite", "favourite", "own",
+                     "first", "number", "original", "local", "trusted", "elite", "luxury", "budget"}
 
 # Place names that are first of all everyday words or first names: a hit is usually not about the place.
 COMMON = {
@@ -243,19 +246,23 @@ class Index:
         best = None
         for i in range(3, len(s) - 1):
             place, rest = s[:i], s[i:]
-            p = self.places.get(place)
+            p, owner = self.places.get(place), place
+            if p is None and place.endswith("s") and not place.endswith("ss") and place[:-1] in self.places:
+                q = self.places[place[:-1]]  # possessive: "atlantas" = atlanta's, for well-known places only
+                if q[2] >= 50000 and not q[4] and not doubtful(place[:-1], q[0], q[2]):
+                    p, owner = q, place[:-1]
             if p is None:
                 continue
             ph = self.phrase(rest)
-            if not ph:
+            if not ph or (owner != place and (len(ph) < 2 or ph[0] not in _AFTER_POSSESSIVE)):
                 continue
             if len(ph) > 1 and len(place + ph[0]) > len(place) + 1 and place + ph[0] in _ENGLISH():
                 continue  # the place is the start of a longer word: "mito" + "sis" is mitosis
-            weak = doubtful(place, p[0], p[2])
+            weak = doubtful(owner, p[0], p[2])
             # a sure place beats a doubtful one, then the longer ("caymanislands" over "cayman"), then the bigger
             key = (not weak, not p[4], len(place), p[2])
             if best is None or key > best[0]:
-                best = (key, place, p, ph, weak)
+                best = (key, owner, p, ph, weak)
         if best is None:
             return None
         _, place, (kind, cc, pop, region, common), ph, weak = best

@@ -38,6 +38,10 @@ def test_city_first_only_and_no_match_without_a_place_or_service(db):
     assert idx.match("divinginbali") is None
     assert idx.match("sydneyanddonalwedding") is None  # place "and" a person's name: a couple, not a business
     assert idx.match("parisfoodandwine")["service"] == "food and wine"
+    m = idx.match("atlantastoplatindj")  # Atlanta's top Latin DJ
+    assert (m["place"], m["service"]) == ("atlanta", "top latin dj")
+    assert idx.match("londonsbestplumber")["service"] == "best plumber"
+    assert idx.match("miamiscuba")["place"] == "miami"  # no possessive unless a "top/best..." word follows
     for name in ("mitosisproperties", "semperclothing", "caringsenioradvisors"):  # the "place" starts a longer word
         assert idx.match(name) is None, name
     for name in ("facebook", "interiorand", "austin"):
