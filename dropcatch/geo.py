@@ -265,6 +265,11 @@ class Index:
 
 
 class GeoService:
+    # Another finder (words.WordService) reuses the whole scan by changing these and hit().
+    CONFIG_KEY, STATE_KEY = "geo", "geo_state"
+    VALUE, HIT = "geo", "place"  # the ranking field, and the field every match has
+    LABEL = "city + service"
+
     def __init__(self, db: DB, scores, rdap, drops, closeouts, feed):
         self.db, self.scores, self.rdap = db, scores, rdap
         self.drops, self.closeouts, self.feed = drops, closeouts, feed
@@ -274,7 +279,7 @@ class GeoService:
 
     # ---------------------------------------------------------------- settings and state
     def config(self) -> dict:
-        cfg = {**DEFAULTS, **(self.db.setting("geo") or {})}
+        cfg = {**DEFAULTS, **(self.db.setting(self.CONFIG_KEY) or {})}
         cfg["sources"] = {**DEFAULTS["sources"], **(cfg.get("sources") or {})}
         return cfg
 
@@ -291,11 +296,11 @@ class GeoService:
                 cfg[k] = n
             elif k == "enabled":
                 cfg[k] = bool(v)
-        self.db.set_setting("geo", cfg)
+        self.db.set_setting(self.CONFIG_KEY, cfg)
         return cfg
 
     def state(self, rows: bool = True) -> dict:
-        st = self.db.setting("geo_state") or {}
+        st = self.db.setting(self.STATE_KEY) or {}
         out = {}
         for part in ("find", "paste"):
             x = dict(st.get(part) or {})
@@ -305,9 +310,9 @@ class GeoService:
         return out
 
     def _save(self, part: str, value: dict) -> None:
-        st = self.db.setting("geo_state") or {}
+        st = self.db.setting(self.STATE_KEY) or {}
         st[part] = value
-        self.db.set_setting("geo_state", st)
+        self.db.set_setting(self.STATE_KEY, st)
 
     def index(self) -> Index:
         if self._index is None:
@@ -463,29 +468,30 @@ class GeoService:
         return got
 
     # ---------------------------------------------------------------- find: scan today's lists
+    def hit(self, domain: str) -> dict | None:
+        """What this finder sees in a name (place and service, with its geo value), or None."""
+        m = self.index().match(domain.partition(".")[0])
+        return {**m, "geo": geo_value(m, domain)} if m else None
+
     def _match_all(self, items: dict[str, dict]) -> dict[str, dict]:
-        idx = self.index()
         out = {}
         for d, info in items.items():
-            sld, _, tld = d.partition(".")
-            m = idx.match(sld)
+            m = self.hit(d)
             if m:
-                out[d] = {**info, **m, "geo": geo_value(m, d)}
+                out[d] = {**info, **m}
         return out
 
     def _scan_file(self, path: str, source: str, kind: str) -> tuple[int, dict[str, dict]]:
         from .feeds import other_tlds, read_records
-        idx = self.index()
         n, out = 0, {}
         for r in read_records(path):
             n += 1
             d = r["domainName"]
-            m = idx.match(d.partition(".")[0])
+            m = self.hit(d)
             if m:
                 out[d] = {"source": source, "kind": kind, "price": r.get("price"), "value": r.get("valuation"),
                           "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
-                          "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m,
-                          "geo": geo_value(m, d)}
+                          "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m}
         return n, out
 
     async def _download_file(self, url: str) -> str:
@@ -541,8 +547,8 @@ class GeoService:
             state.update(ok=True, finished=now_iso(), total=sum(r.get("names", 0) for r in report), found=len(found),
                          rows=rows, sources=report, message="")
         except Exception as e:  # noqa: BLE001 - shown in the UI; the old list stays
-            log.exception("city + service scan failed")
-            old = (self.db.setting("geo_state") or {}).get("find") or {}
+            log.exception("%s scan failed", self.LABEL)
+            old = (self.db.setting(self.STATE_KEY) or {}).get("find") or {}
             state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__,
                          rows=old.get("rows", []), sources=old.get("sources", []))
         finally:
@@ -590,7 +596,7 @@ class GeoService:
             rows.append({**r, **info, "status": info.get("status") or (
                 "for sale" if info.get("kind") == "closeout" else "auction" if info.get("kind") == "auction"
                 else "not checked")})
-        rows.sort(key=lambda r: (-r.get("geo", 0), -r["score"]))
+        rows.sort(key=lambda r: (-r.get(self.VALUE, 0), -r["score"]))
         return rows[:keep]
 
     async def check(self, rows: list[dict], limit: int) -> None:
@@ -630,12 +636,12 @@ class GeoService:
             found = await asyncio.to_thread(self._match_all, items)
             self.progress["paste"] = f"Scoring {len(names):,} names…"
             rows = await asyncio.to_thread(self._score_paste, names, found)
-            top = [r for r in rows if r.get("place")] if check else []
+            top = [r for r in rows if r.get(self.HIT)] if check else []
             self.progress["paste"] = f"Asking the registry about {min(len(top), cfg['check_top'])} names…"
             await self.check(top, cfg["check_top"])
             state.update(ok=True, finished=now_iso(), total=len(names), found=len(found), rows=rows, message="")
         except Exception as e:  # noqa: BLE001 - shown in the UI
-            log.exception("city + service paste failed")
+            log.exception("%s paste failed", self.LABEL)
             state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__, rows=[])
         finally:
             self.running.discard("paste")
@@ -649,7 +655,7 @@ class GeoService:
         for r in res["rows"]:
             info = found.get(r["domain"]) or {"source": "pasted", "kind": "pasted"}
             rows.append({**r, **info, "status": "not checked"})
-        rows.sort(key=lambda r: (r.get("place") is None, -r.get("geo", 0), -r["score"]))
+        rows.sort(key=lambda r: (r.get(self.HIT) is None, -r.get(self.VALUE, 0), -r["score"]))
         return rows[:MAX_PASTE]
 
     # ---------------------------------------------------------------- daily scan
@@ -658,7 +664,7 @@ class GeoService:
         if not cfg["enabled"]:
             return False
         now = now or datetime.now(timezone.utc)
-        last = ((self.db.setting("geo_state") or {}).get("find") or {}).get("started", "")
+        last = ((self.db.setting(self.STATE_KEY) or {}).get("find") or {}).get("started", "")
         return now.hour >= cfg["hour_utc"] and not last.startswith(now.date().isoformat())
 
     async def loop(self) -> None:
@@ -667,5 +673,5 @@ class GeoService:
                 if self.due():
                     await self.run_find()
             except Exception:  # noqa: BLE001
-                log.exception("city + service loop failed")
+                log.exception("%s loop failed", self.LABEL)
             await asyncio.sleep(60)

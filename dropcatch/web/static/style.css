@@ -206,9 +206,9 @@ th.sortable.asc::after { content: "▲"; opacity: 1; }
 th.sortable.desc::after { content: "▼"; opacity: 1; }
 
 /* placeholders while a page's first data loads */
-#dr-stats:empty, #co-stats:empty, #geo-stats:empty, #sc-stats:empty { min-height: 66px; border-radius: 8px; }
+#dr-stats:empty, #co-stats:empty, #geo-stats:empty, #wd-stats:empty, #sc-stats:empty { min-height: 66px; border-radius: 8px; }
 #dr-list:empty, #co-list:empty, #geo-body:empty { min-height: 320px; }
-#dr-stats:empty, #co-stats:empty, #geo-stats:empty, #dr-list:empty, #co-list:empty, #geo-body:empty {
+#dr-stats:empty, #co-stats:empty, #geo-stats:empty, #wd-stats:empty, #dr-list:empty, #co-list:empty, #geo-body:empty, #wd-body:empty {
   background: linear-gradient(90deg, var(--panel2) 25%, color-mix(in srgb, var(--panel2) 60%, var(--panel)) 50%, var(--panel2) 75%);
   background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }

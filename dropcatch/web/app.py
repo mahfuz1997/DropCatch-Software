@@ -28,6 +28,7 @@ from ..droplists import DropListService
 from ..feeds import FeedService
 from .. import geo as GEO
 from ..geo import GeoService
+from .. import words as WORDS
 from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
 
@@ -52,12 +53,13 @@ class Services:
         self.drops = DropListService(db, self.scores, self.watcher, self.notifier, self.rdap)
         self.closeouts = CloseoutService(db, self.scores, self.pool, self.notifier, self.rdap)
         self.geo = GeoService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
+        self.words = WORDS.WordService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
-                                                         self.drops, self.closeouts, self.geo)]
+                                                         self.drops, self.closeouts, self.geo, self.words)]
 
     async def stop(self):
         for t in self.tasks:
@@ -632,6 +634,40 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if not names:
             raise HTTPException(400, "no domain names found in the text")
         asyncio.create_task(svc.geo.run_paste(text, bool(body.get("check", True))))
+        await asyncio.sleep(0)
+        return {"ok": True, "names": len(names)}
+
+    # ------------------------------------------------------------------ dictionary-word names
+    @app.get("/api/words")
+    def words_get(rows: bool = False):
+        return _fast_json({"config": svc.words.config(), "state": svc.words.state(rows=rows),
+                           "sources": GEO.FIND_SOURCES, "dynadot_account": bool(db.account("dynadot")),
+                           "lists": svc.words.lists_summary(), "langs": WORDS.LANGS})
+
+    @app.put("/api/words")
+    def words_put(body: dict = Body(...)):
+        try:
+            return svc.words.save_config(body)
+        except (KeyError, ValueError, TypeError) as e:
+            raise _geo_err(e) from e
+
+    @app.post("/api/words/find")
+    async def words_find():
+        if "find" in svc.words.running:
+            raise HTTPException(409, "already running")
+        asyncio.create_task(svc.words.run_find())
+        await asyncio.sleep(0)
+        return {"ok": True}
+
+    @app.post("/api/words/paste")
+    async def words_paste(body: dict = Body(...)):
+        if "paste" in svc.words.running:
+            raise HTTPException(409, "already running")
+        text = str(body.get("text") or "")
+        names = GEO.parse_pasted(text)
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        asyncio.create_task(svc.words.run_paste(text, bool(body.get("check", True))))
         await asyncio.sleep(0)
         return {"ok": True, "names": len(names)}
 

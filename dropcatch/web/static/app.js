@@ -6,7 +6,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ACCENTS = ["#2f6fed", "#13915f", "#d9480f", "#9c36b5", "#c2255c"];
 const PAGES = {
-  drops: "Daily drops", closeouts: "Expired closeouts", geo: "City + service", race: "Manual race", schedule: "Scheduled windows", watch: "Auto-register",
+  drops: "Daily drops", closeouts: "Expired closeouts", geo: "City + service", words: "Dictionary words", race: "Manual race", schedule: "Scheduled windows", watch: "Auto-register",
   score: "Domain scoring", rules: "Scoring rules",
   prices: "Price alerts", check: "Availability checker", accounts: "Registrar accounts", settings: "Settings",
 };
@@ -20,6 +20,7 @@ const S = {
   co: { src: "godaddy", min: 0, q: "", tld: "", maxp: 0, mintld: 0, sort: "score" },
   geo: { view: "find", min: 0, mingeo: 0, q: "", cat: "", kind: "", cc: "", st: "", sort: "geo", weak: false, free: false,
     pq: "", pkind: "", pcc: "", pmin: 0, pshow: "", poff: 0, sq: "", scat: "" },
+  wd: { view: "find", min: 0, minwv: 0, q: "", st: "", sort: "wv", lang: "", wk: "", infl: false, pall: false, pst: "" },
 };
 
 // ---------------------------------------------------------------- helpers
@@ -122,7 +123,7 @@ Object.defineProperty(Element.prototype, "html", { set(v) { patch(this, v); }, c
 // Filters react while you type (no Enter needed). Only filter boxes are listed:
 // fields that save settings keep saving on change/blur as before.
 const LIVE_FILTERS = new Set(["sc-q", "dr-q", "dr-min", "dr-mintld", "co-q", "co-min", "co-maxp", "co-mintld",
-  "gf-q", "gf-geo", "gf-min", "gp-q", "gl-q", "gl-min", "gs-q"]);
+  "gf-q", "gf-geo", "gf-min", "gp-q", "gl-q", "gl-min", "gs-q", "wd-q", "wd-wv", "wd-min", "wp-q"]);
 document.addEventListener("input", (e) => {
   const el = e.target;
   if (!LIVE_FILTERS.has(el.id)) return;
@@ -180,6 +181,9 @@ const COLS = {
   geo: { domain: [(r) => r.domain, 1], geo: [(r) => r.geo ?? null, -1], score: [(r) => r.score, -1], place: [(r) => r.pop ?? null, -1], service: [(r) => r.service, 1],
     where: [(r) => r.kind, 1], status: [(r) => r.status, 1], "drop / ends": [(r) => r.drop || r.ends || null, 1], tlds: [(r) => r.tlds ?? null, -1] },
   gpaste: { domain: [(r) => r.domain, 1], geo: [(r) => r.geo ?? null, -1], score: [(r) => r.score, -1], place: [(r) => r.pop ?? null, -1], service: [(r) => r.service, 1], status: [(r) => r.status, 1] },
+  words: { domain: [(r) => r.domain, 1], "word value": [(r) => r.wv ?? null, -1], score: [(r) => r.score, -1], word: [(r) => r.word, 1],
+    where: [(r) => r.kind, 1], status: [(r) => r.status, 1], "drop / ends": [(r) => r.drop || r.ends || null, 1], tlds: [(r) => r.tlds ?? null, -1] },
+  wpaste: { domain: [(r) => r.domain, 1], "word value": [(r) => r.wv ?? null, -1], score: [(r) => r.score, -1], word: [(r) => r.word || null, 1], status: [(r) => r.status, 1] },
   score: { domain: [(r) => r.domain, 1], score: [(r) => r.score, -1], type: [(r) => r.type, 1], words: [(r) => (Array.isArray(r.words) ? r.words.length : String(r.words || "").split(" ").length), 1],
     tlds: [(r) => r.tlds ?? null, -1], "godaddy auction": [(r) => r.bids ?? null, -1], verdict: [(r) => r.verdict, 1] },
 };
@@ -216,7 +220,8 @@ document.addEventListener("click", (e) => {
 
 // Filters, tabs and views are remembered between visits and app restarts.
 const KEEP = { drops: ["view", "min", "q", "tld", "mintld"], co: ["src", "min", "q", "tld", "maxp", "mintld", "sort"],
-  geo: ["view", "min", "mingeo", "q", "cat", "kind", "cc", "st", "sort", "weak", "pall", "pst"] };
+  geo: ["view", "min", "mingeo", "q", "cat", "kind", "cc", "st", "sort", "weak", "pall", "pst"],
+  wd: ["view", "min", "minwv", "q", "st", "sort", "lang", "wk", "infl", "pall", "pst"] };
 function restoreFilters() {
   try {
     const saved = JSON.parse(localStorage.dcFilters || "{}");
@@ -266,7 +271,7 @@ async function boot() {
 // Load the big lists in the background after sign-in, so the first visit to
 // each page is already instant.
 async function prefetch() {
-  for (const [k, path] of [["drops", "/api/drops?rows=true"], ["closeouts", "/api/closeouts?rows=true"], ["geo", "/api/geo?rows=true"]]) {
+  for (const [k, path] of [["drops", "/api/drops?rows=true"], ["closeouts", "/api/closeouts?rows=true"], ["geo", "/api/geo?rows=true"], ["words", "/api/words?rows=true"]]) {
     if (CACHE[k] || S.page === k) continue;
     try { CACHE[k] = await api(path, { quiet: true }); } catch { /* the page loads it on its own */ }
   }
@@ -1243,6 +1248,146 @@ PAGE.geo = {
     $$("[data-son]").forEach((c) => (c.onchange = run(async () => { await api("/api/geo/services/" + encodeURIComponent(c.dataset.son), { method: "PATCH", body: { enabled: c.checked } }); c.closest(".pill").style.opacity = c.checked ? 1 : 0.45; })));
     $$("[data-sdel]").forEach((b) => (b.onclick = run(async () => { await api("/api/geo/services/" + encodeURIComponent(b.dataset.sdel), { method: "DELETE" }); await refresh(); })));
     $("#gs-addbtn").onclick = run(async () => { const res = await api("/api/geo/services", { method: "POST", body: { text: $("#gs-add").value, category: $("#gs-addcat").value } }); toast(`${res.added} services added`); await refresh(); });
+  },
+};
+
+// ---------------------------------------------------------------- dictionary words
+const wordBadge = (v) => `<b class="mono" style="color:${v >= 80 ? "var(--ok,#13915f)" : v >= 60 ? "inherit" : "var(--muted,#888)"}" title="Word value: one word over two, English, how common the words are, length, extension">${v ?? ""}</b>`;
+const wordWhere = (x) => x.kind === "closeout" ? `${x.source === "dynadot" ? "Dynadot" : "GoDaddy"} closeout ${esc(cash(x.price))}` : x.kind === "auction" ? `GoDaddy auction ${esc(x.price ?? "")}${x.bids ? `, ${x.bids} bids` : ""}` : x.kind === "dropped" ? "dropped" : x.kind === "expiring" ? "expiring" : "pasted";
+const wordCell = (x, langs) => `${esc(x.word)} <span class="muted" style="font-size:12px">${esc(langs[x.lang] || x.lang)} · ${esc(x.wkind)}${x.inflected ? " · plural/-ing/-ed form" : ""}</span>`;
+const wordOk = (x, w) => (w.infl || !x.inflected) && (!w.lang || x.lang === w.lang) && (!w.wk || x.wkind === w.wk);
+PAGE.words = {
+  async render() {
+    $("#page").innerHTML = `<div class="stack"><div id="wd-stats"></div><div class="card"><div class="tabs">
+      ${[["find", "Find in expired domains"], ["paste", "Paste a list"], ["lists", "Languages"]].map(([k, l]) => `<span class="tab ${S.wd.view === k ? "on" : ""}" data-wv="${k}">${l}</span>`).join("")}</div>
+      <p class="muted" style="margin:6px 0 0">Expired domains that are <b>one real word</b> (Harbor.com, Lantern.net) or <b>two real words joined</b> (BlueFox.com, SmartLane.com), in English or Spanish, French, German, Italian, Portuguese and Dutch, found in the lists the app checks (daily drops, GoDaddy and Dynadot closeouts, GoDaddy's expired auctions) or in a list you paste. Plurals, -ing and past (-ed) forms are hidden unless you show them. Ranked by <b>word value</b> (one word over two, English, how common the words are, length, extension).</p>
+      <div id="wd-body"></div></div>`;
+    $$("[data-wv]").forEach((t) => (t.onclick = () => { S.wd.view = t.dataset.wv; saveFilters(); PAGE.words.render(); }));
+    if (CACHE.words) PAGE.words.load(CACHE.words).catch(() => {}); // last data first, so the page is instant
+    await PAGE.words.load();
+  },
+  async load(cached) {
+    if (!$("#wd-body")) return;
+    const r = cached || (CACHE.words = await api("/api/words?rows=true"));
+    S.wd.data = r;
+    const f = r.state.find || {}, rows = f.rows || [], w = S.wd;
+    const base = rows.filter((x) => w.infl || !x.inflected);
+    $("#wd-stats").html = stats([["Found in today's lists", base.length, "ok"], ["One word", base.filter((x) => x.wkind === "one word").length],
+      ["Two words", base.filter((x) => x.wkind === "two words").length], ["Free now", base.filter((x) => x.status === "available").length],
+      ["Dropping soon", base.filter((x) => ["expired", "redemption", "pending_delete"].includes(x.status)).length]]);
+    (({ find: PAGE.words.find, paste: PAGE.words.paste, lists: PAGE.words.lists })[w.view] || PAGE.words.find)();
+    clearTimeout(S.wdTimer);
+    if (r.state.find.running || (r.state.paste || {}).running) S.wdTimer = setTimeout(() => S.page === "words" && PAGE.words.load(), 2500);
+  },
+  filters(w, r, rows, idp) {
+    const langs = [...new Set(rows.map((x) => x.lang))];
+    return `<label class="inline">Language <select id="${idp}-lang"><option value="">all</option>${langs.map((k) => `<option value="${k}" ${w.lang === k ? "selected" : ""}>${esc(r.langs[k] || k)}</option>`).join("")}</select></label>
+      <label class="inline">Words <select id="${idp}-wk">${[["", "one or two"], ["one word", "one word"], ["two words", "two words"]].map(([k, l]) => `<option value="${k}" ${w.wk === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="inline" title="gardens, wedding (wed), baked (bake): word forms rather than dictionary entries"><input type="checkbox" id="${idp}-infl" ${w.infl ? "checked" : ""}> Show plurals, -ing and -ed forms</label>`;
+  },
+  bindFilters(w, idp, re) {
+    $(`#${idp}-lang`).onchange = (e) => { w.lang = e.target.value; re(); };
+    $(`#${idp}-wk`).onchange = (e) => { w.wk = e.target.value; re(); };
+    $(`#${idp}-infl`).onchange = (e) => { w.infl = e.target.checked; PAGE.words.load(S.wd.data); };
+  },
+  find() {
+    const w = S.wd, r = w.data, f = r.state.find || {}, rows = f.rows || [], cfg = r.config;
+    const when = (t) => (t ? new Date(t).toLocaleString() : "");
+    let shown = rows.filter((x) => wordOk(x, w) && x.score >= w.min && (x.wv ?? 0) >= w.minwv && (!w.q || x.domain.includes(w.q))
+      && (!w.st || (w.st === "dropping" ? ["expired", "redemption", "pending_delete"].includes(x.status) : x.status === w.st)));
+    if (w.sort === "score") shown = [...shown].sort((a, b) => b.score - a.score);
+    if (w.sort === "price") shown = [...shown].sort((a, b) => (money(a.price) ?? 1e9) - (money(b.price) ?? 1e9));
+    if (w.sort === "short") shown = [...shown].sort((a, b) => a.domain.length - b.domain.length || b.wv - a.wv);
+    shown = colSort("words", shown);
+    const status = f.running ? `<b>Running now…</b> ${esc(f.progress || "")}` : f.finished ? (f.ok ? `Last scan ${when(f.finished)}: <b>${(f.total || 0).toLocaleString()}</b> names read, <b>${(f.found || 0).toLocaleString()}</b> dictionary-word names found.`
+      : `<span class="err">Last scan ${when(f.finished)} failed: ${esc(f.message)}</span>`) : `<span class="muted">Not scanned yet: press Scan now.</span>`;
+    const src = (f.sources || []).map((s) => `${esc(s.name)}: ${s.ok ? `${(s.found || 0).toLocaleString()} of ${(s.names || 0).toLocaleString()}` : `<span class="err">${esc(s.message)}</span>`}`).join(" · ");
+    const lim_words = lim("words", JSON.stringify([w.min, w.minwv, w.q, w.st, w.sort, w.lang, w.wk, w.infl, CSORT.words]), 2000, () => PAGE.words.find());
+    $("#wd-body").html = `<div class="card"><div class="row between"><h3 style="margin:0">Find in expired domains</h3><button class="btn primary" id="wd-scan" ${f.running ? "disabled" : ""}>Scan now</button></div>
+      <p style="margin:6px 0">${status}</p>${src ? `<p class="muted" style="margin-top:0">${src}</p>` : ""}
+      <div class="row gap wrap">${Object.entries(r.sources).map(([k, l]) => `<label class="inline"><input type="checkbox" data-wsrc="${k}" ${cfg.sources[k] ? "checked" : ""}> ${esc(l)}${k === "dynadot" && !r.dynadot_account ? ' <span class="muted">(add your Dynadot account first)</span>' : ""}</label>`).join("")}</div>
+      <div class="row gap wrap" style="margin-top:8px">
+        <label class="inline">Status <select id="wd-st">${[["", "all"], ["available", "free now"], ["dropping", "dropping soon"], ["for sale", "closeouts"], ["auction", "auctions"], ["taken", "taken"]].map(([k, l]) => `<option value="${k}" ${w.st === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        ${PAGE.words.filters(w, r, rows, "wd")}
+        <label class="inline">Word value at least <input id="wd-wv" type="number" min="0" max="100" value="${w.minwv}" style="width:60px"></label>
+        <label class="inline">Score at least <input id="wd-min" type="number" min="0" max="100" value="${w.min}" style="width:60px"></label>
+        <label class="inline">Contains <input id="wd-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(w.q)}" style="width:110px"></label>
+        <label class="inline">Sort <select id="wd-sort">${[["wv", "word value"], ["score", "score"], ["short", "shortest"], ["price", "lowest price"]].map(([k, l]) => `<option value="${k}" ${w.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <span class="muted">${shown.length.toLocaleString()} shown</span><button class="btn sm" id="wd-csv">Export CSV</button></div>
+      <div class="table-wrap" style="max-height:62vh"><table data-sk="words"><thead><tr><th>Domain</th><th>Word value</th><th>Score</th><th>Word</th><th>Where</th><th>Status</th><th>Drop / ends</th><th>TLDs</th></tr></thead><tbody>
+      ${shown.slice(0, lim_words).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${wordBadge(x.wv)}</td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
+        <td>${wordCell(x, r.langs)}</td><td class="muted" style="font-size:12px">${wordWhere(x)}</td>
+        <td>${esc(GEO_ST[x.status] || x.status)}</td><td class="muted" style="font-size:12px">${esc(String(x.drop || x.ends || "").slice(0, 16).replace("T", " "))}</td>${x.tlds !== undefined ? tldCell(x) : "<td></td>"}</tr>`).join("")
+      || `<tr><td colspan="8" class="muted">${rows.length ? "Nothing here at this filter." : "Scan the lists to see names."}</td></tr>`}${moreRow("words", shown.length, 2000, 8)}</tbody></table></div>
+      ${shown.length > 2000 ? `<p class="muted">Showing the first 2,000 of ${shown.length.toLocaleString()}: export CSV for all.</p>` : ""}</div>
+      <div class="card"><div class="row between"><h3 style="margin:0">Daily scan</h3><label class="inline">Scan every day ${toggle("wd-on", cfg.enabled)}</label></div>
+      <div class="form"><label>Scan daily at (UTC hour)<input id="wd-hour" type="number" min="0" max="23" value="${cfg.hour_utc}"></label>
+        <label>Ask the registry about the best (drop lists)<input id="wd-check" type="number" min="0" max="2000" value="${cfg.check_top}"></label>
+        <label>Keep at most<input id="wd-keep" type="number" min="100" max="20000" value="${cfg.keep}"></label></div>
+      <div class="row gap" style="margin-top:8px"><button class="btn" id="wd-save">Save</button></div></div>`;
+    const re = () => PAGE.words.find();
+    const bind = (id, k, f2 = (v) => v) => ($(id).onchange = (e) => { w[k] = f2(e.target.value); re(); });
+    bind("#wd-st", "st"); bind("#wd-wv", "minwv", Number); bind("#wd-min", "min", Number); bind("#wd-q", "q", (v) => v.trim().toLowerCase()); bind("#wd-sort", "sort");
+    PAGE.words.bindFilters(w, "wd", re);
+    $$("[data-wsrc]").forEach((c) => (c.onchange = run(async () => { r.config = await api("/api/words", { method: "PUT", body: { sources: { [c.dataset.wsrc]: c.checked } } }); })));
+    $("#wd-scan").onclick = run(async () => { await api("/api/words/find", { method: "POST" }); toast("Scanning today's lists…"); setTimeout(() => PAGE.words.load(), 800); });
+    $("#wd-csv").onclick = () => geoCsv(shown, ["domain", "wv", "score", "word", "lang", "wkind", "inflected", "kind", "source", "price", "status", "drop", "ends", "link"], "dictionary-word-names.csv");
+    const save = async () => { r.config = await api("/api/words", { method: "PUT", body: { enabled: $("#wd-on").classList.contains("on"), hour_utc: +$("#wd-hour").value, check_top: +$("#wd-check").value, keep: +$("#wd-keep").value } }); };
+    $("#wd-on").onclick = run(async (e) => { e.target.classList.toggle("on"); try { await save(); } catch (err) { e.target.classList.toggle("on"); throw err; } toast(e.target.classList.contains("on") ? `Daily scan on, at ${$("#wd-hour").value}:00 UTC` : "Daily scan off"); });
+    $("#wd-save").onclick = run(async () => { await save(); toast("Saved"); });
+    bindScoreBadges();
+  },
+  paste() {
+    const w = S.wd, r = w.data, p = r.state.paste || {}, rows = p.rows || [];
+    const when = (t) => (t ? new Date(t).toLocaleString() : "");
+    let shown = rows.filter((x) => (w.pall ? (!x.word || wordOk(x, w)) : x.word && wordOk(x, w)) && (!w.pst || x.status === w.pst) && (!w.q || x.domain.includes(w.q)));
+    shown = colSort("wpaste", shown);
+    const status = p.running ? `<b>Working…</b> ${esc(p.progress || "")}` : p.finished ? (p.ok ? `Checked ${when(p.finished)}: <b>${(p.total || 0).toLocaleString()}</b> names, <b>${(p.found || 0).toLocaleString()}</b> dictionary words.`
+      : `<span class="err">Failed ${when(p.finished)}: ${esc(p.message)}</span>`) : `<span class="muted">Paste names and press Evaluate.</span>`;
+    const lim_wpaste = lim("wpaste", JSON.stringify([w.pall, w.pst, w.q, w.lang, w.wk, w.infl, CSORT.wpaste]), 2000, () => PAGE.words.paste());
+    $("#wd-body").html = `<div class="card"><h3 style="margin-top:0">Paste a list to evaluate</h3>
+      <p class="muted" style="margin:4px 0">Any list: expiring names from another site, a backorder list, a CSV export. One name a line, or the first column of a CSV. A name without an extension is read as .com. Dictionary words get a word value and the best ${r.config.check_top} are checked at the registry; the rest get their score only.</p>
+      <textarea id="wp-text" rows="8" style="width:100%" placeholder="harbor.com&#10;bluefox.com&#10;casabonita.com">${esc(w.ptext || "")}</textarea>
+      <div class="row gap wrap" style="margin-top:8px"><button class="btn primary" id="wp-run" ${p.running ? "disabled" : ""}>Evaluate</button>
+        <label class="btn sm ghost" style="cursor:pointer">Load a file<input type="file" id="wp-file" accept=".csv,.txt" hidden></label>
+        <label class="inline"><input type="checkbox" id="wp-check" checked> Check free / dropping at the registry</label></div>
+      <p style="margin:8px 0 0">${status}</p></div>
+      <div class="card"><div class="row gap wrap">
+        <label class="inline"><input type="checkbox" id="wp-all" ${w.pall ? "checked" : ""}> Show names that are not dictionary words too</label>
+        ${PAGE.words.filters(w, r, rows.filter((x) => x.word), "wp")}
+        <label class="inline">Status <select id="wp-st">${[["", "all"], ["available", "free now"], ["expired", "expired"], ["redemption", "redemption"], ["pending_delete", "pending delete"], ["taken", "taken"], ["not checked", "not checked"]].map(([k, l]) => `<option value="${k}" ${w.pst === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label class="inline">Contains <input id="wp-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(w.q)}" style="width:110px"></label>
+        <span class="muted">${shown.length.toLocaleString()} shown</span><button class="btn sm" id="wp-csv">Export CSV</button></div>
+      <div class="table-wrap" style="max-height:60vh"><table data-sk="wpaste"><thead><tr><th>Domain</th><th>Word value</th><th>Score</th><th>Word</th><th>Status</th><th>Drop</th></tr></thead><tbody>
+      ${shown.slice(0, lim_wpaste).map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${x.word ? wordBadge(x.wv) : '<span class="muted">–</span>'}</td><td>${scoreBadge(x.score, x.domain)}</td>
+        <td>${x.word ? wordCell(x, r.langs) : '<span class="muted">not a dictionary word</span>'}</td><td>${esc(GEO_ST[x.status] || x.status)}</td>
+        <td class="muted" style="font-size:12px">${esc(String(x.drop || "").slice(0, 16).replace("T", " "))}</td></tr>`).join("")
+      || `<tr><td colspan="6" class="muted">${rows.length ? "Nothing here at this filter." : "No list evaluated yet."}</td></tr>`}${moreRow("wpaste", shown.length, 2000, 6)}</tbody></table></div>
+      ${shown.length > 2000 ? `<p class="muted">Showing the first 2,000 of ${shown.length.toLocaleString()}: export CSV for all.</p>` : ""}</div>`;
+    const re = () => PAGE.words.paste();
+    const send = async (text) => { const res = await api("/api/words/paste", { method: "POST", body: { text, check: $("#wp-check").checked } }); toast(`Evaluating ${res.names.toLocaleString()} names…`); setTimeout(() => PAGE.words.load(), 800); };
+    $("#wp-text").oninput = (e) => { w.ptext = e.target.value; };
+    $("#wp-run").onclick = run(async () => { await send($("#wp-text").value); });
+    $("#wp-file").onchange = run(async (e) => { const f = e.target.files[0]; if (f) await send(await f.text()); });
+    $("#wp-all").onchange = (e) => { w.pall = e.target.checked; re(); };
+    $("#wp-st").onchange = (e) => { w.pst = e.target.value; re(); };
+    $("#wp-q").onchange = (e) => { w.q = e.target.value.trim().toLowerCase(); re(); };
+    PAGE.words.bindFilters(w, "wp", re);
+    $("#wp-csv").onclick = () => geoCsv(shown, ["domain", "wv", "score", "word", "lang", "wkind", "inflected", "status", "drop"], "pasted-words.csv");
+    bindScoreBadges();
+  },
+  lists() {
+    const r = S.wd.data, cfg = r.config, L = r.lists.languages;
+    $("#wd-body").html = `<div class="card"><h3 style="margin-top:0">Languages</h3>
+      <p class="muted" style="margin:4px 0 10px">English words are dictionary entries (WordNet, base forms). The other languages use common words from the bundled word-frequency lists (Zipf 3+), without words that are also English; those are frequency lists, not dictionaries, so a few names and loan words get through. The next scan uses these settings.</p>
+      <table><thead><tr><th>Use</th><th>Language</th><th>Words</th><th>Base forms</th></tr></thead><tbody>
+      ${Object.entries(L).map(([k, x]) => `<tr><td><input type="checkbox" data-wlang="${k}" ${cfg.langs[k] ? "checked" : ""}></td><td>${esc(x.name)}</td><td class="mono">${x.words.toLocaleString()}</td><td class="mono">${x.base.toLocaleString()}</td></tr>`).join("")}</tbody></table>
+      <label class="inline" style="margin-top:12px"><input type="checkbox" id="wl-two" ${cfg.two_words ? "checked" : ""}> Also find two words joined (BlueFox, SmartLane): both words common and from the same language</label></div>`;
+    $$("[data-wlang]").forEach((c) => (c.onchange = run(async () => {
+      try { r.config = await api("/api/words", { method: "PUT", body: { langs: { [c.dataset.wlang]: c.checked } } }); } catch (e) { c.checked = !c.checked; throw e; }
+      toast(`${L[c.dataset.wlang].name} ${c.checked ? "on" : "off"}`);
+    })));
+    $("#wl-two").onchange = run(async (e) => { r.config = await api("/api/words", { method: "PUT", body: { two_words: e.target.checked } }); toast(e.target.checked ? "Two-word names on" : "Two-word names off"); });
   },
 };
 
