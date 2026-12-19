@@ -3,6 +3,8 @@ import pytest
 from dropcatch import geo
 from dropcatch.db import DB
 
+H = {"X-Requested-With": "dropcatch"}  # the header the app needs on writes
+
 EXAMPLES = {  # the user's own examples: place first, then the service
     "kuwaitdiving": ("kuwait", "diving"), "caymancarrental": ("cayman", "car rental"),
     "parisdinercruise": ("paris", "diner cruise"), "stluciadiving": ("stlucia", "diving"),
@@ -89,10 +91,9 @@ def test_pasting_a_list_in_the_city_service_tab(tmp_path):
     from fastapi.testclient import TestClient
 
     from dropcatch.web.app import create_app
-    from tests.test_web import H, login
     app = create_app(str(tmp_path / "p.db"), start_services=False)
     with TestClient(app) as c:
-        login(c)
+        assert c.post("/api/auth/setup", json={"username": "admin", "password": "correct horse"}).status_code == 200
         asyncio.run(app.state.svc.geo.run_paste("KuwaitDiving.com\nzqxv.com\nCaymanCarRental.com", check=False))
         p = c.get("/api/geo?rows=true").json()["state"]["paste"]
         assert p["ok"] and p["total"] == 3 and p["found"] == 2
