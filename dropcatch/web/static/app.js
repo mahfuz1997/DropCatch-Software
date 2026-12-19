@@ -24,21 +24,32 @@ const S = {
 
 // ---------------------------------------------------------------- helpers
 async function api(path, opts = {}) {
-  const r = await fetch(path, {
-    method: opts.method || "GET",
-    headers: { "Content-Type": "application/json", "X-Requested-With": "dropcatch" },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const quiet = path === "/api/summary";
+  if (!quiet) busy(1);
+  let r;
+  try {
+    r = await fetch(path, {
+      method: opts.method || "GET",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "dropcatch" },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } finally { if (!quiet) busy(-1); }
   if (r.status === 401 && !path.startsWith("/api/auth")) { showLogin(); throw new Error("login required"); }
   const data = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
   if (!r.ok) throw new Error(data.detail || data || r.statusText);
   return data;
 }
 function toast(msg, ms = 3500) {
-  const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), ms);
+  const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden"); t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), ms);
 }
-const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+// Every action: the button pressed shows a spinner until the work is done.
+const run = (fn) => async (...a) => {
+  const b = a[0] instanceof Event ? a[0].currentTarget : null;
+  const btn = b instanceof Element && b.matches(".btn") ? b : null;
+  btn?.classList.add("busy");
+  try { await fn(...a); } catch (e) { toast(e.message); } finally { btn?.classList.remove("busy"); }
+};
 const st = (s) => `<span class="st ${esc(s)}">${esc(String(s ?? "").replace("_", " "))}</span>`;
 const time = (iso) => iso ? iso.slice(11, 23).replace(/\.?0+$/, "") : "-";
 const dt = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
@@ -79,6 +90,87 @@ function filters(names, cur, attr) {
 }
 function stats(pairs) {
   return `<div class="stats">${pairs.map(([k, v, c = ""]) => `<div class="stat ${c}"><div class="k">${k}</div><div class="v">${typeof v === "number" ? v.toLocaleString() : (v ?? 0)}</div></div>`).join("")}</div>`;
+}
+
+// ---------------------------------------------------------------- smooth updates
+// Containers that refresh (stats, tables, live logs) are patched in place with
+// morphdom instead of replaced: scroll position, focus, the caret and anything
+// half-typed survive a refresh, and only the cells that changed are touched.
+const HANDLER_PROPS = ["onclick", "onchange", "oninput", "onsubmit", "onkeydown", "ondblclick"];
+const EDITABLE = /^(INPUT|TEXTAREA|SELECT)$/;
+function patch(el, html) {
+  if (!el) return;
+  if (typeof morphdom !== "function") { el.innerHTML = html; return; }
+  const next = el.cloneNode(false);
+  next.innerHTML = html;
+  const active = document.activeElement;
+  morphdom(el, next, {
+    childrenOnly: true,
+    onBeforeElUpdated(from, to) {
+      // Handlers are re-bound by the page code after each render; drop the old ones
+      // so a reused node never keeps a handler that belonged to something else.
+      for (const h of HANDLER_PROPS) if (from[h]) from[h] = null;
+      if (from === active && EDITABLE.test(from.tagName)) return false; // keep what the user is typing
+      return !from.isEqualNode(to);
+    },
+  });
+  watchMore(el);
+}
+Object.defineProperty(Element.prototype, "html", { set(v) { patch(this, v); }, configurable: true });
+
+// Filters react while you type (no Enter needed). Only filter boxes are listed:
+// fields that save settings keep saving on change/blur as before.
+const LIVE_FILTERS = new Set(["sc-q", "dr-q", "dr-min", "dr-mintld", "co-q", "co-min", "co-maxp", "co-mintld",
+  "gf-q", "gf-geo", "gf-min", "gp-q", "gl-q", "gl-min", "gs-q"]);
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!LIVE_FILTERS.has(el.id)) return;
+  clearTimeout(el._live);
+  el._live = setTimeout(() => { if (el.isConnected && el.value !== el._sent) { el._sent = el.value; el.dispatchEvent(new Event("change")); } }, 160);
+});
+document.addEventListener("change", (e) => {
+  // The blur after live filtering fires a native change with the same value: skip that repeat.
+  const el = e.target;
+  if (LIVE_FILTERS.has(el.id) && e.isTrusted) {
+    if (el.value === el._sent) e.stopImmediatePropagation();
+    else el._sent = el.value;
+  }
+}, true);
+
+// Long tables draw their first rows at once and the rest as you scroll, so a
+// page with thousands of names opens and filters without a pause.
+const LIM = {}, MORE = {}, CACHE = {};
+function lim(key, sig, cap, redraw, step = 250) {
+  const s = LIM[key];
+  if (!s || s.sig !== sig) LIM[key] = { sig, n: step };
+  MORE[key] = redraw;
+  return Math.min(LIM[key].n, cap);
+}
+function moreRow(key, total, cap, cols) {
+  const n = Math.min(LIM[key]?.n ?? 0, cap);
+  return total > n && n < cap ? `<tr class="more-row"><td colspan="${cols}" data-more="${key}"><span class="spin"></span> Loading more… ${n.toLocaleString()} of ${Math.min(total, cap).toLocaleString()}</td></tr>` : "";
+}
+function watchMore(root) {
+  for (const td of root.querySelectorAll("[data-more]")) {
+    if (td._io) continue;
+    const io = (td._io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect(); td._io = null;
+      const k = td.dataset.more;
+      if (LIM[k]) LIM[k].n += 500;
+      requestAnimationFrame(() => MORE[k]?.());
+    }, { root: td.closest(".table-wrap"), rootMargin: "600px" }));
+    io.observe(td);
+  }
+}
+
+// A thin progress line at the top while the app waits on the server.
+let PENDING = 0, BUSY_T = 0;
+function busy(d) {
+  PENDING = Math.max(0, PENDING + d);
+  clearTimeout(BUSY_T);
+  if (PENDING) BUSY_T = setTimeout(() => $("#busybar")?.classList.add("on"), 250);
+  else $("#busybar")?.classList.remove("on");
 }
 
 // ---------------------------------------------------------------- theme
@@ -143,10 +235,15 @@ function go(page) {
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $("#page-title").textContent = PAGES[page];
   clearInterval(S.timer);
-  const p = PAGE[page];
+  document.body.classList.remove("menu-open");
+  const p = PAGE[page], el = $("#page");
   if (p.poll) S.timer = setInterval(run(p.poll), p.every || 1000);
-  return run(p.render)();
+  const shown = run(p.render)();
+  el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); // fade the new page in
+  return shown;
 }
+$("#menu-btn").onclick = () => document.body.classList.toggle("menu-open");
+$("#scrim").onclick = () => document.body.classList.remove("menu-open");
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") [...document.querySelectorAll(".modal")].pop()?.remove(); });
 $("#nav").onclick = (e) => { const a = e.target.closest("a[data-page]"); if (a) go(a.dataset.page); };
 
@@ -232,11 +329,11 @@ PAGE.race = {
   },
   async poll() {
     const box = $("#r-live"); if (!box) return;
-    if (!S.race.runId) { box.innerHTML = `<p class="muted">No run selected. Start a race to see every response here.</p>`; return; }
+    if (!S.race.runId) { box.html = `<p class="muted">No run selected. Start a race to see every response here.</p>`; return; }
     const order = localStorage.dcOrder || "newest";
     const r = await api(`/api/races/${S.race.runId}?limit=300&order=${order}${S.race.filter ? "&status=" + S.race.filter : ""}`);
     const s = r.stats, secs = ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000;
-    box.innerHTML = `
+    box.html = `
       <div class="row between" style="margin-bottom:10px"><h3>Run #${r.id} ${st(r.status)}${couponPill(r.coupon)}</h3>
         <a class="btn sm" href="/api/attempts/race/${r.id}.csv">Export CSV</a></div>
       ${stats([["Requests sent", s.sent], ["Catches", s.catches, "ok"], ["Taken", s.taken], ["Rate limited", s.rate_limited, "warn"], ["Errors", s.errors + s.timeouts, "bad"], ["Elapsed", new Date(secs * 1000).toISOString().slice(11, 19)]])}
@@ -290,7 +387,7 @@ PAGE.schedule = {
     const rows = await api("/api/schedules");
     const count = (s) => rows.filter((r) => r.status === s).length;
     const next = rows.filter((r) => ["queued", "armed"].includes(r.status)).sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
-    $("#s-stats").innerHTML = stats([["Processing", count("running")], ["Scheduled", count("queued") + count("armed")], ["Caught", count("caught"), "ok"], ["Missed", count("missed"), "bad"], ["Next window", next ? ago(next.start_at).replace("in ", "") : "-"]]);
+    $("#s-stats").html = stats([["Processing", count("running")], ["Scheduled", count("queued") + count("armed")], ["Caught", count("caught"), "ok"], ["Missed", count("missed"), "bad"], ["Next window", next ? ago(next.start_at).replace("in ", "") : "-"]]);
     const hms = (sec) => new Date(Math.max(sec, 0) * 1000).toISOString().slice(11, 19);
     const card = (r) => {
       const began = Math.max(Date.parse(r.start_at), Date.parse(r.created_at)), end = Date.parse(r.end_at);
@@ -309,14 +406,14 @@ PAGE.schedule = {
         <button class="btn sm" data-log="${r.id}">Log</button><button class="btn sm danger" data-d="${r.id}">×</button>`;
     const live = rows.filter((r) => r.status === "running");
     const view = localStorage.dcSchedView || "table";
-    $("#s-live").innerHTML = live.length && view === "table" ? `<div class="grid g2">${live.map(card).join("")}</div>` : "";
-    $("#s-filters").innerHTML = filters(["running", "paused", "armed", "queued", "caught", "missed"], S.schedFilter, "sf");
-    $("#s-view").innerHTML = viewSwitch(view, "sv");
+    $("#s-live").html = live.length && view === "table" ? `<div class="grid g2">${live.map(card).join("")}</div>` : "";
+    $("#s-filters").html = filters(["running", "paused", "armed", "queued", "caught", "missed"], S.schedFilter, "sf");
+    $("#s-view").html = viewSwitch(view, "sv");
     $$("[data-sf]").forEach((t) => (t.onclick = () => { S.schedFilter = t.dataset.sf; PAGE.schedule.poll(); }));
     $$("[data-sv]").forEach((t) => (t.onclick = () => { localStorage.dcSchedView = t.dataset.sv; PAGE.schedule.poll(); }));
     const shown = rows.filter((r) => !S.schedFilter || r.status === S.schedFilter);
-    if (view === "cards") $("#s-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">No windows yet.</p>`;
-    else $("#s-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Drop date</th><th>Window (UTC)</th><th>Interval</th><th>Registrar</th><th>Attempts</th><th>Last response</th><th></th></tr></thead><tbody>
+    if (view === "cards") $("#s-table").html = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">No windows yet.</p>`;
+    else $("#s-table").html = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Status</th><th>Drop date</th><th>Window (UTC)</th><th>Interval</th><th>Registrar</th><th>Attempts</th><th>Last response</th><th></th></tr></thead><tbody>
       ${shown.map((r) => `<tr><td><b>${esc(r.domain)}</b>${r.source === "watch" ? ' <span class="pill">auto</span>' : ""}${couponPill(r.coupon)}</td><td>${st(r.status)}</td><td class="mono">${r.start_at.slice(0, 10)}</td>
       <td class="mono">${time(r.start_at).slice(0, 8)} – ${time(r.end_at).slice(0, 8)}</td><td class="mono">${r.interval_ms} ms</td><td>${esc(regLabel(r.registrar))}</td><td class="mono">${r.attempts}</td>
       <td class="mono muted">${esc(r.last_response || "")}</td>
@@ -335,7 +432,7 @@ PAGE.schedule = {
     catch { S.schedLog = null; box.classList.add("hidden"); return; }
     const s = a.stats;
     box.classList.remove("hidden");
-    box.innerHTML = `<div class="row between"><h3>Request log · window #${S.schedLog}</h3><div class="row gap">
+    box.html = `<div class="row between"><h3>Request log · window #${S.schedLog}</h3><div class="row gap">
         <a class="btn sm" href="/api/attempts/schedule/${S.schedLog}.csv">Export CSV</a><button class="btn sm" id="s-log-close">Close</button></div></div>
       ${stats([["Requests sent", s.sent], ["Catches", s.catches, "ok"], ["Taken", s.taken], ["Rate limited", s.rate_limited, "warn"], ["Errors", s.errors + s.timeouts, "bad"]])}
       <div class="row between" style="margin-top:12px">${filters(["caught", "taken", "rate_limited", "error", "timeout"], f, "lf")}
@@ -393,7 +490,7 @@ PAGE.watch = {
     const rows = await api("/api/watches");
     const c = (...s) => rows.filter((r) => s.includes(r.status)).length;
     const nextCheck = rows.filter((r) => !["secured", "lost"].includes(r.status) && r.next_check).map((r) => r.next_check).sort()[0];
-    $("#w-stats").innerHTML = stats([["Watching", c("queued", "taken", "expired", "redemption", "pending_delete", "error")], ["Available now", c("available", "registering"), "ok"], ["Secured", c("secured"), "ok"], ["Lost", c("lost"), "bad"], ["Next check", nextCheck ? ago(nextCheck).replace("in ", "") : "-"]]);
+    $("#w-stats").html = stats([["Watching", c("queued", "taken", "expired", "redemption", "pending_delete", "error")], ["Available now", c("available", "registering"), "ok"], ["Secured", c("secured"), "ok"], ["Lost", c("lost"), "bad"], ["Next check", nextCheck ? ago(nextCheck).replace("in ", "") : "-"]]);
     const view = localStorage.dcWatchView || "table";
     const regBtn = (r) => (r.status === "available" ? `<button class="btn primary sm" data-reg="${r.id}">Register now</button>` : "");
     const btns = (r) => `${regBtn(r)}<button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button>`;
@@ -404,14 +501,14 @@ PAGE.watch = {
       <div class="muted">${esc(r.note || "")}</div>
       <div class="row gap" style="margin-top:8px">${btns(r)}</div></div>`;
     const av = rows.filter((r) => ["available", "registering"].includes(r.status));
-    $("#w-avail").innerHTML = av.length && view === "table" ? `<div class="grid g2">${av.map(card).join("")}</div>` : "";
-    $("#w-filters").innerHTML = filters(["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "error"], S.watchFilter, "wf");
-    $("#w-view").innerHTML = viewSwitch(view, "wv");
+    $("#w-avail").html = av.length && view === "table" ? `<div class="grid g2">${av.map(card).join("")}</div>` : "";
+    $("#w-filters").html = filters(["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "error"], S.watchFilter, "wf");
+    $("#w-view").html = viewSwitch(view, "wv");
     $$("[data-wf]").forEach((t) => (t.onclick = () => { S.watchFilter = t.dataset.wf; PAGE.watch.poll(); }));
     $$("[data-wv]").forEach((t) => (t.onclick = () => { localStorage.dcWatchView = t.dataset.wv; PAGE.watch.poll(); }));
     const shown = rows.filter((r) => !S.watchFilter || r.status === S.watchFilter);
-    if (view === "cards") $("#w-table").innerHTML = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">Nothing watched yet.</p>`;
-    else $("#w-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Score</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
+    if (view === "cards") $("#w-table").html = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">Nothing watched yet.</p>`;
+    else $("#w-table").html = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Score</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
       ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${esc(r.domain)}</b>${couponPill(r.coupon)}</td><td>${scoreBadge(r.score, r.domain)}${r.min_score != null ? `<div class="muted" style="font-size:11px">min ${r.min_score}</div>` : ""}</td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
       <td>${ago(r.last_checked)}</td><td>${["secured", "lost"].includes(r.status) ? "—" : ago(r.next_check)}</td><td>${esc(regLabel(r.registrar))}</td><td>${r.mode === "auto" ? "Auto-register" : "Notify only"}</td><td>${esc((r.source || "").toUpperCase())}</td>
       <td class="row gap">${btns(r)}</td></tr>`).join("") || `<tr><td colspan="13" class="muted">Nothing watched yet.</td></tr>`}
@@ -562,11 +659,12 @@ PAGE.score = {
     const shown = sc.rows.filter((r) => r.score >= sc.min && (!sc.type || r.type === sc.type) && (!sc.tld || r.domain.endsWith("." + sc.tld)) && (!sc.q || r.domain.includes(sc.q)));
     const grades = sc.grades ? { ...sc.grades } : {};
     if (!sc.grades) sc.rows.forEach((r) => { const g = r.grade || gradeOf(r.score); grades[g] = (grades[g] || 0) + 1; });
-    $("#sc-stats").innerHTML = (sc.total > sc.rows.length ? `<div class="muted" style="margin-bottom:6px">Grades count all ${sc.total.toLocaleString()} names; the table lists the best ${sc.rows.length.toLocaleString()}.</div>` : "") + stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
+    $("#sc-stats").html = (sc.total > sc.rows.length ? `<div class="muted" style="margin-bottom:6px">Grades count all ${sc.total.toLocaleString()} names; the table lists the best ${sc.rows.length.toLocaleString()}.</div>` : "") + stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
     const auc = sc.rows.some((r) => r.bids !== undefined);
     const tl = sc.rows.some((r) => r.tlds !== undefined && r.tlds !== null);
     const opt = (vals, cur) => `<option value="">All</option>` + vals.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
-    $("#sc-results").innerHTML = `
+    const lim_score = lim("score", JSON.stringify([sc.min, sc.type, sc.tld, sc.q]), 1500, () => PAGE.score.table());
+    $("#sc-results").html = `
       <div class="form" style="margin-bottom:10px">
         <label><span>Minimum score: <b id="sc-min-v" class="mono">${sc.min}</b></span><input id="sc-min" type="range" min="0" max="100" value="${sc.min}"></label>
         <label>Type<select id="sc-type">${opt(types, sc.type)}</select></label>
@@ -578,8 +676,8 @@ PAGE.score = {
         <button class="btn sm" id="sc-deep" title="Free RDAP lookups: age, registrar, nameservers and which other extensions are taken (max 50 names)">Deep check</button>
         <button class="btn sm ghost" id="sc-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th><input type="checkbox" id="sc-all"></th><th>Domain</th><th>Score</th><th>Type</th><th>Words</th>${tl ? `<th title="Same name registered in other extensions">TLDs</th>` : ""}${auc ? "<th>GoDaddy auction</th>" : ""}<th>Verdict</th></tr></thead><tbody>
-      ${shown.slice(0, 1500).map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.domain)}" ${sc.sel.has(r.domain) ? "checked" : ""}></td><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td><td class="muted">${esc(Array.isArray(r.words) ? r.words.join(" + ") : (r.words || "").split(" ").join(" + "))}</td>${tl ? tldCell(r) : ""}${auc ? `<td style="font-size:12px">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.auction || "")} ${esc(r.price || "")}</a>` : ""} · ${r.bids ?? 0} bids<br><span class="muted">ends ${esc(String(r.ends || "").slice(0, 16).replace("T", " "))} · value ${esc(r.value || "-")}</span></td>` : ""}<td class="muted" style="font-size:12px">${esc(r.verdict)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No names at this score. Lower the minimum.</td></tr>`}
-      </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}. Raise the minimum or filter to narrow it.</p>` : ""}${sc.total > sc.rows.length ? `<p class="muted">The list had ${sc.total.toLocaleString()} names; the best ${sc.rows.length.toLocaleString()} are listed. All are saved under "Show saved scores".</p>` : ""}`;
+      ${shown.slice(0, lim_score).map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.domain)}" ${sc.sel.has(r.domain) ? "checked" : ""}></td><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td><td class="muted">${esc(Array.isArray(r.words) ? r.words.join(" + ") : (r.words || "").split(" ").join(" + "))}</td>${tl ? tldCell(r) : ""}${auc ? `<td style="font-size:12px">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.auction || "")} ${esc(r.price || "")}</a>` : ""} · ${r.bids ?? 0} bids<br><span class="muted">ends ${esc(String(r.ends || "").slice(0, 16).replace("T", " "))} · value ${esc(r.value || "-")}</span></td>` : ""}<td class="muted" style="font-size:12px">${esc(r.verdict)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No names at this score. Lower the minimum.</td></tr>`}
+      ${moreRow("score", shown.length, 1500, 12)}</tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}. Raise the minimum or filter to narrow it.</p>` : ""}${sc.total > sc.rows.length ? `<p class="muted">The list had ${sc.total.toLocaleString()} names; the best ${sc.rows.length.toLocaleString()} are listed. All are saved under "Show saved scores".</p>` : ""}`;
     const re = () => PAGE.score.table();
     $("#sc-min").oninput = (e) => { $("#sc-min-v").textContent = e.target.value; };
     $("#sc-min").onchange = (e) => { sc.min = +e.target.value; localStorage.dcScoreMin = sc.min; re(); };
@@ -587,7 +685,7 @@ PAGE.score = {
     $("#sc-tld").onchange = (e) => { sc.tld = e.target.value; re(); };
     $("#sc-q").onchange = (e) => { sc.q = e.target.value.trim().toLowerCase(); re(); };
     $$("[data-pick]").forEach((c) => (c.onchange = () => { c.checked ? sc.sel.add(c.dataset.pick) : sc.sel.delete(c.dataset.pick); $("#sc-nsel").textContent = sc.sel.size; }));
-    $("#sc-all").onchange = (e) => { $$("[data-pick]").forEach((c) => { c.checked = e.target.checked; c.checked ? sc.sel.add(c.dataset.pick) : sc.sel.delete(c.dataset.pick); }); $("#sc-nsel").textContent = sc.sel.size; };
+    $("#sc-all").onchange = (e) => { shown.slice(0, 1500).forEach((r) => (e.target.checked ? sc.sel.add(r.domain) : sc.sel.delete(r.domain))); $$("[data-pick]").forEach((c) => { c.checked = e.target.checked; }); $("#sc-nsel").textContent = sc.sel.size; };
     const picked = () => { if (!sc.sel.size) throw new Error("Tick some names first"); return [...sc.sel]; };
     $$("[data-send]").forEach((b) => (b.onclick = run(() => {
       const names = picked().join("\n");
@@ -648,16 +746,17 @@ const DROP_ST = { available: "free now", taken: "taken", expired: "expired (grac
 PAGE.drops = {
   async render() {
     $("#page").innerHTML = `<div class="stack"><div id="dr-stats"></div><div class="card" id="dr-list"></div><div class="card" id="dr-cfg"></div></div>`;
+    if (CACHE.drops) PAGE.drops.load(CACHE.drops).catch(() => {}); // last data first, so the page is instant
     await PAGE.drops.load();
   },
-  async load() {
+  async load(cached) {
     if (!$("#dr-list")) return;
-    const { config: c, state: st, auto_min: amin } = await api("/api/drops?rows=true");
+    const { config: c, state: st, auto_min: amin } = cached || (CACHE.drops = await api("/api/drops?rows=true"));
     S.drops.cfg = c; S.drops.st = st; S.drops.amin = amin;
     const rows = st.rows || [];
     const free = rows.filter((r) => r.kind === "dropped" && r.status === "available");
     const soon = rows.filter((r) => r.kind === "expiring");
-    $("#dr-stats").innerHTML = stats([["Names on today's lists", (st.total || 0).toLocaleString()], ["Kept (score " + c.min_score + "+)", rows.length], ["Free to register now", free.length, "ok"], ["Expiring soon", soon.length], ["Registered for you", st.bought || 0]]);
+    $("#dr-stats").html = stats([["Names on today's lists", (st.total || 0).toLocaleString()], ["Kept (score " + c.min_score + "+)", rows.length], ["Free to register now", free.length, "ok"], ["Expiring soon", soon.length], ["Registered for you", st.bought || 0]]);
     PAGE.drops.cfg(c, st, amin);
     PAGE.drops.table();
     clearTimeout(S.dropTimer);
@@ -673,7 +772,8 @@ PAGE.drops = {
     const status = ds.running ? `<b>Running now…</b> downloading the lists, scoring every name and asking the registry about the best ones.`
       : ds.finished ? (ds.ok ? `Last run ${when(ds.finished)}${ds.imported ? ` (imported ${esc(ds.imported)})` : ""}.` : `<span class="err">Last run ${when(ds.finished)} failed: ${esc(ds.message)}</span>`) : `<span class="muted">No lists yet: press Run now, or import a list below.</span>`;
     const regs = regOptions(d.cfg?.registrar);
-    $("#dr-list").innerHTML = `<div class="row between"><div class="tabs">${views.map(([k, l]) => `<span class="tab ${d.view === k ? "on" : ""}" data-dv="${k}">${l}</span>`).join("")}</div>
+    const lim_drops = lim("drops", JSON.stringify([d.view, d.min, d.mintld, d.tld, d.q]), 1500, () => PAGE.drops.table());
+    $("#dr-list").html = `<div class="row between"><div class="tabs">${views.map(([k, l]) => `<span class="tab ${d.view === k ? "on" : ""}" data-dv="${k}">${l}</span>`).join("")}</div>
         <div class="row gap"><button class="btn primary" id="dr-run" ${ds.running ? "disabled" : ""}>Run now</button></div></div>
       <p style="margin:6px 0">${status}${(ds.sources || []).filter((x) => !x.ok).map((x) => `<br><span class="err">${esc(x.name)}: ${esc(x.message)}</span>`).join("")}</p>
       <p class="muted" style="margin-top:0">${d.view === "free" ? "These dropped and the registry says nobody holds them: anyone can register them at the normal price, so pick the ones you want soon. Use Recheck before buying if the list is a few hours old." : d.view === "expiring" ? "Not free yet: these will drop if the owner doesn't renew. Watch a name and the app emails you, or catches it, when it drops." : "Every name kept from today's lists, best first."}</p>
@@ -684,14 +784,14 @@ PAGE.drops = {
         <label class="inline">Register with <select id="dr-reg">${regs}</select></label>
         <button class="btn sm" id="dr-recheck">Recheck shown</button><button class="btn sm" id="dr-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th title="Same name registered in other extensions">TLDs</th><th>Type</th><th>Registry</th><th>Drops</th><th>List</th><th>Verdict</th><th></th></tr></thead><tbody>
-      ${shown.slice(0, 1500).map((r) => `<tr><td><b>${esc(r.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(r.score, r.domain)}${bonusTag(r)}</td>${tldCell(r)}<td>${esc(r.type)}</td>
+      ${shown.slice(0, lim_drops).map((r) => `<tr><td><b>${esc(r.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(r.score, r.domain)}${bonusTag(r)}</td>${tldCell(r)}<td>${esc(r.type)}</td>
         <td>${st(DROP_ST[r.status] || r.status)}${r.checked ? `<div class="muted" style="font-size:11px">${ago(r.checked)}</div>` : ""}</td>
         <td class="muted">${r.drop ? esc(r.drop.slice(0, 10)) : ""}</td><td class="muted" style="font-size:12px">${esc(r.source || "")}</td>
         <td class="muted" style="font-size:12px">${esc(r.verdict)}</td>
         <td class="row gap">${r.status === "available" ? `<button class="btn sm primary" data-dreg="${esc(r.domain)}">Register</button>` : ""}
           ${r.kind === "expiring" && !["available", "taken", "secured"].includes(r.status) ? `<button class="btn sm" data-dwatch="${esc(r.domain)}">Watch</button>` : ""}
           <button class="btn sm ghost" data-dchk="${esc(r.domain)}">Recheck</button></td></tr>`).join("") || `<tr><td colspan="9" class="muted">${rows.length ? "Nothing here at this filter." : "Run the lists to see names."}</td></tr>`}
-      </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}.</p>` : ""}`;
+      ${moreRow("drops", shown.length, 1500, 9)}</tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}.</p>` : ""}`;
     const re = () => PAGE.drops.table();
     $$("[data-dv]").forEach((t) => (t.onclick = () => { d.view = t.dataset.dv; re(); }));
     $("#dr-min").onchange = (e) => { d.min = +e.target.value; re(); };
@@ -727,7 +827,7 @@ PAGE.drops = {
     bindScoreBadges();
   },
   cfg(c, st, amin) {
-    $("#dr-cfg").innerHTML = `<div class="row between"><h3 style="margin:0">Drop lists</h3><label class="inline">Run every day ${toggle("dr-on", c.enabled)}</label></div>
+    $("#dr-cfg").html = `<div class="row between"><h3 style="margin:0">Drop lists</h3><label class="inline">Run every day ${toggle("dr-on", c.enabled)}</label></div>
       <p class="muted">Lists of names that dropped yesterday (free to register now) and names expiring soon. Add any address that serves a CSV or TXT list, such as a drop-list service you subscribe to, or import a file you downloaded yourself (an ExpiredDomains.net member export works).</p>
       <table><thead><tr><th>Use</th><th>Name</th><th>Address</th><th>Kind</th><th></th></tr></thead><tbody id="dr-src">
       ${c.sources.map((s, i) => `<tr><td><input type="checkbox" data-sen="${i}" ${s.enabled ? "checked" : ""}></td><td>${esc(s.name)}</td><td class="mono" style="font-size:11px;word-break:break-all">${esc(s.url)}</td><td>${esc(s.kind)}</td><td><button class="btn sm danger" data-sdel="${i}">×</button></td></tr>`).join("")}
@@ -778,15 +878,16 @@ const cash = (v) => (typeof v === "number" ? "$" + v.toLocaleString(undefined, {
 PAGE.closeouts = {
   async render() {
     $("#page").innerHTML = `<div class="stack"><div id="co-stats"></div><div class="card" id="co-list"></div><div class="card" id="co-cfg"></div></div>`;
+    if (CACHE.closeouts) PAGE.closeouts.load(CACHE.closeouts).catch(() => {}); // last data first, so the page is instant
     await PAGE.closeouts.load();
   },
-  async load() {
+  async load(cached) {
     if (!$("#co-list")) return;
-    const r = await api("/api/closeouts?rows=true");
+    const r = cached || (CACHE.closeouts = await api("/api/closeouts?rows=true"));
     S.co.data = r;
     const cs = r.state[S.co.src] || {};
     const rows = cs.rows || [];
-    $("#co-stats").innerHTML = stats([["In the list", (cs.total || 0).toLocaleString()], [`Kept (score ${r.config.min_score}+)`, rows.length, "ok"], ["Scoring 70+", rows.filter((x) => x.score >= 70).length], ["Taken in 5+ other extensions", rows.filter((x) => (x.tlds ?? 0) >= 5).length]]);
+    $("#co-stats").html = stats([["In the list", (cs.total || 0).toLocaleString()], [`Kept (score ${r.config.min_score}+)`, rows.length, "ok"], ["Scoring 70+", rows.filter((x) => x.score >= 70).length], ["Taken in 5+ other extensions", rows.filter((x) => (x.tlds ?? 0) >= 5).length]]);
     PAGE.closeouts.table(); PAGE.closeouts.cfg();
     clearTimeout(S.coTimer);
     if (Object.values(r.state).some((x) => x.running)) S.coTimer = setTimeout(() => S.page === "closeouts" && PAGE.closeouts.load(), 3000);
@@ -805,7 +906,8 @@ PAGE.closeouts = {
     const blurb = c.src === "godaddy"
       ? "Names nobody bid on in GoDaddy's expired auctions, now Buy Now from $5 (plus the registration fee). First come, first served: open a name to buy it at GoDaddy."
       : "Names nobody bid on in Dynadot's expired auctions. The price drops each day ($30, $15, $5 per Dynadot's help pages), first come, first served: buy them in your Dynadot account.";
-    $("#co-list").innerHTML = `<div class="row between"><div class="tabs">${Object.entries(r.sources).map(([k, l]) => `<span class="tab ${c.src === k ? "on" : ""}" data-cos="${k}">${esc(l)}</span>`).join("")}</div>
+    const lim_co = lim("co", JSON.stringify([c.src, c.min, c.tld, c.q, c.maxp, c.mintld, c.sort]), 1500, () => PAGE.closeouts.table());
+    $("#co-list").html = `<div class="row between"><div class="tabs">${Object.entries(r.sources).map(([k, l]) => `<span class="tab ${c.src === k ? "on" : ""}" data-cos="${k}">${esc(l)}</span>`).join("")}</div>
         <button class="btn primary" id="co-run" ${cs.running ? "disabled" : ""}>Run now</button></div>
       <p style="margin:6px 0">${status}</p><p class="muted" style="margin-top:0">${blurb}</p>
       ${c.src === "dynadot" && !r.dynadot_account ? `<p class="err">Add your Dynadot account (API key) under Registrar accounts to load this list.</p>` : ""}
@@ -817,12 +919,12 @@ PAGE.closeouts = {
         <label class="inline">Sort <select id="co-sort">${[["score", "best score"], ["tlds", "most TLDs taken"], ["price", "lowest price"]].map(([k, l]) => `<option value="${k}" ${c.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <button class="btn sm" id="co-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th>Price</th><th title="Same name registered in other extensions">TLDs</th><th title="Estibot's appraisal, as the list gives it">${c.src === "godaddy" ? "GoDaddy value" : "Estibot value"}</th><th>Age</th><th>Ends</th><th>Type</th><th>Verdict</th></tr></thead><tbody>
-      ${shown.slice(0, 1500).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
+      ${shown.slice(0, lim_co).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
         <td class="mono">${esc(cash(x.price))}${x.currency && x.currency !== "USD" ? " " + esc(x.currency) : ""}</td>${tldCell(x)}
         <td class="mono muted">${esc(x.value ? cash(x.value) : "")}</td><td class="muted">${x.age ? esc(x.age) + "y" : ""}</td>
         <td class="muted" style="font-size:12px">${esc(String(x.ends || "").slice(0, 16).replace("T", " "))}</td><td>${esc(x.type)}</td><td class="muted" style="font-size:12px">${esc(x.verdict)}</td></tr>`).join("")
         || `<tr><td colspan="9" class="muted">${rows.length ? "Nothing here at this filter." : "Run the list to see names."}</td></tr>`}
-      </tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}.</p>` : ""}`;
+      ${moreRow("co", shown.length, 1500, 9)}</tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}.</p>` : ""}`;
     const re = () => PAGE.closeouts.table();
     $$("[data-cos]").forEach((t) => (t.onclick = () => { c.src = t.dataset.cos; PAGE.closeouts.load(); }));
     $("#co-min").onchange = (e) => { c.min = +e.target.value; re(); };
@@ -841,7 +943,7 @@ PAGE.closeouts = {
   },
   cfg() {
     const k = S.co.data.config;
-    $("#co-cfg").innerHTML = `<div class="row between"><h3 style="margin:0">Closeout lists</h3><label class="inline">Run every day ${toggle("co-on", k.enabled)}</label></div>
+    $("#co-cfg").html = `<div class="row between"><h3 style="margin:0">Closeout lists</h3><label class="inline">Run every day ${toggle("co-on", k.enabled)}</label></div>
       <p class="muted">GoDaddy publishes its closeouts once a day (around 14:40 UTC), so the default run is at 15:00 UTC. The two lists are kept separately; the app never buys closeouts by itself.</p>
       <div class="form">
         <label>Run daily at (UTC hour)<input id="co-hour" type="number" min="0" max="23" value="${k.hour_utc}"></label>
@@ -878,14 +980,15 @@ PAGE.geo = {
       <p class="muted" style="margin:6px 0 0">Expired domains built as <b>place + service</b> (KuwaitDiving.com, CaymanCarRental.com, MallorcaPrivateChef.com, AustinPlumber.com), found in the lists the app checks (daily drops, GoDaddy and Dynadot closeouts, GoDaddy's expired auctions) or in a list you paste. Every match is kept whatever its general score, ranked by <b>geo value</b> (place size, service, extension, length), using the places and service words in your database.</p></div>
       <div id="geo-body"></div></div>`;
     $$("[data-gv]").forEach((t) => (t.onclick = () => { S.geo.view = t.dataset.gv; PAGE.geo.render(); }));
+    if (CACHE.geo) PAGE.geo.load(CACHE.geo).catch(() => {}); // last data first, so the page is instant
     await PAGE.geo.load();
   },
-  async load() {
+  async load(cached) {
     if (!$("#geo-body")) return;
-    const r = await api("/api/geo?rows=true");
+    const r = cached || (CACHE.geo = await api("/api/geo?rows=true"));
     S.geo.data = r;
     const f = r.state.find || {}, L = r.lists;
-    $("#geo-stats").innerHTML = stats([["Places in the database", L.places], ["Service words", L.services], ["Found in today's lists", (f.rows || []).length, "ok"],
+    $("#geo-stats").html = stats([["Places in the database", L.places], ["Service words", L.services], ["Found in today's lists", (f.rows || []).length, "ok"],
       ["Free now", (f.rows || []).filter((x) => x.status === "available").length], ["Dropping soon", (f.rows || []).filter((x) => ["expired", "redemption", "pending_delete"].includes(x.status)).length]]);
     (({ find: PAGE.geo.find, paste: PAGE.geo.paste, lists: PAGE.geo.lists })[S.geo.view] || PAGE.geo.find)();
     clearTimeout(S.geoTimer);
@@ -904,7 +1007,8 @@ PAGE.geo = {
       : `<span class="err">Last scan ${when(f.finished)} failed: ${esc(f.message)}</span>`) : `<span class="muted">Not scanned yet: press Scan now.</span>`;
     const src = (f.sources || []).map((s) => `${esc(s.name)}: ${s.ok ? `${(s.found || 0).toLocaleString()} of ${(s.names || 0).toLocaleString()}` : `<span class="err">${esc(s.message)}</span>`}`).join(" · ");
     const where = (x) => x.kind === "closeout" ? `${x.source === "dynadot" ? "Dynadot" : "GoDaddy"} closeout ${esc(cash(x.price))}` : x.kind === "auction" ? `GoDaddy auction ${esc(x.price ?? "")}${x.bids ? `, ${x.bids} bids` : ""}` : x.kind === "dropped" ? "dropped" : "expiring";
-    $("#geo-body").innerHTML = `<div class="card"><div class="row between"><h3 style="margin:0">Find in expired domains</h3><button class="btn primary" id="geo-scan" ${f.running ? "disabled" : ""}>Scan now</button></div>
+    const lim_geo = lim("geo", JSON.stringify([g.weak, g.min, g.mingeo, g.cat, g.kind, g.cc, g.q, g.st, g.sort]), 2000, () => PAGE.geo.find());
+    $("#geo-body").html = `<div class="card"><div class="row between"><h3 style="margin:0">Find in expired domains</h3><button class="btn primary" id="geo-scan" ${f.running ? "disabled" : ""}>Scan now</button></div>
       <p style="margin:6px 0">${status}</p>${src ? `<p class="muted" style="margin-top:0">${src}</p>` : ""}
       <div class="row gap wrap">${Object.entries(r.sources).map(([k, l]) => `<label class="inline"><input type="checkbox" data-gsrc="${k}" ${cfg.sources[k] ? "checked" : ""}> ${esc(l)}${k === "dynadot" && !r.dynadot_account ? ' <span class="muted">(add your Dynadot key)</span>' : ""}</label>`).join("")}</div>
       <div class="row gap wrap" style="margin-top:8px">
@@ -919,11 +1023,11 @@ PAGE.geo = {
         <label class="inline" title="Places that are also everyday words (Nice, Mobile), villages and short town names that are mostly word fragments"><input type="checkbox" id="gf-weak" ${g.weak ? "checked" : ""}> Show doubtful places</label>
         <button class="btn sm" id="gf-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Where</th><th>Status</th><th>Drop / ends</th><th>TLDs</th></tr></thead><tbody>
-      ${shown.slice(0, 2000).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${geoBadge(x.geo)}</td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
+      ${shown.slice(0, lim_geo).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${geoBadge(x.geo)}</td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
         <td>${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind)} ${esc(x.cc)} ${geoPop(x.pop)}${x.common ? " · common word" : ""}${x.doubtful ? " · doubtful" : ""}</span></td>
         <td>${esc(x.service)} <span class="muted" style="font-size:12px">${esc(x.category)}</span></td><td class="muted" style="font-size:12px">${where(x)}</td>
         <td>${esc(GEO_ST[x.status] || x.status)}</td><td class="muted" style="font-size:12px">${esc(String(x.drop || x.ends || "").slice(0, 16).replace("T", " "))}</td>${x.tlds !== undefined ? tldCell(x) : "<td></td>"}</tr>`).join("")
-      || `<tr><td colspan="9" class="muted">${rows.length ? "Nothing here at this filter." : "Scan the lists to see names."}</td></tr>`}</tbody></table></div>
+      || `<tr><td colspan="9" class="muted">${rows.length ? "Nothing here at this filter." : "Scan the lists to see names."}</td></tr>`}${moreRow("geo", shown.length, 2000, 9)}</tbody></table></div>
       ${shown.length > 2000 ? `<p class="muted">Showing the first 2,000 of ${shown.length.toLocaleString()}.</p>` : ""}</div>
       <div class="card"><div class="row between"><h3 style="margin:0">Daily scan</h3><label class="inline">Scan every day ${toggle("geo-on", cfg.enabled)}</label></div>
       <div class="form"><label>Scan daily at (UTC hour)<input id="geo-hour" type="number" min="0" max="23" value="${cfg.hour_utc}"></label>
@@ -948,7 +1052,8 @@ PAGE.geo = {
     const shown = rows.filter((x) => (g.pall || x.place) && (g.weak || (!x.common && !x.doubtful)) && (!g.pst || x.status === g.pst) && (!g.q || x.domain.includes(g.q)));
     const status = p.running ? `<b>Working…</b> ${esc(p.progress || "")}` : p.finished ? (p.ok ? `Checked ${when(p.finished)}: <b>${(p.total || 0).toLocaleString()}</b> names, <b>${(p.found || 0).toLocaleString()}</b> city + service.`
       : `<span class="err">Failed ${when(p.finished)}: ${esc(p.message)}</span>`) : `<span class="muted">Paste names and press Evaluate.</span>`;
-    $("#geo-body").innerHTML = `<div class="card"><h3 style="margin-top:0">Paste a list to evaluate</h3>
+    const lim_gpaste = lim("gpaste", JSON.stringify([g.pall, g.weak, g.pst, g.q]), 2000, () => PAGE.geo.paste());
+    $("#geo-body").html = `<div class="card"><h3 style="margin-top:0">Paste a list to evaluate</h3>
       <p class="muted" style="margin:4px 0">Any list: expiring names from another site, a backorder list, a CSV export. One name a line, or the first column of a CSV. A name without an extension is read as .com. City + service names get a geo value and the best ${r.config.check_top} are checked at the registry; the rest get their general score.</p>
       <textarea id="gp-text" rows="8" style="width:100%" placeholder="KuwaitDiving.com&#10;caymancarrental.com&#10;Mallorca photographer.com">${esc(g.ptext || "")}</textarea>
       <div class="row gap wrap" style="margin-top:8px"><button class="btn primary" id="gp-run" ${p.running ? "disabled" : ""}>Evaluate</button>
@@ -962,11 +1067,11 @@ PAGE.geo = {
         <label class="inline">Contains <input id="gp-q" value="${esc(g.q)}" style="width:110px"></label>
         <span class="muted">${shown.length.toLocaleString()} shown</span><button class="btn sm" id="gp-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Status</th><th>Drop</th></tr></thead><tbody>
-      ${shown.slice(0, 2000).map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${x.place ? geoBadge(x.geo) : '<span class="muted">–</span>'}</td><td>${scoreBadge(x.score, x.domain)}</td>
+      ${shown.slice(0, lim_gpaste).map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${x.place ? geoBadge(x.geo) : '<span class="muted">–</span>'}</td><td>${scoreBadge(x.score, x.domain)}</td>
         <td>${x.place ? `${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind)} ${esc(x.cc)} ${geoPop(x.pop)}${x.common ? " · common word" : ""}${x.doubtful ? " · doubtful" : ""}</span>` : '<span class="muted">no city + service</span>'}</td>
         <td>${x.service ? `${esc(x.service)} <span class="muted" style="font-size:12px">${esc(x.category)}</span>` : ""}</td><td>${esc(GEO_ST[x.status] || x.status)}</td>
         <td class="muted" style="font-size:12px">${esc(String(x.drop || "").slice(0, 16).replace("T", " "))}</td></tr>`).join("")
-      || `<tr><td colspan="7" class="muted">${rows.length ? "Nothing here at this filter." : "No list evaluated yet."}</td></tr>`}</tbody></table></div>
+      || `<tr><td colspan="7" class="muted">${rows.length ? "Nothing here at this filter." : "No list evaluated yet."}</td></tr>`}${moreRow("gpaste", shown.length, 2000, 7)}</tbody></table></div>
       ${shown.length > 2000 ? `<p class="muted">Showing the first 2,000 of ${shown.length.toLocaleString()}: export CSV for all.</p>` : ""}</div>`;
     const re = () => PAGE.geo.paste();
     const go = async (text) => { const res = await api("/api/geo/paste", { method: "POST", body: { text, check: $("#gp-check").checked } }); toast(`Evaluating ${res.names.toLocaleString()} names…`); setTimeout(() => PAGE.geo.load(), 800); };
@@ -986,7 +1091,7 @@ PAGE.geo = {
       ...(g.pshow === "on" ? { enabled: "1" } : g.pshow === "off" ? { enabled: "0" } : g.pshow === "common" ? { common: "1" } : g.pshow === "custom" ? { custom: "true" } : {}) });
     const [pl, sv] = await Promise.all([api("/api/geo/places?" + qs), api("/api/geo/services?" + new URLSearchParams({ q: g.sq, category: g.scat }))]);
     const cats = [...new Set([...r.categories, ...sv.rows.map((x) => x.category)])];
-    $("#geo-body").innerHTML = `<div class="card"><div class="row between"><h3 style="margin:0">Places <span class="muted" style="font-weight:normal">${L.places.toLocaleString()} on · ${L.places_off} off · ${L.places_custom} yours · ${L.places_common.toLocaleString()} marked common word</span></h3>
+    $("#geo-body").html = `<div class="card"><div class="row between"><h3 style="margin:0">Places <span class="muted" style="font-weight:normal">${L.places.toLocaleString()} on · ${L.places_off} off · ${L.places_custom} yours · ${L.places_common.toLocaleString()} marked common word</span></h3>
         <button class="btn sm ghost" id="gl-restore" title="Add back built-in entries you deleted and switch every built-in entry on again. Your own entries stay.">Restore built-in lists</button></div>
       <p class="muted" style="margin:4px 0">${Object.entries(L.kinds).map(([k, n]) => `${esc(k)} ${n.toLocaleString()}`).join(" · ")}. Built in: every place GeoNames lists with 500+ people, US counties, countries, US states, and islands, regions and resort towns.</p>
       <div class="row gap wrap"><input id="gl-q" placeholder="search" value="${esc(g.pq)}" style="width:140px">
@@ -1108,12 +1213,12 @@ PAGE.prices = {
     const c = (s) => rows.filter((r) => r.status === s).length;
     const fmt = (v, cur) => (v == null ? "—" : `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${esc(cur || "")}`);
     const chg = (r) => (r.price != null && r.prev_price ? ((r.price - r.prev_price) / r.prev_price) * 100 : null);
-    $("#p-stats").innerHTML = stats([["Watching", rows.length], ["Alerts", c("alert"), "bad"], ["Rising", c("rising")], ["Falling", c("falling")], ["Errors", c("error"), "warn"]]);
-    $("#p-alerts").innerHTML = `<h3>Recent alerts</h3>${alerts.length ? `<table><tbody>${alerts.slice(0, 8).map((a) => `<tr><td><b>${esc(a.domain)}</b></td><td class="muted">${esc(a.source)}</td><td>${ago(a.at)}</td><td class="mono">${fmt(a.prev_price)} → ${fmt(a.price)}</td><td class="mono" style="color:${a.change_pct < 0 ? "var(--bad)" : "var(--ok)"}">${a.change_pct > 0 ? "+" : ""}${a.change_pct.toFixed(1)}%</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No threshold breaches yet.</p>`}`;
-    $("#p-filters").innerHTML = filters(["alert", "rising", "falling", "stable", "queued", "unlisted", "error"], S.priceFilter, "pf");
+    $("#p-stats").html = stats([["Watching", rows.length], ["Alerts", c("alert"), "bad"], ["Rising", c("rising")], ["Falling", c("falling")], ["Errors", c("error"), "warn"]]);
+    $("#p-alerts").html = `<h3>Recent alerts</h3>${alerts.length ? `<table><tbody>${alerts.slice(0, 8).map((a) => `<tr><td><b>${esc(a.domain)}</b></td><td class="muted">${esc(a.source)}</td><td>${ago(a.at)}</td><td class="mono">${fmt(a.prev_price)} → ${fmt(a.price)}</td><td class="mono" style="color:${a.change_pct < 0 ? "var(--bad)" : "var(--ok)"}">${a.change_pct > 0 ? "+" : ""}${a.change_pct.toFixed(1)}%</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No threshold breaches yet.</p>`}`;
+    $("#p-filters").html = filters(["alert", "rising", "falling", "stable", "queued", "unlisted", "error"], S.priceFilter, "pf");
     $$("[data-pf]").forEach((t) => (t.onclick = () => { S.priceFilter = t.dataset.pf; PAGE.prices.poll(); }));
     const shown = rows.filter((r) => !S.priceFilter || r.status === S.priceFilter);
-    $("#p-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Source</th><th>Status</th><th>Price</th><th>Previous</th><th>Change</th><th>Alert at</th><th>Every</th><th>Last checked</th><th>Trend</th><th></th></tr></thead><tbody>
+    $("#p-table").html = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Source</th><th>Status</th><th>Price</th><th>Previous</th><th>Change</th><th>Alert at</th><th>Every</th><th>Last checked</th><th>Trend</th><th></th></tr></thead><tbody>
       ${shown.map((r) => { const ch = chg(r); return `<tr title="${esc(r.error || "")}"><td><b>${esc(r.domain)}</b></td><td class="muted">${esc(r.source)}</td><td>${st(r.status)}</td><td class="mono">${fmt(r.price, r.currency)}</td><td class="mono">${fmt(r.prev_price, r.currency)}</td>
       <td class="mono" style="color:${ch == null ? "" : ch < 0 ? "var(--bad)" : ch > 0 ? "var(--ok)" : ""}">${ch == null ? "—" : (ch > 0 ? "+" : "") + ch.toFixed(1) + "%"}</td>
       <td>${r.direction === "up" ? "+" : r.direction === "down" ? "−" : "±"}${r.threshold_pct}%</td><td>${r.every_min} m</td><td>${ago(r.last_checked)}</td><td>${spark(r.trend)}</td>
@@ -1213,8 +1318,8 @@ PAGE.check = {
   async history() {
     const box = $("#c-hist"); if (!box) return;
     const h = await api("/api/lookups?limit=50");
-    $("#c-stats").innerHTML = stats([["Lookups", h.stats.lookups], ["Available", h.stats.available, "ok"], ["Pending delete", h.stats.dropping, "warn"]]);
-    box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Result</th><th>Expires</th><th>Est. drop</th><th>Confidence</th><th>Source</th><th>Checked</th><th></th></tr></thead><tbody>
+    $("#c-stats").html = stats([["Lookups", h.stats.lookups], ["Available", h.stats.available, "ok"], ["Pending delete", h.stats.dropping, "warn"]]);
+    box.html = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Result</th><th>Expires</th><th>Est. drop</th><th>Confidence</th><th>Source</th><th>Checked</th><th></th></tr></thead><tbody>
       ${h.rows.map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${esc(PAGE.check.VERDICT[x.stage] || x.stage)}</td><td class="mono">${dt(x.expires)}</td><td class="mono">${dt(x.estimated_drop)}</td><td>${esc(x.confidence || "")}</td><td>${esc((x.source || "").toUpperCase())}</td><td>${ago(x.at)}</td><td><button class="btn sm" data-again="${esc(x.domain)}">Again</button></td></tr>`).join("") || `<tr><td colspan="8" class="muted">No lookups yet.</td></tr>`}
       </tbody></table></div>`;
   },

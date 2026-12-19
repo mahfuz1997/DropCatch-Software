@@ -52,6 +52,7 @@
   </aside>
   <main>
     <header class="top">
+      <button class="btn sm menu-btn" id="menu-btn" aria-label="Menu">☰</button>
       <h2 id="page-title"></h2>
       <div class="clock"><span class="muted">UTC</span> <b id="utc">--:--:--</b></div>
       <div class="muted">Active runs <b id="active-runs">0</b></div>
@@ -59,7 +60,10 @@
     <section id="page"></section>
   </main>
 </div>
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="busybar" class="busybar"></div>
+<div id="scrim" class="scrim"></div>
+<script src="/static/vendor/morphdom.min.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

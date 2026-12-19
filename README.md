@@ -171,4 +171,4 @@ dropcatch/
 
 MIT. The bundled word-frequency data (`dropcatch/scoring/data/words_*.tsv`) comes from wordfreq and is
 CC BY-SA 4.0; the phrase counts come from wordsegment (Apache 2.0); the city data comes from GeoNames and is
-CC BY 4.0. No sales data is bundled. See `dropcatch/scoring/data/NOTICE.md`.
+CC BY 4.0. The console patches the page in place with morphdom 2.7.4 (MIT, `dropcatch/web/static/vendor/`). No sales data is bundled. See `dropcatch/scoring/data/NOTICE.md`.

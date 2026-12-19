@@ -89,6 +89,12 @@ def parse_window(date: str, start: str, end: str) -> tuple[datetime, datetime]:
     return s, e
 
 
+
+def _fast_json(payload) -> Response:
+    """Big row lists (tens of thousands of fields) skip FastAPI's per-field encoder:
+    the data is already plain JSON from the database, and this is ~10x quicker."""
+    return Response(json.dumps(payload, separators=(",", ":"), default=str), media_type="application/json")
+
 def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> FastAPI:
     db = DB(db_path)
     if db_path != ":memory:":
@@ -542,7 +548,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.feed.state()
         if not rows:
             st = {k: v for k, v in st.items() if k != "rows"}
-        return {"config": svc.feed.config(), "state": st}
+        return _fast_json({"config": svc.feed.config(), "state": st})
 
     @app.put("/api/feed")
     def feed_put(body: dict = Body(...)):
@@ -565,8 +571,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.closeouts.state()
         if not rows:
             st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
-        return {"config": svc.closeouts.config(), "state": st, "sources": CLOSEOUT_SOURCES,
-                "dynadot_account": bool(db.account("dynadot"))}
+        return _fast_json({"config": svc.closeouts.config(), "state": st, "sources": CLOSEOUT_SOURCES,
+                           "dynadot_account": bool(db.account("dynadot"))})
 
     @app.put("/api/closeouts")
     def closeouts_put(body: dict = Body(...)):
@@ -598,9 +604,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/geo")
     def geo_get(rows: bool = False):
         from ..geo_lists import SERVICES
-        return {"config": svc.geo.config(), "state": svc.geo.state(rows=rows), "sources": GEO.FIND_SOURCES,
-                "dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(),
-                "categories": list(SERVICES), "kinds": list(GEO.KINDS)}
+        return _fast_json({"config": svc.geo.config(), "state": svc.geo.state(rows=rows), "sources": GEO.FIND_SOURCES,
+                           "dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(),
+                           "categories": list(SERVICES), "kinds": list(GEO.KINDS)})
 
     @app.put("/api/geo")
     def geo_put(body: dict = Body(...)):
@@ -687,7 +693,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.drops.state()
         if not rows:
             st = {k: v for k, v in st.items() if k != "rows"}
-        return {"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()}
+        return _fast_json({"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()})
 
     @app.put("/api/drops")
     def drops_put(body: dict = Body(...)):
