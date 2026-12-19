@@ -363,6 +363,7 @@ PAGE.race = {
     if (!S.race.pool) S.race.pool = new Set(pool.map((a) => a.registrar));
     const tab = S.race.tab;
     const cur = pool.find((a) => a.registrar === tab);
+    if (S.page !== "race") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       ${accts.length ? "" : `<div class="card muted">No registrar accounts yet, so races use the <b>dry-run</b> simulator. Add real accounts under <a data-go="accounts">Registrar accounts</a>.</div>`}
@@ -457,6 +458,7 @@ PAGE.schedule = {
   async render() {
     await loadMeta();
     const today = new Date().toISOString().slice(0, 10);
+    if (S.page !== "schedule") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="switch"><div><b>Scheduled windows service</b><div class="muted">Master switch: scheduled windows hold fire while this is off. Windows run server-side, with this screen closed.</div></div>${toggle("sw-sched", S.summary.switches?.schedule_enabled)}</div>
@@ -557,6 +559,7 @@ PAGE.watch = {
   async render() {
     await loadMeta();
     S.scoreGate = await api("/api/score/settings");
+    if (S.page !== "watch") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="switch"><div><b>Auto-register service</b><div class="muted">Checks RDAP first and falls back to WHOIS (port 43). A failed lookup is never treated as available; 5 rejected registration attempts mark a name lost.</div></div>${toggle("sw-watch", S.summary.switches?.watch_enabled)}</div>
@@ -670,6 +673,7 @@ PAGE.score = {
   async render() {
     const set = await api("/api/score/settings");
     S.factorCount = set.factors;
+    if (S.page !== "score") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="card muted">Scores every name from 0 to 100 using <b>${S.factorCount || "100+"} parameters</b> that domain investors use: extension, length, real words, commercial keywords, city + service, pronounceability, numeric and short-letter patterns, trademark and typo risks. It runs offline, with no AI and no paid services. Change any parameter's weight under <a data-go="rules">Scoring rules</a>.</div>
@@ -851,6 +855,7 @@ function tldCell(r) {
 const DROP_ST = { available: "free now", taken: "taken", expired: "expired (grace)", redemption: "redemption", pending_delete: "pending delete", unknown: "unknown", "not checked": "not checked", secured: "registered", registering: "registering", lost: "lost" };
 PAGE.drops = {
   async render() {
+    if (S.page !== "drops") return; // left this page while it loaded
     $("#page").innerHTML = `<div class="stack"><div id="dr-stats"></div><div class="card" id="dr-list"></div><div class="card" id="dr-cfg"></div></div>`;
     if (CACHE.drops) PAGE.drops.load(CACHE.drops).catch(() => {}); // last data first, so the page is instant
     await PAGE.drops.load();
@@ -984,6 +989,7 @@ const money = (p) => { const n = parseFloat(String(p ?? "").replace(/[^0-9.]/g, 
 const cash = (v) => (typeof v === "number" ? "$" + v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : (v ?? ""));
 PAGE.closeouts = {
   async render() {
+    if (S.page !== "closeouts") return; // left this page while it loaded
     $("#page").innerHTML = `<div class="stack"><div id="co-stats"></div><div class="card" id="co-list"></div><div class="card" id="co-cfg"></div></div>`;
     if (CACHE.closeouts) PAGE.closeouts.load(CACHE.closeouts).catch(() => {}); // last data first, so the page is instant
     await PAGE.closeouts.load();
@@ -1083,6 +1089,7 @@ function geoCsv(rows, cols, file) {
 }
 PAGE.geo = {
   async render() {
+    if (S.page !== "geo") return; // left this page while it loaded
     $("#page").innerHTML = `<div class="stack"><div id="geo-stats"></div><div class="card"><div class="tabs">
       ${[["find", "Find in expired domains"], ["paste", "Paste a list"], ["lists", "Places and services"]].map(([k, l]) => `<span class="tab ${S.geo.view === k ? "on" : ""}" data-gv="${k}">${l}</span>`).join("")}</div>
       <p class="muted" style="margin:6px 0 0">Expired domains built as <b>place + service</b> (KuwaitDiving.com, CaymanCarRental.com, MallorcaPrivateChef.com, AustinPlumber.com), found in the lists the app checks (daily drops, GoDaddy and Dynadot closeouts, GoDaddy's expired auctions) or in a list you paste. Every match is kept whatever its general score, ranked by <b>geo value</b> (place size, service, extension, length), using the places and service words in your database.</p></div>
@@ -1257,6 +1264,7 @@ const wordCell = (x, langs) => `${esc(x.word)} <span class="muted" style="font-s
 const wordOk = (x, w) => (w.infl || !x.inflected) && (!w.lang || x.lang === w.lang) && (!w.wk || x.wkind === w.wk);
 PAGE.words = {
   async render() {
+    if (S.page !== "words") return; // left this page while it loaded
     $("#page").innerHTML = `<div class="stack"><div id="wd-stats"></div><div class="card"><div class="tabs">
       ${[["find", "Find in expired domains"], ["paste", "Paste a list"], ["lists", "Languages"]].map(([k, l]) => `<span class="tab ${S.wd.view === k ? "on" : ""}" data-wv="${k}">${l}</span>`).join("")}</div>
       <p class="muted" style="margin:6px 0 0">Expired domains that are <b>one real word</b> (Harbor.com, Lantern.net) or <b>two real words joined</b> (BlueFox.com, SmartLane.com), in English or Spanish, French, German, Italian, Portuguese and Dutch, found in the lists the app checks (daily drops, GoDaddy and Dynadot closeouts, GoDaddy's expired auctions) or in a list you paste. Plurals, -ing and past (-ed) forms are hidden unless you show them. Ranked by <b>word value</b> (one word over two, English, how common the words are, length, extension).</p>
@@ -1399,6 +1407,7 @@ PAGE.rules = {
     const cur = S.rulesCat;
     const shown = cat.factors.filter((f) => !cur || f.category === cur);
     const count = (k) => cat.factors.filter((f) => f.kind === k).length;
+    if (S.page !== "rules") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="card"><div class="row between"><div><h3 style="margin-bottom:4px">${cat.factors.length} parameters domain investors use</h3>
@@ -1427,6 +1436,7 @@ PAGE.prices = {
   every: 5000,
   async render() {
     const sources = await api("/api/price-sources");
+    if (S.page !== "prices") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="switch"><div><b>Price alert service</b><div class="muted">Every price change is emailed, up or down. Your threshold only decides which moves are flagged as an ALERT.</div></div>${toggle("sw-price", S.summary.switches?.price_enabled)}</div>
@@ -1505,6 +1515,7 @@ PAGE.check = {
   },
   VERDICT: { available: "Available", active: "Taken", grace: "Expired (grace)", redemption: "Redemption", pending_delete: "Pending delete", error: "Lookup failed", unknown: "Unknown" },
   async render() {
+    if (S.page !== "check") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div id="c-stats"></div>
@@ -1580,6 +1591,7 @@ PAGE.accounts = {
   async render() {
     await loadMeta();
     const have = new Map(S.accounts.map((a) => [a.registrar, a]));
+    if (S.page !== "accounts") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="card"><h3>Your accounts <span class="muted">(drag to set the order used in races and menus)</span></h3>
@@ -1648,6 +1660,7 @@ PAGE.settings = {
     const c = s.contact || {};
     const cf = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone (+1.5555550100)"], ["address1", "Address"], ["address2", "Address 2"], ["city", "City"], ["state", "State / province"], ["postal_code", "Postal code"], ["country", "Country (2 letters)"]];
     const inp = (grp, k, label, v, type = "text") => `<label>${label}<input data-g="${grp}" data-k="${k}" type="${type}" value="${esc(v ?? "")}"></label>`;
+    if (S.page !== "settings") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
       <div class="card"><h3>Registrant contact</h3><p class="muted">Used by registrars that take contact details with each registration (Namecheap, GoDaddy, Gandi, Route 53).</p>
