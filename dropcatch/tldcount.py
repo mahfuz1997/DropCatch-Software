@@ -13,6 +13,21 @@ from .scoring import lexicon as L
 from .scoring.engine import split_domain
 
 
+# Bonus points shown next to the score (never added to it) when the same name is taken in the major extensions.
+BONUS_POINTS = {"com": 3, "ai": 3, "io": 3, "net": 2, "org": 2, "app": 2, "co": 1.5}
+BONUS_MAJORS = ("ai", "io", "net", "org", "app")
+BONUS_OTHER = 0.5
+
+
+def bonus(taken: list[str]) -> float:
+    """.com/.ai/.io 3, .net/.org/.app 2, .co 1.5, any other 0.5, and 2 more when 3+ of .ai/.io/.net/.org/.app are
+    taken: other people paid for the same word in the extensions that matter. Shown beside the score, not in it."""
+    pts = sum(BONUS_POINTS.get(t, BONUS_OTHER) for t in taken)
+    if sum(t in taken for t in BONUS_MAJORS) >= 3:
+        pts += 2
+    return pts
+
+
 RETRY_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before asking a rate-limited registry again (a per-minute quota)
 PER_SERVER = 2                 # lookups at once per registry server (.ai and .info share one, and it limits hard)
 _server_sems: dict[tuple[int, str], asyncio.Semaphore] = {}  # per event loop and server
@@ -53,7 +68,7 @@ async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None) ->
     res = dict(await asyncio.gather(*(one(t) for t in others)))
     taken = sorted(t for t, v in res.items() if v)
     return {"tlds": len(taken), "tld_list": taken, "tld_checked": sum(v is not None for v in res.values()),
-            "tld_of": len(others)}
+            "tld_of": len(others), "tld_bonus": bonus(taken)}
 
 
 async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 8) -> None:

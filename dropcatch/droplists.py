@@ -69,6 +69,12 @@ def parse_list(raw: bytes) -> list[str]:
     return clean(items)[0]
 
 
+def _bonus_note(r: dict) -> str:
+    """The extension bonus beside the score, as the app shows it (not part of the score)."""
+    b = r.get("tld_bonus")
+    return f"   +{b:g} bonus: also taken in .{', .'.join(r.get('tld_list') or [])}" if b else ""
+
+
 class DropListService:
     """Runs at the hour you choose (UTC), when you press Run now, or when you import a list."""
 
@@ -310,7 +316,7 @@ class DropListService:
         soon = [r for r in rows if r["kind"] == "expiring" and r["status"] not in ("taken", "available")]
         lines = [f"{len(free)} names scoring {cfg['min_score']}+ are free to register right now "
                  f"(of {state['total']:,} names on today's lists).", ""]
-        lines += [f"{r['score']:>3} {r['grade']:<2}  {r['domain']}" for r in free[:100]]
+        lines += [f"{r['score']:>3} {r['grade']:<2}  {r['domain']}" + _bonus_note(r) for r in free[:100]]
         if len(free) > 100:
             lines.append(f"... and {len(free) - 100} more in the app.")
         if state.get("bought"):

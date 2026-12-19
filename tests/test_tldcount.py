@@ -44,3 +44,15 @@ def test_a_registry_that_keeps_refusing_is_left_out(monkeypatch):
     r = asyncio.run(tldcount.count_tlds(FlakyRdap(), "taken.com"))
     assert r["tld_checked"] == len(tldcount.L.CHECK_TLDS) - 3  # .info and .ai unknown: not free, not taken
     assert "info" not in r["tld_list"] and "net" in r["tld_list"]
+
+
+def test_bonus_for_major_extensions_is_shown_beside_the_score_not_in_it():
+    from dropcatch.droplists import _bonus_note
+    from dropcatch.scoring.engine import score_domain
+    assert tldcount.bonus([]) == 0
+    assert tldcount.bonus(["net"]) == 2 and tldcount.bonus(["ai"]) == 3 and tldcount.bonus(["info"]) == 0.5
+    assert tldcount.bonus(["ai", "io", "net", "org", "app"]) == 14  # 12 for the five, +2 for 3+ majors
+    assert "+14 bonus: also taken in .ai, .io" in _bonus_note({"tld_bonus": 14, "tld_list": ["ai", "io", "net", "org", "app"]})
+    assert _bonus_note({"tld_bonus": 0, "tld_list": []}) == ""
+    # the score itself does not change with the extensions found
+    assert score_domain("pubfleet.com").score == score_domain("pubfleet.com", metrics={"taken_list": ["ai", "io"]}).score

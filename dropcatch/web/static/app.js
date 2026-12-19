@@ -613,11 +613,26 @@ PAGE.score = {
 };
 
 // ---------------------------------------------------------------- daily drops: names to register by hand
+// Bonus points beside the score (not part of it): the name is also taken in the major extensions.
+const BONUS_PTS = { com: 3, ai: 3, io: 3, net: 2, org: 2, app: 2, co: 1.5 };
+function tldBonus(r) {
+  if (!Array.isArray(r.tld_list)) return null;
+  if (r.tld_bonus !== undefined && r.tld_bonus !== null) return +r.tld_bonus;
+  let p = r.tld_list.reduce((a, t) => a + (BONUS_PTS[t] ?? 0.5), 0);
+  if (["ai", "io", "net", "org", "app"].filter((t) => r.tld_list.includes(t)).length >= 3) p += 2;
+  return p;
+}
+function bonusTag(r) {
+  const b = tldBonus(r);
+  if (!b) return "";
+  const tip = `Bonus, not part of the score: also taken in .${r.tld_list.join(", .")}. .com/.ai/.io +3, .net/.org/.app +2, .co +1.5, others +0.5, and +2 when 3+ of .ai/.io/.net/.org/.app are taken.`;
+  return ` <span class="pill" style="color:var(--ok,#13915f);font-weight:600" title="${esc(tip)}">+${b % 1 ? b.toFixed(1) : b}</span>`;
+}
 // How many other extensions of the name are registered. GoDaddy's files give the number; elsewhere the app asks
 // the registries, and says how many answered.
 function tldCell(r) {
   if (r.tlds === undefined || r.tlds === null) return `<td class="muted" title="Not counted: only the best names are looked up">–</td>`;
-  const tip = r.tld_list ? `Other extensions taken (of .com .net .org .io .ai .co .info .biz .us .app): ${r.tld_list.join(", ") || "none"}${r.tld_checked < r.tld_of ? ` (${r.tld_of - r.tld_checked} registries didn't answer)` : ""}`
+  const tip = r.tld_list ? `Other extensions taken (of .com .net .org .io .ai .co .info .biz .us .app): ${r.tld_list.join(", ") || "none"}${r.tld_checked < r.tld_of ? ` (${r.tld_of - r.tld_checked} registries didn't answer)` : ""}${tldBonus(r) ? `. Bonus +${tldBonus(r)} (shown beside the score, not in it)` : ""}`
     : `Registered in ${r.tlds} other extension(s), any extension (Estibot's count in GoDaddy's file)`;
   const n = +r.tlds;
   return `<td class="mono" title="${esc(tip)}"><b style="color:${n >= 5 ? "var(--ok,#13915f)" : n >= 2 ? "inherit" : "var(--muted,#888)"}">${n}</b>${r.tld_list && r.tld_checked < r.tld_of ? `<span class="muted">/${r.tld_checked}</span>` : ""}</td>`;
@@ -662,7 +677,7 @@ PAGE.drops = {
         <label class="inline">Register with <select id="dr-reg">${regs}</select></label>
         <button class="btn sm" id="dr-recheck">Recheck shown</button><button class="btn sm" id="dr-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th title="Same name registered in other extensions">TLDs</th><th>Type</th><th>Registry</th><th>Drops</th><th>List</th><th>Verdict</th><th></th></tr></thead><tbody>
-      ${shown.slice(0, 1500).map((r) => `<tr><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td>${tldCell(r)}<td>${esc(r.type)}</td>
+      ${shown.slice(0, 1500).map((r) => `<tr><td><b>${esc(r.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(r.score, r.domain)}${bonusTag(r)}</td>${tldCell(r)}<td>${esc(r.type)}</td>
         <td>${st(DROP_ST[r.status] || r.status)}${r.checked ? `<div class="muted" style="font-size:11px">${ago(r.checked)}</div>` : ""}</td>
         <td class="muted">${r.drop ? esc(r.drop.slice(0, 10)) : ""}</td><td class="muted" style="font-size:12px">${esc(r.source || "")}</td>
         <td class="muted" style="font-size:12px">${esc(r.verdict)}</td>
@@ -698,7 +713,7 @@ PAGE.drops = {
       b.disabled = true; b.textContent = "Watching"; toast(`Watching ${b.dataset.dwatch}: you'll get an email when it drops`);
     })));
     $("#dr-csv").onclick = () => {
-      const csvRows = [["domain", "score", "grade", "tlds_taken", "tlds_list", "type", "registry", "drops", "list", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade, r.tlds, (r.tld_list || []).join(" "), r.type, r.status, r.drop, r.source, r.verdict])];
+      const csvRows = [["domain", "score", "grade", "bonus", "tlds_taken", "tlds_list", "type", "registry", "drops", "list", "verdict"], ...shown.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, (r.tld_list || []).join(" "), r.type, r.status, r.drop, r.source, r.verdict])];
       const blob = new Blob([csvRows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n")], { type: "text/csv" });
       const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "daily-drops.csv"; a.click();
     };
@@ -795,7 +810,7 @@ PAGE.closeouts = {
         <label class="inline">Sort <select id="co-sort">${[["score", "best score"], ["tlds", "most TLDs taken"], ["price", "lowest price"]].map(([k, l]) => `<option value="${k}" ${c.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <button class="btn sm" id="co-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th>Price</th><th title="Same name registered in other extensions">TLDs</th><th title="Estibot's appraisal, as the list gives it">${c.src === "godaddy" ? "GoDaddy value" : "Estibot value"}</th><th>Age</th><th>Ends</th><th>Type</th><th>Verdict</th></tr></thead><tbody>
-      ${shown.slice(0, 1500).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${scoreBadge(x.score, x.domain)}</td>
+      ${shown.slice(0, 1500).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
         <td class="mono">${esc(cash(x.price))}${x.currency && x.currency !== "USD" ? " " + esc(x.currency) : ""}</td>${tldCell(x)}
         <td class="mono muted">${esc(x.value ? cash(x.value) : "")}</td><td class="muted">${x.age ? esc(x.age) + "y" : ""}</td>
         <td class="muted" style="font-size:12px">${esc(String(x.ends || "").slice(0, 16).replace("T", " "))}</td><td>${esc(x.type)}</td><td class="muted" style="font-size:12px">${esc(x.verdict)}</td></tr>`).join("")
@@ -897,7 +912,7 @@ PAGE.geo = {
         <label class="inline" title="Places that are also everyday words (Nice, Mobile), villages and short town names that are mostly word fragments"><input type="checkbox" id="gf-weak" ${g.weak ? "checked" : ""}> Show doubtful places</label>
         <button class="btn sm" id="gf-csv">Export CSV</button></div>
       <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Where</th><th>Status</th><th>Drop / ends</th><th>TLDs</th></tr></thead><tbody>
-      ${shown.slice(0, 2000).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${geoBadge(x.geo)}</td><td>${scoreBadge(x.score, x.domain)}</td>
+      ${shown.slice(0, 2000).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${geoBadge(x.geo)}</td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
         <td>${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind)} ${esc(x.cc)} ${geoPop(x.pop)}${x.common ? " · common word" : ""}${x.doubtful ? " · doubtful" : ""}</span></td>
         <td>${esc(x.service)} <span class="muted" style="font-size:12px">${esc(x.category)}</span></td><td class="muted" style="font-size:12px">${where(x)}</td>
         <td>${esc(GEO_ST[x.status] || x.status)}</td><td class="muted" style="font-size:12px">${esc(String(x.drop || x.ends || "").slice(0, 16).replace("T", " "))}</td>${x.tlds !== undefined ? tldCell(x) : "<td></td>"}</tr>`).join("")
