@@ -72,11 +72,14 @@ async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None) ->
 
 
 async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 8) -> None:
-    """Fill tlds / tld_list / tld_checked on the first `limit` rows that don't have a count yet."""
+    """Fill tlds / tld_list / tld_checked on the first `limit` rows that don't have a count yet, and the quick DNS
+    count over the top 50 extensions (dns_tlds / dns_list, see dnscount.py)."""
     sem = asyncio.Semaphore(concurrency)
     todo = [r for r in rows[:max(0, limit)] if r.get("tlds") is None]
 
     async def one(r):
         r.update(await count_tlds(rdap, r["domain"], sem))
 
-    await asyncio.gather(*(one(r) for r in todo))
+    from . import dnscount  # the quick count over the top 50 extensions runs alongside the precise one
+    await asyncio.gather(asyncio.gather(*(one(r) for r in todo)),
+                         dnscount.count_rows(getattr(rdap, "_client", None), rows, limit))

@@ -1,0 +1,98 @@
+"""A quick count of the 50 most-used extensions a name is registered in, over DNS.
+
+The precise count (tldcount.py) asks each registry and is slow by design: registries limit how fast they answer.
+This one asks a public DNS resolver whether the name has nameservers in each extension: fast and without registry
+limits, but approximate. A name registered without nameservers (on hold, about to be deleted) reads as free, and an
+extension whose DNS answers for every name ("wildcard") is left out of the count for the run. A failed answer is
+left out too, never counted as free or taken.
+"""
+from __future__ import annotations
+
+import asyncio
+import secrets
+
+import httpx
+
+from .scoring.engine import split_domain
+
+# The 50 extensions with the most registrations where a name is registered directly under the extension.
+TOP_TLDS = (
+    "com", "net", "org", "info", "biz", "us", "co", "io", "ai", "app",
+    "dev", "xyz", "online", "site", "store", "shop", "top", "tech", "me", "tv",
+    "cc", "pro", "club", "live", "vip", "de", "uk", "nl", "eu", "fr",
+    "it", "es", "ca", "au", "in", "ch", "be", "at", "se", "dk",
+    "pl", "ru", "br", "mx", "jp", "cn", "nz", "ie", "pt", "cz",
+)
+RESOLVERS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve")
+CONCURRENCY = 16
+NXDOMAIN, NOERROR = 3, 0
+
+
+async def _ask(client: httpx.AsyncClient, name: str) -> bool | None:
+    """True: the name exists in DNS (registered), False: it does not (NXDOMAIN), None: no clear answer."""
+    for url in RESOLVERS:
+        try:
+            r = await client.get(url, params={"name": name, "type": "NS"},
+                                 headers={"accept": "application/dns-json"}, timeout=6)
+            if r.status_code != 200:
+                continue
+            st = r.json().get("Status")
+            if st == NXDOMAIN:
+                return False
+            if st == NOERROR:
+                return True
+        except (httpx.HTTPError, ValueError):
+            continue
+    return None
+
+
+class DnsCounter:
+    """One run's DNS count: works out once which extensions answer every name, then counts rows."""
+
+    def __init__(self, client: httpx.AsyncClient, tlds: tuple[str, ...] = TOP_TLDS):
+        self.client, self.tlds = client, tlds
+        self.sem = asyncio.Semaphore(CONCURRENCY)
+        self.wildcard: set[str] | None = None
+
+    async def _q(self, name: str) -> bool | None:
+        async with self.sem:
+            return await _ask(self.client, name)
+
+    async def _wildcards(self) -> set[str]:
+        if self.wildcard is None:
+            junk = "zq" + secrets.token_hex(6) + "x"
+            res = await asyncio.gather(*(self._q(f"{junk}.{t}") for t in self.tlds))
+            # a made-up name that exists, or no clear answer: this extension can't be counted this run
+            self.wildcard = {t for t, v in zip(self.tlds, res) if v is not False}
+        return self.wildcard
+
+    async def count(self, domain: str) -> dict:
+        sld, tld = split_domain(domain)
+        skip = await self._wildcards()
+        others = [t for t in self.tlds if t != tld and t not in skip]
+        res = dict(zip(others, await asyncio.gather(*(self._q(f"{sld}.{t}") for t in others))))
+        taken = sorted((t for t, v in res.items() if v), key=self.tlds.index)
+        return {"dns_tlds": len(taken), "dns_list": taken, "dns_checked": sum(v is not None for v in res.values()),
+                "dns_of": len([t for t in self.tlds if t != tld])}
+
+
+async def count_rows(client: httpx.AsyncClient | None, rows: list[dict], limit: int) -> None:
+    """Fill dns_tlds / dns_list / dns_checked on the first `limit` rows that don't have them yet."""
+    todo = [r for r in rows[:max(0, limit)] if r.get("dns_tlds") is None]
+    if not todo or client is None:
+        return
+    counter = DnsCounter(client)
+    try:
+        await counter._wildcards()
+    except Exception:  # noqa: BLE001 - no DNS: the rows just have no quick count
+        return
+    if len(counter.wildcard) == len(counter.tlds):
+        return  # nothing answered (no network to the resolvers): leave the rows without a count
+
+    async def one(r):
+        try:
+            r.update(await counter.count(r["domain"]))
+        except Exception:  # noqa: BLE001
+            pass
+
+    await asyncio.gather(*(one(r) for r in todo))
