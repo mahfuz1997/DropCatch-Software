@@ -200,6 +200,10 @@ def parse_pasted(text: str) -> list[str]:
     return list(out)
 
 
+def _ENGLISH() -> dict:
+    return T.english()
+
+
 class Index:
     """The enabled places and services, in memory for fast matching."""
 
@@ -245,6 +249,8 @@ class Index:
             ph = self.phrase(rest)
             if not ph:
                 continue
+            if len(ph) > 1 and len(place + ph[0]) > len(place) + 1 and place + ph[0] in _ENGLISH():
+                continue  # the place is the start of a longer word: "mito" + "sis" is mitosis
             weak = doubtful(place, p[0], p[2])
             # a sure place beats a doubtful one, then the longer ("caymanislands" over "cayman"), then the bigger
             key = (not weak, not p[4], len(place), p[2])
