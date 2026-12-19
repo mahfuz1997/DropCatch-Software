@@ -24,7 +24,7 @@ const S = {
 
 // ---------------------------------------------------------------- helpers
 async function api(path, opts = {}) {
-  const quiet = path === "/api/summary";
+  const quiet = opts.quiet || path === "/api/summary";
   if (!quiet) busy(1);
   let r;
   try {
@@ -115,6 +115,7 @@ function patch(el, html) {
     },
   });
   watchMore(el);
+  decorateSort(el);
 }
 Object.defineProperty(Element.prototype, "html", { set(v) { patch(this, v); }, configurable: true });
 
@@ -144,6 +145,7 @@ function lim(key, sig, cap, redraw, step = 250) {
   const s = LIM[key];
   if (!s || s.sig !== sig) LIM[key] = { sig, n: step };
   MORE[key] = redraw;
+  saveFilters();
   return Math.min(LIM[key].n, cap);
 }
 function moreRow(key, total, cap, cols) {
@@ -162,6 +164,69 @@ function watchMore(root) {
     }, { root: td.closest(".table-wrap"), rootMargin: "600px" }));
     io.observe(td);
   }
+}
+
+// Click a column header to sort by it (again to flip, a third time to go back
+// to the list's own order). Sorting works on the data, so it covers every row,
+// not just the ones drawn so far, and is remembered between visits.
+const CSORT = (() => { try { return JSON.parse(localStorage.dcSort || "{}"); } catch { return {}; } })();
+const num = (v) => { const n = typeof v === "number" ? v : parseFloat(String(v ?? "").replace(/[^0-9.\-]/g, "")); return isNaN(n) ? null : n; };
+const COLS = {
+  // header text (lower case) -> [value, first-click direction: -1 high first, 1 low first]
+  drops: { domain: [(r) => r.domain, 1], score: [(r) => r.score, -1], tlds: [(r) => r.tlds ?? null, -1], type: [(r) => r.type, 1],
+    registry: [(r) => r.status, 1], drops: [(r) => r.drop || null, 1], list: [(r) => r.source, 1], verdict: [(r) => r.verdict, 1] },
+  co: { domain: [(r) => r.domain, 1], score: [(r) => r.score, -1], price: [(r) => num(r.price), 1], tlds: [(r) => r.tlds ?? null, -1],
+    "godaddy value": [(r) => num(r.value), -1], "estibot value": [(r) => num(r.value), -1], age: [(r) => num(r.age), -1], ends: [(r) => r.ends || null, 1], type: [(r) => r.type, 1], verdict: [(r) => r.verdict, 1] },
+  geo: { domain: [(r) => r.domain, 1], geo: [(r) => r.geo ?? null, -1], score: [(r) => r.score, -1], place: [(r) => r.pop ?? null, -1], service: [(r) => r.service, 1],
+    where: [(r) => r.kind, 1], status: [(r) => r.status, 1], "drop / ends": [(r) => r.drop || r.ends || null, 1], tlds: [(r) => r.tlds ?? null, -1] },
+  gpaste: { domain: [(r) => r.domain, 1], geo: [(r) => r.geo ?? null, -1], score: [(r) => r.score, -1], place: [(r) => r.pop ?? null, -1], service: [(r) => r.service, 1], status: [(r) => r.status, 1] },
+  score: { domain: [(r) => r.domain, 1], score: [(r) => r.score, -1], type: [(r) => r.type, 1], words: [(r) => (Array.isArray(r.words) ? r.words.length : String(r.words || "").split(" ").length), 1],
+    tlds: [(r) => r.tlds ?? null, -1], "godaddy auction": [(r) => r.bids ?? null, -1], verdict: [(r) => r.verdict, 1] },
+};
+function colSort(key, rows) {
+  const s = CSORT[key], c = s && COLS[key]?.[s.col];
+  if (!c) return rows;
+  const f = c[0], d = s.dir;
+  return rows.map((r) => [f(r), r]).sort(([x], [y]) => {
+    const ex = x === null || x === undefined || x === "", ey = y === null || y === undefined || y === "";
+    if (ex || ey) return ex - ey; // blanks last either way
+    return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * d;
+  }).map(([, r]) => r);
+}
+function decorateSort(root) {
+  for (const t of root.querySelectorAll("table[data-sk]")) {
+    const key = t.dataset.sk, s = CSORT[key];
+    for (const th of t.querySelectorAll("thead th")) {
+      const col = th.textContent.trim().toLowerCase();
+      if (!COLS[key]?.[col]) continue;
+      th.dataset.col = col; th.classList.add("sortable");
+      th.classList.toggle("asc", s?.col === col && s.dir === 1); th.classList.toggle("desc", s?.col === col && s.dir === -1);
+    }
+  }
+}
+document.addEventListener("click", (e) => {
+  const th = e.target.closest("th.sortable"); if (!th) return;
+  const key = th.closest("table").dataset.sk, col = th.dataset.col, first = COLS[key][col][1], s = CSORT[key];
+  if (!s || s.col !== col) CSORT[key] = { col, dir: first };
+  else if (s.dir === first) s.dir = -first;
+  else delete CSORT[key];
+  localStorage.dcSort = JSON.stringify(CSORT);
+  MORE[key]?.();
+});
+
+// Filters, tabs and views are remembered between visits and app restarts.
+const KEEP = { drops: ["view", "min", "q", "tld", "mintld"], co: ["src", "min", "q", "tld", "maxp", "mintld", "sort"],
+  geo: ["view", "min", "mingeo", "q", "cat", "kind", "cc", "st", "sort", "weak", "pall", "pst"] };
+function restoreFilters() {
+  try {
+    const saved = JSON.parse(localStorage.dcFilters || "{}");
+    for (const [k, fields] of Object.entries(KEEP)) for (const f of fields) if (saved[k] && f in saved[k]) S[k][f] = saved[k][f];
+  } catch { /* first run */ }
+}
+function saveFilters() {
+  const out = {};
+  for (const [k, fields] of Object.entries(KEEP)) { out[k] = {}; for (const f of fields) out[k][f] = S[k][f]; }
+  localStorage.dcFilters = JSON.stringify(out);
 }
 
 // A thin progress line at the top while the app waits on the server.
@@ -191,10 +256,20 @@ async function boot() {
   $("#login").classList.add("hidden");
   $("#shell").classList.remove("hidden");
   await loadMeta();
-  go(location.pathname.slice(1) || "drops");
+  restoreFilters();
+  go(location.pathname.slice(1) || "drops", false);
   setInterval(tickClock, 250);
-  setInterval(run(refreshSummary), 2000);
+  setInterval(() => { if (!document.hidden) run(refreshSummary)(); }, 2000);
   refreshSummary();
+  setTimeout(prefetch, 1200);
+}
+// Load the big lists in the background after sign-in, so the first visit to
+// each page is already instant.
+async function prefetch() {
+  for (const [k, path] of [["drops", "/api/drops?rows=true"], ["closeouts", "/api/closeouts?rows=true"], ["geo", "/api/geo?rows=true"]]) {
+    if (CACHE[k] || S.page === k) continue;
+    try { CACHE[k] = await api(path, { quiet: true }); } catch { /* the page loads it on its own */ }
+  }
 }
 function showLogin(setup = false) {
   $("#shell").classList.add("hidden");
@@ -228,10 +303,13 @@ async function refreshSummary() {
 }
 
 // ---------------------------------------------------------------- router
-function go(page) {
+const SCROLL = {};
+function go(page, push = true) {
   if (!PAGES[page]) page = "drops";
+  if (S.page) SCROLL[S.page] = window.scrollY;
   S.page = page;
-  history.replaceState(null, "", "/" + page);
+  if (push && location.pathname !== "/" + page) history.pushState(null, "", "/" + page);
+  else history.replaceState(null, "", "/" + page);
   $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === page));
   $("#page-title").textContent = PAGES[page];
   clearInterval(S.timer);
@@ -240,8 +318,31 @@ function go(page) {
   if (p.poll) S.timer = setInterval(run(p.poll), p.every || 1000);
   const shown = run(p.render)();
   el.classList.remove("enter"); void el.offsetWidth; el.classList.add("enter"); // fade the new page in
+  shown.then(() => requestAnimationFrame(() => window.scrollTo(0, SCROLL[page] || 0))); // back where you were
   return shown;
 }
+window.addEventListener("popstate", () => go(location.pathname.slice(1) || "drops", false)); // browser Back/Forward
+// No polling while the window is hidden; catch up as soon as it is shown again.
+document.addEventListener("visibilitychange", () => {
+  if ($("#shell").classList.contains("hidden")) return;
+  clearInterval(S.timer); S.timer = null;
+  if (document.hidden) return;
+  const p = PAGE[S.page];
+  if (p.poll) { S.timer = setInterval(run(p.poll), p.every || 1000); run(p.poll)(); } else if (p.load) run(p.load)();
+  run(refreshSummary)();
+});
+// Keys: "/" jumps to the page's filter box, Esc leaves it or closes the menu.
+document.addEventListener("keydown", (e) => {
+  const typing = EDITABLE.test(document.activeElement?.tagName || "");
+  if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const box = $$("#page input").find((i) => LIVE_FILTERS.has(i.id) && /q$/.test(i.id) && i.offsetParent);
+    if (box) { e.preventDefault(); box.focus(); box.select(); }
+  } else if (e.key === "Escape") {
+    document.body.classList.remove("menu-open");
+    if (typing && LIVE_FILTERS.has(document.activeElement.id)) document.activeElement.blur();
+  }
+});
+$("#toast").onclick = () => $("#toast").classList.remove("show");
 $("#menu-btn").onclick = () => document.body.classList.toggle("menu-open");
 $("#scrim").onclick = () => document.body.classList.remove("menu-open");
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") [...document.querySelectorAll(".modal")].pop()?.remove(); });
@@ -656,26 +757,27 @@ PAGE.score = {
     const sc = S.score;
     const types = [...new Set(sc.rows.map((r) => r.type))].sort();
     const tlds = [...new Set(sc.rows.map((r) => r.domain.split(".").slice(1).join(".")))].sort();
-    const shown = sc.rows.filter((r) => r.score >= sc.min && (!sc.type || r.type === sc.type) && (!sc.tld || r.domain.endsWith("." + sc.tld)) && (!sc.q || r.domain.includes(sc.q)));
+    let shown = sc.rows.filter((r) => r.score >= sc.min && (!sc.type || r.type === sc.type) && (!sc.tld || r.domain.endsWith("." + sc.tld)) && (!sc.q || r.domain.includes(sc.q)));
+    shown = colSort("score", shown);
     const grades = sc.grades ? { ...sc.grades } : {};
     if (!sc.grades) sc.rows.forEach((r) => { const g = r.grade || gradeOf(r.score); grades[g] = (grades[g] || 0) + 1; });
     $("#sc-stats").html = (sc.total > sc.rows.length ? `<div class="muted" style="margin-bottom:6px">Grades count all ${sc.total.toLocaleString()} names; the table lists the best ${sc.rows.length.toLocaleString()}.</div>` : "") + stats([["Scored", sc.total], ["A+ / A", (grades["A+"] || 0) + (grades.A || 0), "ok"], ["B", grades.B || 0], ["C", grades.C || 0, "warn"], ["D / F", (grades.D || 0) + (grades.F || 0), "bad"], ["Shown", shown.length]]);
     const auc = sc.rows.some((r) => r.bids !== undefined);
     const tl = sc.rows.some((r) => r.tlds !== undefined && r.tlds !== null);
     const opt = (vals, cur) => `<option value="">All</option>` + vals.map((v) => `<option ${v === cur ? "selected" : ""}>${esc(v)}</option>`).join("");
-    const lim_score = lim("score", JSON.stringify([sc.min, sc.type, sc.tld, sc.q]), 1500, () => PAGE.score.table());
+    const lim_score = lim("score", JSON.stringify([sc.min, sc.type, sc.tld, sc.q, CSORT.score]), 1500, () => PAGE.score.table());
     $("#sc-results").html = `
       <div class="form" style="margin-bottom:10px">
         <label><span>Minimum score: <b id="sc-min-v" class="mono">${sc.min}</b></span><input id="sc-min" type="range" min="0" max="100" value="${sc.min}"></label>
         <label>Type<select id="sc-type">${opt(types, sc.type)}</select></label>
         <label>Extension<select id="sc-tld">${opt(tlds, sc.tld)}</select></label>
-        <label>Search<input id="sc-q" value="${esc(sc.q)}" placeholder="contains…"></label>
+        <label>Search<input id="sc-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(sc.q)}" placeholder="contains…"></label>
       </div>
       <div class="row gap" style="margin-bottom:8px"><span class="muted"><b id="sc-nsel">${sc.sel.size}</b> selected</span>
         <button class="btn sm primary" data-send="watch">Watch &amp; auto-register</button><button class="btn sm" data-send="race">Race now</button>
         <button class="btn sm" id="sc-deep" title="Free RDAP lookups: age, registrar, nameservers and which other extensions are taken (max 50 names)">Deep check</button>
         <button class="btn sm ghost" id="sc-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th><input type="checkbox" id="sc-all"></th><th>Domain</th><th>Score</th><th>Type</th><th>Words</th>${tl ? `<th title="Same name registered in other extensions">TLDs</th>` : ""}${auc ? "<th>GoDaddy auction</th>" : ""}<th>Verdict</th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:62vh"><table data-sk="score"><thead><tr><th><input type="checkbox" id="sc-all"></th><th>Domain</th><th>Score</th><th>Type</th><th>Words</th>${tl ? `<th title="Same name registered in other extensions">TLDs</th>` : ""}${auc ? "<th>GoDaddy auction</th>" : ""}<th>Verdict</th></tr></thead><tbody>
       ${shown.slice(0, lim_score).map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.domain)}" ${sc.sel.has(r.domain) ? "checked" : ""}></td><td><b>${esc(r.domain)}</b></td><td>${scoreBadge(r.score, r.domain)}</td><td>${esc(r.type)}</td><td class="muted">${esc(Array.isArray(r.words) ? r.words.join(" + ") : (r.words || "").split(" ").join(" + "))}</td>${tl ? tldCell(r) : ""}${auc ? `<td style="font-size:12px">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.auction || "")} ${esc(r.price || "")}</a>` : ""} · ${r.bids ?? 0} bids<br><span class="muted">ends ${esc(String(r.ends || "").slice(0, 16).replace("T", " "))} · value ${esc(r.value || "-")}</span></td>` : ""}<td class="muted" style="font-size:12px">${esc(r.verdict)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">No names at this score. Lower the minimum.</td></tr>`}
       ${moreRow("score", shown.length, 1500, 12)}</tbody></table></div>${shown.length > 1500 ? `<p class="muted">Showing the top 1,500 of ${shown.length}. Raise the minimum or filter to narrow it.</p>` : ""}${sc.total > sc.rows.length ? `<p class="muted">The list had ${sc.total.toLocaleString()} names; the best ${sc.rows.length.toLocaleString()} are listed. All are saved under "Show saved scores".</p>` : ""}`;
     const re = () => PAGE.score.table();
@@ -768,11 +870,12 @@ PAGE.drops = {
     const views = [["free", "Free to register now"], ["expiring", "Expiring soon"], ["all", "Everything kept"]];
     const pick = (r) => d.view === "free" ? r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status) : d.view === "expiring" ? r.kind === "expiring" : true;
     const tlds = [...new Set(rows.map((r) => r.domain.split(".").slice(1).join(".")))].sort();
-    const shown = rows.filter((r) => pick(r) && r.score >= d.min && (!d.mintld || (r.tlds ?? -1) >= d.mintld) && (!d.tld || r.domain.endsWith("." + d.tld)) && (!d.q || r.domain.includes(d.q)));
+    let shown = rows.filter((r) => pick(r) && r.score >= d.min && (!d.mintld || (r.tlds ?? -1) >= d.mintld) && (!d.tld || r.domain.endsWith("." + d.tld)) && (!d.q || r.domain.includes(d.q)));
+    shown = colSort("drops", shown);
     const status = ds.running ? `<b>Running now…</b> downloading the lists, scoring every name and asking the registry about the best ones.`
       : ds.finished ? (ds.ok ? `Last run ${when(ds.finished)}${ds.imported ? ` (imported ${esc(ds.imported)})` : ""}.` : `<span class="err">Last run ${when(ds.finished)} failed: ${esc(ds.message)}</span>`) : `<span class="muted">No lists yet: press Run now, or import a list below.</span>`;
     const regs = regOptions(d.cfg?.registrar);
-    const lim_drops = lim("drops", JSON.stringify([d.view, d.min, d.mintld, d.tld, d.q]), 1500, () => PAGE.drops.table());
+    const lim_drops = lim("drops", JSON.stringify([d.view, d.min, d.mintld, d.tld, d.q, CSORT.drops]), 1500, () => PAGE.drops.table());
     $("#dr-list").html = `<div class="row between"><div class="tabs">${views.map(([k, l]) => `<span class="tab ${d.view === k ? "on" : ""}" data-dv="${k}">${l}</span>`).join("")}</div>
         <div class="row gap"><button class="btn primary" id="dr-run" ${ds.running ? "disabled" : ""}>Run now</button></div></div>
       <p style="margin:6px 0">${status}${(ds.sources || []).filter((x) => !x.ok).map((x) => `<br><span class="err">${esc(x.name)}: ${esc(x.message)}</span>`).join("")}</p>
@@ -780,10 +883,10 @@ PAGE.drops = {
       <div class="row gap wrap"><label class="inline">Min score <input id="dr-min" type="number" min="0" max="100" value="${d.min}" style="width:70px"></label>
         <label class="inline">Extension <select id="dr-tld"><option value="">all</option>${tlds.map((t) => `<option ${t === d.tld ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
         <label class="inline">TLDs at least <input id="dr-mintld" type="number" min="0" max="9" value="${d.mintld || 0}" style="width:56px"></label>
-        <label class="inline">Contains <input id="dr-q" value="${esc(d.q)}" style="width:120px"></label>
+        <label class="inline">Contains <input id="dr-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(d.q)}" style="width:120px"></label>
         <label class="inline">Register with <select id="dr-reg">${regs}</select></label>
         <button class="btn sm" id="dr-recheck">Recheck shown</button><button class="btn sm" id="dr-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th title="Same name registered in other extensions">TLDs</th><th>Type</th><th>Registry</th><th>Drops</th><th>List</th><th>Verdict</th><th></th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:62vh"><table data-sk="drops"><thead><tr><th>Domain</th><th>Score</th><th title="Same name registered in other extensions">TLDs</th><th>Type</th><th>Registry</th><th>Drops</th><th>List</th><th>Verdict</th><th></th></tr></thead><tbody>
       ${shown.slice(0, lim_drops).map((r) => `<tr><td><b>${esc(r.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(r.score, r.domain)}${bonusTag(r)}</td>${tldCell(r)}<td>${esc(r.type)}</td>
         <td>${st(DROP_ST[r.status] || r.status)}${r.checked ? `<div class="muted" style="font-size:11px">${ago(r.checked)}</div>` : ""}</td>
         <td class="muted">${r.drop ? esc(r.drop.slice(0, 10)) : ""}</td><td class="muted" style="font-size:12px">${esc(r.source || "")}</td>
@@ -900,13 +1003,14 @@ PAGE.closeouts = {
       && (!c.maxp || (money(x.price) ?? 0) <= c.maxp) && (!c.mintld || (x.tlds ?? -1) >= c.mintld));
     if (c.sort === "tlds") shown = [...shown].sort((a, b) => (b.tlds ?? -1) - (a.tlds ?? -1) || b.score - a.score);
     if (c.sort === "price") shown = [...shown].sort((a, b) => (money(a.price) ?? 1e9) - (money(b.price) ?? 1e9) || b.score - a.score);
+    shown = colSort("co", shown);
     const status = cs.running ? `<b>Running now…</b> ${c.src === "godaddy" ? "downloading about 19 MB and scoring about 270,000 names." : "reading Dynadot's closeout list page by page and scoring it."}`
       : cs.finished ? (cs.ok ? `Last run ${when(cs.finished)}: scored <b>${(cs.total || 0).toLocaleString()}</b> names.` : `<span class="err">Last run ${when(cs.finished)} failed: ${esc(cs.message)}</span>`)
       : `<span class="muted">Not run yet: press Run now.</span>`;
     const blurb = c.src === "godaddy"
       ? "Names nobody bid on in GoDaddy's expired auctions, now Buy Now from $5 (plus the registration fee). First come, first served: open a name to buy it at GoDaddy."
       : "Names nobody bid on in Dynadot's expired auctions. The price drops each day ($30, $15, $5 per Dynadot's help pages), first come, first served: buy them in your Dynadot account.";
-    const lim_co = lim("co", JSON.stringify([c.src, c.min, c.tld, c.q, c.maxp, c.mintld, c.sort]), 1500, () => PAGE.closeouts.table());
+    const lim_co = lim("co", JSON.stringify([c.src, c.min, c.tld, c.q, c.maxp, c.mintld, c.sort, CSORT.co]), 1500, () => PAGE.closeouts.table());
     $("#co-list").html = `<div class="row between"><div class="tabs">${Object.entries(r.sources).map(([k, l]) => `<span class="tab ${c.src === k ? "on" : ""}" data-cos="${k}">${esc(l)}</span>`).join("")}</div>
         <button class="btn primary" id="co-run" ${cs.running ? "disabled" : ""}>Run now</button></div>
       <p style="margin:6px 0">${status}</p><p class="muted" style="margin-top:0">${blurb}</p>
@@ -915,10 +1019,10 @@ PAGE.closeouts = {
         <label class="inline">Max price $ <input id="co-maxp" type="number" min="0" value="${c.maxp || ""}" placeholder="any" style="width:80px"></label>
         <label class="inline">TLDs at least <input id="co-mintld" type="number" min="0" max="50" value="${c.mintld || 0}" style="width:56px"></label>
         <label class="inline">Extension <select id="co-tld"><option value="">all</option>${tlds.map((t) => `<option ${t === c.tld ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
-        <label class="inline">Contains <input id="co-q" value="${esc(c.q)}" style="width:120px"></label>
+        <label class="inline">Contains <input id="co-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(c.q)}" style="width:120px"></label>
         <label class="inline">Sort <select id="co-sort">${[["score", "best score"], ["tlds", "most TLDs taken"], ["price", "lowest price"]].map(([k, l]) => `<option value="${k}" ${c.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <button class="btn sm" id="co-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Score</th><th>Price</th><th title="Same name registered in other extensions">TLDs</th><th title="Estibot's appraisal, as the list gives it">${c.src === "godaddy" ? "GoDaddy value" : "Estibot value"}</th><th>Age</th><th>Ends</th><th>Type</th><th>Verdict</th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:62vh"><table data-sk="co"><thead><tr><th>Domain</th><th>Score</th><th>Price</th><th title="Same name registered in other extensions">TLDs</th><th title="Estibot's appraisal, as the list gives it">${c.src === "godaddy" ? "GoDaddy value" : "Estibot value"}</th><th>Age</th><th>Ends</th><th>Type</th><th>Verdict</th></tr></thead><tbody>
       ${shown.slice(0, lim_co).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
         <td class="mono">${esc(cash(x.price))}${x.currency && x.currency !== "USD" ? " " + esc(x.currency) : ""}</td>${tldCell(x)}
         <td class="mono muted">${esc(x.value ? cash(x.value) : "")}</td><td class="muted">${x.age ? esc(x.age) + "y" : ""}</td>
@@ -1003,11 +1107,12 @@ PAGE.geo = {
       && (!g.st || (g.st === "dropping" ? ["expired", "redemption", "pending_delete"].includes(x.status) : x.status === g.st)));
     const by = { score: (a, b) => b.score - a.score, pop: (a, b) => (b.pop || 0) - (a.pop || 0), price: (a, b) => (money(a.price) ?? 1e9) - (money(b.price) ?? 1e9) }[g.sort];
     if (by) shown = [...shown].sort(by);
+    shown = colSort("geo", shown);
     const status = f.running ? `<b>Running now…</b> ${esc(f.progress || "")}` : f.finished ? (f.ok ? `Last scan ${when(f.finished)}: <b>${(f.total || 0).toLocaleString()}</b> names read, <b>${(f.found || 0).toLocaleString()}</b> city + service names found.`
       : `<span class="err">Last scan ${when(f.finished)} failed: ${esc(f.message)}</span>`) : `<span class="muted">Not scanned yet: press Scan now.</span>`;
     const src = (f.sources || []).map((s) => `${esc(s.name)}: ${s.ok ? `${(s.found || 0).toLocaleString()} of ${(s.names || 0).toLocaleString()}` : `<span class="err">${esc(s.message)}</span>`}`).join(" · ");
     const where = (x) => x.kind === "closeout" ? `${x.source === "dynadot" ? "Dynadot" : "GoDaddy"} closeout ${esc(cash(x.price))}` : x.kind === "auction" ? `GoDaddy auction ${esc(x.price ?? "")}${x.bids ? `, ${x.bids} bids` : ""}` : x.kind === "dropped" ? "dropped" : "expiring";
-    const lim_geo = lim("geo", JSON.stringify([g.weak, g.min, g.mingeo, g.cat, g.kind, g.cc, g.q, g.st, g.sort]), 2000, () => PAGE.geo.find());
+    const lim_geo = lim("geo", JSON.stringify([g.weak, g.min, g.mingeo, g.cat, g.kind, g.cc, g.q, g.st, g.sort, CSORT.geo]), 2000, () => PAGE.geo.find());
     $("#geo-body").html = `<div class="card"><div class="row between"><h3 style="margin:0">Find in expired domains</h3><button class="btn primary" id="geo-scan" ${f.running ? "disabled" : ""}>Scan now</button></div>
       <p style="margin:6px 0">${status}</p>${src ? `<p class="muted" style="margin-top:0">${src}</p>` : ""}
       <div class="row gap wrap">${Object.entries(r.sources).map(([k, l]) => `<label class="inline"><input type="checkbox" data-gsrc="${k}" ${cfg.sources[k] ? "checked" : ""}> ${esc(l)}${k === "dynadot" && !r.dynadot_account ? ' <span class="muted">(add your Dynadot key)</span>' : ""}</label>`).join("")}</div>
@@ -1018,11 +1123,11 @@ PAGE.geo = {
         <label class="inline">Country <select id="gf-cc"><option value="">all</option>${ccs.map((c) => `<option ${c === g.cc ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
         <label class="inline">Geo value at least <input id="gf-geo" type="number" min="0" max="100" value="${g.mingeo}" style="width:60px"></label>
         <label class="inline">Score at least <input id="gf-min" type="number" min="0" max="100" value="${g.min}" style="width:60px"></label>
-        <label class="inline">Contains <input id="gf-q" value="${esc(g.q)}" style="width:110px"></label>
+        <label class="inline">Contains <input id="gf-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(g.q)}" style="width:110px"></label>
         <label class="inline">Sort <select id="gf-sort">${[["geo", "geo value"], ["score", "score"], ["pop", "biggest place"], ["price", "lowest price"]].map(([k, l]) => `<option value="${k}" ${g.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="inline" title="Places that are also everyday words (Nice, Mobile), villages and short town names that are mostly word fragments"><input type="checkbox" id="gf-weak" ${g.weak ? "checked" : ""}> Show doubtful places</label>
         <button class="btn sm" id="gf-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:62vh"><table><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Where</th><th>Status</th><th>Drop / ends</th><th>TLDs</th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:62vh"><table data-sk="geo"><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Where</th><th>Status</th><th>Drop / ends</th><th>TLDs</th></tr></thead><tbody>
       ${shown.slice(0, lim_geo).map((x) => `<tr><td><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.domain)}</a>` : esc(x.domain)}</b></td><td>${geoBadge(x.geo)}</td><td style="white-space:nowrap">${scoreBadge(x.score, x.domain)}${bonusTag(x)}</td>
         <td>${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind)} ${esc(x.cc)} ${geoPop(x.pop)}${x.common ? " · common word" : ""}${x.doubtful ? " · doubtful" : ""}</span></td>
         <td>${esc(x.service)} <span class="muted" style="font-size:12px">${esc(x.category)}</span></td><td class="muted" style="font-size:12px">${where(x)}</td>
@@ -1049,10 +1154,11 @@ PAGE.geo = {
   paste() {
     const g = S.geo, r = g.data, p = r.state.paste || {}, rows = p.rows || [];
     const when = (t) => (t ? new Date(t).toLocaleString() : "");
-    const shown = rows.filter((x) => (g.pall || x.place) && (g.weak || (!x.common && !x.doubtful)) && (!g.pst || x.status === g.pst) && (!g.q || x.domain.includes(g.q)));
+    let shown = rows.filter((x) => (g.pall || x.place) && (g.weak || (!x.common && !x.doubtful)) && (!g.pst || x.status === g.pst) && (!g.q || x.domain.includes(g.q)));
+    shown = colSort("gpaste", shown);
     const status = p.running ? `<b>Working…</b> ${esc(p.progress || "")}` : p.finished ? (p.ok ? `Checked ${when(p.finished)}: <b>${(p.total || 0).toLocaleString()}</b> names, <b>${(p.found || 0).toLocaleString()}</b> city + service.`
       : `<span class="err">Failed ${when(p.finished)}: ${esc(p.message)}</span>`) : `<span class="muted">Paste names and press Evaluate.</span>`;
-    const lim_gpaste = lim("gpaste", JSON.stringify([g.pall, g.weak, g.pst, g.q]), 2000, () => PAGE.geo.paste());
+    const lim_gpaste = lim("gpaste", JSON.stringify([g.pall, g.weak, g.pst, g.q, CSORT.gpaste]), 2000, () => PAGE.geo.paste());
     $("#geo-body").html = `<div class="card"><h3 style="margin-top:0">Paste a list to evaluate</h3>
       <p class="muted" style="margin:4px 0">Any list: expiring names from another site, a backorder list, a CSV export. One name a line, or the first column of a CSV. A name without an extension is read as .com. City + service names get a geo value and the best ${r.config.check_top} are checked at the registry; the rest get their general score.</p>
       <textarea id="gp-text" rows="8" style="width:100%" placeholder="KuwaitDiving.com&#10;caymancarrental.com&#10;Mallorca photographer.com">${esc(g.ptext || "")}</textarea>
@@ -1064,9 +1170,9 @@ PAGE.geo = {
         <label class="inline"><input type="checkbox" id="gp-all" ${g.pall ? "checked" : ""}> Show names with no city + service too</label>
         <label class="inline" title="Places that are also everyday words, villages and short town names"><input type="checkbox" id="gp-weak" ${g.weak ? "checked" : ""}> Show doubtful places</label>
         <label class="inline">Status <select id="gp-st">${[["", "all"], ["available", "free now"], ["expired", "expired"], ["redemption", "redemption"], ["pending_delete", "pending delete"], ["taken", "taken"], ["not checked", "not checked"]].map(([k, l]) => `<option value="${k}" ${g.pst === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        <label class="inline">Contains <input id="gp-q" value="${esc(g.q)}" style="width:110px"></label>
+        <label class="inline">Contains <input id="gp-q" title="Filters as you type. Press / to jump here, Esc to leave." value="${esc(g.q)}" style="width:110px"></label>
         <span class="muted">${shown.length.toLocaleString()} shown</span><button class="btn sm" id="gp-csv">Export CSV</button></div>
-      <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Status</th><th>Drop</th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:60vh"><table data-sk="gpaste"><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Status</th><th>Drop</th></tr></thead><tbody>
       ${shown.slice(0, lim_gpaste).map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${x.place ? geoBadge(x.geo) : '<span class="muted">–</span>'}</td><td>${scoreBadge(x.score, x.domain)}</td>
         <td>${x.place ? `${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind)} ${esc(x.cc)} ${geoPop(x.pop)}${x.common ? " · common word" : ""}${x.doubtful ? " · doubtful" : ""}</span>` : '<span class="muted">no city + service</span>'}</td>
         <td>${x.service ? `${esc(x.service)} <span class="muted" style="font-size:12px">${esc(x.category)}</span>` : ""}</td><td>${esc(GEO_ST[x.status] || x.status)}</td>
