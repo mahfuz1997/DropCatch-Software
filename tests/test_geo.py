@@ -1,5 +1,3 @@
-import asyncio
-
 import pytest
 
 from dropcatch import geo
@@ -68,42 +66,49 @@ def test_lists_live_in_the_database_and_are_editable(db):
     assert geo.seed(db) == {"places": 0, "services": 0}  # seeded once
 
 
-def test_generate_builds_city_then_service_names():
-    rows = geo.GeoService.combos(["Cayman", "St Lucia"], ["scuba diving", "boat tour"], "com")
-    assert [r["domain"] for r in rows] == ["caymanscubadiving.com", "caymanboattour.com", "stluciascubadiving.com",
-                                           "stluciaboattour.com"]
+def test_broader_service_words_match(db):
+    idx = geo.Index.load(db)
+    for name, service in {"miamidentist": "dentist", "dallasdogtraining": "dog training", "londontutor": "tutor",
+                          "denverroofing": "roofing", "torontoaccountant": "accountant", "balisurfcamp": "surf camp",
+                          "chicagodaycare": "daycare", "phoenixpestcontrol": "pest control"}.items():
+        m = idx.match(name)
+        assert m and m["service"].replace(" ", "") == service.replace(" ", ""), (name, m)
+    assert idx.match("parisfamily") is None and idx.match("austinhouse") is None  # too broad to be a service
 
 
-class _State:
-    def __init__(self, stage):
-        from datetime import datetime, timezone
-        from dropcatch.lifecycle import Stage
-        self.stage, self.estimated_drop = Stage(stage), datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+def test_pasted_text_is_read_as_domain_names():
+    got = geo.parse_pasted('Mallorca photographer.com\nhttps://www.KuwaitDiving.com/page\ndomain,price\n'
+                           'seattle-painting.net,12\n12345\nbudapestprivateguide\n"aruba-mortgages.com";5\n')
+    assert got == ["mallorcaphotographer.com", "kuwaitdiving.com", "seattle-painting.net",
+                   "budapestprivateguide.com", "aruba-mortgages.com"]
 
 
-class _Rdap:
-    async def lookup_any(self, d):
-        if d.startswith("cayman"):
-            return _State("available")
-        if d.startswith("stlucia"):
-            return _State("pending_delete")
-        raise RuntimeError("timeout")
+def test_pasting_a_list_in_the_city_service_tab(tmp_path):
+    import asyncio
+
+    from fastapi.testclient import TestClient
+
+    from dropcatch.web.app import create_app
+    from tests.test_web import H, login
+    app = create_app(str(tmp_path / "p.db"), start_services=False)
+    with TestClient(app) as c:
+        login(c)
+        asyncio.run(app.state.svc.geo.run_paste("KuwaitDiving.com\nzqxv.com\nCaymanCarRental.com", check=False))
+        p = c.get("/api/geo?rows=true").json()["state"]["paste"]
+        assert p["ok"] and p["total"] == 3 and p["found"] == 2
+        assert {r["domain"] for r in p["rows"][:2]} == {"kuwaitdiving.com", "caymancarrental.com"}
+        assert p["rows"][2]["domain"] == "zqxv.com" and not p["rows"][2].get("place")
+        assert c.post("/api/geo/paste", json={"text": "1234\n"}, headers=H).status_code == 400
 
 
-class _Scores:
-    def score_bulk(self, names, save=True, keep=None, **k):
-        return {"rows": [{"domain": n, "score": 70 if "diving" in n else 60, "grade": "B", "verdict": "", "type": "words"}
-                         for n in names]}
-
-
-def test_generate_checks_the_registry_and_never_calls_a_failed_lookup_free(db):
-    svc = geo.GeoService(db, _Scores(), _Rdap(), None, None, None)
-    asyncio.run(svc.run_generate(["cayman", "stlucia", "budapest"], ["diving", "boat tour"]))
-    st = svc.state()["gen"]
-    by = {r["domain"]: r for r in st["rows"]}
-    assert st["ok"] and st["free"] == 2 and by["caymandiving.com"]["status"] == "available"
-    assert by["stluciadiving.com"]["status"] == "pending_delete" and by["stluciadiving.com"]["drop"]
-    assert by["budapestdiving.com"]["status"] == "unknown"
-    assert st["rows"][0]["domain"] == "caymandiving.com"  # free first, best score first
-    with pytest.raises(ValueError):
-        asyncio.run(svc.run_generate([], ["diving"]))
+def test_upgrading_older_built_in_lists(tmp_path):
+    d = DB(tmp_path / "old.db")
+    d.x("INSERT INTO geo_services(word, category) VALUES ('massage', 'Travel & activities'), ('house', 'Real estate')")
+    d.x("INSERT INTO geo_services(word, category, custom) VALUES ('ghosttours', 'Mine', 1)")
+    d.x("INSERT INTO geo_places(name, kind, cc, pop, common) VALUES ('miami', 'city', 'US', 487014, 1)")
+    d.set_setting("geo_seed", 1)
+    geo.seed(d)
+    cat = {r["word"]: r["category"] for r in d.q("SELECT word, category FROM geo_services")}
+    assert cat["massage"] == "Health & medical" and "house" not in cat and cat["ghosttours"] == "Mine"
+    assert d.one("SELECT common FROM geo_places WHERE name='miami'")["common"] == 0
+    assert geo.Index.load(d).match("miamidogtraining")["common"] is False

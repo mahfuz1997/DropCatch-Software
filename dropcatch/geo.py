@@ -15,11 +15,9 @@ DivingKuwait). Places that are also everyday words (Nice, Mobile, Reading, small
 towns called Hope or Liberty) are marked "common word", and matches on villages or short town names that are mostly
 word fragments are marked "doubtful"; both are hidden by default and you can show them, or change a place's mark.
 
-Two ways to use it, on the City + service page:
-
-* Find: scan today's lists (the daily drop lists, GoDaddy closeouts, Dynadot closeouts, optionally GoDaddy's 1.1M
-  expiring auctions) for such names, score them and ask the registry about the free/dropping ones.
-* Generate: build place x service names yourself and ask the registry which are free to register.
+On the City + service page the app scans the expired-domain lists it already reads (the daily drop lists, GoDaddy
+closeouts, Dynadot closeouts and GoDaddy's 1.1M expired auctions) for such names, ranks them by geo value and asks the
+registry about the dropped and expiring ones.
 """
 from __future__ import annotations
 
@@ -27,6 +25,7 @@ import asyncio
 import gzip
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 
@@ -37,9 +36,8 @@ from .scoring import text as T
 
 log = logging.getLogger("dropcatch.geo")
 
-SEED_VERSION = 1  # bump when the built-in lists change: missing entries are added, your edits are kept
+SEED_VERSION = 2  # bump when the built-in lists change: missing entries are added, your edits are kept
 KINDS = ("city", "county", "state", "country", "destination")
-MAX_GENERATE = 3000
 SHORT_MIN_POP = 100_000  # a town of 3-5 letters smaller than this is mostly a word fragment ("mut", "ales")
 SMALL_TOWN = 5_000       # villages: the name is real but few businesses there buy a domain
 
@@ -51,8 +49,8 @@ def doubtful(name: str, kind: str, pop: int) -> bool:
         return False
     return pop < SMALL_TOWN or (len(name) < 6 and pop < SHORT_MIN_POP)
 FIND_SOURCES = {"drops": "Daily drop lists", "godaddy_closeouts": "GoDaddy closeouts",
-                "dynadot": "Dynadot closeouts", "godaddy_auctions": "GoDaddy expiring auctions (1.1M names)"}
-DEFAULTS = {"sources": {"drops": True, "godaddy_closeouts": True, "dynadot": True, "godaddy_auctions": False},
+                "dynadot": "Dynadot closeouts", "godaddy_auctions": "GoDaddy expired auctions (1.1M names)"}
+DEFAULTS = {"sources": {"drops": True, "godaddy_closeouts": True, "dynadot": True, "godaddy_auctions": True},
             "check_top": 300, "keep": 5000, "enabled": False, "hour_utc": 16}
 _NOT_MODIFIER = L.FUNCTION_WORDS - {"and"}
 
@@ -61,12 +59,12 @@ COMMON = {
     "man", "nice", "san", "sale", "male", "surprise", "van", "mobile", "split", "sector", "orange", "independence",
     "universal", "bush", "enterprise", "bath", "warren", "oral", "commonwealth", "springs", "paradise", "metro",
     "marathon", "tours", "norman", "nancy", "hub", "derby", "delta", "buffalo", "logan", "hail", "chad", "reading",
-    "mary", "george", "jackson", "elizabeth", "victoria", "lincoln", "kennedy", "hamilton", "ann", "tyler",
-    "charlotte", "madison", "kent", "brandon", "newton", "gilbert", "henderson", "richardson", "montgomery", "leon",
-    "vladimir", "phoenix", "batman", "toyota", "guinea", "turkey", "jordan", "reunion", "jersey",
+    "mary", "george", "elizabeth", "kennedy", "ann", "tyler",
+    "kent", "brandon", "richardson", "leon",
+    "vladimir", "batman", "toyota", "guinea", "turkey", "jordan", "reunion", "jersey",
     "lagos", "zion", "carmel", "coach", "best", "mission", "union", "liberty", "hope", "opportunity", "eureka",
     "harmony", "concord", "temple", "normal", "plain", "plains", "college", "university", "center", "centre",
-    "park", "garden", "gardens", "york", "angeles", "salem", "aurora", "chester",
+    "park", "garden", "gardens", "angeles", "chester",
     "dover", "jasper", "eagle", "pleasant", "fairfield", "franklin", "clinton",
     "marion", "milton", "auburn", "ashland", "dayton", "troy", "sparta", "jupiter", "venus", "mars",
     "lafayette", "beaumont", "pierre", "laurel", "manor", }
@@ -82,7 +80,18 @@ def _common(name: str, kind: str, pop: int) -> bool:
     if kind in ("country", "state"):
         return False
     z = T.zipf(name)
-    return (z >= 3.0 and pop < 100_000) or (z >= 3.9 and pop < 500_000)
+    return ((z >= 3.0 and pop < 100_000) or (z >= 3.9 and pop < 500_000)) and _everyday(name)
+
+
+def _everyday(name: str) -> bool:
+    """An everyday word, not only a name: WordNet has it as an adjective, verb or adverb, or as a common noun. Its
+    proper nouns (Miami, Tampa, Orlando: a place, person or group with few senses) are not everyday words."""
+    from .scoring.lexdata import wn
+    w = wn(name) or (wn(name[:-1]) if name.endswith("s") else None)
+    if not w:
+        return False
+    pos, senses, lex, _ = w
+    return any(c in pos for c in "avr") or not (lex in ("location", "person", "group") and senses <= 4)
 
 
 def builtin_places() -> list[tuple]:
@@ -107,7 +116,9 @@ def builtin_services() -> list[tuple]:
 
 def seed(db: DB, force: bool = False) -> dict:
     """Add the built-in places and services that are missing (all of them on first run). Your own entries and your
-    changes to built-in ones (switched off, common-word mark) are kept."""
+    changes to built-in ones (switched off, common-word mark) are kept. When the built-in lists change, built-in
+    service words take their new category, retired ones go, and built-in places no longer counted as everyday words
+    (Miami, Tampa) lose that mark."""
     if not force and (db.setting("geo_seed") or 0) >= SEED_VERSION:
         return {"places": 0, "services": 0}
     with db.lock:
@@ -117,9 +128,18 @@ def seed(db: DB, force: bool = False) -> dict:
             db.conn.executemany("INSERT OR IGNORE INTO geo_places(name, kind, cc, pop, region, common) "
                                 "VALUES (?, ?, ?, ?, ?, ?)", builtin_places())
             b = db.conn.total_changes
-            db.conn.executemany("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)",
-                                builtin_services())
+            services = builtin_services()
+            db.conn.executemany("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)", services)
             c = db.conn.total_changes
+            if not force and (db.setting("geo_seed") or 0) > 0:  # an upgrade of older built-in lists
+                db.conn.executemany("UPDATE geo_services SET category=? WHERE word=? AND custom=0",
+                                    [(cat, w) for w, cat in services])
+                db.conn.execute("CREATE TEMP TABLE IF NOT EXISTS _geo_keep(word TEXT PRIMARY KEY)")
+                db.conn.execute("DELETE FROM _geo_keep")
+                db.conn.executemany("INSERT OR IGNORE INTO _geo_keep VALUES (?)", [(w,) for w, _ in services])
+                db.conn.execute("DELETE FROM geo_services WHERE custom=0 AND word NOT IN (SELECT word FROM _geo_keep)")
+                db.conn.executemany("UPDATE geo_places SET common=0 WHERE name=? AND custom=0 AND common=1",
+                                    [(r[0],) for r in builtin_places() if not r[5]])
             db.conn.execute("COMMIT")
         except Exception:
             db.conn.execute("ROLLBACK")
@@ -128,8 +148,11 @@ def seed(db: DB, force: bool = False) -> dict:
     return {"places": b - a, "services": c - b}
 
 
-CATEGORY_VALUE = {"Legal": 25, "Travel & activities": 22, "Health & beauty": 20, "Real estate": 20,
-                  "Home services": 20, "Auto & transport": 14, "Food & events": 14, "Business & local": 10}
+CATEGORY_VALUE = {"Legal": 25, "Health & medical": 22, "Travel & tours": 22, "Water & outdoor": 22,
+                  "Lodging & stays": 22, "Real estate & property": 20, "Home services": 20,
+                  "Hospitality staff & events": 18, "Finance & business services": 16, "Beauty & fitness": 16,
+                  "Auto & transport": 14, "Food & drink": 14, "Pets & animals": 14, "Education & childcare": 14,
+                  "Shopping & retail": 10, "Community & local info": 8}
 
 
 def geo_value(m: dict, domain: str) -> int:
@@ -151,6 +174,30 @@ def geo_value(m: dict, domain: str) -> int:
     v -= 20 if m.get("common") else 0
     v -= 25 if m.get("doubtful") else 0
     return max(0, min(100, v))
+
+
+MAX_PASTE = 200_000
+_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*$")
+
+
+def parse_pasted(text: str) -> list[str]:
+    """Domain names from pasted text: one a line, or the first name-like field of a CSV / tab line. Spaces inside
+    a name are dropped ("Mallorca photographer.com"), web addresses are cut to the host, and a bare name gets .com."""
+    out: dict[str, None] = {}
+    for line in (text or "").splitlines():
+        for field in re.split(r"[,;\t|]", line):
+            f = field.strip().strip('"\'').lower()
+            f = re.sub(r"^[a-z]+://", "", f).split("/")[0]
+            f = f.removeprefix("www.").replace(" ", "").strip(".")
+            if not f or not any(ch.isalpha() for ch in f) or not _DOMAIN.match(f):
+                continue
+            if f in ("domain", "domains", "domainname", "name", "names"):
+                break
+            out.setdefault(f if "." in f else f + ".com")
+            break
+        if len(out) >= MAX_PASTE:
+            break
+    return list(out)
 
 
 class Index:
@@ -206,7 +253,8 @@ class Index:
             return None
         _, place, (kind, cc, pop, region, common), ph, weak = best
         return {"place": place, "place_kind": kind, "cc": cc, "pop": pop, "region": region, "common": common,
-                "doubtful": weak, "service": " ".join(ph), "category": self.services.get(ph[-1], "")}
+                "doubtful": weak, "service": " ".join(ph),
+                "category": G.PHRASE_CATEGORY.get("".join(ph[-2:])) or self.services.get(ph[-1], "")}
 
 
 class GeoService:
@@ -242,7 +290,7 @@ class GeoService:
     def state(self, rows: bool = True) -> dict:
         st = self.db.setting("geo_state") or {}
         out = {}
-        for part in ("find", "gen"):
+        for part in ("find", "paste"):
             x = dict(st.get(part) or {})
             if not rows:
                 x.pop("rows", None)
@@ -557,73 +605,45 @@ class GeoService:
 
         await asyncio.gather(*(one(r) for r in rows[:max(0, limit)]))
 
-    # ---------------------------------------------------------------- generate: place x service, free or not
-    @staticmethod
-    def combos(places: list[str], services: list[str], tld: str = "com") -> list[dict]:
-        tld = norm(tld) or "com"
-        ps = list(dict.fromkeys(norm(p) for p in places if len(norm(p)) >= 2))
-        ss = list(dict.fromkeys(norm(s) for s in services if len(norm(s)) >= 2))
-        out, seen = [], set()
-        for p in ps:
-            for s in ss:
-                d = f"{p}{s}.{tld}"
-                if d not in seen and len(p + s) <= 63:
-                    seen.add(d)
-                    out.append({"domain": d, "place": p, "service": s})
-        return out
-
-    async def run_generate(self, places: list[str], services: list[str], tld: str = "com") -> dict:
-        if "gen" in self.running:
+    # ---------------------------------------------------------------- paste: evaluate your own list
+    async def run_paste(self, text: str, check: bool = True) -> dict:
+        """Evaluate a list you paste (any expired or expiring list): city + service matches with their geo value
+        and score, the rest with their score only. The best matches are checked at the registry."""
+        if "paste" in self.running:
             return {"ok": False, "message": "already running"}
-        rows = self.combos(places, services, tld)
-        if not rows:
-            raise ValueError("add at least one place and one service")
-        if len(rows) > MAX_GENERATE:
-            raise ValueError(f"{len(rows):,} names: at most {MAX_GENERATE:,} at a time (fewer places or services)")
-        self.running.add("gen")
-        state = {"started": now_iso(), "tld": tld}
+        names = parse_pasted(text)
+        if not names:
+            raise ValueError("no domain names found in the text")
+        self.running.add("paste")
+        cfg = self.config()
+        state = {"started": now_iso(), "pasted": len(names)}
         try:
-            sem = asyncio.Semaphore(8)
-            done = [0]
-
-            async def one(r):
-                async with sem:
-                    try:
-                        st = await self.rdap.lookup_any(r["domain"])
-                        from .droplists import STAGE_STATUS
-                        r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
-                        dropping = st.stage.value in ("grace", "redemption", "pending_delete")
-                        r["drop"] = st.estimated_drop.isoformat() if dropping and st.estimated_drop else None
-                    except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
-                        r["status"], r["drop"] = "unknown", None
-                        r["note"] = f"lookup failed: {e}"[:120]
-                    done[0] += 1
-                    self.progress["gen"] = f"Checked {done[0]:,} of {len(rows):,} names…"
-
-            await asyncio.gather(*(one(r) for r in rows))
-            idx = self.index()
-            for r in rows:
-                label = r["domain"].partition(".")[0]
-                m = idx.match(label) or {"place": r["place"], "service": r["service"], "place_kind": "",
-                                         "category": "", "pop": 0}
-                r.update({k: v for k, v in m.items() if k not in ("place", "service")}, geo=geo_value(m, r["domain"]))
-            scored = await asyncio.to_thread(
-                lambda: {x["domain"]: x for x in self.scores.score_bulk([r["domain"] for r in rows], save=False,
-                                                                        keep=None)["rows"]})
-            for r in rows:
-                s = scored.get(r["domain"], {})
-                r.update(score=s.get("score", 0), grade=s.get("grade"), verdict=s.get("verdict"), type=s.get("type"))
-            rows.sort(key=lambda r: (r["status"] != "available", -r["geo"], -r["score"]))
-            state.update(ok=True, finished=now_iso(), total=len(rows),
-                         free=sum(r["status"] == "available" for r in rows), rows=rows, message="")
-        except Exception as e:  # noqa: BLE001
-            log.exception("city + service generate failed")
+            self.progress["paste"] = f"Matching {len(names):,} names…"
+            items = {d: {"source": "pasted", "kind": "pasted"} for d in names}
+            found = await asyncio.to_thread(self._match_all, items)
+            self.progress["paste"] = f"Scoring {len(names):,} names…"
+            rows = await asyncio.to_thread(self._score_paste, names, found)
+            top = [r for r in rows if r.get("place")] if check else []
+            self.progress["paste"] = f"Asking the registry about {min(len(top), cfg['check_top'])} names…"
+            await self.check(top, cfg["check_top"])
+            state.update(ok=True, finished=now_iso(), total=len(names), found=len(found), rows=rows, message="")
+        except Exception as e:  # noqa: BLE001 - shown in the UI
+            log.exception("city + service paste failed")
             state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__, rows=[])
         finally:
-            self.running.discard("gen")
-            self.progress.pop("gen", None)
-        self._save("gen", state)
+            self.running.discard("paste")
+            self.progress.pop("paste", None)
+        self._save("paste", state)
         return {"ok": state["ok"], "message": state.get("message", "")}
+
+    def _score_paste(self, names: list[str], found: dict[str, dict]) -> list[dict]:
+        res = self.scores.score_bulk(names, save=False, keep=None)
+        rows = []
+        for r in res["rows"]:
+            info = found.get(r["domain"]) or {"source": "pasted", "kind": "pasted"}
+            rows.append({**r, **info, "status": "not checked"})
+        rows.sort(key=lambda r: (r.get("place") is None, -r.get("geo", 0), -r["score"]))
+        return rows[:MAX_PASTE]
 
     # ---------------------------------------------------------------- daily scan
     def due(self, now: datetime | None = None) -> bool:

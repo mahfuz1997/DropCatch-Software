@@ -19,7 +19,6 @@ const S = {
   drops: { view: "free", min: 0, q: "", tld: "" },
   co: { src: "godaddy", min: 0, q: "", tld: "", maxp: 0, mintld: 0, sort: "score" },
   geo: { view: "find", min: 0, mingeo: 0, q: "", cat: "", kind: "", cc: "", st: "", sort: "geo", weak: false, free: false,
-    places: localStorage.dcGeoPlaces || "", services: localStorage.dcGeoServices || "", tld: "com",
     pq: "", pkind: "", pcc: "", pmin: 0, pshow: "", poff: 0, sq: "", scat: "" },
 };
 
@@ -853,8 +852,8 @@ function geoCsv(rows, cols, file) {
 PAGE.geo = {
   async render() {
     $("#page").innerHTML = `<div class="stack"><div id="geo-stats"></div><div class="card"><div class="tabs">
-      ${[["find", "Find in today's lists"], ["gen", "Generate and check"], ["lists", "Places and services"]].map(([k, l]) => `<span class="tab ${S.geo.view === k ? "on" : ""}" data-gv="${k}">${l}</span>`).join("")}</div>
-      <p class="muted" style="margin:6px 0 0">Names built as <b>place + service</b>: KuwaitDiving.com, CaymanCarRental.com, MallorcaPrivateChef.com, AustinPlumber.com. They are kept here whatever their general score, and ranked by <b>geo value</b> (place size, service, extension, length).</p></div>
+      ${[["find", "Find in expired domains"], ["paste", "Paste a list"], ["lists", "Places and services"]].map(([k, l]) => `<span class="tab ${S.geo.view === k ? "on" : ""}" data-gv="${k}">${l}</span>`).join("")}</div>
+      <p class="muted" style="margin:6px 0 0">Expired domains built as <b>place + service</b> (KuwaitDiving.com, CaymanCarRental.com, MallorcaPrivateChef.com, AustinPlumber.com), found in the lists the app checks (daily drops, GoDaddy and Dynadot closeouts, GoDaddy's expired auctions) or in a list you paste. Every match is kept whatever its general score, ranked by <b>geo value</b> (place size, service, extension, length), using the places and service words in your database.</p></div>
       <div id="geo-body"></div></div>`;
     $$("[data-gv]").forEach((t) => (t.onclick = () => { S.geo.view = t.dataset.gv; PAGE.geo.render(); }));
     await PAGE.geo.load();
@@ -865,10 +864,10 @@ PAGE.geo = {
     S.geo.data = r;
     const f = r.state.find || {}, L = r.lists;
     $("#geo-stats").innerHTML = stats([["Places in the database", L.places], ["Service words", L.services], ["Found in today's lists", (f.rows || []).length, "ok"],
-      ["Free now", (f.rows || []).filter((x) => x.status === "available").length], ["Generated, free", r.state.gen?.free ?? 0]]);
-    ({ find: PAGE.geo.find, gen: PAGE.geo.gen, lists: PAGE.geo.lists })[S.geo.view]();
+      ["Free now", (f.rows || []).filter((x) => x.status === "available").length], ["Dropping soon", (f.rows || []).filter((x) => ["expired", "redemption", "pending_delete"].includes(x.status)).length]]);
+    (({ find: PAGE.geo.find, paste: PAGE.geo.paste, lists: PAGE.geo.lists })[S.geo.view] || PAGE.geo.find)();
     clearTimeout(S.geoTimer);
-    if (r.state.find.running || r.state.gen.running) S.geoTimer = setTimeout(() => S.page === "geo" && PAGE.geo.load(), 2500);
+    if (r.state.find.running || (r.state.paste || {}).running) S.geoTimer = setTimeout(() => S.page === "geo" && PAGE.geo.load(), 2500);
   },
   find() {
     const g = S.geo, r = g.data, f = r.state.find || {}, rows = f.rows || [], cfg = r.config;
@@ -883,7 +882,7 @@ PAGE.geo = {
       : `<span class="err">Last scan ${when(f.finished)} failed: ${esc(f.message)}</span>`) : `<span class="muted">Not scanned yet: press Scan now.</span>`;
     const src = (f.sources || []).map((s) => `${esc(s.name)}: ${s.ok ? `${(s.found || 0).toLocaleString()} of ${(s.names || 0).toLocaleString()}` : `<span class="err">${esc(s.message)}</span>`}`).join(" · ");
     const where = (x) => x.kind === "closeout" ? `${x.source === "dynadot" ? "Dynadot" : "GoDaddy"} closeout ${esc(cash(x.price))}` : x.kind === "auction" ? `GoDaddy auction ${esc(x.price ?? "")}${x.bids ? `, ${x.bids} bids` : ""}` : x.kind === "dropped" ? "dropped" : "expiring";
-    $("#geo-body").innerHTML = `<div class="card"><div class="row between"><h3 style="margin:0">Find in today's lists</h3><button class="btn primary" id="geo-scan" ${f.running ? "disabled" : ""}>Scan now</button></div>
+    $("#geo-body").innerHTML = `<div class="card"><div class="row between"><h3 style="margin:0">Find in expired domains</h3><button class="btn primary" id="geo-scan" ${f.running ? "disabled" : ""}>Scan now</button></div>
       <p style="margin:6px 0">${status}</p>${src ? `<p class="muted" style="margin-top:0">${src}</p>` : ""}
       <div class="row gap wrap">${Object.entries(r.sources).map(([k, l]) => `<label class="inline"><input type="checkbox" data-gsrc="${k}" ${cfg.sources[k] ? "checked" : ""}> ${esc(l)}${k === "dynadot" && !r.dynadot_account ? ' <span class="muted">(add your Dynadot key)</span>' : ""}</label>`).join("")}</div>
       <div class="row gap wrap" style="margin-top:8px">
@@ -921,46 +920,43 @@ PAGE.geo = {
     $("#geo-save").onclick = run(async () => { await save(); toast("Saved"); });
     bindScoreBadges();
   },
-  gen() {
-    const g = S.geo, r = g.data, st = r.state.gen || {}, rows = st.rows || [], L = r.lists;
-    const count = () => { const p = g.places.split(/[\n,]/).map((x) => x.trim()).filter(Boolean).length, s = g.services.split(/[\n,]/).map((x) => x.trim()).filter(Boolean).length; return p * s; };
-    const shown = rows.filter((x) => !g.free || x.status === "available");
-    const status = st.running ? `<b>Checking…</b> ${esc(st.progress || "")}` : st.finished ? (st.ok ? `Last check ${new Date(st.finished).toLocaleString()}: <b>${st.free}</b> of ${st.total} names free to register.` : `<span class="err">${esc(st.message)}</span>`) : "";
-    $("#geo-body").innerHTML = `<div class="card"><h3 style="margin-top:0">Generate and check</h3>
-      <p class="muted">Every place followed by every service (${esc("place + service")}), then the registry is asked which are free. At most ${r.max_generate.toLocaleString()} names at a time.</p>
-      <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
-        <div><label><b>Places</b> (one a line)<textarea id="gg-places" rows="9" style="width:100%">${esc(g.places)}</textarea></label>
-          <div class="row gap wrap" style="margin-top:6px">Add from the database:
-            <select id="gg-cc"><option value="">any country</option>${L.countries.slice(0, 250).map((c) => `<option>${esc(c)}</option>`).join("")}</select>
-            <select id="gg-kind"><option value="">any place</option>${r.kinds.map((k) => `<option>${k}</option>`).join("")}</select>
-            <input id="gg-pop" type="number" min="0" placeholder="min people" style="width:100px"><input id="gg-n" type="number" min="1" max="500" value="25" style="width:60px" title="how many, biggest first">
-            <button class="btn sm" id="gg-add">Add places</button></div></div>
-        <div><label><b>Services</b> (one a line, spaces allowed: "scuba diving")<textarea id="gg-services" rows="9" style="width:100%">${esc(g.services)}</textarea></label>
-          <div class="row gap wrap" style="margin-top:6px">${Object.keys(r.presets).map((k) => `<button class="btn sm ghost" data-gp="${esc(k)}">+ ${esc(k)}</button>`).join("")}</div></div></div>
-      <div class="row gap wrap" style="margin-top:10px"><label class="inline">Extension .<input id="gg-tld" value="${esc(g.tld)}" style="width:70px"></label>
-        <span id="gg-count" class="muted"></span><button class="btn primary" id="gg-run" ${st.running ? "disabled" : ""}>Check names</button><button class="btn sm ghost" id="gg-clear">Clear</button></div>
+  paste() {
+    const g = S.geo, r = g.data, p = r.state.paste || {}, rows = p.rows || [];
+    const when = (t) => (t ? new Date(t).toLocaleString() : "");
+    const shown = rows.filter((x) => (g.pall || x.place) && (g.weak || (!x.common && !x.doubtful)) && (!g.pst || x.status === g.pst) && (!g.q || x.domain.includes(g.q)));
+    const status = p.running ? `<b>Working…</b> ${esc(p.progress || "")}` : p.finished ? (p.ok ? `Checked ${when(p.finished)}: <b>${(p.total || 0).toLocaleString()}</b> names, <b>${(p.found || 0).toLocaleString()}</b> city + service.`
+      : `<span class="err">Failed ${when(p.finished)}: ${esc(p.message)}</span>`) : `<span class="muted">Paste names and press Evaluate.</span>`;
+    $("#geo-body").innerHTML = `<div class="card"><h3 style="margin-top:0">Paste a list to evaluate</h3>
+      <p class="muted" style="margin:4px 0">Any list: expiring names from another site, a backorder list, a CSV export. One name a line, or the first column of a CSV. A name without an extension is read as .com. City + service names get a geo value and the best ${r.config.check_top} are checked at the registry; the rest get their general score.</p>
+      <textarea id="gp-text" rows="8" style="width:100%" placeholder="KuwaitDiving.com&#10;caymancarrental.com&#10;Mallorca photographer.com">${esc(g.ptext || "")}</textarea>
+      <div class="row gap wrap" style="margin-top:8px"><button class="btn primary" id="gp-run" ${p.running ? "disabled" : ""}>Evaluate</button>
+        <label class="btn sm ghost" style="cursor:pointer">Load a file<input type="file" id="gp-file" accept=".csv,.txt" hidden></label>
+        <label class="inline"><input type="checkbox" id="gp-check" checked> Check free / dropping at the registry</label></div>
       <p style="margin:8px 0 0">${status}</p></div>
-      <div class="card"><div class="row between"><h3 style="margin:0">Results</h3><div class="row gap"><label class="inline"><input type="checkbox" id="gg-free" ${g.free ? "checked" : ""}> Free only</label><button class="btn sm" id="gg-csv">Export CSV</button></div></div>
-      <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>Domain</th><th>Status</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Drop</th></tr></thead><tbody>
-      ${shown.slice(0, 3000).map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${x.status === "available" ? '<b style="color:var(--ok,#13915f)">free now</b>' : esc(GEO_ST[x.status] || x.status)}</td><td>${geoBadge(x.geo)}</td><td>${scoreBadge(x.score, x.domain)}</td>
-        <td>${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind || "")} ${esc(x.cc || "")} ${geoPop(x.pop)}</span></td><td>${esc(x.service)}</td><td class="muted" style="font-size:12px">${esc(String(x.drop || "").slice(0, 16).replace("T", " "))}${x.note ? ` <span title="${esc(x.note)}">⚠</span>` : ""}</td></tr>`).join("")
-      || `<tr><td colspan="7" class="muted">${rows.length ? "No free names in this batch." : "Add places and services, then press Check names."}</td></tr>`}</tbody></table></div></div>`;
-    const upd = () => { const n = count(); $("#gg-count").innerHTML = `${n.toLocaleString()} names${n > r.max_generate ? ` <span class="err">(over ${r.max_generate.toLocaleString()})</span>` : ""}`; };
-    $("#gg-places").oninput = (e) => { g.places = e.target.value; localStorage.dcGeoPlaces = g.places; upd(); };
-    $("#gg-services").oninput = (e) => { g.services = e.target.value; localStorage.dcGeoServices = g.services; upd(); };
-    $("#gg-tld").onchange = (e) => { g.tld = e.target.value.trim().replace(/^\./, "") || "com"; };
-    $("#gg-free").onchange = (e) => { g.free = e.target.checked; PAGE.geo.gen(); };
-    const addTo = (id, key, items) => { const have = new Set(g[key].split("\n").map((x) => x.trim().toLowerCase()).filter(Boolean)); const add = items.filter((x) => !have.has(x.toLowerCase()));
-      g[key] = [g[key].trim(), ...add].filter(Boolean).join("\n"); localStorage[key === "places" ? "dcGeoPlaces" : "dcGeoServices"] = g[key]; $(id).value = g[key]; upd(); };
-    $$("[data-gp]").forEach((b) => (b.onclick = () => addTo("#gg-services", "services", r.presets[b.dataset.gp])));
-    $("#gg-add").onclick = run(async () => {
-      const qs = new URLSearchParams({ cc: $("#gg-cc").value, kind: $("#gg-kind").value, min_pop: +$("#gg-pop").value || 0, common: "0", enabled: "1", limit: +$("#gg-n").value || 25 });
-      const res = await api("/api/geo/places?" + qs); addTo("#gg-places", "places", res.rows.map((x) => x.name)); toast(`${res.rows.length} places added (of ${res.total.toLocaleString()} that fit)`);
-    });
-    $("#gg-clear").onclick = () => { g.places = g.services = ""; localStorage.dcGeoPlaces = localStorage.dcGeoServices = ""; PAGE.geo.gen(); };
-    $("#gg-run").onclick = run(async () => { const res = await api("/api/geo/generate", { method: "POST", body: { places: g.places, services: g.services, tld: g.tld } }); toast(`Checking ${res.names.toLocaleString()} names…`); setTimeout(() => PAGE.geo.load(), 800); });
-    $("#gg-csv").onclick = () => geoCsv(shown, ["domain", "status", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "drop"], "city-service-generated.csv");
-    upd(); bindScoreBadges();
+      <div class="card"><div class="row gap wrap">
+        <label class="inline"><input type="checkbox" id="gp-all" ${g.pall ? "checked" : ""}> Show names with no city + service too</label>
+        <label class="inline" title="Places that are also everyday words, villages and short town names"><input type="checkbox" id="gp-weak" ${g.weak ? "checked" : ""}> Show doubtful places</label>
+        <label class="inline">Status <select id="gp-st">${[["", "all"], ["available", "free now"], ["expired", "expired"], ["redemption", "redemption"], ["pending_delete", "pending delete"], ["taken", "taken"], ["not checked", "not checked"]].map(([k, l]) => `<option value="${k}" ${g.pst === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label class="inline">Contains <input id="gp-q" value="${esc(g.q)}" style="width:110px"></label>
+        <span class="muted">${shown.length.toLocaleString()} shown</span><button class="btn sm" id="gp-csv">Export CSV</button></div>
+      <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>Domain</th><th>Geo</th><th>Score</th><th>Place</th><th>Service</th><th>Status</th><th>Drop</th></tr></thead><tbody>
+      ${shown.slice(0, 2000).map((x) => `<tr><td><b>${esc(x.domain)}</b></td><td>${x.place ? geoBadge(x.geo) : '<span class="muted">–</span>'}</td><td>${scoreBadge(x.score, x.domain)}</td>
+        <td>${x.place ? `${esc(x.place)} <span class="muted" style="font-size:12px">${esc(x.place_kind)} ${esc(x.cc)} ${geoPop(x.pop)}${x.common ? " · common word" : ""}${x.doubtful ? " · doubtful" : ""}</span>` : '<span class="muted">no city + service</span>'}</td>
+        <td>${x.service ? `${esc(x.service)} <span class="muted" style="font-size:12px">${esc(x.category)}</span>` : ""}</td><td>${esc(GEO_ST[x.status] || x.status)}</td>
+        <td class="muted" style="font-size:12px">${esc(String(x.drop || "").slice(0, 16).replace("T", " "))}</td></tr>`).join("")
+      || `<tr><td colspan="7" class="muted">${rows.length ? "Nothing here at this filter." : "No list evaluated yet."}</td></tr>`}</tbody></table></div>
+      ${shown.length > 2000 ? `<p class="muted">Showing the first 2,000 of ${shown.length.toLocaleString()}: export CSV for all.</p>` : ""}</div>`;
+    const re = () => PAGE.geo.paste();
+    const go = async (text) => { const res = await api("/api/geo/paste", { method: "POST", body: { text, check: $("#gp-check").checked } }); toast(`Evaluating ${res.names.toLocaleString()} names…`); setTimeout(() => PAGE.geo.load(), 800); };
+    $("#gp-text").oninput = (e) => { g.ptext = e.target.value; };
+    $("#gp-run").onclick = run(async () => { await go($("#gp-text").value); });
+    $("#gp-file").onchange = run(async (e) => { const f = e.target.files[0]; if (f) await go(await f.text()); });
+    $("#gp-all").onchange = (e) => { g.pall = e.target.checked; re(); };
+    $("#gp-weak").onchange = (e) => { g.weak = e.target.checked; re(); };
+    $("#gp-st").onchange = (e) => { g.pst = e.target.value; re(); };
+    $("#gp-q").onchange = (e) => { g.q = e.target.value.trim().toLowerCase(); re(); };
+    $("#gp-csv").onclick = () => geoCsv(shown, ["domain", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "status", "drop"], "pasted-list.csv");
+    bindScoreBadges();
   },
   async lists() {
     const g = S.geo, r = g.data, L = r.lists;

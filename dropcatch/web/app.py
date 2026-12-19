@@ -597,11 +597,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/geo")
     def geo_get(rows: bool = False):
-        from ..geo_lists import PRESETS, SERVICES
+        from ..geo_lists import SERVICES
         return {"config": svc.geo.config(), "state": svc.geo.state(rows=rows), "sources": GEO.FIND_SOURCES,
                 "dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(),
-                "presets": PRESETS, "categories": list(SERVICES), "kinds": list(GEO.KINDS),
-                "max_generate": GEO.MAX_GENERATE}
+                "categories": list(SERVICES), "kinds": list(GEO.KINDS)}
 
     @app.put("/api/geo")
     def geo_put(body: dict = Body(...)):
@@ -618,20 +617,17 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         await asyncio.sleep(0)
         return {"ok": True}
 
-    @app.post("/api/geo/generate")
-    async def geo_generate(body: dict = Body(...)):
-        if "gen" in svc.geo.running:
+    @app.post("/api/geo/paste")
+    async def geo_paste(body: dict = Body(...)):
+        if "paste" in svc.geo.running:
             raise HTTPException(409, "already running")
-        places, services = lines(body.get("places") or ""), lines(body.get("services") or "")
-        tld = str(body.get("tld") or "com").strip(". ").lower()
-        n = len(svc.geo.combos(places, services, tld))
-        if not n:
-            raise HTTPException(400, "add at least one place and one service")
-        if n > GEO.MAX_GENERATE:
-            raise HTTPException(400, f"{n:,} names: at most {GEO.MAX_GENERATE:,} at a time")
-        asyncio.create_task(svc.geo.run_generate(places, services, tld))
+        text = str(body.get("text") or "")
+        names = GEO.parse_pasted(text)
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        asyncio.create_task(svc.geo.run_paste(text, bool(body.get("check", True))))
         await asyncio.sleep(0)
-        return {"ok": True, "names": n}
+        return {"ok": True, "names": len(names)}
 
     @app.get("/api/geo/places")
     def geo_places(q: str = "", kind: str = "", cc: str = "", min_pop: int = 0, common: str = "", enabled: str = "",
