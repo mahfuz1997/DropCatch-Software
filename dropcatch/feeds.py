@@ -23,6 +23,36 @@ from .notify import Notifier
 
 log = logging.getLogger("dropcatch.feeds")
 
+
+# Waits (seconds) before each retry of a refused or broken download. Big list files are sometimes
+# refused for a moment (403/429/5xx) while the host refreshes them; one refusal shouldn't cost a day.
+RETRY_WAITS = (5, 20, 60)
+_RETRY_STATUS = {403, 408, 425, 429, 500, 502, 503, 504}
+
+
+async def download(url: str, dest: str, waits=None) -> int:
+    """Stream `url` into `dest`, retrying temporary refusals and dropped connections."""
+    waits = RETRY_WAITS if waits is None else waits
+    for attempt in range(len(waits) + 1):
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
+                async with c.stream("GET", url, headers={"User-Agent": "DropCatch"}) as r:
+                    r.raise_for_status()
+                    n = 0
+                    with open(dest, "wb") as f:
+                        async for chunk in r.aiter_bytes(1 << 20):
+                            f.write(chunk)
+                            n += len(chunk)
+            return n
+        except (httpx.HTTPStatusError, httpx.TransportError) as e:
+            temporary = (not isinstance(e, httpx.HTTPStatusError)
+                         or e.response.status_code in _RETRY_STATUS)
+            if not temporary or attempt >= len(waits):
+                raise
+            log.warning("download %s failed (%s); retrying in %ss", url, e, waits[attempt])
+            await asyncio.sleep(waits[attempt])
+    raise AssertionError("unreachable")
+
 GODADDY_URL = "https://inventory.auctions.godaddy.com/all_expiring_auctions.json.zip"
 DEFAULTS = {"enabled": False, "hour_utc": 6, "min_score": 75, "top": 100, "email": True,
             "auto_watch": False, "watch_registrar": "", "watch_every_min": 60}
@@ -213,15 +243,7 @@ class FeedService:
         return now.hour >= cfg["hour_utc"] and last != now.date().isoformat()
 
     async def _download(self, dest: str) -> int:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
-            async with c.stream("GET", self.url, headers={"User-Agent": "DropCatch"}) as r:
-                r.raise_for_status()
-                n = 0
-                with open(dest, "wb") as f:
-                    async for chunk in r.aiter_bytes(1 << 20):
-                        f.write(chunk)
-                        n += len(chunk)
-        return n
+        return await download(self.url, dest)
 
     def _score(self, path: str, cfg: dict) -> dict:
         """Score every name with its auction numbers (bids, price, GoDaddy value, traffic, Majestic, age)."""

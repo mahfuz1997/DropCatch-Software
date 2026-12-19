@@ -21,7 +21,7 @@ import httpx
 
 from . import history
 from .db import DB, now_iso
-from .feeds import AuctionMetrics, other_tlds, read_metrics, read_records
+from .feeds import AuctionMetrics, download, other_tlds, read_metrics, read_records
 from .notify import Notifier
 from .tldcount import count_rows
 
@@ -167,15 +167,7 @@ class CloseoutService:
 
     # ---------------------------------------------------------------- sources
     async def _download(self, url: str, dest: str) -> int:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
-            async with c.stream("GET", url, headers={"User-Agent": "DropCatch"}) as r:
-                r.raise_for_status()
-                n = 0
-                with open(dest, "wb") as f:
-                    async for chunk in r.aiter_bytes(1 << 20):
-                        f.write(chunk)
-                        n += len(chunk)
-        return n
+        return await download(url, dest)
 
     def _score_godaddy(self, path: str, cfg: dict) -> dict:
         met = read_metrics(path)
