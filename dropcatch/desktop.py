@@ -36,6 +36,19 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 log = logging.getLogger("dropcatch.desktop")
 
 
+
+# The console keeps refreshing while its window is minimised or hidden in the tray: WebView2 would otherwise
+# slow or pause the page's timers in the background.
+BACKGROUND_FLAGS = ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                    "--disable-backgrounding-occluded-windows")
+
+
+def keep_running_in_background() -> None:
+    have = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+    add = [f for f in BACKGROUND_FLAGS if f not in have]
+    if add:
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join([have, *add]).strip()
+
 def app_dir() -> Path:
     return Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 
@@ -308,6 +321,7 @@ def run_window(url: str, background: bool, ready, server) -> None:
 
     store = data_dir() / "webview"
     store.mkdir(exist_ok=True)
+    keep_running_in_background()
     webview.start(started, gui="edgechromium", private_mode=False, storage_path=str(store))
     if state["tray"] is not None:
         state["tray"].stop()

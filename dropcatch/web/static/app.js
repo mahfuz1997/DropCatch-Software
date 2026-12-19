@@ -264,7 +264,7 @@ async function boot() {
   restoreFilters();
   go(location.pathname.slice(1) || "drops", false);
   setInterval(tickClock, 250);
-  setInterval(() => { if (!document.hidden) run(refreshSummary)(); }, 2000);
+  setInterval(run(refreshSummary), 2000);
   refreshSummary();
   setTimeout(prefetch, 1200);
 }
@@ -327,13 +327,12 @@ function go(page, push = true) {
   return shown;
 }
 window.addEventListener("popstate", () => go(location.pathname.slice(1) || "drops", false)); // browser Back/Forward
-// No polling while the window is hidden; catch up as soon as it is shown again.
+// Polling keeps running while the window is hidden or minimised. Browsers may slow timers in a hidden window,
+// so the page also refreshes at once when you come back.
 document.addEventListener("visibilitychange", () => {
-  if ($("#shell").classList.contains("hidden")) return;
-  clearInterval(S.timer); S.timer = null;
-  if (document.hidden) return;
+  if (document.hidden || $("#shell").classList.contains("hidden")) return;
   const p = PAGE[S.page];
-  if (p.poll) { S.timer = setInterval(run(p.poll), p.every || 1000); run(p.poll)(); } else if (p.load) run(p.load)();
+  run(p.poll || p.load || (async () => {}))();
   run(refreshSummary)();
 });
 // Keys: "/" jumps to the page's filter box, Esc leaves it or closes the menu.
