@@ -36,6 +36,8 @@ def test_city_first_only_and_no_match_without_a_place_or_service(db):
     assert idx.match("plumberaustin") is None  # service first is not wanted
     assert idx.match("orangecountyroofing")["place_kind"] == "county"
     assert idx.match("divinginbali") is None
+    assert idx.match("sydneyanddonalwedding") is None  # place "and" a person's name: a couple, not a business
+    assert idx.match("parisfoodandwine")["service"] == "food and wine"
     for name in ("facebook", "interiorand", "austin"):
         assert idx.match(name) is None, name
     m = idx.match("carrental")  # "Car" is a village in China: kept in the list, the match marked doubtful

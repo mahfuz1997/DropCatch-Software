@@ -225,7 +225,8 @@ class Index:
         for k in (3, 2, 1):  # the longest ending that is a service: "pest control" before "control"
             if len(ws) >= k and "".join(ws[-k:]) in self.services:
                 head, mods = "".join(ws[-k:]), ws[:-k]
-                if len(mods) <= 2 and not any(w in _NOT_MODIFIER for w in mods):
+                # "and" right after the place joins it to a name ("sydney and donal wedding"), not a service
+                if len(mods) <= 2 and not any(w in _NOT_MODIFIER for w in mods) and mods[:1] != ["and"]:
                     return (*mods, head)
                 return None
         return None
