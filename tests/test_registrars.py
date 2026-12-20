@@ -98,6 +98,84 @@ async def test_gandi_taken():
     assert r.status == "taken" and r.error_code == "CAUSE_EXIST"
 
 
+GD3 = "https://api.godaddy.com/v3/domains"
+
+
+@pytest.fixture
+def fast_godaddy_poll(monkeypatch):
+    monkeypatch.setattr("dropcatch.registrars.godaddy.POLL_EVERY", 0)
+
+
+def test_godaddy_needs_a_token_or_a_key():
+    with pytest.raises(ValueError, match="personal access token"):
+        make("godaddy")
+    with pytest.raises(ValueError, match="public IP"):
+        make("godaddy", api_key="k", api_secret="s")
+    assert make("godaddy", pat="t").v3 and not make("godaddy", api_key="k", api_secret="s", client_ip="1.2.3.4").v3
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_godaddy_v3_quote_register_poll(fast_godaddy_poll):
+    import json
+    quote = respx.post(f"{GD3}/registration-quotes").mock(return_value=httpx.Response(200, json={
+        "available": True, "domain": "a.com", "period": 1, "quoteToken": "qt-1", "fees": [],
+        "price": {"currencyCode": "USD", "value": 1199},
+        "requiredAgreements": [{"agreementType": "DNRA", "title": "Registration Agreement"}]}))
+    reg = respx.post(f"{GD3}/registrations").mock(return_value=httpx.Response(202, json={
+        "status": "CONFIRMED", "operationId": "op-1", "registrationId": "r-1", "domain": "a.com"}))
+    op = respx.get(f"{GD3}/operations/op-1").mock(side_effect=[
+        httpx.Response(200, json={"status": "EXECUTING"}), httpx.Response(200, json={"status": "COMPLETED"})])
+    r = await make("godaddy", pat="tok").register("a.com")
+    assert r.status == "caught" and op.call_count == 2, r
+    assert reg.calls.last.request.headers["Authorization"] == "Bearer tok"
+    assert reg.calls.last.request.headers["Idempotency-Key"]
+    sent = json.loads(reg.calls.last.request.content)
+    assert sent["quoteToken"] == "qt-1" and sent["consent"]["agreementTypes"] == ["DNRA"]
+    assert sent["consent"]["agreedAt"].endswith("Z") and sent["domain"] == "a.com" and sent["period"] == 1
+    person = json.loads(quote.calls.last.request.content)["profile"]["contacts"]["registrant"]
+    assert person["phone"] == {"countryCode": "1", "nationalNumber": "5555550100"}
+    assert person["address"] == {"line1": "1 Main", "city": "Town", "countryCode": "US", "postalCode": "90000",
+                                 "state": "CA"} and person["firstName"] == "Jane"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_godaddy_v3_taken_premium_and_failed(fast_godaddy_poll):
+    q = respx.post(f"{GD3}/registration-quotes")
+    reg = respx.post(f"{GD3}/registrations")
+    q.mock(return_value=httpx.Response(200, json={"available": False, "domain": "a.com"}))
+    r = await make("godaddy", pat="t").register("a.com")
+    assert r.status == "taken" and not reg.called
+    q.mock(return_value=httpx.Response(200, json={"available": True, "quoteToken": "x",
+                                                  "fees": [{"type": "PREMIUM", "fee": {"currencyCode": "USD", "value": 250000}}]}))
+    r = await make("godaddy", pat="t").register("a.com")
+    assert r.status == "error" and r.error_code == "PREMIUM" and not reg.called
+    q.mock(return_value=httpx.Response(200, json={"available": True, "quoteToken": "x", "fees": [], "requiredAgreements": []}))
+    reg.mock(return_value=httpx.Response(202, json={"status": "CONFIRMED", "operationId": "op-2"}))
+    respx.get(f"{GD3}/operations/op-2").mock(return_value=httpx.Response(200, json={
+        "status": "FAILED", "error": {"name": "DOMAIN_UNAVAILABLE", "message": "the domain is not available"}}))
+    r = await make("godaddy", pat="t").register("a.com")
+    assert r.status == "taken" and r.error_code == "DOMAIN_UNAVAILABLE"
+    q.mock(return_value=httpx.Response(403, json={"name": "insufficient_scope", "message": "token lacks domains.domain:read"}))
+    r = await make("godaddy", pat="t").register("a.com")
+    assert r.status == "error" and "domains.domain:read" in r.message
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_godaddy_v3_check_and_bad_phone():
+    respx.get(f"{GD3}/check-availability").mock(return_value=httpx.Response(200, json={
+        "domain": "a.com", "available": True, "definitive": True, "inventory": "REGISTRY",
+        "prices": [{"period": 1, "term": "YEAR", "price": {"currencyCode": "USD", "value": 1299},
+                    "firstTermPrice": {"currencyCode": "USD", "value": 999}}]}))
+    c = await make("godaddy", pat="t").check("a.com")
+    assert c.available is True and c.price == 9.99 and not c.premium
+    g = REGISTRARS["godaddy"](contact={**CONTACT, "phone": "5555550100"}, pat="t")
+    r = await g.register("a.com")
+    assert r.status == "error" and "+1.5555550100" in r.message
+
+
 @respx.mock
 @pytest.mark.asyncio
 async def test_godaddy():

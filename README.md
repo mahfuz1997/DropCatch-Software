@@ -37,7 +37,7 @@ Also: an admin login (created on first run), light and dark themes with five acc
 |---|---|
 | Dynadot | REST · api3.json |
 | Spaceship | REST · v1 |
-| GoDaddy | REST · v1 |
+| GoDaddy | REST · v3 with a personal access token (v1 with an API key still works) |
 | Namecheap | XML API |
 | NameSilo | REST |
 | Name.com | REST · v4 |
