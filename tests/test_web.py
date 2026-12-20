@@ -34,16 +34,17 @@ def test_writes_need_csrf_header(client):
     assert client.put("/api/settings", json={"watch_enabled": False}, headers=H).status_code == 200
 
 
-def test_secrets_are_masked_and_kept(client):
+@pytest.mark.parametrize("registrar,field", [("dynadot", "api_key"), ("godaddy", "pat")])
+def test_secrets_are_masked_and_kept(client, registrar, field):
     login(client)
-    r = client.put("/api/accounts/dynadot", json={"config": {"api_key": "SECRET"}}, headers=H)
+    r = client.put(f"/api/accounts/{registrar}", json={"config": {field: "SECRET"}}, headers=H)
     assert r.status_code == 200
     acct = client.get("/api/accounts").json()[0]
-    assert acct["config"]["api_key"] == "••••••••"
-    client.put("/api/accounts/dynadot", json={"config": acct["config"], "enabled": False}, headers=H)
+    assert acct["config"][field] == "••••••••"
+    client.put(f"/api/accounts/{registrar}", json={"config": acct["config"], "enabled": False}, headers=H)
     from dropcatch.db import DB
     db = DB(client.app.state.svc.db.path)
-    assert db.account("dynadot")["config"]["api_key"] == "SECRET"
+    assert db.account(registrar)["config"][field] == "SECRET"
 
 
 def test_missing_required_field(client):

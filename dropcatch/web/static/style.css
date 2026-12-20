@@ -170,12 +170,52 @@ body { font-variant-numeric: tabular-nums; accent-color: var(--accent); }
 .table-wrap { background: var(--bg); border: 1px solid var(--line); }
 .table-wrap tr:last-child td { border-bottom: 0; }
 .table-wrap table { font-size: 12px; }
-.domain-name { font: 650 13px/1.5 var(--mono); color: var(--text); cursor: text; -webkit-user-select: all; user-select: all; }
+.domain-name { font: 650 13px/1.5 var(--mono); color: var(--text); cursor: text; -webkit-user-select: text; user-select: text; }
 .domain-name::selection { background: var(--accent); color: var(--ink); }
 .market-link { display: inline-block; padding: 0 4px; color: var(--muted); text-decoration: none; user-select: none; }
 .market-link:hover { color: var(--text); background: var(--panel2); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :root:not([data-theme="dark"]) :is(a, .brand b, th.sortable.asc, th.sortable.desc) { color: color-mix(in srgb, var(--accent) 55%, black); }
+
+/* Auto-register and account setup */
+.watch-service, .watch-notice, .gd-auth {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px;
+}
+.watch-service b { margin-right: 10px; }
+.watch-service summary, .gd-auth summary { color: var(--muted); font-size: 12px; padding: 4px 0; }
+.watch-service summary:hover, .gd-auth summary:hover { color: var(--text); }
+.watch-service p { max-width: 76ch; margin: 4px 0; color: var(--muted); }
+.watch-power { display: flex; align-items: center; gap: 10px; }
+.watch-power::before { content: "Off"; font: 600 11px var(--mono); text-transform: uppercase; color: var(--muted); }
+.watch-power:has(.on)::before { content: "Active"; color: var(--ok); }
+.watch-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 5%, var(--panel)); }
+.watch-notice > div { flex: 1 1 340px; font-size: 12px; }
+.watch-notice b, .account-errors { color: var(--warn); }
+.watch-notice a { text-decoration: none; }
+.watch-notice:empty, #w-avail:empty { display: none; }
+#w-filters { scroll-margin-top: 100px; flex: 1 1 75%; }
+#w-filters .tab { font-size: 11px; padding: 4px 7px; }
+#w-filters .tab[data-wf="needs_attention"].on { box-shadow: inset 0 -2px var(--warn); }
+#w-view { margin: 0 0 12px auto; }
+.watch-note { font-size: 11px; width: 20ch; margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
+.watch-card { overflow-wrap: anywhere; }
+.watch-card:has(.needs_attention) { border-left: 3px solid var(--warn); }
+.account-errors { font: 600 11px var(--mono); }
+.gd-auth { background: var(--bg); display: grid; gap: 12px; }
+.gd-auth details { border-block: 1px solid var(--line); padding-block: 8px; }
+.gd-auth small { display: block; margin-top: 5px; font-size: 12px; overflow-wrap: anywhere; }
+.account-actions { margin-top: 14px; }
+@media (max-width: 600px) {
+  .watch-service { align-items: flex-start; }
+  .watch-service .muted { display: block; }
+  .watch-power { flex-direction: column-reverse; gap: 4px; }
+  .watch-card .mini { grid-template-columns: auto 1fr; }
+  .watch-card .mini span { grid-column: 1; }
+  .watch-card .mini b { grid-column: 2; }
+  .watch-card .mini { grid-auto-flow: dense; }
+  #a-list .switch { flex-wrap: wrap; }
+}
 
 /* ---------------------------------------------------------------- motion and feel */
 .btn, .tab, .chip, .seg button, #nav a, input, select, textarea, .score, .toggle { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .08s; }

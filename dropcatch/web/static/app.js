@@ -330,6 +330,11 @@ function tickClock() { $("#utc").textContent = new Date().toISOString().slice(11
 async function refreshSummary() {
   const s = (S.summary = await api("/api/summary"));
   $("#active-runs").textContent = s.active_runs;
+  const watch = $("#sw-watch");
+  if (watch && !watch.disabled) {
+    watch.classList.toggle("on", !!s.switches.watch_enabled);
+    watch.setAttribute("aria-pressed", String(!!s.switches.watch_enabled));
+  }
   $("#b-race").classList.toggle("hidden", !s.races_running);
   $("#b-sched").textContent = (s.schedules.running + s.schedules.armed + s.schedules.queued) || "";
   $("#b-watch").textContent = (s.watches.available + s.watches.registering) || "";
@@ -592,8 +597,19 @@ PAGE.watch = {
     if (S.page !== "watch") return; // left this page while it loaded
     $("#page").innerHTML = `
     <div class="stack">
-      <div class="switch"><div><b>Auto-register service</b><div class="muted">Checks RDAP first and falls back to WHOIS (port 43). A failed lookup is never treated as available. A free name is retried every 10 seconds for as long as it stays free; taken, rate-limited and timed-out attempts never give up. Only 5 account errors in a row (e.g. bad key, no funds) pause it as needs attention. A name is lost only when someone else registers it.</div></div>${toggle("sw-watch", S.summary.switches?.watch_enabled)}</div>
+      <div class="switch watch-service">
+        <div><b>Auto-register service</b>
+          <span class="muted">Free domains retry every 10 seconds in auto mode.</span>
+          <details><summary>How retries work</summary>
+            <p>Checks use RDAP, then WHOIS. A failed lookup never counts as available.
+            Timeouts, rate limits and taken responses do not stop retries while the name remains free.
+            Five consecutive account errors pause that domain. A domain is lost only when someone else registers it.</p>
+          </details>
+        </div>
+        <div class="watch-power">${toggle("sw-watch", S.summary.switches?.watch_enabled)}</div>
+      </div>
       <div id="w-stats"></div>
+      <div id="w-paused" class="watch-notice"></div>
       <div class="card"><h3>Watch expiring domains</h3>
         <div class="grid g2">
           <label>Domains (one per line or comma separated)<textarea id="w-domains" placeholder="expired-brand.com&#10;retiredshop.net"></textarea></label>
@@ -612,9 +628,13 @@ PAGE.watch = {
       <div id="w-avail"></div>
       <div class="card"><div class="row between"><div id="w-filters"></div><div id="w-view"></div></div><div id="w-table"></div></div>
     </div>`;
+    $("#sw-watch").setAttribute("aria-label", "Auto-register service");
     $("#sw-watch").onclick = run(async (e) => {
       const on = !e.target.classList.contains("on");
-      await api("/api/settings", { method: "PUT", body: { watch_enabled: on } }); e.target.classList.toggle("on", on); refreshSummary();
+      await api("/api/settings", { method: "PUT", body: { watch_enabled: on } });
+      e.target.classList.toggle("on", on);
+      e.target.setAttribute("aria-pressed", String(on));
+      refreshSummary();
     });
     $("#w-add").onclick = run(async () => {
       const r = await api("/api/watches", { method: "POST", body: { domains: $("#w-domains").value, every_min: +$("#w-every").value, registrar: $("#w-reg").value, mode: $("#w-mode").value, auto_window: $("#w-window").checked, max_price: $("#w-max").value, coupon: $("#w-coupon").value.trim(), min_score: $("#w-minscore").value } });
@@ -626,20 +646,33 @@ PAGE.watch = {
   async poll() {
     if (!$("#w-table")) return;
     const rows = await api("/api/watches");
+    if (!$("#w-table")) return;
     const c = (...s) => rows.filter((r) => s.includes(r.status)).length;
     const nextCheck = rows.filter((r) => !["secured", "lost", "needs_attention"].includes(r.status) && r.next_check).map((r) => r.next_check).sort()[0];
     $("#w-stats").html = stats([["Watching", c("queued", "taken", "expired", "redemption", "pending_delete", "error")], ["Available now", c("available", "registering"), "ok"], ["Secured", c("secured"), "ok"], ["Lost", c("lost"), "bad"], ["Needs attention", c("needs_attention"), "warn"], ["Next check", nextCheck ? ago(nextCheck).replace("in ", "") : "-"]]);
+    const paused = c("needs_attention");
+    $("#w-paused").html = paused ? `
+      <div><b>${paused} ${paused === 1 ? "domain paused" : "domains paused"}</b>
+        <div>Check the registrar credentials and balance, then add each domain to the watch list again to resume.</div>
+      </div>
+      <button class="btn sm" id="w-review">Review domains</button>
+      <a class="btn sm" href="/accounts" target="_blank" rel="noopener">Registrar accounts</a>` : "";
+    if (paused) $("#w-review").onclick = async () => {
+      S.watchFilter = "needs_attention";
+      await PAGE.watch.poll();
+      $("#w-filters")?.scrollIntoView({ block: "start" });
+    };
     const view = localStorage.dcWatchView || "table";
     const regBtn = (r) => (r.status === "available" ? `<button class="btn primary sm" data-reg="${r.id}">Register now</button>` : "");
     const btns = (r) => `${regBtn(r)}<button class="btn sm" data-chk="${r.id}">Check</button><button class="btn sm danger" data-del="${r.id}">×</button>`;
-    const card = (r) => `<div class="card live-card"><div class="row between"><b>${domainName(r.domain)}${couponPill(r.coupon)} ${scoreBadge(r.score, r.domain)}</b>${st(r.status)}</div>
-      <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · every ${r.every_min} m${r.available_since ? ` · available ${ago(r.available_since)}` : ""} · ${r.rejections}/5 account errors</div>
+    const card = (r) => `<div class="card live-card watch-card"><div class="row between"><b>${domainName(r.domain)}${couponPill(r.coupon)} ${scoreBadge(r.score, r.domain)}</b>${st(r.status)}</div>
+      <div class="muted">${esc(regLabel(r.registrar))} · ${r.mode === "auto" ? "auto-register" : "notify only"} · every ${r.every_min} m${r.available_since ? ` · available ${ago(r.available_since)}` : ""}${r.rejections ? ` <span class="account-errors">${r.rejections}/5 account errors</span>` : ""}</div>
       <div class="mini"><span>Est. drop</span><span>Confidence</span><span>Checks</span><span>Next check</span>
         <b>${dt(r.estimated_drop)}</b><b>${esc(r.confidence || "-")}</b><b>${r.checks}</b><b>${["secured", "lost", "needs_attention"].includes(r.status) ? "—" : ago(r.next_check)}</b></div>
       <div class="muted">${esc(r.note || "")}</div>
       <div class="row gap" style="margin-top:8px">${btns(r)}</div></div>`;
     const av = rows.filter((r) => ["available", "registering"].includes(r.status));
-    $("#w-avail").html = av.length && view === "table" ? `<div class="grid g2">${av.map(card).join("")}</div>` : "";
+    $("#w-avail").html = av.length && view === "table" && !S.watchFilter ? `<div class="grid g2">${av.map(card).join("")}</div>` : "";
     $("#w-filters").html = filters(["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "needs_attention", "error"], S.watchFilter, "wf");
     $("#w-view").html = viewSwitch(view, "wv");
     $$("[data-wf]").forEach((t) => (t.onclick = () => { S.watchFilter = t.dataset.wf; PAGE.watch.poll(); }));
@@ -647,7 +680,7 @@ PAGE.watch = {
     const shown = rows.filter((r) => !S.watchFilter || r.status === S.watchFilter);
     if (view === "cards") $("#w-table").html = shown.length ? `<div class="grid g2" style="margin-top:10px">${shown.map(card).join("")}</div>` : `<p class="muted">Nothing watched yet.</p>`;
     else $("#w-table").html = `<div class="table-wrap"><table><thead><tr><th>Domain</th><th>Score</th><th>Status</th><th>Est. drop</th><th>Confidence</th><th>Checks</th><th>Every</th><th>Last checked</th><th>Next check</th><th>Registrar</th><th>Mode</th><th>Source</th><th></th></tr></thead><tbody>
-      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${domainName(r.domain)}</b>${couponPill(r.coupon)}</td><td>${scoreBadge(r.score, r.domain)}${r.min_score != null ? `<div class="muted" style="font-size:11px">min ${r.min_score}</div>` : ""}</td><td>${st(r.status)}${r.status === "error" && r.note ? `<div class="muted" style="font-size:11px;max-width:260px">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
+      ${shown.map((r) => `<tr title="${esc(r.note || "")}"><td><b>${domainName(r.domain)}</b>${couponPill(r.coupon)}</td><td>${scoreBadge(r.score, r.domain)}${r.min_score != null ? `<div class="muted" style="font-size:11px">min ${r.min_score}</div>` : ""}</td><td>${st(r.status)}${r.rejections && r.status === "available" ? `<div class="account-errors">${r.rejections}/5 account errors</div>` : ""}${["error", "needs_attention"].includes(r.status) && r.note ? `<div class="watch-note">${esc(r.note)}</div>` : ""}</td><td class="mono">${dt(r.estimated_drop)}</td><td>${esc(r.confidence || "")}</td><td class="mono">${r.checks}</td><td>${r.every_min} m</td>
       <td>${ago(r.last_checked)}</td><td>${["secured", "lost", "needs_attention"].includes(r.status) ? "—" : ago(r.next_check)}</td><td>${esc(regLabel(r.registrar))}</td><td>${r.mode === "auto" ? "Auto-register" : "Notify only"}</td><td>${esc((r.source || "").toUpperCase())}</td>
       <td class="row gap">${btns(r)}</td></tr>`).join("") || `<tr><td colspan="13" class="muted">Nothing watched yet.</td></tr>`}
       </tbody></table></div>`;
@@ -1617,6 +1650,25 @@ PAGE.check = {
 };
 
 // ---------------------------------------------------------------- registrar accounts
+function accountFields(r, cfg) {
+  const field = (f) => f.kind === "bool"
+          ? `<label class="inline"><input type="checkbox" data-f="${f.name}" ${(cfg[f.name] ?? f.default) ? "checked" : ""}> ${esc(f.label)}</label>`
+          : `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-f="${f.name}" type="${f.secret ? "password" : f.kind === "number" ? "number" : "text"}" step="any" value="${esc(cfg[f.name] ?? f.default ?? "")}" placeholder="${esc(f.help || "")}"></label>`;
+  if (r.key !== "godaddy") return `<div class="form">${r.fields.map(field).join("")}</div>`;
+  const fields = Object.fromEntries(r.fields.map(f => [f.name, f]));
+  return `<div class="gd-auth">
+    <div>${field(fields.pat)}
+      <small class="muted">${esc(fields.pat.help)}. A token takes priority over v1 credentials.</small>
+    </div>
+    <details ${!cfg.pat && cfg.api_key ? "open" : ""}>
+      <summary>Use an API key instead · v1</summary>
+      <p class="muted">For v1, leave the token blank and supply all three fields below.</p>
+      <div class="form">${[fields.api_key, fields.api_secret, fields.client_ip].map(field).join("")}</div>
+    </details>
+    ${field(fields.ote)}
+  </div>`;
+}
+
 PAGE.accounts = {
   async render() {
     await loadMeta();
@@ -1636,13 +1688,13 @@ PAGE.accounts = {
     </div>`;
     const form = (key) => {
       const r = S.registrars.find((x) => x.key === key), cfg = have.get(key)?.config || {};
+      $$("#a-pick [data-pick]").forEach(t => t.classList.toggle("on", t.dataset.pick === key));
       $("#a-form").className = "";
       $("#a-form").innerHTML = `<p><b>${esc(r.label)}</b> <span class="muted">${esc(r.protocol)} · rate limit: ${esc(r.rate_note)}</span></p>
         ${r.needs_contact ? `<p class="muted">Uses the registrant contact from <a data-go="settings">Settings</a>.</p>` : ""}
         ${r.supports_coupon ? `<p class="muted">🏷 Takes coupon codes. A default coupon here is used on every registration through this account; a race, window or watch can set its own instead.</p>` : ""}
-        <div class="form">${r.fields.map((f) => f.kind === "bool"
-          ? `<label class="inline"><input type="checkbox" data-f="${f.name}" ${(cfg[f.name] ?? f.default) ? "checked" : ""}> ${esc(f.label)}</label>`
-          : `<label>${esc(f.label)}${f.required ? " *" : ""}<input data-f="${f.name}" type="${f.secret ? "password" : f.kind === "number" ? "number" : "text"}" step="any" value="${esc(cfg[f.name] ?? f.default ?? "")}" placeholder="${esc(f.help || "")}"></label>`).join("")}
+        ${accountFields(r, cfg)}
+        <div class="row gap account-actions">
         <button class="btn primary" id="a-save">Save</button>${have.has(key) ? `<button class="btn danger" id="a-del">Remove</button>` : ""}</div>`;
       $("[data-go]", $("#a-form"))?.addEventListener("click", () => go("settings"));
       $("#a-save").onclick = run(async () => {
@@ -1654,7 +1706,7 @@ PAGE.accounts = {
     };
     $("#a-pick").onclick = (e) => {
       const t = e.target.closest("[data-pick]"); if (!t) return;
-      $$("[data-pick]").forEach((x) => x.classList.toggle("on", x === t)); form(t.dataset.pick);
+      form(t.dataset.pick);
     };
     $$("[data-edit]").forEach((b) => (b.onclick = () => form(b.dataset.edit)));
     $$("[data-test]").forEach((b) => (b.onclick = run(async () => {
