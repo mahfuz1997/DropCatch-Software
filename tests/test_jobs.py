@@ -9,7 +9,7 @@ from dropcatch.jobs import MAX_REJECTIONS, Scheduler, Watcher
 from dropcatch.lifecycle import DomainState, Stage
 from dropcatch.prices import PriceService, Quote
 from dropcatch.rdap import RdapError
-from dropcatch.registrars.base import CAUGHT, ERROR, TAKEN
+from dropcatch.registrars.base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, TIMEOUT
 
 now = lambda: datetime.now(timezone.utc)  # noqa: E731
 
@@ -123,15 +123,37 @@ async def test_watch_notify_only_does_not_register(db):
 
 
 @pytest.mark.asyncio
-async def test_watch_five_rejections_mark_lost(db):
+async def test_watch_five_account_errors_need_attention_not_lost(db):
     reg = FakeReg("a", [ERROR])
-    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE))
+    n = NullNotifier()
+    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE), n)
     w.add(["x.com"], 15, "a", min_score=0)
     wid = db.one("SELECT id FROM watches")["id"]
     for _ in range(MAX_REJECTIONS):
         await w.check(wid)
     row = db.one("SELECT * FROM watches")
-    assert row["status"] == "lost" and row["rejections"] == MAX_REJECTIONS and reg.calls == MAX_REJECTIONS
+    assert row["status"] == "needs_attention" and row["rejections"] == MAX_REJECTIONS and reg.calls == MAX_REJECTIONS
+    assert ("lost", "x.com needs attention") in n.sent
+    # the loop leaves it alone; adding it again resumes it with a clean count
+    assert not db.q("SELECT id FROM watches WHERE status NOT IN ('secured','lost','needs_attention')")
+    w.add(["x.com"], 15, "a", min_score=0)
+    row = db.one("SELECT * FROM watches")
+    assert row["status"] == "queued" and row["rejections"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [TAKEN, RATE_LIMITED, TIMEOUT])
+async def test_watch_keeps_trying_a_free_name_on_taken_rate_limit_timeout(db, outcome):
+    reg = FakeReg("a", [ERROR, ERROR, ERROR, ERROR, outcome])
+    w = watcher(db, reg, DomainState("x.com", Stage.AVAILABLE))
+    w.add(["x.com"], 15, "a", min_score=0)
+    wid = db.one("SELECT id FROM watches")["id"]
+    for _ in range(20):
+        await w.check(wid)
+    row = db.one("SELECT * FROM watches")
+    assert row["status"] == "available" and row["rejections"] == 0 and reg.calls == 20
+    nxt = datetime.fromisoformat(row["next_check"])
+    assert nxt - now() < timedelta(seconds=11)  # a free name is retried within seconds
 
 
 @pytest.mark.asyncio

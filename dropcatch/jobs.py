@@ -14,6 +14,7 @@ from .names import clean, normalize
 from .notify import Notifier
 from .rdap import RdapClient
 from .registrars import CAUGHT
+from .registrars.base import RATE_LIMITED, TAKEN, TIMEOUT
 from .scoring.service import ScoreService
 
 log = logging.getLogger("dropcatch.jobs")
@@ -176,7 +177,14 @@ STAGE_TO_STATUS = {
     Stage.ACTIVE: "taken", Stage.GRACE: "expired", Stage.REDEMPTION: "redemption",
     Stage.PENDING_DELETE: "pending_delete", Stage.AVAILABLE: "available", Stage.UNKNOWN: "taken",
 }
+# A free name keeps being tried while the registry shows it free. Only real account problems (bad
+# credentials, no funds, premium or over-price refusals) count, and 5 of those in a row stop the watch
+# as "needs_attention": you didn't lose the name, the account needs fixing. Taken, rate-limited and
+# timed-out attempts never count. A name is "lost" only when the registry shows someone else has it.
 MAX_REJECTIONS = 5
+RETRY_FREE_SECONDS = 10
+TRANSIENT = (TAKEN, RATE_LIMITED, TIMEOUT)
+STOPPED = ("secured", "lost", "needs_attention")
 
 
 class Watcher:
@@ -201,7 +209,9 @@ class Watcher:
                 "min_score, score) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET "
                 "every_min=excluded.every_min, registrar=excluded.registrar, mode=excluded.mode, "
                 "auto_window=excluded.auto_window, max_price=excluded.max_price, coupon=excluded.coupon, "
-                "min_score=excluded.min_score, score=excluded.score",
+                "min_score=excluded.min_score, score=excluded.score, "
+                "rejections=CASE WHEN status='needs_attention' THEN 0 ELSE rejections END, "
+                "status=CASE WHEN status='needs_attention' THEN 'queued' ELSE status END",
                 (d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso(),
                  (coupon or "").strip(), min_score, score))
             n += 1
@@ -267,7 +277,7 @@ class Watcher:
 
         if status == "available":
             fields["available_since"] = w["available_since"] or now_iso()
-            fields["next_check"] = (now + timedelta(seconds=30)).isoformat()
+            fields["next_check"] = (now + timedelta(seconds=RETRY_FREE_SECONDS)).isoformat()
             self.db.update("watches", wid, **fields)
             if auto:
                 await self.register_now(wid)
@@ -312,22 +322,29 @@ class Watcher:
             await self.notifier.send("caught", f"Secured {w['domain']}",
                                      f"{w['domain']} was registered through {reg.label}.")
             return {"ok": True, "message": res.message}
+        if res.status in TRANSIENT:
+            # Not counted: keep trying for as long as the registry shows the name free.
+            self.db.update("watches", wid, status="available", rejections=0,
+                           note=f"{res.status.replace('_', ' ')}: {res.message}; trying again"[:300])
+            return {"ok": False, "message": res.message}
         rejections = w["rejections"] + 1
         if rejections >= MAX_REJECTIONS:
-            self.db.update("watches", wid, status="lost", rejections=rejections,
-                           note=f"{MAX_REJECTIONS} rejected attempts: {res.message}"[:300])
-            await self.notifier.send("lost", f"Gave up on {w['domain']}",
-                                     f"{MAX_REJECTIONS} registration attempts were rejected. Last: {res.message}")
+            self.db.update("watches", wid, status="needs_attention", rejections=rejections,
+                           note=f"{rejections} account errors in a row, stopped: {res.message}"[:300])
+            await self.notifier.send("lost", f"{w['domain']} needs attention",
+                                     f"{w['domain']} is still free, but {reg.label} refused it {rejections} times "
+                                     f"in a row, so auto-register stopped. Last error: {res.message}. Fix the "
+                                     f"account, then add the name again or press Check now to resume.")
         else:
             self.db.update("watches", wid, status="available", rejections=rejections,
-                           note=f"attempt {rejections} rejected: {res.status} {res.message}"[:300])
+                           note=f"account error {rejections}/{MAX_REJECTIONS}: {res.message}"[:300])
         return {"ok": False, "message": res.message}
 
     async def loop(self) -> None:
         while True:
             try:
                 if self.db.setting("watch_enabled"):
-                    due = self.db.q("SELECT id FROM watches WHERE status NOT IN ('secured','lost') "
+                    due = self.db.q("SELECT id FROM watches WHERE status NOT IN ('secured','lost','needs_attention') "
                                     "AND (next_check IS NULL OR next_check <= ?) ORDER BY next_check LIMIT 20",
                                     (now_iso(),))
                     await asyncio.gather(*(self.check(r["id"]) for r in due))

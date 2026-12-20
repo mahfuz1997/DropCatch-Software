@@ -166,7 +166,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                           for s in ("queued", "armed", "running", "caught", "missed", "paused")},
             "watches": {s: c("SELECT COUNT(*) n FROM watches WHERE status=?", (s,))
                         for s in ("queued", "taken", "expired", "redemption", "pending_delete", "available",
-                                  "registering", "secured", "lost", "error")},
+                                  "registering", "secured", "lost", "needs_attention", "error")},
             "prices": {s: c("SELECT COUNT(*) n FROM price_watches WHERE status=?", (s,))
                        for s in ("queued", "alert", "rising", "falling", "stable", "unlisted", "error")},
             "alerts_24h": c("SELECT COUNT(*) n FROM alerts WHERE at >= ?",
