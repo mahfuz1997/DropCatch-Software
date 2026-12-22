@@ -1,0 +1,139 @@
+import { ChevronLeft, ChevronRight, MapPin, Plus, RotateCcw, Trash2, Upload, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { PageHead } from "@/shell";
+import { api, refresh, useData } from "@/lib/api";
+import { useFilters } from "@/lib/store";
+import { cn, csvOf, dtm, DROPPING, int, num, people, uniq } from "@/lib/util";
+import { act, Button, CheckMark, Empty, Field, FileButton, Input, Panel, SearchBox, Section, Select, Stats, Tabs, Textarea, Tick, type Opt } from "@/ui/controls";
+import { DomainName, ScoreBadge, Status, Tag, TldCount, ValueBadge } from "@/ui/domain";
+import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
+import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
+import { watchDrops } from "./drops";
+import { FIND_STATUS, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
+
+const place = (x: any) => x.place ? <span title={[x.place_kind, x.common && "also a common word", x.doubtful && "doubtful"].filter(Boolean).join(", ")}>{x.place} <span className="text-xs text-ink-3">{x.cc} {people(x.pop)}{x.common || x.doubtful ? " · doubtful" : ""}</span></span> : <span className="text-ink-3">No city + service</span>;
+const sure = (x: any) => !x.common && !x.doubtful;
+
+export default function Geo() {
+  const { data } = useData("/api/geo?rows=true", (d) => (d && (d.state.find.running || d.state.paste?.running) ? 2500 : 60_000));
+  const [f, set] = useFilters("geo", { view: "find", st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "", weak: false, all: false, pst: "", pq: "" });
+  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()("");
+  const find = data?.state.find ?? {}, paste = data?.state.paste ?? {}, rows: any[] = find.rows ?? [], prow: any[] = paste.rows ?? [];
+  const shown = useMemo(() => rows.filter((x) => (f.weak || sure(x)) && x.score >= f.min && (x.geo ?? 0) >= f.mingeo && (!f.cat || x.category === f.cat) && (!f.kind || x.place_kind === f.kind) && (!f.cc || x.cc === f.cc) && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [data, f]); // eslint-disable-line
+  const pshown = useMemo(() => prow.filter((x) => (f.all || x.place) && (f.weak || sure(x)) && (!f.pst || x.status === f.pst) && (!f.pq || x.domain.includes(f.pq))), [data, f]); // eslint-disable-line
+  const base: Col[] = [
+    { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
+    { id: "geo", head: "Geo value", tip: "Place size, service, extension and length", w: "116px", sort: (r) => r.geo ?? null, first: -1, cell: (r) => <ValueBadge v={r.place ? r.geo : null} /> },
+    { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "place", head: "Place", w: "minmax(140px,1.1fr)", sort: (r) => r.pop ?? null, first: -1, cell: place },
+    { id: "service", head: "Service", w: "minmax(140px,1.1fr)", sort: (r) => r.service, cell: (r) => <span title={r.category}>{r.service} <span className="text-xs text-ink-3">{r.category}</span></span> },
+    { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
+    { id: "drop", head: "Drops / ends", w: "118px", sort: (r) => r.drop || r.ends || null, cell: (r) => <span className="num text-ink-2">{r.drop || r.ends ? dtm(String(r.drop || r.ends)) : ""}</span> },
+  ];
+  const cols: Col[] = [...base.slice(0, 5), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...base.slice(5), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
+  const sorted = useSorted("geo", cols, shown), psorted = useSorted("geo-paste", base, pshown);
+  const actions = <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>;
+  return (
+    <>
+      <PageHead title="City + service" sub="Expired names built as a place and a service, such as KuwaitDiving.com, ranked by geo value whatever their general score.">
+        {f.view === "find" && <><ConfigButton on={!!data?.config.enabled} onClick={() => setOpen(true)} /><ScanButton kind="geo" running={find.running} /></>}
+      </PageHead>
+      <div><Tabs className="inline-flex" value={f.view} onChange={(view) => { set({ view }); sel.clear(); }} options={[["find", "Found today", rows.length], ["paste", "Paste a list"], ["lists", "Places and services"]]} /></div>
+      {f.view === "find" && <>
+        <Stats loading={!data} items={[{ label: "Found in today's lists", value: rows.length }, { label: "Free now", value: rows.filter((x) => x.status === "available").length, tone: "ok" }, { label: "Dropping soon", value: rows.filter((x) => DROPPING.includes(x.status)).length }, { label: "Places in the database", value: data?.lists.places ?? 0 }, { label: "Service words", value: data?.lists.services ?? 0 }]} />
+        <ListPanel selection={sel} actions={actions} status={data && scanLine(find, "city + service names")} toolbar={<>
+          <SearchBox value={f.q} onChange={(q) => set({ q })} />
+          <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={FIND_STATUS} />
+          <Select size="sm" prefix="Service" value={f.cat} onChange={(cat) => set({ cat })} options={[["", "All"], ...uniq(rows.map((x) => x.category)).map((c) => [c, c] as Opt)]} />
+          <Select size="sm" prefix="Place" value={f.kind} onChange={(kind) => set({ kind })} options={[["", "All"], ...(data?.kinds ?? []).map((c: string) => [c, c] as Opt)]} />
+          <Select size="sm" prefix="Country" value={f.cc} onChange={(cc) => set({ cc })} options={[["", "All"], ...uniq(rows.map((x) => x.cc)).map((c) => [c, c] as Opt)]} />
+          <NumFilter label="Geo from" value={f.mingeo} onChange={(mingeo) => set({ mingeo })} />
+          <NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
+          <Tick checked={f.weak} onChange={(weak) => set({ weak })} tip="Places that are also everyday words (Nice, Mobile), villages, and short town names that are mostly word fragments">Doubtful places</Tick>
+          <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span><CsvButton onClick={() => csvOf("city-service-names.csv", ["domain", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "kind", "source", "price", "status", "drop", "ends", "link"], sorted)} /></div></>}>
+          <DataTable loading={!data} id="geo" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={MapPin} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="geo" running={find.running} /> : <Button onClick={() => set({ st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "" })}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for place and service names."}</Empty>} />
+        </ListPanel></>}
+      {f.view === "paste" && data && <>
+        <PasteBox key={paste.finished ?? "new"} kind="geo" p={paste} found="city + service" checkTop={data.config.check_top} placeholder={"KuwaitDiving.com\ncaymancarrental.com\nMallorca photographer.com"} hint="One name a line, or the first column of a CSV. A name without an extension is read as .com." />
+        {prow.length > 0 && <ListPanel selection={sel} actions={actions} toolbar={<>
+          <SearchBox value={f.pq} onChange={(pq) => set({ pq })} />
+          <Select size="sm" prefix="Status" value={f.pst} onChange={(pst) => set({ pst })} options={PASTE_STATUS} />
+          <Tick checked={f.all} onChange={(all) => set({ all })}>Names with no city + service too</Tick>
+          <Tick checked={f.weak} onChange={(weak) => set({ weak })}>Doubtful places</Tick>
+          <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(pshown.length)} shown</span><CsvButton onClick={() => csvOf("pasted-list.csv", ["domain", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "status", "drop"], psorted)} /></div></>}>
+          <DataTable id="geo-paste" className="flex-1" cols={base} rows={pshown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={MapPin} title="No names match">Loosen the filters, or show names with no city + service.</Empty>} />
+        </ListPanel>}</>}
+      {f.view === "lists" && data && <Lists data={data} />}
+      <ScanConfig kind="geo" open={open} onClose={() => setOpen(false)} data={data} />
+    </>
+  );
+}
+
+function Lists({ data }: { data: any }) {
+  const L = data.lists, [p, setP] = useState({ q: "", kind: "", cc: "", min: 0, show: "", off: 0 }), [s, setS] = useState({ q: "", cat: "" });
+  const [add, setAdd] = useState({ text: "", kind: "destination", cc: "" }), [svc, setSvc] = useState({ text: "", cat: "" });
+  const qs = new URLSearchParams({ q: p.q, kind: p.kind, cc: p.cc, min_pop: String(p.min), limit: "200", offset: String(p.off), ...({ on: { enabled: "1" }, off: { enabled: "0" }, common: { common: "1" }, custom: { custom: "true" } } as Record<string, Record<string, string>>)[p.show] });
+  const { data: pl } = useData(`/api/geo/places?${qs}`), { data: sv } = useData(`/api/geo/services?${new URLSearchParams({ q: s.q, category: s.cat })}`);
+  const cats: string[] = [...new Set<string>([...data.categories, ...(sv?.rows ?? []).map((x: any) => x.category)])];
+  const again = () => refresh("/api/geo");
+  const f = (x: Partial<typeof p>) => setP({ ...p, off: 0, ...x });
+  const patch = (path: string, body: any) => async () => { await api(path, { method: "PATCH", body }); await again(); };
+  const addPlaces = async (text: string) => { const r = await api("/api/geo/places", { method: "POST", body: { text, kind: add.kind, cc: add.cc } }); toast.success(`${r.added} added, ${r.updated} updated${r.bad.length ? `, ${r.bad.length} skipped` : ""}`); setAdd({ ...add, text: "" }); await again(); };
+  const at = (x: any) => `/api/geo/places/${encodeURIComponent(x.name)}`;
+  const cols: Col[] = [
+    { id: "name", head: "Place", w: "minmax(180px,1.4fr)", cell: (x) => <span className="font-medium">{x.name}{!!x.custom && <Tag tone="accent" className="ml-2">yours</Tag>}</span> },
+    { id: "kind", head: "Kind", w: "120px", cell: (x) => x.kind }, { id: "cc", head: "Country", w: "84px", cell: (x) => x.cc },
+    { id: "pop", head: "People", w: "120px", right: true, cell: (x) => <span className="num">{x.pop ? int(x.pop) : ""}</span> },
+    { id: "region", head: "Region", w: "minmax(120px,1fr)", dim: true, cell: (x) => x.region },
+    { id: "common", head: "Common word", tip: "Also an everyday word: its matches are hidden unless you show doubtful places", w: "124px", cell: (x) => <CheckMark label={`${x.name} is a common word`} checked={!!x.common} onChange={(v) => patch(at(x), { common: v })()} /> },
+    { id: "on", head: "On", w: "60px", cell: (x) => <CheckMark label={`Use ${x.name}`} checked={!!x.enabled} onChange={(v) => patch(at(x), { enabled: v })()} /> },
+    { id: "del", head: "", w: "60px", right: true, cell: (x) => <Button size="icon" variant="ghost" className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100" title={x.custom ? "Delete" : "Switch off (built in)"} aria-label={`Remove ${x.name}`} onClick={async () => { const r = await api(at(x), { method: "DELETE" }); toast(`${x.name}: ${r.result}`); await again(); }}><Trash2 className="size-3.5" /></Button> },
+  ];
+  return (
+    <>
+      <Panel>
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4">
+          <div><h2 className="text-[0.9375rem] font-semibold tracking-tight">Places</h2><p className="text-ink-3">{int(L.places)} on, {int(L.places_off)} off, {int(L.places_custom)} yours. {Object.entries<number>(L.kinds).map(([k, n]) => `${k} ${int(n)}`).join(", ")}.</p></div>
+          <Button size="sm" title="Adds back built-in entries you deleted and switches every built-in entry on again. Your own entries stay." onClick={async () => { const r = await api("/api/geo/restore", { method: "POST" }); toast.success(`Built-in lists restored: ${r.places} places and ${r.services} services added back`); await again(); }}><RotateCcw className="size-3.5" />Restore built-in lists</Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+          <SearchBox value={p.q} onChange={(q) => f({ q })} placeholder="Search places" />
+          <Select size="sm" prefix="Kind" value={p.kind} onChange={(kind) => f({ kind })} options={[["", "Any"], ...data.kinds.map((k: string) => [k, k] as Opt)]} />
+          <Select size="sm" prefix="Country" value={p.cc} onChange={(cc) => f({ cc })} options={[["", "Any"], ...L.countries.map((k: string) => [k, k] as Opt)]} />
+          <Select size="sm" prefix="Show" value={p.show} onChange={(show) => f({ show })} options={[["", "All"], ["on", "Switched on"], ["off", "Switched off"], ["common", "Common words"], ["custom", "Added by you"]]} />
+          <NumFilter label="People from" value={p.min} onChange={(min) => f({ min })} max={1e9} />
+          <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(pl?.total)} match</span>
+            <Button size="icon" variant="ghost" aria-label="Previous 200" disabled={!p.off} onClick={() => setP({ ...p, off: Math.max(0, p.off - 200) })}><ChevronLeft className="size-4" /></Button>
+            <Button size="icon" variant="ghost" aria-label="Next 200" disabled={p.off + 200 >= (pl?.total ?? 0)} onClick={() => setP({ ...p, off: p.off + 200 })}><ChevronRight className="size-4" /></Button></div>
+        </div>
+        <DataTable loading={!pl} id="places" className="h-[26rem]" rowH={42} cols={cols} rows={pl?.rows ?? []} rowKey={(x) => x.name} dimRow={(x) => !x.enabled} empty={<Empty icon={MapPin} title="No places match" />} />
+        <div className="grid gap-4 border-t border-line p-5 md:grid-cols-[1fr_14rem]">
+          <Field label="Add places, one a line"><Textarea value={add.text} onChange={(e) => setAdd({ ...add, text: e.target.value })} placeholder={"name, kind, country code, people\nMallorca, destination, ES\nGrand Cayman"} /></Field>
+          <div className="space-y-3">
+            <Field label="Kind when a line has none"><Select value={add.kind} onChange={(kind) => setAdd({ ...add, kind })} options={data.kinds.map((k: string) => [k, k] as Opt)} /></Field>
+            <Input placeholder="Country code (optional)" value={add.cc} onChange={(e) => setAdd({ ...add, cc: e.target.value })} aria-label="Country code" />
+            <div className="flex gap-2"><Button variant="primary" className="flex-1" disabled={!add.text.trim()} onClick={() => addPlaces(add.text)}><Plus className="size-4" />Add places</Button><FileButton accept=".csv,.txt" onFiles={async ([x]) => addPlaces(await x.text())}><Upload className="size-4" />CSV</FileButton></div>
+          </div>
+        </div>
+      </Panel>
+      <Section title="Service words" sub={`${int(L.services)} on, ${int(L.services_off)} off, ${int(L.services_custom)} yours. The last word of a service: "diving" matches scuba diving. Add a whole phrase (pest control) when its last word alone is too broad.`}>
+        <div className="flex flex-wrap items-center gap-2"><SearchBox value={s.q} onChange={(q) => setS({ ...s, q })} placeholder="Search services" /><Select size="sm" prefix="Category" value={s.cat} onChange={(cat) => setS({ ...s, cat })} options={[["", "All"], ...cats.map((c) => [c, c] as Opt)]} /><span className="num ml-auto text-ink-3">{int(sv?.rows.length)} words</span></div>
+        <div className="mt-4 max-h-96 space-y-4 overflow-y-auto pr-2">
+          {cats.map((c) => { const w = (sv?.rows ?? []).filter((x: any) => x.category === c); return w.length > 0 && (
+            <div key={c}><div className="mb-2 font-medium">{c} <span className="num font-normal text-ink-3">{w.length}</span></div>
+              <div className="flex flex-wrap gap-1.5">{w.map((x: any) => (
+                <span key={x.word} className={cn("inline-flex h-7 items-center rounded-lg border transition-colors", x.enabled ? "border-line-strong bg-raised" : "border-line text-ink-3 line-through")}>
+                  <button type="button" aria-pressed={!!x.enabled} title={x.enabled ? "Switch off" : "Switch on"} className="h-full px-2.5" onClick={act(patch(`/api/geo/services/${encodeURIComponent(x.word)}`, { enabled: !x.enabled }))}>{x.word}</button>
+                  {!!x.custom && <button type="button" aria-label={`Delete ${x.word}`} className="pr-2 text-ink-3 hover:text-bad" onClick={act(async () => { await api(`/api/geo/services/${encodeURIComponent(x.word)}`, { method: "DELETE" }); await again(); })}><X className="size-3" /></button>}
+                </span>))}</div></div>); })}
+        </div>
+        <div className="mt-5 grid gap-4 md:grid-cols-[1fr_14rem]">
+          <Field label="Add services, one a line"><Textarea value={svc.text} onChange={(e) => setSvc({ ...svc, text: e.target.value })} placeholder={"ghost tours, Travel & activities\nnotary"} className="min-h-20" /></Field>
+          <div className="space-y-3"><Field label="Category when a line has none"><Select value={svc.cat || cats[0]} onChange={(cat) => setSvc({ ...svc, cat })} options={cats.map((c) => [c, c] as Opt)} /></Field>
+            <Button variant="primary" className="w-full" disabled={!svc.text.trim()} onClick={async () => { const r = await api("/api/geo/services", { method: "POST", body: { text: svc.text, category: svc.cat || cats[0] } }); toast.success(`${r.added} services added`); setSvc({ ...svc, text: "" }); await again(); }}><Plus className="size-4" />Add services</Button></div>
+        </div>
+      </Section>
+    </>
+  );
+}

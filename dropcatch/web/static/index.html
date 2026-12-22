@@ -1,70 +1,24 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DropCatch</title>
-<link rel="icon" href="/static/favicon.ico">
-<link rel="stylesheet" href="/static/style.css">
-</head>
-<body>
-<div id="login" class="login hidden">
-  <form id="login-form" class="card login-card">
-    <h1>DropCatch</h1>
-    <p id="login-hint" class="muted"></p>
-    <label>Username <input name="username" autocomplete="username" required value="admin"></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
-    <button class="btn primary" type="submit" id="login-btn">Sign in</button>
-    <p id="login-err" class="err"></p>
-  </form>
-</div>
-
-<div id="shell" class="shell hidden">
-  <aside class="side">
-    <div class="brand">Drop<b>Catch</b></div>
-    <nav id="nav">
-      <div class="nav-h">Find names</div>
-      <a data-page="drops" href="/drops"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M3 5h18v15H3zM3 10h18M8 3v4m8-4v4M8 15h3"/></svg>Daily drops <span class="pill" id="b-drops"></span></a>
-      <a data-page="closeouts" href="/closeouts"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M3 4h9l9 9-8 8-10-10z M8 8h.1"/></svg>Expired closeouts</a>
-      <a data-page="geo" href="/geo"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>City + service</a>
-      <a data-page="words" href="/words"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Dictionary words</a>
-      <div class="nav-h">Operations</div>
-      <a data-page="race" href="/race"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M4 3l6 18 3-8 8-3z M14 14l6 6"/></svg>Manual race <span class="pill live hidden" id="b-race">LIVE</span></a>
-      <a data-page="schedule" href="/schedule"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M14 2L4 14h7l-1 8 10-12h-7z"/></svg>Scheduled windows <span class="pill" id="b-sched"></span></a>
-      <a data-page="watch" href="/watch"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M12 2l9 4v6q-1 6-9 10-8-4-9-10V6zM8 12l3 3 5-6"/></svg>Auto-register <span class="pill" id="b-watch"></span></a>
-      <div class="nav-h">Investing</div>
-      <a data-page="score" href="/score"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M4 20V12m7 8V4m7 16V8"/></svg>Domain scoring</a>
-      <a data-page="rules" href="/rules"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M3 7h5m4 0h9M3 17h10m4 0h4M8 4v6h4V4zM13 14v6h4v-6z"/></svg>Scoring rules</a>
-      <div class="nav-h">Data</div>
-      <a data-page="prices" href="/prices"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M4 17q2-3 2-8a6 6 0 1 1 12 0q0 5 2 8zM10 21h4"/></svg>Price alerts <span class="pill alert" id="b-alerts"></span></a>
-      <a data-page="check" href="/check"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6M7 10l2 2 4-4"/></svg>Availability checker</a>
-      <div class="nav-h">System</div>
-      <a data-page="accounts" href="/accounts"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M21 8a6 6 0 0 1-8 6l-7 7H3v-4l7-7a6 6 0 1 1 11-2M16 7h.1"/></svg>Registrar accounts <span class="pill" id="b-accts"></span></a>
-      <a data-page="settings" href="/settings"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M12 2l9 5v10l-9 5-9-5V7zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg>Settings</a>
-    </nav>
-    <div class="side-foot">
-      <div class="nav-h">Theme</div>
-      <div class="row gap">
-        <button class="btn sm" id="theme-btn">Dark</button>
-        <div id="accents" class="accents"></div>
-      </div>
-      <button class="btn sm ghost" id="logout-btn">Log out</button>
-    </div>
-  </aside>
-  <main>
-    <header class="top">
-      <button class="btn sm menu-btn" id="menu-btn" aria-label="Menu">☰</button>
-      <h2 id="page-title"></h2>
-      <div class="clock"><span class="muted">UTC</span> <b id="utc">--:--:--</b></div>
-      <div class="muted">Active runs <b id="active-runs">0</b></div>
-    </header>
-    <section id="page"></section>
-  </main>
-</div>
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-<div id="busybar" class="busybar"></div>
-<div id="scrim" class="scrim"></div>
-<script src="/static/vendor/morphdom.min.js"></script>
-<script src="/static/app.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DropCatch</title>
+    <link rel="icon" href="/static/favicon.ico" />
+    <script>
+      // Set the theme before first paint, so the window never flashes the wrong one.
+      try {
+        const s = JSON.parse(localStorage.getItem("dropcatch-ui") || "{}").state || {};
+        const t = s.theme || "dark";
+        const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+      } catch { document.documentElement.classList.add("dark"); }
+    </script>
+    <script type="module" crossorigin src="/static/assets/index-J0F1vZGh.js"></script>
+    <link rel="modulepreload" crossorigin href="/static/assets/rolldown-runtime-BLXQ4ufn.js">
+    <link rel="stylesheet" crossorigin href="/static/assets/index-BgrNKPeh.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
 </html>

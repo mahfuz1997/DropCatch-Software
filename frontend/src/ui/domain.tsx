@@ -1,0 +1,92 @@
+import { ArrowUpRight, Check, Copy } from "lucide-react";
+import { type ReactNode, useState } from "react";
+import { openScore } from "@/lib/store";
+import { cn, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
+import { Tip, toneText } from "./controls";
+
+const TINT: Record<Tone, string> = {
+  ok: "bg-ok/12 text-ok", warn: "bg-warn/13 text-warn", bad: "bg-bad/12 text-bad", info: "bg-info/12 text-info",
+  accent: "bg-accent/14 text-accent-text", neutral: "bg-hover text-ink-2",
+};
+export const Tag = ({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) => <span className={cn("inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-2xs font-medium whitespace-nowrap", TINT[tone], className)}>{children}</span>;
+
+export function Status({ s, label }: { s?: string | null; label?: string }) {
+  const [text, tone] = statusOf(s), live = s === "running" || s === "registering" || s === "available";
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span className={cn("relative size-1.5 rounded-full bg-current", tone === "neutral" ? "text-ink-3" : toneText(tone))}>
+        {live && <span className="absolute inset-0 animate-[ping-soft_1.8s_ease-out_infinite] rounded-full bg-current opacity-60" />}
+      </span>
+      <span className={tone === "neutral" ? "text-ink-2" : "text-ink"}>{label ?? text}</span>
+    </span>
+  );
+}
+
+/** The name is always plain, selectable text. Copy and the marketplace link sit beside it. */
+export function DomainName({ name, link, children }: { name: string; link?: string | null; children?: ReactNode }) {
+  const [done, setDone] = useState(false), href = safeHref(link), dot = name.indexOf(".");
+  return (
+    <span className="group/name inline-flex max-w-full min-w-0 items-center gap-1">
+      <span className="domain-name truncate font-medium select-text">{name.slice(0, dot)}<span className="text-ink-3">{name.slice(dot)}</span></span>
+      {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
+      {children}
+      <button type="button" aria-label={`Copy ${name}`} title="Copy" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover/name:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
+        onClick={async (e) => { e.stopPropagation(); await copyText(name); setDone(true); setTimeout(() => setDone(false), 1200); }}>
+        {done ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+      </button>
+    </span>
+  );
+}
+/** Dragging over a table copies only the domain names, one per line. */
+export function installCopy() {
+  const at = (n: Node, off: number, end: boolean) => n.nodeType === Node.TEXT_NODE ? n.parentElement?.closest(".domain-name")
+    : (n as Element).closest?.(".domain-name") ?? (n.childNodes[off - Number(end)] as Element)?.closest?.(".domain-name");
+  document.addEventListener("copy", (e) => {
+    const sel = getSelection();
+    if (!e.clipboardData || !sel?.rangeCount || sel.isCollapsed || (e.target as Element).closest?.("input, textarea")) return;
+    const r = sel.getRangeAt(0), a = at(r.startContainer, r.startOffset, false), b = at(r.endContainer, r.endOffset, true);
+    if (!a || !b) return;
+    const root = r.commonAncestorContainer as Element;
+    const names = a === b ? [a] : [...root.querySelectorAll(".domain-name")].filter((x) => r.intersectsNode(x));
+    e.clipboardData.setData("text/plain", names.map((x) => x.textContent).join("\n"));
+    e.preventDefault();
+  });
+}
+
+export function ScoreBadge({ score, domain, row }: { score?: number | null; domain?: string; row?: any }) {
+  if (score === null || score === undefined) return <span className="text-ink-3">–</span>;
+  const g = gradeOf(score), bonus = row ? tldBonus(row) : null;
+  const badge = <span className={cn("num inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-semibold", TINT[gradeTone(g)])}>{score}<span className="text-2xs font-medium opacity-75">{g}</span></span>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {domain ? <button type="button" title="Why this score?" onClick={() => openScore(domain)} className="rounded-md transition-[filter,transform] hover:brightness-125 active:scale-95">{badge}</button> : badge}
+      {!!bonus && <Tip text={`Bonus, not part of the score: also taken in .${row.tld_list.join(", .")}. .com/.ai/.io +3, .net/.org/.app +2, .co +1.5, others +0.5, and +2 when 3 or more of .ai/.io/.net/.org/.app are taken.`}>
+        <span className="num text-xs font-medium text-ok">+{bonus % 1 ? bonus.toFixed(1) : bonus}</span></Tip>}
+    </span>
+  );
+}
+export const ValueBadge = ({ v }: { v?: number | null }) => v === null || v === undefined ? <span className="text-ink-3">–</span>
+  : <span className="flex items-center gap-2"><span className={cn("num w-6 text-right font-semibold", v >= 80 ? "text-ok" : v >= 60 ? "text-ink" : "text-ink-3")}>{v}</span>
+    <span className="h-1 w-9 overflow-hidden rounded-full bg-line"><span className={cn("block h-full rounded-full", v >= 80 ? "bg-ok" : "bg-ink-3")} style={{ width: `${v}%` }} /></span></span>;
+
+/** How many other extensions of the name are registered, and which. */
+export function TldCount({ r }: { r: any }) {
+  if (r.tlds === undefined || r.tlds === null) return <Tip text="Not counted: only the best names are looked up"><span className="text-ink-3">–</span></Tip>;
+  const n = +r.tlds, bonus = tldBonus(r);
+  let of: number | undefined, tip: ReactNode;
+  if (Array.isArray(r.all_list)) { // registries where they answer (exact), DNS for the rest of the top 50
+    of = r.all_checked;
+    tip = <>Taken in {n} of the {r.all_checked} extensions that answered{r.all_list.length ? <>: <b>.{r.all_list.join(", .")}</b></> : ""}. The major ones are asked at their registries (exact), the rest of the top 50 over DNS (a name registered without nameservers reads as free).{r.all_checked < r.all_of ? ` ${r.all_of - r.all_checked} didn't answer.` : ""}</>;
+  } else if (r.tld_list) {
+    of = r.tld_checked < r.tld_of ? r.tld_checked : undefined;
+    tip = <>Other extensions taken: <b>{r.tld_list.join(", ") || "none"}</b>{r.tld_checked < r.tld_of ? ` (${r.tld_of - r.tld_checked} registries didn't answer)` : ""}{bonus ? `. Bonus +${bonus} beside the score.` : ""}</>;
+  } else tip = `Registered in ${n} other extension(s), any extension (Estibot's count in GoDaddy's file)`;
+  return <Tip text={tip}><span className="num cursor-help"><b className={cn("font-semibold", n >= 5 ? "text-ok" : n >= 2 ? "text-ink" : "text-ink-3")}>{n}</b>{of !== undefined && <span className="text-ink-3">/{of}</span>}</span></Tip>;
+}
+export const Coupon = ({ code }: { code?: string | null }) => (code ? <Tag className="ml-1">coupon {code}</Tag> : null);
+
+/** The verdict without its opening phrase, which the score already says: what lifts the name, and what holds it back. */
+export function Why({ r }: { r: any }) {
+  const v = String(r.verdict ?? ""), up = v.match(/best: ([^;)]+)/)?.[1], down = v.match(/held back by: ([^;)]+)/)?.[1];
+  return <span title={v}>{up || down ? <>{up}{down && <span className="text-warn">{up && ", "}but {down}</span>}</> : v}</span>;
+}

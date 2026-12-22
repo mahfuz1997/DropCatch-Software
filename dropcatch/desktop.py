@@ -271,7 +271,7 @@ def has_app_window() -> bool:
 
 
 LOADING = """<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;
-place-items:center;background:#f5f6f8;font:15px system-ui,sans-serif;color:#667">Starting DropCatch…</body>"""
+place-items:center;background:#0a0c10;font:15px system-ui,sans-serif;color:#8b93a3">Starting DropCatch…</body>"""
 
 
 def run_window(url: str, background: bool, ready, server) -> None:
@@ -281,7 +281,7 @@ def run_window(url: str, background: bool, ready, server) -> None:
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     state = {"quitting": False, "tray": None}
     window = webview.create_window(f"DropCatch {__version__}", html=LOADING, width=1320, height=860,
-                                   min_size=(960, 640), hidden=background, background_color="#f5f6f8")
+                                   min_size=(960, 640), hidden=background, background_color="#0a0c10")
 
     def show(*_):
         window.show()

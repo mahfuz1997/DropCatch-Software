@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -90,8 +92,12 @@ def test_watch_and_price_endpoints(client):
 
 
 def test_ui_served(client):
-    assert "DropCatch" in client.get("/race").text
-    assert client.get("/static/app.js").status_code == 200
+    page = client.get("/race")
+    assert "DropCatch" in page.text and page.headers["cache-control"] == "no-cache"
+    files = re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text)
+    assert any(f.endswith(".js") for f in files) and any(f.endswith(".css") for f in files)
+    for f in [*files, "/static/favicon.ico", "/static/assets/licenses.md"]:  # the installer takes its icon from here
+        assert client.get(f).status_code == 200, f
 
 
 def test_attempts_numbered_per_run_and_sortable(client):

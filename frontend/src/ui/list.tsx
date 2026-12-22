@@ -1,0 +1,89 @@
+import { Download, Settings2 } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useData } from "@/lib/api";
+import { ago, cn, dt } from "@/lib/util";
+import { Button, Field, Input, Panel, Select, Sheet, SwitchRow, Working, type Opt } from "./controls";
+import { SelectionBar, type useSelection } from "./table";
+
+export function NumFilter({ label, value, onChange, max = 100, placeholder = "0", tip }: { label: string; value: number; onChange: (n: number) => void; max?: number; placeholder?: string; tip?: string }) {
+  return (
+    <label title={tip} className={cn("flex h-8 items-center gap-1.5 rounded-lg border bg-field pl-2.5 transition-colors focus-within:border-accent-text hover:border-ink-3/50", value ? "border-accent/45 bg-accent/8" : "border-line-strong")}>
+      <span className="whitespace-nowrap text-ink-3">{label}</span>
+      <input type="number" min={0} max={max} value={value || ""} placeholder={placeholder} onChange={(e) => onChange(Math.max(0, +e.target.value || 0))} className="w-12 bg-transparent outline-none placeholder:text-ink-3" />
+    </label>
+  );
+}
+export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-8" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;
+export const ConfigButton = ({ onClick, on }: { onClick: () => void; on: boolean }) => <Button onClick={onClick}><Settings2 className="size-4" />List settings<span className={cn("size-1.5 rounded-full", on ? "bg-ok" : "bg-ink-3")} title={on ? "Runs every day" : "Daily run is off"} /></Button>;
+
+/** Where a background job stands: working, last result, or what went wrong. */
+export function RunLine({ st, working, done, idle, errors = [] }: { st: any; working: ReactNode; done: ReactNode; idle: ReactNode; errors?: any[] }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="text-ink-2">{st?.running ? working : st?.finished ? (st.ok ? <><span title={`${dt(st.finished)} UTC`}>Last run {ago(st.finished)}</span>. {done}</> : <span className="text-bad">Last run {ago(st.finished)} failed: {st.message}</span>) : idle}</div>
+      {errors.map((x) => <div key={x.name} className="text-xs text-bad">{x.name}: {x.message}</div>)}
+      {st?.running && <Working />}
+    </div>
+  );
+}
+
+/** The panel a name list lives in: filters on top, then a table that fills the window. */
+export function ListPanel({ toolbar, status, children, selection, actions }: { toolbar: ReactNode; status?: ReactNode; children: ReactNode; selection?: ReturnType<typeof useSelection>; actions?: ReactNode }) {
+  return (
+    <>
+      <Panel className="flex h-0 min-h-[29rem] grow basis-0 flex-col overflow-hidden">
+        {status && <div className="px-5 pt-4">{status}</div>}
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">{toolbar}</div>
+        {children}
+      </Panel>
+      {selection && <SelectionBar selection={selection}>{actions}</SelectionBar>}
+    </>
+  );
+}
+
+/** A form over server settings: starts from the saved values, and follows them until you edit. */
+export function useDraft<T extends object>(server: T | undefined): [T | undefined, (p: Partial<T>) => void, boolean] {
+  const [d, setD] = useState<T | undefined>(server), dirty = useRef(false), [isDirty, mark] = useState(false);
+  const sig = JSON.stringify(server);
+  useEffect(() => { if (server && !dirty.current) setD(server); }, [sig]); // eslint-disable-line
+  const set = (p: Partial<T>) => { dirty.current = true; mark(true); setD((o) => ({ ...(o ?? server!), ...p })); };
+  return [d ?? server, set, isDirty];
+}
+type NumRow = { k: string; label: string; max?: number; min?: number; hint?: string };
+export const NumFields = ({ rows, d, set }: { rows: NumRow[]; d: any; set: (p: any) => void }) => (
+  <div className="grid gap-4 sm:grid-cols-2">{rows.map((r) => <Field key={r.k} label={r.label} hint={r.hint}><Input type="number" min={r.min ?? 0} max={r.max ?? 100} value={d[r.k] ?? ""} onChange={(e) => set({ [r.k]: e.target.value === "" ? "" : +e.target.value })} /></Field>)}</div>
+);
+export function ConfigSheet({ open, onClose, title, sub, cfg, onSave, daily, children }: {
+  open: boolean; onClose: () => void; title: string; sub?: ReactNode; cfg: any; onSave: (d: any) => Promise<unknown>; daily: string; children: (d: any, set: (p: any) => void) => ReactNode;
+}) {
+  return <Sheet open={open} onClose={onClose} title={title} sub={sub}>{cfg && <ConfigBody key={String(open)} cfg={cfg} onSave={onSave} daily={daily} onClose={onClose}>{children}</ConfigBody>}</Sheet>;
+}
+function ConfigBody({ cfg, onSave, daily, onClose, children }: { cfg: any; onSave: (d: any) => Promise<unknown>; daily: string; onClose: () => void; children: (d: any, set: (p: any) => void) => ReactNode }) {
+  const [d, set] = useDraft<any>(cfg);
+  return (
+    <div className="space-y-6">
+      <SwitchRow title={daily} checked={d.enabled} onChange={async (enabled) => { await onSave({ ...d, enabled }); set({ enabled }); }}>{d.enabled ? `Runs at ${String(d.hour_utc).padStart(2, "0")}:00 UTC` : "Off: it only runs when you start it"}</SwitchRow>
+      {children(d, set)}
+      <div className="flex justify-end gap-2 border-t border-line pt-4"><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={async () => { await onSave(d); onClose(); }}>Save settings</Button></div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ registrar accounts
+export const useAccounts = () => {
+  const { data } = useData<any[]>("/api/accounts");
+  const on = (data ?? []).filter((a) => a.enabled);
+  return { all: data ?? [], loaded: !!data, on: on.length ? on : [{ registrar: "dryrun", label: "Dry run (simulated)", protocol: "simulation", rate_note: "" }], real: on.length > 0 };
+};
+/** The account an action will really use: the chosen one while it is switched on, else the first in your order. */
+export const useAccount = () => { const { on } = useAccounts(); return (v?: string) => (on.some((a) => a.registrar === v) ? v! : on[0].registrar); };
+export function AccountSelect({ value, onChange, size, prefix }: { value: string; onChange: (v: string) => void; size?: "sm"; prefix?: string }) {
+  const { on } = useAccounts(), use = useAccount();
+  return <Select plain size={size} prefix={prefix} label="Registrar account" value={use(value)} onChange={onChange} options={on.map((a) => [a.registrar, a.label] as Opt)} />;
+}
+export const useLabels = () => { const { data } = useData<any[]>("/api/registrars"); return (k: string) => data?.find((r) => r.key === k)?.label ?? k; };
+export function useCouponHint() {
+  const { data } = useData<any[]>("/api/registrars");
+  const n = (data ?? []).filter((r) => r.supports_coupon).map((r) => r.label);
+  return `Replaces the account's default coupon. Used by ${n.join(", ") || "some registrars"}.`;
+}

@@ -1,0 +1,111 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDown, ArrowUp, ClipboardCopy, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { usePrefs } from "@/lib/store";
+import { cn, copyText } from "@/lib/util";
+import { Button, CheckMark, Skeleton, spring, Tip } from "./controls";
+
+export type Col<R = any> = {
+  id: string; head: string; tip?: string; w: string; cell: (r: R) => ReactNode;
+  sort?: (r: R) => unknown; first?: 1 | -1; right?: boolean; dim?: boolean;
+};
+const blank = (v: unknown) => v === null || v === undefined || v === "";
+export function useSorted<R>(key: string, cols: Col<R>[], rows: R[]) {
+  const s = usePrefs((p) => p.sorts[key]);
+  return useMemo(() => {
+    const f = s && cols.find((c) => c.id === s.col)?.sort;
+    if (!f) return rows;
+    return rows.map((r) => [f(r), r] as const).sort(([x], [y]) => {
+      if (blank(x) || blank(y)) return Number(blank(x)) - Number(blank(y)); // blanks last either way
+      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * s!.dir;
+    }).map(([, r]) => r);
+  }, [rows, s]); // eslint-disable-line
+}
+export function useSelection() {
+  const [sel, setSel] = useState<Set<string>>(new Set()), last = useRef<number | null>(null);
+  return { sel, setSel, last, clear: () => setSel(new Set()) };
+}
+type Selection = ReturnType<typeof useSelection>;
+
+/** Every row is in the table, only those in view are drawn: thousands of names scroll and filter without a pause. */
+export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 46, className, dimRow, loading }: {
+  id: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; selection?: Selection; empty: ReactNode; rowH?: number; className?: string; dimRow?: (r: R) => boolean; loading?: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null), s = usePrefs((p) => p.sorts[id]);
+  const list = useSorted(id, cols, rows);
+  const v = useVirtualizer({ count: list.length, getScrollElement: () => box.current, estimateSize: () => rowH, overscan: 14 });
+  const grid = (selection ? "2.75rem " : "") + cols.map((c) => c.w).join(" ");
+  const minWidth = (selection ? 60 : 16) + cols.reduce((n, c) => n + parseInt(c.w.replace("minmax(", "")), 0);
+  const sortBy = (c: Col<R>) => {
+    const p = usePrefs.getState(), first = c.first ?? 1;
+    const next = s?.col !== c.id ? { col: c.id, dir: first } : s.dir === first ? { col: c.id, dir: -first as 1 | -1 } : null;
+    p.set({ sorts: { ...p.sorts, [id]: next } });
+    box.current?.scrollTo({ top: 0 });
+  };
+  const pick = (i: number, on: boolean, range: boolean) => {
+    const { last, setSel } = selection!, from = range && last.current !== null ? last.current : i;
+    const keys = list.slice(Math.min(from, i), Math.max(from, i) + 1).map(rowKey);
+    setSel((o) => { const n = new Set(o); keys.forEach((k) => (on ? n.add(k) : n.delete(k))); return n; });
+    last.current = i;
+  };
+  const shift = useRef(false), picked = selection ? list.reduce((n, r) => n + Number(selection.sel.has(rowKey(r))), 0) : 0;
+  return (
+    <div ref={box} role="table" aria-rowcount={list.length} className={cn("relative overflow-auto overscroll-contain", className)}>
+      <div style={{ minWidth }}>
+        <div role="row" style={{ gridTemplateColumns: grid }} className="sticky top-0 z-10 grid h-9 items-center border-b border-line bg-panel px-2 text-xs text-ink-3">
+          {selection && <div className="px-3"><CheckMark label="Select all shown" checked={picked === 0 ? false : picked === list.length ? true : "indeterminate"} onChange={(on) => selection.setSel(on ? new Set(list.map(rowKey)) : new Set())} /></div>}
+          {cols.map((c) => {
+            const on = s?.col === c.id;
+            const head = c.sort ? (
+              <button type="button" onClick={() => sortBy(c)} className={cn("group inline-flex items-center gap-1 rounded font-medium hover:text-ink", on && "text-ink")}>
+                {c.head}{on ? (s!.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />) : null}
+              </button>
+            ) : <span className="font-medium">{c.head}</span>;
+            return <div key={c.id} role="columnheader" aria-sort={on ? (s!.dir === 1 ? "ascending" : "descending") : undefined} className={cn("overflow-hidden px-3 whitespace-nowrap", c.right && "text-right")}>{c.tip ? <Tip text={c.tip}>{head}</Tip> : head}</div>;
+          })}
+        </div>
+        {list.length ? (
+          <div className="relative" style={{ height: v.getTotalSize() }}>
+            {v.getVirtualItems().map((it) => {
+              const r = list[it.index], k = rowKey(r), on = selection?.sel.has(k);
+              return (
+                <div key={k} role="row" style={{ gridTemplateColumns: grid, height: rowH, transform: `translateY(${it.start}px)` }}
+                  className={cn("group/row absolute inset-x-0 top-0 grid items-center border-b border-line px-2 transition-colors duration-100 hover:bg-hover", on && "bg-accent/8 hover:bg-accent/12", dimRow?.(r) && "opacity-50")}>
+                  {selection && <div className="px-3"><CheckMark label={`Select ${k}`} checked={!!on} onClick={(e) => { shift.current = e.shiftKey; }} onChange={(x) => pick(it.index, x, shift.current)} /></div>}
+                  {cols.map((c) => <div key={c.id} role="cell" className={cn("min-w-0 truncate px-3", c.id === "act" && "sticky right-0 grid h-[calc(100%-1px)] items-center bg-panel group-hover/row:bg-[image:linear-gradient(var(--hover),var(--hover))]", c.right && "text-right", c.dim && "text-xs text-ink-3")}>{c.cell(r)}</div>)}
+                </div>
+              );
+            })}
+          </div>
+        ) : loading ? <div aria-busy="true" aria-label="Loading">{Array.from({ length: 9 }, (_, i) => <div key={i} style={{ height: rowH, opacity: 1 - i / 9 }} className="flex items-center gap-10 border-b border-line px-5"><Skeleton className="h-3.5 w-52" /><Skeleton className="h-3.5 w-12" /><Skeleton className="h-3.5 flex-1" /></div>)}</div>
+          : <div className="sticky left-0 max-w-[calc(100vw-2rem)]">{empty}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Slides up once names are ticked, with everything you can do to them. */
+export function SelectionBar({ selection, children }: { selection: Selection; children?: ReactNode }) {
+  const n = selection.sel.size, { clear } = selection;
+  useEffect(() => {
+    if (!n) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("[role=dialog]") && clear();
+    addEventListener("keydown", esc);
+    return () => removeEventListener("keydown", esc);
+  }, [n]); // eslint-disable-line
+  return (
+    <AnimatePresence>
+      {n > 0 && (
+        <motion.div initial={{ y: 72, opacity: 0, x: "-50%" }} animate={{ y: 0, opacity: 1, x: "-50%" }} exit={{ y: 72, opacity: 0, x: "-50%" }} transition={spring}
+          className="fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] items-center gap-1.5 overflow-x-auto rounded-2xl border border-line-strong bg-raised p-2 pl-4 shadow-pop">
+          <span className="num mr-2 font-medium whitespace-nowrap">{n.toLocaleString("en-US")} selected</span>
+          {children}
+          <Button size="sm" onClick={async () => { await copyText([...selection.sel].join("\n")); toast.success(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "name" : "names"}`); }}><ClipboardCopy className="size-3.5" />Copy names</Button>
+          <Button size="icon" variant="ghost" aria-label="Clear selection" onClick={clear}><X className="size-4" /></Button>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}

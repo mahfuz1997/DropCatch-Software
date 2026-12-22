@@ -1,0 +1,91 @@
+import { clsx, type ClassValue } from "clsx";
+import { extendTailwindMerge } from "tailwind-merge";
+
+const merge = extendTailwindMerge({ extend: { classGroups: { "font-size": [{ text: ["2xs"] }] } } });
+export const cn = (...c: ClassValue[]) => merge(clsx(c));
+
+export const int = (n: number | null | undefined) => (n ?? 0).toLocaleString("en-US");
+export const dt = (iso?: string | null) => (iso ? iso.slice(0, 16).replace("T", " ") : "–");
+/** For tables, where the year would only be noise. */
+export const dtm = (iso?: string | null) => { const d = iso ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso.replace(" ", "T") + "Z") : null; return !d || isNaN(+d) ? iso ?? "" : `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}, ${d.toISOString().slice(11, 16)}`; };
+export const day = (iso?: string | null) => (iso ? iso.slice(0, 10) : "");
+export const clock = (iso?: string | null) => (iso ? iso.slice(11, 19) : "–");
+export const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+export const hms = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec)), p = (n: number) => String(n).padStart(2, "0");
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+};
+export function ago(iso?: string | null) {
+  if (!iso) return "–";
+  const s = (Date.now() - Date.parse(iso)) / 1000, a = Math.abs(s);
+  const t = a < 60 ? `${Math.floor(a)}s` : a < 3600 ? `${Math.floor(a / 60)}m` : a < 172800 ? `${Math.floor(a / 3600)}h` : `${Math.floor(a / 86400)}d`;
+  return s >= 0 ? `${t} ago` : `in ${t}`;
+}
+export const until = (iso?: string | null) => (iso && Date.parse(iso) <= Date.now() ? "now" : ago(iso).replace("in ", ""));
+
+export const lines = (text: string) => [...new Set(text.split(/[\s,]+/).map((d) => d.trim().toLowerCase()).filter((d) => d.includes(".")))];
+export const tldOf = (domain: string) => domain.split(".").slice(1).join(".");
+export const uniq = <T,>(a: T[]) => [...new Set(a.filter((x) => x !== undefined && x !== null && x !== ("" as T)))].sort();
+export const people = (n?: number) => (n ? (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n)) : "");
+
+export const num = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : parseFloat(String(v ?? "").replace(/[^0-9.-]/g, ""));
+  return isNaN(n) ? null : n;
+};
+export const cash = (v: unknown) => (typeof v === "number" ? "$" + v.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(v ?? ""));
+export const safeHref = (u?: string | null) => (u && /^https?:\/\//i.test(u) ? u : undefined);
+
+export const gradeOf = (s: number) => (s >= 85 ? "A+" : s >= 75 ? "A" : s >= 62 ? "B" : s >= 50 ? "C" : s >= 35 ? "D" : "F");
+export type Tone = "ok" | "warn" | "bad" | "info" | "accent" | "neutral";
+export const gradeTone = (g: string): Tone => (({ "A+": "ok", A: "ok", B: "info", C: "warn" }) as Record<string, Tone>)[g] ?? "bad";
+
+// Bonus points beside the score (not part of it): the name is also taken in the major extensions.
+const BONUS: Record<string, number> = { com: 3, ai: 3, io: 3, net: 2, org: 2, app: 2, co: 1.5 };
+export function tldBonus(r: any): number | null {
+  if (!Array.isArray(r.tld_list)) return null;
+  if (r.tld_bonus !== undefined && r.tld_bonus !== null) return +r.tld_bonus;
+  let p = r.tld_list.reduce((a: number, t: string) => a + (BONUS[t] ?? 0.5), 0);
+  if (["ai", "io", "net", "org", "app"].filter((t) => r.tld_list.includes(t)).length >= 3) p += 2;
+  return p;
+}
+
+export function saveCsv(file: string, head: string[], rows: unknown[][]) {
+  const text = [head, ...rows].map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  a.download = file;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+export const csvOf = (file: string, cols: string[], rows: any[]) => saveCsv(file, cols, rows.map((r) => cols.map((c) => r[c])));
+
+export const fileB64 = (f: File) => new Promise<string>((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(",", 2)[1] ?? "");
+  r.onerror = () => no(new Error("The file could not be read"));
+  r.readAsDataURL(f);
+});
+
+export const STATUS: Record<string, [string, Tone]> = {
+  available: ["Free now", "ok"], secured: ["Registered", "ok"], caught: ["Caught", "ok"], rising: ["Rising", "ok"],
+  registering: ["Registering", "accent"], running: ["Running", "accent"], armed: ["Armed", "accent"],
+  "for sale": ["For sale", "info"], auction: ["In auction", "info"], expired: ["Expired (grace)", "info"], grace: ["Expired (grace)", "info"], redemption: ["Redemption", "info"],
+  pending_delete: ["Pending delete", "warn"], needs_attention: ["Needs attention", "warn"], rate_limited: ["Rate limited", "warn"],
+  alert: ["Alert", "bad"], falling: ["Falling", "bad"], lost: ["Lost", "bad"], missed: ["Missed", "bad"], error: ["Error", "bad"], timeout: ["Timeout", "bad"],
+  active: ["Taken", "neutral"], taken: ["Taken", "neutral"], queued: ["Queued", "neutral"], paused: ["Paused", "neutral"], "not checked": ["Not checked", "neutral"],
+};
+export const statusOf = (s?: string | null): [string, Tone] => {
+  const k = String(s ?? "unknown"), t = k.replace(/_/g, " ");
+  return STATUS[k] ?? [t.charAt(0).toUpperCase() + t.slice(1), "neutral"];
+};
+export const DROPPING = ["expired", "redemption", "pending_delete"];
+export const CLOSED = ["secured", "lost", "needs_attention"];
+
+/** The clipboard API needs https or localhost; a console opened over plain http (a VPS on your network) copies the old way. */
+export async function copyText(text: string) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const t = Object.assign(document.createElement("textarea"), { value: text, style: "position:fixed;opacity:0" });
+  document.body.append(t); t.select();
+  const ok = document.execCommand("copy"); t.remove();
+  if (!ok) throw new Error("Copying was blocked by the browser");
+}

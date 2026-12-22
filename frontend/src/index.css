@@ -1,0 +1,143 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --accent: #3d5afe;
+  --accent-ink: #ffffff;
+  --bg: #f4f5f8;
+  --panel: #ffffff;
+  --raised: #ffffff;
+  --sunk: #eef0f4; --field: #ffffff;
+  --hover: rgb(20 28 48 / 0.045);
+  --line: rgb(20 28 48 / 0.09);
+  --line-strong: rgb(20 28 48 / 0.17);
+  --ink: #12161f;
+  --ink-2: #505869;
+  --ink-3: #6d7588;
+  --ok: #0b7f51;
+  --warn: #9a5b00;
+  --bad: #c42b3c;
+  --info: #2f62c9;
+  --shadow: 0 1px 2px rgb(20 28 48 / 0.05), 0 12px 32px -16px rgb(20 28 48 / 0.16);
+  --shadow-pop: 0 2px 6px rgb(20 28 48 / 0.07), 0 24px 64px -20px rgb(20 28 48 / 0.32);
+  color-scheme: light;
+}
+.dark {
+  --bg: #0a0c11;
+  --panel: #10131a;
+  --raised: #171b24;
+  --sunk: #0c0f15; --field: #0c0f15;
+  --hover: rgb(200 214 255 / 0.05);
+  --line: rgb(200 214 255 / 0.085);
+  --line-strong: rgb(200 214 255 / 0.17);
+  --ink: #edf0f7;
+  --ink-2: #a3acbf;
+  --ink-3: #7d8699;
+  --ok: #43d391;
+  --warn: #f2b354;
+  --bad: #ff7482;
+  --info: #7fa8ff;
+  --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset;
+  --shadow-pop: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 28px 80px -16px rgb(0 0 0 / 0.75);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-sunk: var(--sunk); --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-text: var(--accent-text);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-info: var(--info);
+  --shadow-panel: var(--shadow);
+  --shadow-pop: var(--shadow-pop);
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+}
+/* The accent as text: pulled towards the ink so it stays readable on either theme. */
+:root { --accent-text: color-mix(in oklab, var(--accent) 82%, #000); }
+.dark { --accent-text: color-mix(in oklab, var(--accent) 62%, #fff); }
+
+@layer base {
+  * { border-color: var(--line); }
+  html, body, #root { height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 0.84375rem; line-height: 1.5;
+    -webkit-font-smoothing: antialiased; overflow: hidden; font-feature-settings: "ss01", "cv11";
+  }
+  ::selection { background: color-mix(in oklab, var(--accent) 32%, transparent); }
+  button, [role="button"], [role="tab"], label:has(input, button), summary { cursor: pointer; }
+  :disabled { cursor: not-allowed; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  input[type="number"]::-webkit-inner-spin-button { appearance: none; margin: 0; }
+  input[type="number"] { appearance: textfield; font-variant-numeric: tabular-nums; }
+  input[type="range"] { appearance: none; height: 1rem; background: transparent; cursor: pointer; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 9px; background: linear-gradient(90deg, var(--accent) var(--fill, 50%), var(--line-strong) var(--fill, 50%)); }
+  input[type="range"]::-moz-range-track { height: 4px; border-radius: 9px; background: linear-gradient(90deg, var(--accent) var(--fill, 50%), var(--line-strong) var(--fill, 50%)); }
+  input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.4); transition: transform 0.15s; }
+  input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.25); }
+  * { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+}
+
+@utility num { font-variant-numeric: tabular-nums; }
+
+/* Dialogs, sheets and menus driven by Radix's data-state. */
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes sheet-in { from { transform: translateX(calc(100% + 1rem)); } }
+@keyframes sheet-out { to { transform: translateX(calc(100% + 1rem)); } }
+@keyframes nav-in { from { transform: translateX(-105%); } }
+@keyframes nav-out { to { transform: translateX(-105%); } }
+@keyframes dialog-in { from { opacity: 0; transform: translate(-50%, -48%) scale(0.96); } }
+@keyframes dialog-out { to { opacity: 0; transform: translate(-50%, -49%) scale(0.98); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.96) translateY(-4px); } }
+@keyframes pop-out { to { opacity: 0; transform: scale(0.98); } }
+@keyframes open-down { from { height: 0; opacity: 0; } to { height: var(--radix-collapsible-content-height); opacity: 1; } }
+@keyframes close-up { from { height: var(--radix-collapsible-content-height); opacity: 1; } to { height: 0; opacity: 0; } }
+@keyframes ping-soft { 75%, 100% { transform: scale(2.4); opacity: 0; } }
+@keyframes slide-bar { from { transform: translateX(-100%); } to { transform: translateX(350%); } }
+@keyframes shimmer { 50% { opacity: 0.45; } }
+
+.a-overlay[data-state="open"] { animation: fade-in 0.22s ease-out; }
+.a-overlay[data-state="closed"] { animation: fade-out 0.18s ease-in forwards; }
+.a-sheet[data-state="open"] { animation: sheet-in 0.42s cubic-bezier(0.22, 1, 0.36, 1); }
+.a-sheet[data-state="closed"] { animation: sheet-out 0.24s cubic-bezier(0.5, 0, 0.9, 0.4) forwards; }
+.a-nav[data-state="open"] { animation: nav-in 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
+.a-nav[data-state="closed"] { animation: nav-out 0.2s ease-in forwards; }
+.a-dialog[data-state="open"] { animation: dialog-in 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
+.a-dialog[data-state="closed"] { animation: dialog-out 0.14s ease-in forwards; }
+.a-pop[data-state="open"], .a-pop[data-state="delayed-open"] {
+  animation: pop-in 0.17s cubic-bezier(0.22, 1, 0.36, 1); transform-origin: var(--radix-popper-transform-origin, top);
+}
+.a-pop[data-state="closed"] { animation: pop-out 0.1s ease-in forwards; }
+.a-fold[data-state="open"] { animation: open-down 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.a-fold[data-state="closed"] { animation: close-up 0.2s ease-in; }
+
+/* Theme change: the new theme opens as a circle from the button you pressed. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: reveal 0.55s cubic-bezier(0.4, 0, 0.1, 1); }
+@keyframes reveal {
+  from { clip-path: circle(0 at var(--vx, 50%) var(--vy, 0)); }
+  to { clip-path: circle(150vmax at var(--vx, 50%) var(--vy, 0)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::view-transition-new(root) { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

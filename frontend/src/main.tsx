@@ -1,0 +1,53 @@
+import "./index.css";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { MotionConfig } from "motion/react";
+import { Tooltip } from "radix-ui";
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Toaster } from "sonner";
+import { Redirect, Route, Switch } from "wouter";
+import { queryClient } from "@/lib/api";
+import { applyTheme, useSession } from "@/lib/store";
+import { Button, ConfirmHost } from "@/ui/controls";
+import { installCopy } from "@/ui/domain";
+import { loadSession, Login } from "./login";
+import Accounts from "./pages/accounts";
+import Check from "./pages/check";
+import Closeouts from "./pages/closeouts";
+import Drops from "./pages/drops";
+import Geo from "./pages/geo";
+import Prices from "./pages/prices";
+import Race from "./pages/race";
+import Rules from "./pages/rules";
+import Schedule from "./pages/schedule";
+import Score from "./pages/score";
+import Settings from "./pages/settings";
+import Today from "./pages/today";
+import Watch from "./pages/watch";
+import Words from "./pages/words";
+import { Shell } from "./shell";
+
+const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/accounts": Accounts, "/settings": Settings };
+
+function App() {
+  const user = useSession((s) => s.user), [err, setErr] = useState("");
+  const load = () => loadSession().then(() => setErr(""), (e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  if (user === undefined) return err ? <div className="grid h-full place-content-center gap-4 text-center"><p>{err}</p><Button onClick={load}>Try again</Button></div> : null;
+  if (user === null) return <Login />;
+  return <Shell><Switch>{Object.entries(PAGES).map(([p, C]) => <Route key={p} path={p}><C /></Route>)}<Route><Redirect to="/" replace /></Route></Switch></Shell>;
+}
+
+applyTheme();
+installCopy();
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={queryClient}>
+    <MotionConfig reducedMotion="user">
+      <Tooltip.Provider delayDuration={250} skipDelayDuration={400}>
+        <App />
+        <ConfirmHost />
+        <Toaster position="top-center" offset={14} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
+      </Tooltip.Provider>
+    </MotionConfig>
+  </QueryClientProvider>,
+);

@@ -820,6 +820,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/")
     @app.get("/{page}")
     def index(page: str = ""):
-        return FileResponse(STATIC / "index.html")
+        # always ask again: the page names the hashed scripts of the installed version
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
