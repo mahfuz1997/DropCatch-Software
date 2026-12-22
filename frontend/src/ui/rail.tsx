@@ -10,11 +10,16 @@ export const useNow = (every = 1000) => {
 };
 // When each registry starts deleting (UTC), as the app's own drop estimates use.
 const RUNS: [number, string][] = [[12, ".com .net"], [15, ".io .co"], [18, ".org .info .biz"]];
+/** The next registry deletion run: which extensions, and the time left. */
+export function nextRun(now: number) {
+  const d = new Date(now), sec = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds(), next = RUNS.find(([h]) => h * 3600 > sec) ?? RUNS[0];
+  return { tlds: next[1], left: (next[0] * 3600 - sec + 86400) % 86400 };
+}
 export type Job = { hour: number; label: string };
 export type Win = { id: number; domain: string; start_at: string; end_at: string; status: string };
 
 /** The drop day in UTC: registry deletion runs, your windows and the daily jobs against a moving "now". */
-export function DayRail({ windows = [], jobs = [] }: { windows?: Win[]; jobs?: Job[] }) {
+export function DayRail({ windows = [], jobs = [], bare }: { windows?: Win[]; jobs?: Job[]; bare?: boolean }) {
   const now = useNow(), d = new Date(now), zero = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
   const at = (ms: number) => ((ms - zero) / 864e5) * 100, x = at(now), hour = d.getUTCHours() + d.getUTCMinutes() / 60;
   const today = windows.filter((w) => Date.parse(w.end_at) > zero && Date.parse(w.start_at) < zero + 864e5);
@@ -22,11 +27,11 @@ export function DayRail({ windows = [], jobs = [] }: { windows?: Win[]; jobs?: J
   const next = RUNS.find(([h]) => h > hour) ?? RUNS[0], wait = (((next[0] - hour) % 24) + 24) % 24;
   return (
     <div>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+      {!bare && <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <div className="text-ink-2">Next deletion run <b className="font-semibold text-ink">{next[1]}</b> in <b className="num font-semibold text-ink">{Math.floor(wait)}h {String(Math.floor((wait % 1) * 60)).padStart(2, "0")}m</b></div>
         <div className="text-xs text-ink-3">UTC, estimated start times</div>
-      </div>
-      <div className="relative mt-9 mb-7 h-11 rounded-xl border border-line bg-sunk">
+      </div>}
+      <div className="relative mt-7 mb-7 h-11 rounded-xl border border-line bg-sunk">
         <motion.div className="absolute inset-y-0 left-0 rounded-l-xl bg-accent/12" initial={{ width: 0 }} animate={{ width: `${x}%` }} transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }} />
         {Array.from({ length: 23 }, (_, i) => i + 1).map((h) => <span key={h} className={cn("absolute bottom-0 w-px bg-line-strong", h % 6 ? "h-1.5" : "h-3")} style={{ left: `${(h / 24) * 100}%` }} />)}
         {[0, 6, 12, 18, 24].map((h) => <span key={h} className={cn("num absolute top-full mt-1.5 text-2xs text-ink-3", h === 0 ? "" : h === 24 ? "-translate-x-full" : "-translate-x-1/2")} style={{ left: `${(h / 24) * 100}%` }}>{String(h).padStart(2, "0")}:00</span>)}

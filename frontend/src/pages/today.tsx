@@ -1,14 +1,17 @@
 import { ArrowRight, BellRing, CalendarDays, CircleCheck, KeyRound, ShieldCheck, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Link } from "wouter";
-import { PageHead, useSummary } from "@/shell";
+import type { Orb } from "@/fx/drop-scene";
+import { Water } from "@/fx/water";
+import { openScore } from "@/lib/store";
+import { useSummary } from "@/shell";
 import { useData } from "@/lib/api";
-import { ago, int, until } from "@/lib/util";
+import { ago, hms, int, until } from "@/lib/util";
 import { Button, Empty, Panel, Skeleton, Stats } from "@/ui/controls";
 import { DomainName, ScoreBadge } from "@/ui/domain";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
-import { DayRail, type Job } from "@/ui/rail";
+import { DayRail, type Job, nextRun, useNow } from "@/ui/rail";
 import { registerDrop, watchDrops } from "./drops";
 import { register } from "./watch";
 
@@ -24,12 +27,30 @@ function List({ title, to, more, rows, side, action, empty, loading }: { title: 
     </Panel>
   );
 }
+function Countdown() {
+  const { tlds, left } = nextRun(useNow());
+  return <><p className="text-ink-2"><b className="font-semibold text-ink">{tlds}</b> names start to drop in about</p>
+    <div role="timer" className="num text-[clamp(3.5rem,8.5vw,8rem)] leading-[0.95] font-semibold tracking-[-0.06em]">{hms(left)}</div></>;
+}
+const DAY = 864e5;
+/** Kept names as drops: free ones on the water, the rest hanging in the order they will fall. */
+function orbs(rows: any[], watches: any[]): Orb[] {
+  const falls = (at?: string | null, order = 0) => (at ? Date.parse(at) / DAY : 1e6) + order / 1e6, out = new Map<string, Orb>();
+  for (const r of rows) {
+    const free = r.kind === "dropped" && r.status === "available";
+    if (free || (r.kind === "expiring" && r.status === "pending_delete")) out.set(r.domain, { name: r.domain, score: Math.round(r.score), free, lift: free ? 0 : falls(r.drop, r.drop_order) });
+  }
+  for (const w of watches) if (["available", "pending_delete"].includes(w.status)) out.set(w.domain, { name: w.domain, score: Math.round(w.score ?? out.get(w.domain)?.score ?? 60), free: w.status === "available", lift: falls(w.estimated_drop) });
+  [...out.values()].filter((o) => !o.free).sort((a, b) => a.lift - b.lift).forEach((o, i, a) => (o.lift = i / Math.max(1, a.length - 1)));
+  return [...out.values()].sort((a, b) => b.score - a.score);
+}
 export default function Today() {
   const { data: s } = useSummary(), { data: drops } = useData("/api/drops?rows=true", (d) => (d?.state.running ? 3000 : 60_000)), { data: co } = useData("/api/closeouts?rows=true", 60_000), { data: win } = useData<any[]>("/api/schedules", 5000), { data: watches } = useData<any[]>("/api/watches", 5000);
   const { data: geo } = useData("/api/geo", 60_000), { data: words } = useData("/api/words", 60_000), { data: feed } = useData("/api/feed", 60_000), acc = useAccounts(), label = useLabels(), acct = useAccount()(drops?.config.registrar);
   const st = drops?.state ?? {}, rows: any[] = st.rows ?? [], free = rows.filter((r) => r.kind === "dropped" && r.status === "available"), soon = rows.filter((r) => r.kind === "expiring" && r.status === "pending_delete");
   const jobs: Job[] = [[drops, "Daily drops"], [co, "Closeouts"], [geo, "City + service scan"], [words, "Dictionary scan"], [feed, "GoDaddy auctions"]].filter(([d]) => (d as any)?.config.enabled).map(([d, l]) => ({ hour: (d as any).config.hour_utc, label: l as string }));
   const ready = (watches ?? []).filter((w) => w.status === "available"), stuck = s?.watches.needs_attention ?? 0, next = (win ?? []).find((w) => ["queued", "armed"].includes(w.status));
+  const names = useMemo(() => (drops && watches ? orbs(rows, watches) : undefined), [drops, watches]); // eslint-disable-line
   const failed = [["Daily drops", "/drops", st], ["GoDaddy closeouts", "/closeouts", co?.state.godaddy], ["City + service", "/geo", geo?.state.find], ["Dictionary words", "/words", words?.state.find]].filter(([, , x]) => (x as any)?.finished && (x as any).ok === false) as [string, string, any][];
   const todo: { k: string; icon: typeof KeyRound; tone: string; text: ReactNode; to?: string; go?: string; act?: ReactNode }[] = [
     ...ready.map((w) => ({ k: `w${w.id}`, icon: ShieldCheck, tone: "text-ok", text: <><b className="font-semibold">{w.domain}</b> is free to register</>, act: <Button size="sm" variant="primary" onClick={register(w, label(w.registrar))}>Register</Button> })),
@@ -42,8 +63,15 @@ export default function Today() {
   ];
   return (
     <>
-      <PageHead title="Today" sub={new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} />
-      <Panel className="p-5"><DayRail windows={win ?? []} jobs={jobs} /></Panel>
+      <Water names={names} onPick={openScore} labels={16} shift={0.15} className="-mx-4 -mt-4 flex min-h-[40rem] flex-col justify-between gap-8 p-4 data-[live=off]:min-h-0 sm:-mx-6 sm:-mt-6 sm:p-6 lg:min-h-[min(54rem,calc(100dvh-9rem))]">
+        <div className="pointer-events-none relative max-w-[36rem]">
+          <h1 className="text-xl leading-7 font-semibold tracking-tight">Today</h1>
+          <p className="text-ink-3">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</p>
+          <div className="mt-6 lg:mt-12"><Countdown /></div>
+          <p className="mt-4 max-w-[38ch] text-ink-2 group-data-[live=off]/water:hidden">Every drop is a name on your lists. The lower it hangs, the sooner it falls. The ones on the water are free to register.</p>
+        </div>
+        <div data-solid className="relative rounded-2xl border border-line bg-panel/70 px-5 py-4 backdrop-blur-xl"><DayRail bare windows={win ?? []} jobs={jobs} /></div>
+      </Water>
       <Stats loading={!s || !drops} items={[{ label: "Free to register now", value: free.length, tone: "ok" }, { label: "Pending delete, kept", value: soon.length }, { label: "Closeouts kept", value: Object.values<any>(co?.state ?? {}).reduce((n, x) => n + (x.rows?.length ?? 0), 0) }, { label: "Watching", value: s ? ["queued", "taken", "expired", "redemption", "pending_delete", "available", "error"].reduce((n, k) => n + s.watches[k], 0) : 0 }, { label: "Next window in", value: next ? until(next.start_at) : "–" }]} />
       <Panel className="px-5 py-4"><h2 className="text-[0.9375rem] font-semibold tracking-tight">Needs you</h2>
         <AnimatePresence initial={false} mode="popLayout">{todo.length ? todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 8 }} className="flex min-h-10 items-center gap-3 border-b border-line last:border-0"><t.icon className={`size-4 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? <More to={t.to!}>{t.go}</More>}</motion.div>)

@@ -3,23 +3,10 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { api, refresh, useData } from "@/lib/api";
 import { useUi } from "@/lib/store";
-import { cn, gradeOf, gradeTone } from "@/lib/util";
-import { Button, Sheet, Skeleton, Tabs, toneText } from "./controls";
+import { Fingerprint } from "@/fx/print";
+import { cn } from "@/lib/util";
+import { Button, Sheet, Skeleton, Tabs } from "./controls";
 import { DomainName, Tag } from "./domain";
-
-export function Ring({ score, size = 112 }: { score: number; size?: number }) {
-  const r = 44, c = 2 * Math.PI * r, g = gradeOf(score);
-  return (
-    <div className={cn("relative shrink-0", toneText(gradeTone(g)))} style={{ width: size, height: size }}>
-      <svg viewBox="0 0 100 100" className="size-full -rotate-90">
-        <circle cx="50" cy="50" r={r} fill="none" stroke="var(--line)" strokeWidth="7" />
-        <motion.circle cx="50" cy="50" r={r} fill="none" stroke="currentColor" strokeWidth="7" strokeLinecap="round" strokeDasharray={c}
-          initial={{ strokeDashoffset: c }} animate={{ strokeDashoffset: c * (1 - score / 100) }} transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1], delay: 0.1 }} />
-      </svg>
-      <div className="absolute inset-0 grid place-content-center text-center"><div className="num text-3xl leading-8 font-semibold tracking-tight text-ink">{score}</div><div className="text-xs font-semibold">{g}</div></div>
-    </div>
-  );
-}
 
 export function ScoreSheet() {
   const domain = useUi((s) => s.score), set = useUi((s) => s.set), [, go] = useLocation(), [show, setShow] = useState("counted");
@@ -37,8 +24,8 @@ export function ScoreSheet() {
         <Button variant="primary" onClick={() => { close(); set({ watchNames: domain! }); go("/watch"); }}>Watch and auto-register</Button></>}>
       {error ? <p className="text-bad">{error.message}</p> : !ready ? <div className="space-y-4"><Skeleton className="h-28" /><Skeleton className="h-40" /><Skeleton className="h-64" /></div> : (
         <div className="space-y-6">
-          <div className="flex items-center gap-6">
-            <Ring score={r.score} />
+          <div className="flex flex-col items-center gap-x-7 gap-y-3 sm:flex-row">
+            <Fingerprint key={domain} score={r.score} factors={factors.filter((f) => f.pillar !== "info")} />
             <div className="min-w-0"><div className="text-[0.9375rem] font-semibold">{r.type}{r.words ? <span className="font-normal text-ink-3"> · {r.words.split(" ").join(" + ")}</span> : ""}</div>
               <p className="mt-1 text-ink-2">{r.verdict}</p>
               {b.offline_only && <p className="mt-1.5 text-xs text-ink-3">Scored from the name alone. A deep check adds free registry facts such as age and other extensions taken.</p>}</div>

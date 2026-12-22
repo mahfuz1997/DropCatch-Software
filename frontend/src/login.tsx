@@ -1,5 +1,7 @@
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { DropScene } from "@/fx/drop-scene";
+import { calm, Water } from "@/fx/water";
 import { api, queryClient } from "@/lib/api";
 import { useSession } from "@/lib/store";
 import { Button, Field, Input } from "@/ui/controls";
@@ -18,12 +20,14 @@ function Catch() {
   );
 }
 export function Login() {
-  const setup = useSession((s) => s.setupNeeded), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const setup = useSession((s) => s.setupNeeded), [err, setErr] = useState(""), [busy, setBusy] = useState(false), scene = useRef<DropScene | null>(null), [under, setUnder] = useState(false);
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) scene.current?.drip((Math.random() - 0.5) * 16, (Math.random() - 0.5) * 9, 0.12 + Math.random() * 0.2); }, 420); return () => clearInterval(t); }, []);
   return (
-    <div className="grid h-full place-items-center overflow-y-auto p-6">
-      <motion.form initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }} className="w-full max-w-sm" onSubmit={async (e) => {
+    <Water className="h-full" rain={150} onReady={(s) => { scene.current = s; s.drip(0, 3, 0.5, 11); }}>
+    <div className="absolute inset-0 grid place-items-center overflow-y-auto p-6">
+      <motion.form data-solid onInput={() => scene.current?.drip((Math.random() - 0.5) * 9, 1 + Math.random() * 3, 0.16)} initial={{ opacity: 0, y: 14 }} animate={under ? { opacity: 0, y: -40, scale: 1.12 } : { opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }} className="w-full max-w-sm rounded-3xl border border-line bg-bg/70 p-7 backdrop-blur-xl" onSubmit={async (e) => {
         e.preventDefault(); const f = new FormData(e.currentTarget); setBusy(true); setErr("");
-        try { await api(`/api/auth/${setup ? "setup" : "login"}`, { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); queryClient.clear(); await loadSession(); } catch (x) { setErr((x as Error).message); setBusy(false); }
+        try { await api(`/api/auth/${setup ? "setup" : "login"}`, { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); queryClient.clear(); if (scene.current && !calm()) { setUnder(true); scene.current.plunge(); await new Promise((r) => setTimeout(r, 800)); } await loadSession(); } catch (x) { setErr((x as Error).message); setBusy(false); }
       }}>
         <Catch />
         <h1 className="mt-6 text-center text-2xl font-semibold tracking-tight">{setup ? "Create your sign-in" : "Welcome back"}</h1>
@@ -36,5 +40,6 @@ export function Login() {
         </div>
       </motion.form>
     </div>
+    </Water>
   );
 }

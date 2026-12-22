@@ -1,6 +1,7 @@
 import { CalendarDays, Play, Plus, Trash2, Upload } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { celebrate } from "@/fx/caught";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
@@ -16,7 +17,7 @@ const kindOf = (s: string): [string, string][] => [["dropped", `${s}dropped name
 export async function registerDrop(domain: string, registrar: string, label: string) {
   if (!(await confirm({ title: `Register ${domain}?`, body: `This buys the name now through ${label}, at the normal price.`, action: "Register name" }))) return;
   const r = await api("/api/drops/register", { method: "POST", body: { domain, registrar } });
-  if (r.ok) toast.success(`Registered ${domain}`); else toast.error(`${domain} was not registered`, { description: r.message || statusOf(r.status)[0] });
+  if (r.ok) celebrate(domain, registrar, label); else toast.error(`${domain} was not registered`, { description: r.message || statusOf(r.status)[0] });
   await refresh("/api/drops");
 }
 export async function watchDrops(names: string[], registrar: string) {

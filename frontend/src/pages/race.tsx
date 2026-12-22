@@ -1,25 +1,32 @@
 import { Download, Square, Zap } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
+import { celebrate } from "@/fx/caught";
+import { RaceField } from "@/fx/race-field";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { CLOSED, cn, hms, lines } from "@/lib/util";
 import { Button, Empty, Field, Input, Panel, Section, Stats, Textarea } from "@/ui/controls";
 import { Coupon, Status } from "@/ui/domain";
-import { useAccounts, useCouponHint } from "@/ui/list";
+import { useAccounts, useCouponHint, useLabels } from "@/ui/list";
 import { AttemptLog, Mix } from "@/ui/log";
 
 export const RACE = { domains: "", interval: 500 as number | "", max: 600 as number | "", coupon: "", off: [] as string[], run: 0 };
 export default function Race() {
-  const [f, set] = useFilters("race", RACE), [show, setShow] = useState(""), acc = useAccounts(), hint = useCouponHint();
+  const [f, set] = useFilters("race", RACE), [show, setShow] = useState(""), acc = useAccounts(), hint = useCouponHint(), label = useLabels(), caught = useRef<number | null>(null);
   const names = lines(f.domains), regs = acc.on.filter((a) => !f.off.includes(a.registrar)), iv = Math.max(20, Number(f.interval) || 500);
   const { data: r } = useData(f.run ? `/api/races/${f.run}?limit=1` : null, (d) => (!d || d.status === "running" ? 1000 : 5000));
   const live = r?.id === f.run && r?.status === "running", s = r?.stats;
+  useEffect(() => { // a catch while you watch; opening an old race stays quiet
+    if (!s || r.id !== f.run) return;
+    if (caught.current !== null && s.catches > caught.current) api(`/api/races/${r.id}?status=caught&limit=5`).then((x) => x.results.forEach((a: any) => celebrate(a.domain, a.registrar, label(a.registrar))), () => {});
+    caught.current = s.catches;
+  }, [r?.id, s?.catches]); // eslint-disable-line
   const start = async () => {
     const { id } = await api("/api/races", { method: "POST", body: { domains: names, registrars: regs.map((a) => a.registrar), interval_ms: iv, max_seconds: Number(f.max) || 600, coupon: f.coupon.trim() } });
-    set({ run: id }); setShow(""); toast.success(`Race ${id} started`); await refresh("/api/races", "/api/summary");
+    caught.current = 0; set({ run: id }); setShow(""); toast.success(`Race ${id} started`); await refresh("/api/races", "/api/summary");
   };
   return (
     <>
@@ -47,6 +54,7 @@ export default function Race() {
       </div>
       {!f.run ? <Panel><Empty icon={Zap} title="No race yet">Start one and every answer from the registrars appears here live.</Empty></Panel> : s && <>
         <Stats items={[{ label: "Requests sent", value: s.sent }, { label: "Caught", value: s.catches, tone: "ok" }, { label: "Requests a second", value: (s.sent / Math.max(1, ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000)).toFixed(1) }, { label: "Elapsed", value: hms(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }]} />
+        {live && <Panel className="overflow-hidden px-2 py-3"><RaceField key={r.id} id={r.id} domains={r.domains} registrars={r.registrars} label={label} live={live} /></Panel>}
         <Panel className="flex h-0 min-h-[30rem] grow basis-0 flex-col p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><h2 className="text-[0.9375rem] font-semibold tracking-tight">Race {r.id}</h2><Status s={r.status} /><Coupon code={r.coupon} /></div>
             <div className="flex gap-1.5"><a href={`/api/attempts/race/${r.id}.csv`} className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink"><Download className="size-3.5" />Export CSV</a><Button size="sm" variant="ghost" disabled={live} onClick={() => set({ run: 0 })}>Clear results</Button></div></div>

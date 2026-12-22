@@ -2,6 +2,7 @@ import { RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { celebrate } from "@/fx/caught";
 import { Link } from "wouter";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
@@ -17,7 +18,7 @@ const STATES = ["queued", "taken", "expired", "redemption", "pending_delete", "a
 export const register = (r: any, account: string) => async () => {
   if (!(await confirm({ title: `Register ${r.domain} now?`, body: `This buys the name through ${account}.`, action: "Register name" }))) return;
   const x = await api(`/api/watches/${r.id}/register`, { method: "POST" });
-  if (x.ok) toast.success(`Registered ${r.domain}`); else toast.error(`${r.domain} was not registered`, { description: x.message });
+  if (x.ok) celebrate(r.domain, r.registrar, account); else toast.error(`${r.domain} was not registered`, { description: x.message });
   await refresh("/api/watches");
 };
 export default function Watch() {

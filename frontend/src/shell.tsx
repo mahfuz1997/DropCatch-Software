@@ -11,6 +11,8 @@ import { ACCENTS, applyTheme, openScore, toggleTheme, usePrefs, useSession, useU
 import { cn } from "@/lib/util";
 import { Button, Kbd, PopClose, Popover, spring, Tip } from "@/ui/controls";
 import { useNow } from "@/ui/rail";
+import { CaughtHost, useCatches } from "@/fx/caught";
+import { useLabels } from "@/ui/list";
 import { ScoreSheet } from "@/ui/score-sheet";
 
 type Item = { to: string; label: string; icon: typeof Zap; badge?: (s: any) => number; live?: (s: any) => boolean };
@@ -75,13 +77,14 @@ function Clock() {
   return <Tip text={`${t.slice(0, 10)}, all drop times are UTC`} side="bottom"><span className="num hidden cursor-default text-ink-2 sm:block"><b className="font-semibold text-ink">{t.slice(11, 19)}</b> UTC</span></Tip>;
 }
 function Appearance() {
-  const { accent, theme, set } = usePrefs();
+  const { accent, theme, scene, set } = usePrefs();
   return (
     <Popover align="end" className="w-64" trigger={<Button variant="ghost" size="icon" aria-label="Account and appearance"><CircleUserRound className="size-4.5" /></Button>}>
       <div className="text-xs text-ink-3">Signed in as <b className="text-ink">{useSession((s) => s.user)}</b></div>
       <div className="mt-4 mb-2 text-xs font-medium text-ink-2">Accent</div>
       <div className="flex gap-2">{ACCENTS.map((c) => <button key={c} type="button" aria-label={`Accent ${c}`} aria-pressed={accent === c} onClick={() => { set({ accent: c }); applyTheme(); }} className={cn("size-6 rounded-full ring-offset-2 ring-offset-raised transition-transform hover:scale-110", accent === c && "ring-2 ring-ink")} style={{ background: c }} />)}</div>
       <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label>
+      <label className="mt-2 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={scene} onChange={(e) => set({ scene: e.target.checked })} />3D water scene</label>
       <PopClose asChild><Button variant="ghost" className="mt-3 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
       <div className="mt-2 border-t border-line pt-3 text-xs text-ink-3">DropCatch {useSession((s) => s.version)}</div>
     </Popover>
@@ -131,6 +134,7 @@ function Palette() {
 export function Shell({ children }: { children: ReactNode }) {
   const [at] = useLocation(), { collapsed, set } = usePrefs(), ui = useUi(), { data: s } = useSummary(), qc = useQueryClient();
   const page = PAGES.find((p) => p.to === at);
+  useCatches(s, useLabels());
   useEffect(() => { document.title = page ? `${page.label} · DropCatch` : "DropCatch"; }, [page]);
   useEffect(() => { // Load the big lists in the background, so the first visit to each page is instant.
     const t = setTimeout(async () => { for (const p of ["drops", "closeouts", "geo", "words"]) await qc.prefetchQuery({ queryKey: [`/api/${p}?rows=true`], queryFn: () => api(`/api/${p}?rows=true`), staleTime: 60_000 }); }, 900);
@@ -178,6 +182,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
       <ScoreSheet />
+      <CaughtHost />
       <Palette />
     </div>
   );
