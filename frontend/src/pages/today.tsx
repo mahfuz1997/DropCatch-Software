@@ -88,7 +88,7 @@ export default function Today() {
     ...failed.map(([l, to, x]) => ({ k: l, icon: TriangleAlert, tone: "text-bad", text: `${l} failed ${ago(x.finished)}`, to, go: "See why" })),
     ...(s?.alerts_24h ? [{ k: "price", icon: BellRing, tone: "text-info", text: `${s.alerts_24h} price ${s.alerts_24h === 1 ? "alert" : "alerts"} in the last day`, to: "/prices", go: "View" }] : []),
   ];
-  const watching = s ? ["queued", "taken", "expired", "redemption", "pending_delete", "available", "error"].reduce((n, k) => n + s.watches[k], 0) : 0, wait = !s || !drops, small = "rounded-[1.5rem] px-5 py-3.5";
+  const watching = s ? ["queued", "taken", "expired", "redemption", "pending_delete", "available", "error"].reduce((n, k) => n + s.watches[k], 0) : 0, wait = !s || !drops, small = "rounded-[1.5rem] px-5 py-3.5 sm:min-w-0";
   return (
     <>
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,2.05fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
@@ -97,7 +97,7 @@ export default function Today() {
         <div className="grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-6 xl:col-span-1 xl:grid-cols-2 xl:grid-rows-[1.25fr_1fr_1fr]">
           <Link href="/drops" className="col-span-2 grid"><Figure loud big loading={wait} label="Free to register now" value={free.length} className="transition-transform hover:scale-[1.015]" /></Link>
           <Figure className={small} loading={wait} label="About to drop" value={soon.length} /><Figure className={small} loading={wait} label="Watching" value={watching} />
-          <Figure className={small} loading={!co} label="Closeouts kept" value={Object.values<any>(co?.state ?? {}).reduce((n, x) => n + (x.rows?.length ?? 0), 0)} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} />
+          <Figure className={small} loading={!co} label="Closeouts" value={Object.values<any>(co?.state ?? {}).reduce((n, x) => n + (x.rows?.length ?? 0), 0)} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} />
         </div>
       </div>
       {todo.length > 0 && <Panel className="grid gap-x-12 px-6 py-2 sm:px-7 lg:grid-cols-2"><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
