@@ -38,8 +38,9 @@ DEFAULT_SOURCES = [
     {"name": "NameBio drop order: next .com/.net deletions", "url": DROP_ORDER_URL, "kind": "expiring",
      "enabled": True},
 ]
-DEFAULTS = {"enabled": False, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
+DEFAULTS = {"enabled": True, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
             "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75}
+RETRY_AFTER, MAX_TRIES = timedelta(hours=1), 6  # a day's run in which a list could not be downloaded
 KINDS = ("dropped", "expiring")
 MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
 STAGE_STATUS = {"available": "available", "active": "taken", "grace": "expired", "redemption": "redemption",
@@ -106,8 +107,23 @@ class DropListService:
     def __init__(self, db: DB, scores, watcher, notifier: Notifier, rdap):
         self.db, self.scores, self.watcher, self.notifier, self.rdap = db, scores, watcher, notifier, rdap
         self.running = False
+        self._daily_from_now_on()
 
     # ---------------------------------------------------------------- settings
+    def _daily_from_now_on(self) -> None:
+        """Once per database: settings saved by an older version get NameBio's pending-delete list and the daily run,
+        which used to be off. It stays off where it would start buying or watching names on its own."""
+        if self.db.setting("droplists_daily"):
+            return
+        old = self.db.setting("droplists")
+        if old:
+            if old.get("sources") and not any(s.get("url") == DROP_ORDER_URL for s in old["sources"]):
+                old["sources"].append(next(dict(s) for s in DEFAULT_SOURCES if s["url"] == DROP_ORDER_URL))
+            if not (old.get("auto_register") or old.get("watch_expiring")):
+                old["enabled"] = True
+            self.db.set_setting("droplists", old)
+        self.db.set_setting("droplists_daily", True)
+
     def config(self) -> dict:
         cfg = {**DEFAULTS, **(self.db.setting("droplists") or {})}
         cfg["sources"] = cfg.get("sources") or [dict(s) for s in DEFAULT_SOURCES]
@@ -168,8 +184,15 @@ class DropListService:
         if not cfg["enabled"] or self.running:
             return False
         now = now or datetime.now(timezone.utc)
-        last = (self.db.setting("droplists_state") or {}).get("ran_on")
-        return now.hour >= cfg["hour_utc"] and last != now.date().isoformat()
+        st = self.db.setting("droplists_state") or {}
+        if now.hour < cfg["hour_utc"]:
+            return False
+        if st.get("ran_on") != now.date().isoformat():
+            return True
+        # a list that could not be downloaded is tried again later the same day
+        failed = not st.get("ok") or any(not s.get("ok") for s in st.get("sources") or [])
+        return failed and st.get("tries", 1) < MAX_TRIES and bool(st.get("finished")) \
+            and now - datetime.fromisoformat(st["finished"].replace("Z", "+00:00")) >= RETRY_AFTER
 
     # ---------------------------------------------------------------- the daily run
     async def _download(self, url: str) -> bytes:
@@ -288,7 +311,12 @@ class DropListService:
             return {"ok": False, "message": "already running"}
         self.running = True
         cfg = self.config()
-        state = {"ran_on": datetime.now(timezone.utc).date().isoformat(), "started": now_iso()}
+        before = self.db.setting("droplists_state") or {}
+        today = datetime.now(timezone.utc).date().isoformat()
+        again = before.get("ran_on") == today
+        state = {"ran_on": today, "started": now_iso(), "tries": before.get("tries", 1) + 1 if again else 1}
+        if imported:  # a file you import is not the day's download
+            state.update(ran_on=before.get("ran_on"), tries=before.get("tries", 1))
         try:
             names: dict[str, tuple[str, str]] = {}
             report = []
@@ -336,7 +364,7 @@ class DropListService:
             state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),
                          free=len(free), bought=bought, watched=watched, followed=followed, rows=rows, sources=report,
                          imported=imported[2] if imported else None, auto_min=self.auto_min(), message="")
-            if cfg["email"] and rows:
+            if cfg["email"] and rows and (imported or not again or not before.get("ok")):  # a retry does not mail twice
                 await self.notifier.send("daily_list", *self._email(state, cfg))
             log.info("daily drops: scored %s names, kept %s, %s free to register", res["total"], len(rows), len(free))
         except Exception as e:  # noqa: BLE001 - shown in the app; tomorrow's run or Run now tries again

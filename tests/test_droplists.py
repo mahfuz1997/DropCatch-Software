@@ -174,7 +174,7 @@ def test_due_and_settings(db):
 def test_drops_api(client):  # noqa: F811
     login(client)
     r = client.get("/api/drops", headers=H).json()
-    assert r["config"]["enabled"] is False and r["auto_min"] == 95 and len(r["config"]["sources"]) == 3
+    assert r["config"]["enabled"] is True and r["auto_min"] == 95 and len(r["config"]["sources"]) == 3
     assert client.put("/api/drops", json={"hour_utc": 30}, headers=H).json()["hour_utc"] == 23
     assert client.put("/api/drops", json={"auto_register": True, "registrar": "nope"}, headers=H).status_code == 400
     assert "droplists" not in client.get("/api/settings", headers=H).json()
@@ -200,3 +200,46 @@ async def test_follow_up_asks_again_about_names_free_days_ago(db):
     got = {r["domain"]: r["status"] for r in db.q("SELECT domain, status FROM name_history WHERE source=?", (history.FOLLOWUP,))}
     assert got == {"caught.com": "taken", "stillfree.com": "available"}
     assert history.enrich(db, ["stillfree.com"])["stillfree.com"]["drop_days"] == 5
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_list_that_failed_is_tried_again_the_same_day(db):
+    from datetime import timedelta
+    svc, _, _ = service(db, {"lawyer.com": Stage.AVAILABLE})
+    svc.save_config({"min_score": 0})
+    respx.get(url__startswith="https://raw.githubusercontent.com").respond(200, text="domain\nlawyer.com\n")
+    order = respx.get(DEFAULT_SOURCES[2]["url"]).respond(503)
+    now = datetime.now(timezone.utc)
+    late = now.replace(hour=23)
+    assert svc.due(late)
+    await svc.run()
+    st = db.setting("droplists_state")
+    db.set_setting("droplists_state", {**st, "finished": now.replace(hour=22, minute=59, second=59).isoformat()})
+    assert not svc.due(late.replace(minute=30))  # an hour has not passed
+    db.set_setting("droplists_state", {**st, "finished": now.replace(hour=20).isoformat()})
+    assert svc.due(late)
+    order.respond(200, text=f"DOMAIN:EXPIRES_DATE\nCARLOANS.COM:{(now + timedelta(days=2)).date()}\n")
+    await svc.run()
+    assert svc.state()["tries"] == 2 and all(s["ok"] for s in svc.state()["sources"]) and not svc.due(late)
+
+
+@pytest.mark.asyncio
+async def test_importing_a_file_does_not_replace_the_daily_download(db):
+    svc, _, _ = service(db, {})
+    svc.save_config({"min_score": 0})
+    await svc.run((b"Domain\nlawyer.com\n", "dropped", "export.csv"))
+    assert svc.due(datetime.now(timezone.utc).replace(hour=23))
+
+
+def test_older_settings_get_the_namebio_list_and_the_daily_run_once(tmp_path):
+    def upgraded(name, **old):
+        d = DB(tmp_path / name)
+        d.set_setting("droplists", {"enabled": False, "sources": [dict(DEFAULT_SOURCES[0])], **old})
+        return d, service(d, {})[0]
+    d, svc = upgraded("a.db")
+    assert svc.config()["enabled"] and [s["url"] for s in svc.config()["sources"]] == [DROPPED, DEFAULT_SOURCES[2]["url"]]
+    svc.save_config({"enabled": False, "sources": [dict(DEFAULT_SOURCES[0])]})  # your own choice afterwards is kept
+    svc = service(d, {})[0]
+    assert not svc.config()["enabled"] and len(svc.config()["sources"]) == 1
+    assert not upgraded("b.db", auto_register=True)[1].config()["enabled"]  # never starts buying by itself

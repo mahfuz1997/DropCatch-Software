@@ -98,3 +98,19 @@ def test_two_word_names_read_as_names(idx):
     # a phrase people say ranks above a pair of the same shape
     assert W.word_value(m(idx, "poorjob.com"), "poorjob.com") > W.word_value(m(idx, "taxwish.com"), "taxwish.com")
     assert m(idx, "xxiii.co") is None and m(idx, "mix.com")["words"] == ["mix"]
+
+
+def test_more_languages_including_romanised_ones(idx):
+    for name, lang in {"spasibo": "ru", "nihao": "zh", "namaste": "hi", "annyeong": "ko", "dostlar": "tr", "rakkaus": "fi",
+                       "terimakasih": "id", "szerelem": "hu", "dragoste": "ro", "lyckan": "sv"}.items():
+        assert idx.match(name) and idx.match(name)["lang"] == lang, name
+    assert len(W.LANGS) == 30 and all(len(v) > (5000 if k != "vi" else 700) for k, v in W.lexicon().items())
+    assert idx.match("yazilimkoruma")["words"] == ["yazilim", "koruma"]
+    assert idx.match("bluefox")["lang"] == "en" and idx.match("harbor")["lang"] == "en"
+
+
+def test_added_languages_do_not_turn_random_letters_into_words(idx):
+    import random
+    r = random.Random(3)
+    junk = ["".join(r.choice("bcdfgklmnprstvz") + r.choice("aeiou") for _ in range(4)) for _ in range(3000)]
+    assert sum(bool(idx.match(x)) for x in junk) / len(junk) < 0.03

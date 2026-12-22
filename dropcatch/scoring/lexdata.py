@@ -10,6 +10,14 @@ from functools import lru_cache
 from .text import DATA
 
 LANGS = ("de", "fr", "it", "pt", "nl")
+# More languages. The second group is not written in the Latin alphabet: its words are spelled the way people type
+# them in a domain (namaste, sakura, spasibo, zhongguo).
+MORE_LATIN = {"pl": "Polish", "sv": "Swedish", "da": "Danish", "nb": "Norwegian", "fi": "Finnish", "cs": "Czech",
+              "sk": "Slovak", "hu": "Hungarian", "ro": "Romanian", "sh": "Croatian/Serbian", "ca": "Catalan",
+              "tr": "Turkish", "id": "Indonesian", "ms": "Malay", "fil": "Filipino", "vi": "Vietnamese"}
+ROMANISED = {"zh": "Chinese (pinyin)", "ja": "Japanese (romaji)", "ko": "Korean (romanised)", "hi": "Hindi (romanised)",
+             "ur": "Urdu (romanised)", "bn": "Bengali (romanised)", "ru": "Russian (romanised)"}
+MORE_LANGS = {**MORE_LATIN, **ROMANISED}
 
 
 @lru_cache(maxsize=1)
@@ -66,6 +74,14 @@ def foreign(lang: str) -> dict[str, float]:
             w, _, z = line.rstrip("\n").partition("\t")
             out[w] = float(z)
     return out
+
+
+def read_words(lang: str):
+    """(word, Zipf frequency, inflected form) of one of MORE_LANGS."""
+    with gzip.open(DATA / f"words_{lang}.tsv.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            yield p[0], float(p[1]), len(p) > 2
 
 
 @lru_cache(maxsize=1)

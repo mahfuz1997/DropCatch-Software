@@ -1,5 +1,5 @@
 """Dictionary-word domains: names that are one real word (harbor.com, lantern.net) or two real words joined
-(bluefox.com, smartlane.com), in English or in Spanish, French, German, Italian, Portuguese or Dutch.
+(bluefox.com, smartlane.com), in English or in one of 29 other languages.
 
 It is the same scan as City + service (geo.GeoService: the daily drop lists, GoDaddy and Dynadot closeouts and
 GoDaddy's expired auctions, or a list you paste), with a different matcher:
@@ -8,6 +8,9 @@ GoDaddy's expired auctions, or a list you paste), with a different matcher:
   nouns (london, aachen) are left out.
 * Other languages use the bundled wordfreq lists (common words, Zipf 3+), without words that are also English.
   Those are frequency lists rather than dictionaries, so a few names and loan words get through.
+* Chinese, Japanese, Korean, Hindi, Urdu, Bengali and Russian words are matched in the Latin spelling people type
+  (nihao, sakura, namaste). Short words and pairs in the added languages must be more common to count, because random
+  letters are often a rare word somewhere.
 * Plurals, -ing forms and past forms (gardens, wedding <- wed, baked <- bake) are found but marked, and hidden
   unless you show them. So are other English word forms that are not dictionary entries.
 * Two-word names need both words to be common (Zipf 3+ in English, 3.3+ elsewhere) and from the same language.
@@ -28,13 +31,16 @@ from .scoring import text as T
 log = logging.getLogger("dropcatch.words")
 
 LANGS = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian", "pt": "Portuguese",
-         "nl": "Dutch"}
+         "nl": "Dutch", **X.MORE_LANGS}
 DEFAULTS = {**GEO_DEFAULTS, "hour_utc": 17, "langs": {k: True for k in LANGS}, "two_words": True}
 MIN_SINGLE = 3          # letters in a one-word name
 MIN_PART = 3            # letters in each word of a two-word name
 EN_PART_ZIPF = 3.0      # both words of an English two-word name are at least this common
 FOREIGN_ZIPF = 3.0      # a foreign word counts at this frequency or more
 FOREIGN_PART_ZIPF = 3.3
+MORE_SHORT_ZIPF = 4.6   # a word of 3 or 4 letters in an added language
+MORE_PART = 4           # letters in each word of a two-word name in an added language
+MORE_PART_ZIPF = 4.0
 MAX_LEN = 18
 SCORE_AT_MOST = 40_000  # only the best this many matches (by word value) get the full score
 _BLOCK = L.PROFANITY | L.ADULT
@@ -142,14 +148,31 @@ def lexicon() -> dict[str, dict[str, tuple[float, bool]]]:
     english_like = set(en) | {w for w, z in en_freq.items() if z >= 3.0}
     bad = X.bad_foreign() | _BLOCK
     for lang in LANGS:
-        if lang == "en":
+        if lang == "en" or lang in X.MORE_LANGS:
             continue
         src = T.spanish() if lang == "es" else X.foreign(lang)
         words = {w: z for w, z in src.items() if z >= FOREIGN_ZIPF and w.isalpha() and w.isascii()
                  and len(w) >= MIN_PART and w not in english_like and w not in bad and w not in names
                  and not _ROMAN.match(w)}
         out[lang] = {w: (z, _foreign_inflected(w, src, lang)) for w, z in words.items()}
+    seen: dict[str, int] = {}
+    more = {}
+    for lang in X.MORE_LANGS:
+        more[lang] = {w: _pair(z, infl) for w, z, infl in X.read_words(lang)
+                      if w not in english_like and w not in bad and w not in names and w not in STOP and not _ROMAN.match(w)
+                      and (len(w) > 4 or (len(w) > (3 if lang in X.ROMANISED else 2) and z >= MORE_SHORT_ZIPF))}
+        for w in more[lang]:
+            seen[w] = seen.get(w, 0) + 1
+    # The same word in many unrelated languages that English also knows is nearly always a name (merkel, netflix).
+    global_names = {w for w, n in seen.items() if n >= 7 and en_freq.get(w, 0.0) >= 2.0}
+    for lang, words in more.items():
+        out[lang] = {w: v for w, v in words.items() if w not in global_names}
     return out
+
+
+@lru_cache(maxsize=None)
+def _pair(z: float, infl: bool) -> tuple[float, bool]:
+    return z, infl  # shared, so half a million words stay small in memory
 
 
 _ROMAN = re.compile(r"^m{0,4}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$")
@@ -209,8 +232,19 @@ class WordIndex:
         self.langs = [k for k in LANGS if langs.get(k, True)]
         self.lex = {k: lex[k] for k in self.langs}
         self.two_words = two_words
+        # the added languages are looked up together, so 23 more languages cost little time
+        self.main = [k for k in self.langs if k not in X.MORE_LANGS]
+        self.single: dict[str, tuple[str, tuple[float, bool]]] = {}
+        self.parts: dict[str, dict[str, tuple[float, bool]]] = {}
+        for k in self.langs:
+            if k in X.MORE_LANGS:
+                for w, v in self.lex[k].items():
+                    if w not in self.single or v[0] > self.single[w][1][0]:
+                        self.single[w] = (k, v)
+                    if two_words and v[0] >= MORE_PART_ZIPF and len(w) >= MORE_PART:
+                        self.parts.setdefault(w, {})[k] = v
 
-    def _two(self, s: str, words: dict, min_z: float, cut: int = -1, en: bool = False):
+    def _two(self, s: str, words: dict, min_z: float, cut: int = -1, en: bool = False) -> tuple | None:
         best = None
         for i in ([cut] if cut >= 0 else range(MIN_PART, len(s) - MIN_PART + 1)):
             a, b = words.get(s[:i]), words.get(s[i:])
@@ -227,19 +261,35 @@ class WordIndex:
             return None
         cut = raw.find("-")  # a hyphen may only sit between two words: blue-fox, not educa-te
         # one word: English first, then the language where the word is most common
-        hits = [(lang, self.lex[lang][s]) for lang in self.langs if s in self.lex[lang]] if cut < 0 else []
+        hits = [(lang, self.lex[lang][s]) for lang in self.main if s in self.lex[lang]] if cut < 0 else []
+        if cut < 0 and s in self.single:
+            hits.append(self.single[s])
         if hits:
             lang, (z, infl) = next((h for h in hits if h[0] == "en"), max(hits, key=lambda h: h[1][0]))
+            if lang in X.MORE_LANGS and self.two_words and "en" in self.lex:
+                got = self._two(s, self.lex["en"], 4.0, cut, True)  # two common English words beat a rarer foreign one
+                if got and got[0] > z:
+                    return self._pair_hit(got, "en")
             return {"word": s, "words": [s], "lang": lang, "zipf": round(z, 2), "inflected": infl, "wkind": "one word"}
         if not self.two_words or len(s) < 2 * MIN_PART:
             return None
-        for lang in self.langs:
-            got = self._two(s, self.lex[lang], EN_PART_ZIPF if lang == "en" else FOREIGN_PART_ZIPF, cut, lang == "en")
-            if got:
-                z, parts, infl = got
-                return {"word": " ".join(parts), "words": list(parts), "lang": lang, "zipf": round(z, 2),
-                        "inflected": infl, "wkind": "two words"}
-        return None
+        for lang in self.main:
+            if (got := self._two(s, self.lex[lang], EN_PART_ZIPF if lang == "en" else FOREIGN_PART_ZIPF, cut, lang == "en")):
+                return self._pair_hit(got, lang)
+        more = None
+        for i in ([cut] if cut >= 0 else range(MORE_PART, len(s) - MORE_PART + 1)):
+            a, b = self.parts.get(s[:i]), self.parts.get(s[i:])
+            for lang in (a.keys() & b.keys() if a and b else ()):
+                key = min(a[lang][0], b[lang][0])
+                if more is None or (key, lang) > (more[0][0], more[1]):
+                    more = ((key, (s[:i], s[i:]), a[lang][1] or b[lang][1]), lang)
+        return self._pair_hit(*more) if more else None
+
+    @staticmethod
+    def _pair_hit(got: tuple, lang: str) -> dict:
+        z, parts, infl = got
+        return {"word": " ".join(parts), "words": list(parts), "lang": lang, "zipf": round(z, 2),
+                "inflected": infl, "wkind": "two words"}
 
 
 class WordService(GeoService):

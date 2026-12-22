@@ -38,6 +38,16 @@ Word frequencies (Zipf 3.0 and up) from the "small" lists of **wordfreq 3.1.1** 
 (<https://github.com/rspeer/wordfreq>), accents folded to ASCII (German also as ae/oe/ue/ss). Licensed under
 CC BY-SA 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>), like the English and Spanish files above.
 
+## words_<language>.tsv.gz for 23 more languages
+
+Built by tools/gen_word_lists.py from the "small" lists of **wordfreq 3.1.1** by Robyn Speer
+(<https://github.com/rspeer/wordfreq>), CC BY-SA 4.0 (<https://creativecommons.org/licenses/by-sa/4.0/>): Polish, Swedish,
+Danish, Norwegian, Finnish, Czech, Slovak, Hungarian, Romanian, Croatian/Serbian, Catalan, Turkish, Indonesian, Malay,
+Filipino, Vietnamese, Russian, Chinese, Japanese, Korean, Hindi, Urdu and Bengali. Accents are folded to ASCII, and the
+last seven are spelled in Latin letters. The Hindi, Urdu and Bengali spellings are from the **Dakshina dataset** by Google
+Research (<https://github.com/google-research-datasets/dakshina>), CC BY-SA 4.0. These files are therefore also available
+under CC BY-SA 4.0. Inflected forms were marked with simplemma (MIT).
+
 ## wordnet.tsv.gz
 
 Derived from **WordNet 3.0**, Princeton University (<https://wordnet.princeton.edu/>): for each single-word lemma,
