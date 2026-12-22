@@ -227,7 +227,7 @@ export function Sheet({ open, onClose, title, sub, children, footer, wide }: { o
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="a-overlay fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px]" />
+        <Dialog.Overlay className="a-overlay fixed inset-0 z-40 bg-black/45" />
         <Dialog.Content aria-describedby={undefined} className={cn("a-sheet fixed inset-y-2 right-2 z-50 flex w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-line-strong bg-panel shadow-pop outline-none", wide ? "max-w-[46rem]" : "max-w-[30rem]")}>
           <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
             <div className="min-w-0"><Dialog.Title className="truncate text-base font-semibold tracking-tight">{title}</Dialog.Title>{sub && <div className="mt-0.5 text-ink-3">{sub}</div>}</div>
@@ -253,7 +253,7 @@ export function ConfirmHost() {
   return (
     <Dialog.Root open={!!ask} onOpenChange={(o) => !o && end(false)}>
       <Dialog.Portal>
-        <Dialog.Overlay className="a-overlay fixed inset-0 z-[90] bg-black/50 backdrop-blur-[2px]" />
+        <Dialog.Overlay className="a-overlay fixed inset-0 z-[90] bg-black/50" />
         <Dialog.Content aria-describedby={undefined} className="a-dialog fixed top-1/2 left-1/2 z-[91] w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line-strong bg-raised p-6 shadow-pop outline-none">
           <Dialog.Title className="text-base font-semibold tracking-tight">{a?.title}</Dialog.Title>
           {a?.body && <p className="mt-1.5 text-ink-2">{a.body}</p>}

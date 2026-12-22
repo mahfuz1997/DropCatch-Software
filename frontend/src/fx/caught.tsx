@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { api } from "@/lib/api";
-import { calm, Water } from "./water";
+import { calm, word } from "./flap-engine";
+import { Flaps } from "./flaps";
 
 type Catch = { name: string; by: string; practice: boolean };
 const useCatch = create<{ queue: Catch[] }>(() => ({ queue: [] }));
@@ -34,21 +35,17 @@ export function CaughtHost() {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" || e.key === "Enter") close(); };
     addEventListener("keydown", k); return () => { clearTimeout(t); document.removeEventListener("visibilitychange", time); removeEventListener("keydown", k); };
   }, [now]);
-  const dot = now?.name.indexOf(".") ?? 0, size = now ? `clamp(1.5rem, ${Math.min(11, 118 / now.name.length)}vw, 9rem)` : "";
+  return <AnimatePresence>{now && <Moment key={now.name} now={now} close={close} />}</AnimatePresence>;
+}
+/** The name is spelled out across the whole window, then every tile turns green. */
+function Moment({ now, close }: { now: Catch; close: () => void }) {
+  const [done, setDone] = useState(false), n = now.name.length, w = Math.min(92, Math.floor((innerWidth * 0.92) / n) - 4), middle = (n - 1) / 2;
+  useEffect(() => { const t = setTimeout(() => setDone(true), calm() ? 0 : 1250 + n * 45); return () => clearTimeout(t); }, [n]);
   return (
-    <AnimatePresence>
-      {now && (
-        <motion.div key={now.name} role="status" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }} className="fixed inset-0 z-[90] cursor-pointer bg-bg">
-          <Water rain={40} className="size-full" onReady={(s) => { s.drip(0, 2, 0.75, 11); if (!calm()) [900, 1500, 2300, 3300].forEach((ms, i) => setTimeout(() => s.splash(0, 2, 1.8 - i * 0.3), ms)); }}>
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center">
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1 }} className={now.practice ? "text-lg font-medium text-warn" : "text-lg font-medium text-ok"}>{now.practice ? "Practice catch" : "Caught"}</motion.div>
-              <div aria-label={now.name} className="flex leading-none font-semibold tracking-[-0.045em]" style={{ fontSize: size }}>
-                {[...now.name].map((c, i) => <motion.span key={i} aria-hidden initial={{ y: "0.9em", opacity: 0, filter: "blur(14px)" }} animate={{ y: 0, opacity: 1, filter: "blur(0px)" }} transition={{ type: "spring", stiffness: 130, damping: 15, delay: 0.75 + i * 0.035 }} className={i >= dot ? "text-ink-3" : ""}>{c}</motion.span>)}
-              </div>
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.6 }} className="text-ink-2">{now.practice ? "Simulated, so nothing was bought" : `Registered with ${now.by}`}</motion.div>
-            </div>
-          </Water>
-        </motion.div>)}
-    </AnimatePresence>
+    <motion.div role="status" aria-label={`${now.practice ? "Practice catch" : "Caught"}: ${now.name}`} onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.22 }} className="fixed inset-0 z-[90] flex cursor-pointer flex-col items-center justify-center gap-8 bg-bg px-4 text-center">
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={done ? { opacity: 1, y: 0 } : {}} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }} className={now.practice ? "text-2xl font-semibold tracking-tight text-warn" : "text-2xl font-semibold tracking-tight text-ok"}>{now.practice ? "Practice catch" : "Caught"}</motion.div>
+      <motion.div animate={done && !calm() ? { scale: [1, 1.035, 1] } : {}} transition={{ duration: 0.5, delay: 0.1 }}><Flaps tiles={word(now.name, n, done ? (now.practice ? "fill:--warn" : "fill:--ok") : "")} cols={n} w={w} gap={4} spin={done ? 0 : 9} wave={(c) => (done ? Math.abs(c - middle) * 38 : c * 45)} /></motion.div>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: done ? 1 : 0 }} transition={{ duration: 0.4, delay: 0.25 }} className="text-[0.9375rem] text-ink-2">{now.practice ? "Simulated, so nothing was bought" : `Registered with ${now.by}`}</motion.div>
+    </motion.div>
   );
 }

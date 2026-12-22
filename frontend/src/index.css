@@ -17,6 +17,7 @@
   --ink: #12161f;
   --ink-2: #505869;
   --ink-3: #6d7588;
+  --flap: #eceff5; --flap-low: #e4e8f0; --flap-cut: #cdd3df;
   --ok: #0b7f51;
   --warn: #9a5b00;
   --bad: #c42b3c;
@@ -36,6 +37,7 @@
   --ink: #edf0f7;
   --ink-2: #a3acbf;
   --ink-3: #7d8699;
+  --flap: #1b202b; --flap-low: #161a24; --flap-cut: #07090d;
   --ok: #43d391;
   --warn: #f2b354;
   --bad: #ff7482;

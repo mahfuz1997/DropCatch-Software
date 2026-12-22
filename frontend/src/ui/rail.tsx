@@ -20,7 +20,7 @@ export type Win = { id: number; domain: string; start_at: string; end_at: string
 
 /** The drop day in UTC: registry deletion runs, your windows and the daily jobs against a moving "now". */
 export function DayRail({ windows = [], jobs = [], bare }: { windows?: Win[]; jobs?: Job[]; bare?: boolean }) {
-  const now = useNow(), d = new Date(now), zero = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const now = useNow(20_000), d = new Date(now), zero = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
   const at = (ms: number) => ((ms - zero) / 864e5) * 100, x = at(now), hour = d.getUTCHours() + d.getUTCMinutes() / 60;
   const today = windows.filter((w) => Date.parse(w.end_at) > zero && Date.parse(w.start_at) < zero + 864e5);
   const byHour = Object.entries(jobs.reduce<Record<number, string[]>>((o, j) => ({ ...o, [j.hour]: [...(o[j.hour] ?? []), j.label] }), {}));

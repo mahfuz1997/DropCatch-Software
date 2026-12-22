@@ -7,12 +7,12 @@ type Theme = "dark" | "light" | "system";
 export const ACCENTS = ["#3d5afe", "#0f9d8a", "#ff5a36", "#d6409f", "#e0a100", "#7c5cff"];
 
 interface Prefs {
-  theme: Theme; accent: string; collapsed: boolean; scene: boolean;
+  theme: Theme; accent: string; collapsed: boolean;
   filters: Record<string, any>; sorts: Record<string, Sort | null>;
   set: (p: Partial<Prefs>) => void;
 }
 export const usePrefs = create<Prefs>()(persist(
-  (set) => ({ theme: "dark", accent: ACCENTS[0], collapsed: false, scene: true, filters: {}, sorts: {}, set }),
+  (set) => ({ theme: "dark", accent: ACCENTS[0], collapsed: false, filters: {}, sorts: {}, set }),
   { name: "dropcatch-ui", version: 1 },
 ));
 

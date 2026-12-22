@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useData } from "@/lib/api";
-import { calm } from "./water";
+import { calm } from "./flap-engine";
 
 const TONE: Record<string, string> = { caught: "--ok", taken: "--ink-2", rate_limited: "--warn", error: "--bad", timeout: "--bad" };
 type Shot = { t: number; from: number; to: number; tone: string; caught: boolean };
