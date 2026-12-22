@@ -16,8 +16,10 @@ import Check from "./pages/check";
 import Closeouts from "./pages/closeouts";
 import Drops from "./pages/drops";
 import Geo from "./pages/geo";
+import Portfolio from "./pages/portfolio";
 import Prices from "./pages/prices";
 import Race from "./pages/race";
+import Results from "./pages/results";
 import Rules from "./pages/rules";
 import Schedule from "./pages/schedule";
 import Score from "./pages/score";
@@ -27,7 +29,7 @@ import Watch from "./pages/watch";
 import Words from "./pages/words";
 import { Shell } from "./shell";
 
-const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/accounts": Accounts, "/settings": Settings };
+const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
 
 function App() {
   const user = useSession((s) => s.user), [err, setErr] = useState("");

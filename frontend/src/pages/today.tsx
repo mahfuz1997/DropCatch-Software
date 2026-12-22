@@ -1,4 +1,4 @@
-import { ArrowRight, BellRing, KeyRound, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowRight, BellRing, CalendarClock, CircleCheck, Clock, Download, KeyRound, OctagonX, ShieldCheck, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +11,8 @@ import { Button, Figure, Panel, Skeleton } from "@/ui/controls";
 import { DomainName, ScoreBadge } from "@/ui/domain";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
+import { atLimit, stopBuying } from "@/ui/spending";
+import { dismissResult, openUpdate } from "@/ui/update";
 import { registerDrop, watchDrops } from "./drops";
 import { register } from "./watch";
 
@@ -21,7 +23,7 @@ function Countdown({ windows, jobs }: { windows: Win[]; jobs: Job[] }) {
   return (
     <Panel className="flex min-h-80 flex-col justify-between overflow-hidden p-6 sm:p-7">
       <div><p className="font-medium text-ink-2">{tlds} drop in about</p>
-        <div className="num mt-1 text-[4.25rem] leading-[1.1] font-[650] tracking-[-0.055em]" role="timer">{[...text].map((c, i) => <span key={`${text.length - i}${c}`} className={/\d/.test(c) ? "digit" : ""}>{c}</span>)}</div></div>
+        <div className="@container"><div style={{ fontSize: "min(4.25rem, 23cqw)" }} className="num mt-1 leading-[1.1] font-[650] tracking-[-0.055em] whitespace-nowrap" role="timer">{[...text].map((c, i) => <span key={`${text.length - i}${c}`} className={/\d/.test(c) ? "digit" : ""}>{c}</span>)}</div></div></div>
       <DayRail bare windows={windows} jobs={jobs} />
     </Panel>
   );
@@ -73,6 +75,12 @@ export default function Today() {
   const failed = [["Daily drops", "/drops", st], ["GoDaddy closeouts", "/closeouts", co?.state.godaddy], ["City + service", "/geo", geo?.state.find], ["Dictionary words", "/words", words?.state.find]].filter(([, , x]) => (x as any)?.finished && (x as any).ok === false) as [string, string, any][];
   const todo: { k: string; icon: typeof KeyRound; tone: string; text: ReactNode; to?: string; go?: string; act?: ReactNode }[] = [
     ...ready.map((w) => ({ k: `w${w.id}`, icon: ShieldCheck, tone: "text-ok", text: <><b className="domain-name font-semibold select-text">{w.domain}</b> is free to register</>, act: <Button size="sm" variant="primary" onClick={register(w, label(w.registrar))}>Register</Button> })),
+    ...(s?.update.result && !s.update.result.seen ? [{ k: "upd-res", icon: s.update.result.ok ? CircleCheck : TriangleAlert, tone: s.update.result.ok ? "text-ok" : "text-warn", text: s.update.result.ok ? `DropCatch was updated to ${s.update.result.version}` : `The update to ${s.update.result.version} was not installed: ${s.update.result.message}`, act: <Button size="sm" variant="ghost" onClick={dismissResult}>OK</Button> }] : []),
+    ...(s?.update.ready ? [{ k: "upd", icon: Download, tone: "text-info", text: `DropCatch ${s.update.latest} is out`, act: <Button size="sm" onClick={openUpdate}>See what's new</Button> }] : []),
+    ...(s?.spending.stopped ? [{ k: "stop", icon: OctagonX, tone: "text-bad", text: "All buying is stopped", act: <Button size="sm" onClick={() => stopBuying(false)}>Resume</Button> }] : []),
+    ...(s && !s.spending.stopped && atLimit(s.spending) ? [{ k: "limit", icon: OctagonX, tone: "text-warn", text: atLimit(s.spending), to: "/settings", go: "Change limits" }] : []),
+    ...(s?.clock.wrong ? [{ k: "clock", icon: Clock, tone: "text-warn", text: `This PC's clock is ${Math.abs(s.clock.offset).toFixed(1)} seconds ${s.clock.offset > 0 ? "behind" : "ahead"}. DropCatch corrects for it; turn on "Set time automatically" in Windows.` }] : []),
+    ...(s?.renewals ? [{ k: "renew", icon: CalendarClock, tone: "text-warn", text: `${s.renewals} of your ${s.renewals === 1 ? "names expires" : "names expire"} within 30 days`, to: "/portfolio", go: "Review" }] : []),
     ...(stuck ? [{ k: "stuck", icon: TriangleAlert, tone: "text-warn", text: `${stuck} watched ${stuck === 1 ? "name is" : "names are"} paused after account errors`, to: "/watch", go: "Review" }] : []),
     ...(acc.loaded && !acc.real ? [{ k: "acc", icon: KeyRound, tone: "text-warn", text: "Add a registrar account to register names for real", to: "/accounts", go: "Add account" }] : []),
     ...(s && !s.switches.watch_enabled ? [{ k: "off", icon: TriangleAlert, tone: "text-warn", text: "Auto-register is switched off", to: "/watch", go: "Open" }] : []),
@@ -92,7 +100,7 @@ export default function Today() {
           <Figure className={small} loading={!co} label="Closeouts kept" value={Object.values<any>(co?.state ?? {}).reduce((n, x) => n + (x.rows?.length ?? 0), 0)} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} />
         </div>
       </div>
-      {todo.length > 0 && <Panel className="grid gap-x-12 px-6 py-2 sm:px-7 lg:grid-cols-2"><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? <More to={t.to!}>{t.go}</More>}</motion.div>)}</AnimatePresence></Panel>}
+      {todo.length > 0 && <Panel className="grid gap-x-12 px-6 py-2 sm:px-7 lg:grid-cols-2"><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-2">
         <List title="Free now" to="/drops" rows={free} loading={!drops} empty="No kept name is free right now." action={(r) => <Button size="sm" className="w-22" variant="primary" onClick={() => registerDrop(r.domain, acct, label(acct))}>Register</Button>} />
         <List title="Dropping next" to="/drops" rows={soon} loading={!drops} empty="No kept name is about to drop." action={(r) => <Button size="sm" className="w-22" onClick={() => watchDrops([r.domain], acct)}>Watch</Button>} />

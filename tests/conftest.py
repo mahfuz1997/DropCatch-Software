@@ -63,3 +63,14 @@ def _no_download_waits(monkeypatch):
 def _short_order_waits(monkeypatch):
     """Accepted orders are followed for up to 90 seconds; in tests, a fraction of one."""
     monkeypatch.setattr("dropcatch.registrars.base.SPEED", 0.002)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """`async def` tests run in an event loop of their own."""
+    import asyncio
+    import inspect
+    if inspect.iscoroutinefunction(pyfuncitem.obj):
+        args = {a: pyfuncitem.funcargs[a] for a in pyfuncitem._fixtureinfo.argnames}
+        asyncio.run(pyfuncitem.obj(**args))
+        return True

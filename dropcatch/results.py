@@ -1,0 +1,206 @@
+"""What became of the names: how each registrar does, who won the names you lost and by how much, and whether your
+auto-buy minimum is right.
+
+Every name you raced for and didn't get is looked up again an hour later: the registry gives the second it was
+registered and through whom. A sample of the names the daily lists kept but nobody bought for you is looked up three
+weeks later: were they registered, and are they for sale? Only public registry records are read.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import defaultdict
+from datetime import datetime, timedelta
+
+from .clock import utcnow
+from .db import DB, now_iso, parse_dt
+from .scoring import lexicon as L
+
+log = logging.getLogger("dropcatch.results")
+
+BANDS = ((95, 101), (90, 95), (85, 90), (80, 85), (0, 80))
+PER_BAND = 30          # names a day recorded from each score band
+SOON = timedelta(hours=1)
+LATER = timedelta(days=21)
+ENOUGH = 40            # names looked up before a band's rate means anything
+FOR_SALE_NS = tuple(L.PARKING_NS) + ("afternic", "sedo", "dan.com", "hugedomains", "atom.com", "squadhelp",
+                                     "brandbucket", "bodis", "parkingcrew", "above.com", "undeveloped", "efty")
+
+
+def band_of(score) -> int:
+    return next(i for i, (lo, hi) in enumerate(BANDS) if lo <= (score or 0) < hi)
+
+
+def band_name(i: int) -> str:
+    lo, hi = BANDS[i]
+    return f"{lo}+" if i == 0 else f"under {hi}" if i == len(BANDS) - 1 else f"{lo}-{hi - 1}"
+
+
+class Results:
+    def __init__(self, db: DB, rdap, scores):
+        self.db, self.rdap, self.scores = db, rdap, scores
+
+    # ---------------------------------------------------------------- what to look up later
+    def note_skipped(self, rows: list[dict]) -> int:
+        """Remember some of the names on today's list that weren't bought, evenly across the score bands."""
+        have = {r["domain"] for r in self.db.q("SELECT domain FROM outcomes UNION SELECT domain FROM portfolio")}
+        took: dict[int, int] = defaultdict(int)
+        now, n = utcnow(), 0
+        for r in rows:
+            b = band_of(r.get("score"))
+            if took[b] >= PER_BAND or r["domain"] in have or r.get("status") not in ("available", "pending_delete"):
+                continue
+            took[b] += 1
+            start = max(now, parse_dt(r["drop_day"])) if r.get("drop_day") else now
+            self.db.x("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at) VALUES (?,?,?,'skipped',?)",
+                      (r["domain"], now.isoformat(), r.get("score"), (start + LATER).isoformat()))
+            n += 1
+        return n
+
+    def note_lost(self) -> int:
+        """Names requested in the last month without success, once the requests have stopped."""
+        now, n = utcnow(), 0
+        for r in self.db.q(
+                "SELECT domain, MIN(at) first, MAX(at) last, COUNT(*) tries, SUM(status='caught') won FROM attempts "
+                "WHERE at > ? AND registrar NOT IN ('dryrun', '-') AND COALESCE(error_code, '') != 'LIMIT' "
+                "GROUP BY domain HAVING won = 0 AND last < ?",
+                ((now - timedelta(days=30)).isoformat(), (now - timedelta(minutes=20)).isoformat())):
+            old = self.db.one("SELECT reason FROM outcomes WHERE domain=?", (r["domain"],))
+            if old and old["reason"] == "lost":
+                continue
+            score = self.db.one("SELECT score FROM domain_scores WHERE domain=?", (r["domain"],))
+            check = max(now, parse_dt(r["last"]) + SOON).isoformat()
+            self.db.x("INSERT INTO outcomes(domain, added_at, score, reason, tries, check_at) VALUES (?,?,?,'lost',?,?) "
+                      "ON CONFLICT(domain) DO UPDATE SET added_at=excluded.added_at, reason='lost', tries=excluded.tries, "
+                      "check_at=excluded.check_at, checks=0, result=NULL",
+                      (r["domain"], r["first"], score["score"] if score else None, r["tries"], check))
+            n += 1
+        return n
+
+    # ---------------------------------------------------------------- looking them up
+    def _gap(self, domain: str, created: datetime) -> float | None:
+        """Seconds from the moment someone registered the name to our first request for it: negative when we were
+        already asking. None when the registry gives only a date."""
+        if (created.hour, created.minute, created.second) == (0, 0, 0):
+            return None
+        sent = [parse_dt(r["at"]) - timedelta(milliseconds=r["ms"] or 0) for r in self.db.q(
+            "SELECT at, ms FROM attempts WHERE domain=? AND registrar NOT IN ('dryrun', '-') "
+            "AND COALESCE(error_code, '') != 'LIMIT' ORDER BY id LIMIT 1", (domain,))]
+        return round((sent[0] - created).total_seconds(), 2) if sent else None
+
+    async def look(self, row: dict) -> None:
+        now, checks = utcnow(), row["checks"] + 1
+        new: dict = {"checked_at": now_iso(), "checks": checks, "check_at": None}
+        try:
+            st = await self.rdap.lookup_any(row["domain"])
+        except Exception:  # noqa: BLE001 - tomorrow, then give up; never counted
+            new["check_at"] = (now + timedelta(days=1)).isoformat() if checks < 5 else None
+            self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), row["domain"]))
+            return
+        began = parse_dt(row["added_at"]) - timedelta(days=5)
+        if self.db.one("SELECT 1 FROM portfolio WHERE domain=?", (row["domain"],)):
+            new["result"] = "ours"
+        elif st.stage.value == "available":
+            new["result"] = "free"
+        elif st.registered and st.registered >= began:
+            ns = " ".join(st.nameservers or []).lower()
+            new.update(result="taken", registered_at=st.registered.isoformat(), registrar=st.registrar or "",
+                       for_sale=int(any(p in ns for p in FOR_SALE_NS)))
+            if row["reason"] == "lost":
+                new["gap"] = self._gap(row["domain"], st.registered)
+        elif st.registered:
+            new["result"] = "kept"  # the owner renewed it after all
+        if row["reason"] == "lost" and checks == 1:  # once more in three weeks: is it for sale?
+            new["check_at"] = (now + LATER).isoformat()
+        self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), row["domain"]))
+
+    async def run(self, limit: int = 60) -> int:
+        self.note_lost()
+        rows = self.db.q("SELECT * FROM outcomes WHERE check_at IS NOT NULL AND check_at <= ? ORDER BY reason, check_at "
+                         "LIMIT ?", (utcnow().isoformat(), limit))
+        sem = asyncio.Semaphore(3)
+
+        async def one(r):
+            async with sem:
+                await self.look(r)
+        await asyncio.gather(*(one(r) for r in rows))
+        return len(rows)
+
+    async def loop(self) -> None:
+        while True:
+            await asyncio.sleep(120)
+            try:
+                await self.run()
+            except Exception:  # noqa: BLE001
+                log.exception("results loop failed")
+            await asyncio.sleep(780)
+
+    # ---------------------------------------------------------------- the report
+    def registrars(self, days: int) -> list[dict]:
+        since = (utcnow() - timedelta(days=days)).isoformat()
+        where = "at > ? AND registrar NOT IN ('dryrun', '-') AND COALESCE(error_code, '') != 'LIMIT'"
+        out = self.db.q(
+            f"SELECT registrar, COUNT(*) requests, COUNT(DISTINCT domain) names, SUM(status='caught') caught, "
+            f"SUM(status='taken') taken, SUM(status='rate_limited') rate_limited, SUM(status='error') errors, "
+            f"SUM(status='timeout') timeouts, AVG(ms) ms FROM attempts WHERE {where} GROUP BY registrar "
+            f"ORDER BY caught DESC, names DESC", (since,))
+        why = defaultdict(list)
+        for r in self.db.q(f"SELECT registrar, status, MAX(message) message, COUNT(*) n FROM attempts WHERE {where} "
+                           "AND status IN ('error', 'rate_limited', 'timeout') GROUP BY registrar, status, error_code "
+                           "ORDER BY n DESC", (since,)):
+            if len(why[r["registrar"]]) < 3:
+                why[r["registrar"]].append({"status": r["status"], "message": r["message"], "n": r["n"]})
+        for r in out:
+            r["ms"] = round(r["ms"]) if r["ms"] is not None else None
+            r["why"] = why[r["registrar"]]
+        return out
+
+    def bands(self) -> list[dict]:
+        out = [{"band": band_name(i), "from": lo, "checked": 0, "taken": 0, "for_sale": 0, "waiting": 0}
+               for i, (lo, _) in enumerate(BANDS)]
+        for r in self.db.q("SELECT score, result, for_sale FROM outcomes WHERE reason='skipped'"):
+            b = out[band_of(r["score"])]
+            if r["result"] is None:
+                b["waiting"] += 1
+            elif r["result"] in ("free", "taken"):
+                b["checked"] += 1
+                b["taken"] += r["result"] == "taken"
+                b["for_sale"] += bool(r["for_sale"])
+        for b in out:
+            b["rate"] = round(100 * b["taken"] / b["checked"], 1) if b["checked"] else None
+        return out
+
+    def advice(self, bands: list[dict], minimum: float) -> dict:
+        """What the look-ups say about the auto-buy minimum. Says so when there is too little to go on."""
+        have = [b for b in bands if b["checked"] >= ENOUGH]
+        if len(have) < 2:
+            return {"level": "wait", "text": f"Not enough results yet. DropCatch looks names up three weeks after it "
+                    f"lists them and needs {ENOUGH} in at least two score bands."}
+        at = next((b for b in have if b["from"] <= minimum), have[-1])  # the band your minimum falls in, or the next one
+        below = [b for b in have if b["from"] < at["from"]]
+        if not at["rate"]:
+            return {"level": "ok", "text": f"Almost nobody registered the names scoring {at['band']} that you skipped, so "
+                    "there is no reason to lower your minimum."}
+        close = [b for b in below if b["rate"] >= 0.9 * at["rate"]]
+        if close:
+            b = close[0]
+            return {"level": "lower", "minimum": b["from"], "text": f"Skipped names scoring {b['band']} were registered by "
+                    f"others about as often as those scoring {at['band']} ({b['rate']:g}% against {at['rate']:g}%). "
+                    f"A lower minimum would catch more names other buyers want."}
+        return {"level": "ok", "text": f"Skipped names scoring {at['band']} were registered by others more often than lower "
+                f"ones ({at['rate']:g}% against {below[0]['rate']:g}%), so your minimum of {minimum:g} makes sense." if below
+                else f"Your minimum of {minimum:g} is at the bottom of what has been checked."}
+
+    def losses(self, limit: int = 200) -> list[dict]:
+        return self.db.q("SELECT domain, score, tries, result, registered_at, registrar, for_sale, gap, added_at, checked_at "
+                         "FROM outcomes WHERE reason='lost' ORDER BY added_at DESC LIMIT ?", (limit,))
+
+    def report(self, days: int = 90) -> dict:
+        bands = self.bands()
+        minimum = float(self.scores.settings().get("min_score") or 95)
+        lost = self.losses()
+        gaps = [r["gap"] for r in lost if r["gap"] is not None]
+        return {"days": days, "registrars": self.registrars(days), "losses": lost, "bands": bands, "minimum": minimum,
+                "advice": self.advice(bands, minimum),
+                "late": sum(g > 0 for g in gaps), "in_time": sum(g <= 0 for g in gaps),
+                "median_gap": sorted(gaps)[len(gaps) // 2] if gaps else None}

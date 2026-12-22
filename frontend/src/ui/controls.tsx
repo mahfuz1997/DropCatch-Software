@@ -184,7 +184,7 @@ export function Figure({ label, value, tone, tip, loud, loading, className, big 
     <div title={tip} className={cn("min-w-0 flex-1 overflow-hidden rounded-[1.75rem] border px-6 py-4 shadow-panel sm:min-w-36", loud ? "tile-pop sm:flex-[1.35]" : "border-line bg-panel", className)}>
       <div className={cn("truncate font-medium", loud ? "opacity-75" : "text-ink-2")}>{label}</div>
       <div className="@container"><div style={{ fontSize: `min(${big ? 4.25 : 2.5}rem, ${Math.floor(155 / chars)}cqw)` }} className={cn("num mt-0.5 truncate leading-[1.15] font-[650] tracking-[-0.05em]", big && "leading-[1.05]", !loud && tone && value ? TEXT[tone] : "")}>
-        {loading ? <Skeleton className="my-2 h-7 w-20" /> : typeof value === "number" ? <NumberFlow value={value} locales="en-US" /> : value}
+        {loading ? <Skeleton className="my-2 h-7 w-20" /> : typeof value === "number" ? <NumberFlow value={value} locales="en-US" /> : <span className="inline-block py-[0.2em]">{value}</span>}
       </div></div>
     </div>
   );

@@ -6,10 +6,12 @@ import { Button, Field, Input, Section, Skeleton, spring, Tick } from "@/ui/cont
 import { useDraft } from "@/ui/list";
 import { queryClient } from "@/lib/api";
 import { useState } from "react";
+import { SpendingFields } from "@/ui/spending";
+import { UpdateStatus } from "@/ui/update";
 
 const CONTACT = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone", "+1.5555550100"], ["address1", "Address"], ["address2", "Address, second line"], ["city", "City"], ["state", "State or province"], ["postal_code", "Postal code"], ["country", "Country", "2 letters, such as US"]];
-const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"]];
-const GROUPS = ["contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window"];
+const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"]];
+const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window"];
 export default function SettingsPage() {
   const { data } = useData("/api/settings"), [gen, setGen] = useState(0);
   if (!data) return <><PageHead title="Settings" /><Skeleton className="h-64" /><Skeleton className="h-64" /></>;
@@ -31,6 +33,9 @@ function Form({ data, again }: { data: any; again: () => void }) {
   return (
     <>
       <PageHead title="Settings" />
+      <Section title="Updates" sub="New versions come from this project's GitHub releases. Your data, accounts and settings are kept."><UpdateStatus />
+        <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3"><Tick checked={!!d.updates.check} onChange={(check) => g("updates", { check })}>Look for new versions every few hours</Tick><Tick checked={!!d.updates.auto} onChange={(auto) => g("updates", { auto })} tip="Only when no race or window is running or due within the hour. DropCatch closes for a few seconds and starts again in the tray.">Install them by itself when nothing is about to drop</Tick></div></Section>
+      <Section title="Spending limits" sub="Hold back what DropCatch buys by itself: auto-register, scheduled windows and races. A name you register with the Register button is still bought. Days and months are UTC."><SpendingFields d={d.spending} set={(p) => g("spending", p)} /></Section>
       <Section title="Registrant contact" sub="Sent with each registration by registrars that ask for it: Namecheap, GoDaddy, Gandi and Route 53."><div className={grid}>{CONTACT.map(([k, l, hint]) => inp("contact", k, l, { ph: hint }))}</div></Section>
       <Section title="Alerts" sub="Sent by email and Telegram."><div className="flex flex-wrap gap-x-8 gap-y-3">{EVENTS.map(([k, l]) => <Tick key={k} checked={!!d.notify[k]} onChange={(v) => g("notify", { [k]: v })}>{l}</Tick>)}</div></Section>
       <Section title="Email" sub="Any SMTP server. For Gmail use smtp.gmail.com, port 587 and an app password." action={<Button onClick={async () => { await save(); await api("/api/settings/test-email", { method: "POST" }); await done(); toast.success("Test email sent"); }}>Send a test</Button>}>

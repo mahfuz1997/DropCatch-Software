@@ -159,6 +159,9 @@ def listen_for_show(show) -> None:
 
 # ---------------------------------------------------------------- main
 def main() -> None:
+    if sys.argv[1:2] == ["--apply-update"] and len(sys.argv) == 3:  # started by the old version: see updates.py
+        from .updates import apply
+        sys.exit(apply(sys.argv[2]))
     db = str(data_dir() / "dropcatch.db")
     args = sys.argv[1:]
     background = args in (["--background"], ["--no-browser"])
@@ -189,7 +192,10 @@ def main() -> None:
     import uvicorn
 
     from .web.app import create_app
-    server = uvicorn.Server(uvicorn.Config(create_app(db), host="127.0.0.1", port=port,
+    from .updates import started as update_worked
+    app = create_app(db)
+    updater = app.state.svc.updates
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
                                           log_level="warning", log_config=None))
     thread = threading.Thread(target=server.run, name="console", daemon=True)
     thread.start()
@@ -197,6 +203,7 @@ def main() -> None:
     def ready() -> bool:
         for _ in range(150):
             if ours(port):
+                update_worked()
                 return True
             if not thread.is_alive():
                 return False
@@ -208,7 +215,7 @@ def main() -> None:
         thread.join(10)
 
     if has_app_window():
-        run_window(url, background, ready, server)
+        run_window(url, background, ready, server, updater)
         return finish()
 
     # ---- fallbacks: tray + browser, or a plain console
@@ -218,6 +225,12 @@ def main() -> None:
         tray = make_tray(url, open_console, lambda: setattr(server, "should_exit", True), "Open console")
     except Exception as e:  # noqa: BLE001  no tray available (no desktop, or not Windows)
         log.info("no system tray (%s); running without one", e)
+
+    def quit_for_update() -> None:
+        server.should_exit = True
+        if tray is not None:
+            tray.stop()
+    updater.quit = quit_for_update
 
     if tray is None:
         if not windowless:
@@ -274,7 +287,7 @@ LOADING = """<!doctype html><meta charset="utf-8"><body style="margin:0;height:1
 place-items:center;background:#0a0c10;font:15px system-ui,sans-serif;color:#8b93a3">Starting DropCatch…</body>"""
 
 
-def run_window(url: str, background: bool, ready, server) -> None:
+def run_window(url: str, background: bool, ready, server, updater) -> None:
     import webview
 
     webview.settings["ALLOW_DOWNLOADS"] = True
@@ -291,6 +304,8 @@ def run_window(url: str, background: bool, ready, server) -> None:
         state["quitting"] = True
         server.should_exit = True
         window.destroy()
+
+    updater.quit = quit_app
 
     def on_closing():
         if state["quitting"] or state["tray"] is None:

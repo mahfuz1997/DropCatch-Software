@@ -28,6 +28,10 @@ from ..registrars.base import Note
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..namebio import NameBioService
+from ..clock import Clock
+from ..money import Portfolio, Spending
+from ..results import Results
+from ..updates import Updater
 from ..feeds import FeedService
 from .. import geo as GEO
 from ..geo import GeoService
@@ -59,13 +63,20 @@ class Services:
         self.geo = GeoService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
         self.words = WORDS.WordService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
         self.namebio = NameBioService(db, self.scores)
+        self.clock = Clock()
+        self.spending = Spending.of(db)
+        self.portfolio = Portfolio(db, self.rdap, self.notifier)
+        self.results = self.drops.results = Results(db, self.rdap, self.scores)
+        self.updates = Updater(db, self.notifier)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
+        self.spending.backfill()
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
                                                          self.drops, self.closeouts, self.geo, self.words,
-                                                         self.namebio)]
+                                                         self.namebio, self.clock, self.portfolio, self.results,
+                                                         self.updates)]
 
     async def stop(self):
         for t in self.tasks:
@@ -179,6 +190,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             "alerts_24h": c("SELECT COUNT(*) n FROM alerts WHERE at >= ?",
                             ((utcnow() - timedelta(days=1)).isoformat(),)),
             "accounts": len(db.accounts(enabled_only=True)),
+            "clock": svc.clock.status(),
+            "spending": {**svc.spending.config(), **svc.spending.totals()},
+            "renewals": c("SELECT COUNT(*) n FROM portfolio WHERE status='owned' AND expires <= ?",
+                          ((utcnow() + timedelta(days=30)).isoformat(),)),
+            "update": {k: v for k, v in svc.updates.state().items() if k not in ("notes", "asset")},
             "switches": {k: db.setting(k) for k in ("schedule_enabled", "watch_enabled", "price_enabled")},
         }
 
@@ -475,7 +491,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/watches/{wid}/register")
     async def register_watch(wid: int):
         try:
-            return await svc.watcher.register_now(wid)
+            return await svc.watcher.register_now(wid, manual=True)
         except KeyError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -556,10 +572,95 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         db.x("DELETE FROM lookups")
         return {"ok": True}
 
+    # ------------------------------------------------------------------ money, portfolio, results, clock, updates
+    def spending_ok(v: dict) -> dict:
+        try:
+            nums = {k: max(0.0, float(v[k] or 0)) for k in ("names_day", "max_day", "max_month", "usual_price")}
+            if not all(n < 1e9 for n in nums.values()):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, "limits must be numbers") from e
+        return {"stopped": bool(v.get("stopped")), "limits": bool(v.get("limits")), **nums}
+
+    @app.post("/api/spending/stop")
+    async def spending_stop(body: dict = Body(...)):
+        db.set_setting("spending", {**db.setting("spending"), "stopped": bool(body.get("stopped", True))})
+        svc.spending.fresh()
+        return {"ok": True}
+
+    @app.get("/api/portfolio")
+    def portfolio_get():
+        rows = svc.portfolio.rows()
+        return _fast_json({"rows": rows, "summary": svc.portfolio.summary(rows)})
+
+    @app.post("/api/portfolio")
+    def portfolio_add(body: dict = Body(...)):
+        names, bad = clean(lines(body.get("domains", "")))
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        cost = body.get("cost")
+        try:
+            cost = float(cost) if cost not in (None, "") else None
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, "the price must be a number") from e
+        return {"added": svc.portfolio.add(names, str(body.get("registrar") or ""), cost), "skipped": bad}
+
+    @app.patch("/api/portfolio/{pid}")
+    def portfolio_edit(pid: int, body: dict = Body(...)):
+        try:
+            svc.portfolio.edit(pid, body)
+        except KeyError as e:
+            raise HTTPException(404, "no such name") from e
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/portfolio/{pid}/check")
+    async def portfolio_check(pid: int):
+        try:
+            return await svc.portfolio.refresh(pid)
+        except KeyError as e:
+            raise HTTPException(404, "no such name") from e
+
+    @app.delete("/api/portfolio/{pid}")
+    def portfolio_del(pid: int):
+        db.x("DELETE FROM portfolio WHERE id=?", (pid,))
+        return {"ok": True}
+
+    @app.get("/api/results")
+    def results_get(days: int = 90):
+        return svc.results.report(max(1, min(days, 3650)))
+
+    @app.post("/api/clock")
+    async def clock_check():
+        await svc.clock.measure()
+        return svc.clock.status()
+
+    @app.get("/api/updates")
+    def updates_get():
+        return svc.updates.state()
+
+    @app.post("/api/updates/check")
+    async def updates_check():
+        return await svc.updates.check()
+
+    @app.post("/api/updates/install")
+    async def updates_install():
+        try:
+            svc.updates.start()
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        return svc.updates.state()
+
+    @app.post("/api/updates/seen")
+    async def updates_seen():
+        svc.updates.seen()
+        return {"ok": True}
+
     # ------------------------------------------------------------------ settings
     @app.get("/api/settings")
     def get_settings():
-        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists", "closeouts"))}
+        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists", "closeouts", "update_", "portfolio_"))}
         for k in ("smtp", "sedo", "godaddy_auctions", "telegram"):
             s[k] = mask(s[k])
         return s
@@ -567,12 +668,15 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.put("/api/settings")
     async def put_settings(body: dict = Body(...)):
         for k, v in body.items():
-            if k not in db.all_settings() or k.startswith(("feed_", "droplists", "closeouts")):
+            if k not in db.all_settings() or k.startswith(("feed_", "droplists", "closeouts", "update_", "portfolio_")):
                 continue
             old = db.setting(k)
             if isinstance(v, dict) and isinstance(old, dict):
                 v = unmask(v, old)
+            if k == "spending":
+                v = spending_ok({**old, **v})
             db.set_setting(k, v)
+            svc.spending.fresh()
             if k == "contact":
                 svc.pool.invalidate()
         return {"ok": True}

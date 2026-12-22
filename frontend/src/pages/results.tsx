@@ -1,0 +1,52 @@
+import { Trophy } from "lucide-react";
+import { toast } from "sonner";
+import { PageHead } from "@/shell";
+import { api, refresh, useData } from "@/lib/api";
+import { useFilters } from "@/lib/store";
+import { ago, cn, int } from "@/lib/util";
+import { Button, confirm, Empty, Panel, Section, Select, Stats, Tip } from "@/ui/controls";
+import { DomainName, ScoreBadge, Status, Tag } from "@/ui/domain";
+import { useLabels } from "@/ui/list";
+import { type Col, DataTable } from "@/ui/table";
+
+const secs = (g: number) => { const a = Math.abs(g); return a < 10 ? `${a.toFixed(1)} s` : a < 120 ? `${Math.round(a)} s` : a < 7200 ? `${Math.round(a / 60)} min` : `${Math.round(a / 3600)} h`; };
+export default function Results() {
+  const [f, set] = useFilters("results", { days: "90" }), { data } = useData(`/api/results?days=${f.days}`, 30_000), label = useLabels(), regs: any[] = data?.registrars ?? [], lost: any[] = data?.losses ?? [];
+  const caught = regs.reduce((n, r) => n + r.caught, 0), adv = data?.advice;
+  const rc: Col[] = [
+    { id: "registrar", head: "Registrar", w: "minmax(150px,1fr)", sort: (r) => label(r.registrar), cell: (r) => <b className="font-semibold">{label(r.registrar)}</b> },
+    { id: "names", head: "Names tried", w: "104px", first: -1, sort: (r) => r.names, cell: (r) => <span className="num">{int(r.names)}</span> },
+    { id: "caught", head: "Caught", w: "84px", first: -1, sort: (r) => r.caught, cell: (r) => <span className={cn("num font-semibold", r.caught ? "text-ok" : "text-ink-3")}>{int(r.caught)}</span> },
+    { id: "requests", head: "Requests", w: "92px", first: -1, sort: (r) => r.requests, cell: (r) => <span className="num text-ink-2">{int(r.requests)}</span> },
+    { id: "ms", head: "Answer time", tip: "Average time the registrar took to answer", w: "108px", sort: (r) => r.ms, cell: (r) => <span className="num text-ink-2">{r.ms === null ? "–" : `${int(r.ms)} ms`}</span> },
+    { id: "refused", head: "Problems", tip: "Requests refused for a limit, an account problem or no answer. Taken names aren't counted.", w: "92px", first: -1, sort: (r) => (r.errors + r.rate_limited + r.timeouts) / r.requests, cell: (r) => { const p = (100 * (r.errors + r.rate_limited + r.timeouts)) / r.requests; return <span className={cn("num", p > 20 ? "text-bad" : p > 0 ? "text-warn" : "text-ink-3")}>{p > 0 && p < 1 ? "<1" : Math.round(p)}%</span>; } },
+    { id: "why", head: "Most common problem", w: "minmax(220px,2fr)", cell: (r) => r.why.length ? <Tip text={<span className="block space-y-1">{r.why.map((w: any, i: number) => <span key={i} className="block">{int(w.n)}× {w.message || w.status}</span>)}</span>}><span className="block truncate text-ink-2">{r.why[0].message || r.why[0].status}</span></Tip> : <span className="text-ink-3">None</span> },
+  ];
+  const lc: Col[] = [
+    { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{!!r.for_sale && <Tag tone="info">For sale</Tag>}</DomainName> },
+    { id: "score", head: "Score", w: "76px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
+    { id: "result", head: "What happened", w: "150px", sort: (r) => r.result, cell: (r) => <Status s={r.result ?? "checking"} /> },
+    { id: "registrar", head: "Went to", tip: "The registrar it was registered through", w: "minmax(150px,1fr)", sort: (r) => r.registrar, cell: (r) => <span className="truncate text-ink-2">{r.registrar || "–"}</span> },
+    { id: "gap", head: "Your first request", tip: "Compared with the second the registry says it was registered", w: "168px", sort: (r) => r.gap, cell: (r) => r.gap === null ? <span className="text-ink-3">–</span> : <span className={cn("num", r.gap > 0 ? "text-bad" : "text-ink-2")}>{secs(r.gap)} {r.gap > 0 ? "too late" : "before"}</span> },
+    { id: "tries", head: "Requests", w: "92px", first: -1, sort: (r) => r.tries, cell: (r) => <span className="num text-ink-2">{int(r.tries)}</span> },
+    { id: "when", head: "When", w: "104px", first: -1, sort: (r) => r.added_at, cell: (r) => <span className="num text-ink-2">{ago(r.added_at)}</span> },
+  ];
+  return (
+    <>
+      <PageHead title="Results" sub="Which registrars catch names, how close you were on the ones you lost, and whether your minimum score is right."><Select plain prefix="Registrars over" value={f.days} onChange={(days) => set({ days })} options={[["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "a year"]]} /></PageHead>
+      <Stats loading={!data} items={[{ label: "Caught", value: caught, tone: "ok" }, { label: "Lost", value: lost.filter((r) => r.result === "taken").length }, { label: "Asked too late", value: data?.late ?? 0, tone: "bad", tip: "Someone had the name before your first request" }, { label: "Asked in time, lost", value: data?.in_time ?? 0, tone: "warn", tip: "Your requests were already running; another registrar was faster" }]} />
+      <Section title="Is your minimum score right?" sub="Three weeks after a name was on your lists and not bought, DropCatch asks the registry whether someone else registered it.">
+        <div className="grid items-center gap-x-12 gap-y-5 lg:grid-cols-2">
+          <div className="space-y-3">{(data?.bands ?? []).map((b: any) => <div key={b.band} className="grid grid-cols-[5rem_1fr_9.5rem] items-center gap-3"><span className="num font-medium">{b.band}</span>
+            <span className="h-2.5 overflow-hidden rounded-full bg-line"><i className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${b.rate ?? 0}%` }} /></span>
+            <span className="num text-right text-ink-2">{b.checked ? <><b className="font-semibold text-ink">{b.rate}%</b> of {b.checked} taken</> : b.waiting ? `${b.waiting} waiting` : "none yet"}</span></div>)}</div>
+          <div><p className={cn("text-lg font-medium", adv?.level === "lower" && "text-warn")}>{adv?.text}</p>
+            {adv?.level === "lower" && <Button className="mt-3" onClick={async () => { if (!(await confirm({ title: `Set your minimum to ${adv.minimum}?`, body: "Names scoring this or more can then be bought automatically where auto-buy is on. Your spending limits still apply.", action: `Use ${adv.minimum}` }))) return; await api("/api/score/settings", { method: "PUT", body: { min_score: adv.minimum } }); await refresh("/api/results", "/api/score", "/api/drops"); toast.success(`Minimum score is now ${adv.minimum}`); }}>Use {adv.minimum}</Button>}
+            <p className="mt-2 text-ink-3">Being registered shows that someone wanted the name, not that it sells.</p></div>
+        </div>
+      </Section>
+      <Panel className="flex flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Registrars</h2><DataTable loading={!data} id="results-reg" className={regs.length ? "" : "min-h-64"} cols={rc} rows={regs} rowKey={(r) => r.registrar} empty={<Empty icon={Trophy} title="No requests yet">Dry-run requests aren't counted.</Empty>} /></Panel>
+      <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Names you didn't get</h2><DataTable loading={!data} id="results-lost" className="flex-1" cols={lc} rows={lost} rowKey={(r) => r.domain} empty={<Empty icon={Trophy} title="Nothing lost">Names you raced for and didn't get are looked up here an hour later.</Empty>} /></Panel>
+    </>
+  );
+}

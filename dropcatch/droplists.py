@@ -109,6 +109,7 @@ class DropListService:
     def __init__(self, db: DB, scores, watcher, notifier: Notifier, rdap):
         self.db, self.scores, self.watcher, self.notifier, self.rdap = db, scores, watcher, notifier, rdap
         self.running = False
+        self.results = None  # set by the app: remembers names that weren't bought (results.py)
         self._daily_from_now_on()
 
     # ---------------------------------------------------------------- settings
@@ -285,7 +286,7 @@ class DropListService:
             limit = self.auto_min()
             for r in rows:
                 if r["kind"] == "dropped" and r["status"] == "available" and r["score"] >= limit:
-                    res = await self.register(r["domain"], reg, min_score=limit)
+                    res = await self.register(r["domain"], reg, min_score=limit, manual=False)
                     r["status"] = res.get("status", r["status"])
                     bought += r["status"] == "secured"
         if cfg["watch_expiring"]:
@@ -300,7 +301,8 @@ class DropListService:
                 watched = self.watcher.add(names, 60, reg, mode="notify")
         return bought, watched
 
-    async def register(self, domain: str, registrar: str, min_score: float | None = 0) -> dict:
+    async def register(self, domain: str, registrar: str, min_score: float | None = 0,
+                       manual: bool = True) -> dict:
         """Register a free name now through Auto-register, so every attempt is logged and emailed like the rest.
 
         min_score 0 is your own click: no score gate. The daily run passes your auto-register minimum."""
@@ -308,7 +310,7 @@ class DropListService:
         w = self.db.one("SELECT id FROM watches WHERE domain=?", (domain.lower(),))
         if not w:
             return {"ok": False, "status": "unknown", "message": "not a domain name"}
-        await self.watcher.check(w["id"])
+        await self.watcher.check(w["id"], manual)
         w = self.db.one("SELECT status, note FROM watches WHERE id=?", (w["id"],))
         self._mark(domain, w["status"])
         return {"ok": w["status"] == "secured", "status": w["status"], "message": w["note"] or ""}
@@ -381,6 +383,8 @@ class DropListService:
             await count_rows(self.rdap, [r for r in soonest if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
             bought, watched = await self._act(rows, cfg)
             followed = await self.follow_up()
+            if self.results and not imported:
+                self.results.note_skipped(rows)
             free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
             state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),
                          free=len(free), bought=bought, watched=watched, followed=followed, rows=rows, sources=report,

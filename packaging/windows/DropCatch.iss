@@ -49,5 +49,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 [Run]
 Filename: "{app}\DropCatch.exe"; Description: "Start DropCatch now"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+; Files that updates from inside the app added.
+Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\*.txt"
+Type: files; Name: "{app}\*.exe"
+
 ; Your data (%APPDATA%\DropCatch) is left in place on uninstall, so a reinstall keeps
 ; your accounts and history. Delete that folder by hand to remove it.

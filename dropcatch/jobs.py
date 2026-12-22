@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timedelta
 
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
 from .lifecycle import Stage
+from .money import BLOCKED, Spending
 from .names import clean, normalize
 from .notify import Notifier
 from .rdap import RdapClient
@@ -183,6 +185,7 @@ STAGE_TO_STATUS = {
 # timed-out attempts never count. A name is "lost" only when the registry shows someone else has it.
 MAX_REJECTIONS = 5
 RETRY_FREE_SECONDS = 10
+RETRY_HELD_SECONDS = 60  # held back by your spending limits or the stop button
 TRANSIENT = (TAKEN, RATE_LIMITED, TIMEOUT)
 STOPPED = ("secured", "lost", "needs_attention")
 
@@ -232,16 +235,16 @@ class Watcher:
             return f"score {score} is below your minimum {limit:g}: not auto-registered"
         return None
 
-    async def check(self, wid: int) -> None:
+    async def check(self, wid: int, manual: bool = False) -> None:
         if wid in self._busy:
             return
         self._busy.add(wid)
         try:
-            await self._check(wid)
+            await self._check(wid, manual)
         finally:
             self._busy.discard(wid)
 
-    async def _check(self, wid: int) -> None:
+    async def _check(self, wid: int, manual: bool = False) -> None:
         w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
         if not w or w["status"] in ("secured", "lost"):
             return
@@ -280,7 +283,7 @@ class Watcher:
             fields["next_check"] = (now + timedelta(seconds=RETRY_FREE_SECONDS)).isoformat()
             self.db.update("watches", wid, **fields)
             if auto:
-                await self.register_now(wid)
+                await self.register_now(wid, manual)
             elif not w["notified"]:
                 self.db.update("watches", wid, notified=1)
                 await self.notifier.send("available", f"{w['domain']} is available",
@@ -302,11 +305,27 @@ class Watcher:
         except (KeyError, ValueError) as e:
             log.warning("could not arm window for %s: %s", w["domain"], e)
 
-    async def register_now(self, wid: int) -> dict:
+    async def _held(self, w: dict, why: str) -> dict:
+        """Free, but your limits or the stop button hold it back: tell you once, look again every minute."""
+        full = Spending.of(self.db).why_not(w["domain"], self.pool.get(w["registrar"]), waiting=False)
+        self.db.update("watches", w["id"], status="available", note=f"not bought: {why}",
+                       next_check=(utcnow() + timedelta(seconds=RETRY_HELD_SECONDS if full else RETRY_FREE_SECONDS)).isoformat())
+        if full and not w["notified"]:
+            self.db.update("watches", w["id"], notified=1)
+            await self.notifier.send("available", f"{w['domain']} is available, not bought",
+                                     f"{w['domain']} is free to register, but DropCatch held back: {why}. Press Register "
+                                     f"in the app to buy it anyway, or change the limits under Settings.")
+        return {"ok": False, "message": why}
+
+    async def register_now(self, wid: int, manual: bool = False) -> dict:
+        """manual: you pressed Register, so the spending limits don't apply (the stop button still does)."""
         w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
         if not w:
             return {"ok": False, "message": "not found"}
         reg = self.pool.get(w["registrar"])
+        spending = Spending.of(self.db)
+        if why := spending.why_not(w["domain"], reg, manual):
+            return await self._held(w, why)
         if w["max_price"] is not None:
             chk = await reg.check(w["domain"])
             if chk.price is not None and chk.price > w["max_price"]:
@@ -314,9 +333,12 @@ class Watcher:
                 self.db.update("watches", wid, status="available", note=msg)
                 return {"ok": False, "message": msg}
         self.db.update("watches", wid, status="registering")
-        res = await reg.register(w["domain"], coupon=w.get("coupon"))
+        t = time.monotonic()
+        res = await spending.buy(w["domain"], reg, w.get("coupon"), manual, "watch")
+        if res.error_code == BLOCKED:
+            return await self._held(w, res.message)
         self.db.log_attempt("watch", wid, w["domain"], reg.key, res.status, res.error_code, res.http_status,
-                            res.message)
+                            res.message, round((time.monotonic() - t) * 1000))
         if res.status == CAUGHT:
             self.db.update("watches", wid, status="secured", note=res.message)
             await self.notifier.send("caught", f"Secured {w['domain']}",

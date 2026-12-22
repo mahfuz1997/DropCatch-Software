@@ -24,6 +24,12 @@ Where your data is kept
 Back up dropcatch.db to keep your accounts, watches and history. It holds your
 registrar API keys, so keep the backup private.
 
+Updating
+  When a new version is out, an Update button appears at the top of the window.
+  Press it, then "Install and restart". Your data is kept, and backed up first
+  in the "backups" folder next to dropcatch.db. If something goes wrong the old
+  version is put back; details are in update.log in the data folder.
+
 Sales statistics (optional)
   Put keyword or extension sales-stats CSVs (for example NameBio's stats files)
   in a "sales" folder next to DropCatch.exe or next to dropcatch.db. They are

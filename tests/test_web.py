@@ -129,3 +129,26 @@ def test_check_records_lookup_history(client):
     assert h["rows"][0]["domain"] == "free-one.com"
     assert client.delete("/api/lookups", headers=H).status_code == 200
     assert client.get("/api/lookups").json()["stats"]["lookups"] == 0
+
+
+def test_spending_portfolio_results_and_updates_over_http(client):
+    login(client)
+    s = client.get("/api/summary").json()
+    assert s["spending"]["names_day"] == 10 and s["update"]["current"] and s["clock"]["wrong"] is False
+    assert client.put("/api/settings", json={"spending": {"names_day": "lots"}}, headers=H).status_code == 400
+    assert client.put("/api/settings", json={"spending": {"names_day": 4}}, headers=H).status_code == 200
+    client.post("/api/spending/stop", json={"stopped": True}, headers=H)
+    s = client.get("/api/summary").json()["spending"]
+    assert s["stopped"] and s["names_day"] == 4 and s["max_day"] == 200
+    assert client.post("/api/portfolio", json={"domains": "mine: Good.com, 2 other.net", "cost": "9.5"}, headers=H).json()["added"] == 2
+    p = client.get("/api/portfolio").json()
+    assert p["summary"]["owned"] == 2 and p["summary"]["invested"] == 19
+    i = p["rows"][0]["id"]
+    assert client.patch(f"/api/portfolio/{i}", json={"cost": "abc"}, headers=H).status_code == 400
+    assert client.patch(f"/api/portfolio/{i}", json={"status": "sold", "sold_price": 100}, headers=H).status_code == 200
+    assert client.get("/api/portfolio").json()["summary"]["profit"] == 90.5
+    assert client.patch("/api/portfolio/999", json={}, headers=H).status_code == 404
+    assert client.get("/api/results").json()["advice"]["level"] == "wait"
+    assert "Python" in client.get("/api/updates").json()["blocked"]
+    assert client.post("/api/updates/install", headers=H).status_code == 409
+    assert not [k for k in client.get("/api/settings").json() if k.startswith(("update_", "portfolio_"))]

@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .clock import utcnow
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -59,6 +61,25 @@ CREATE TABLE IF NOT EXISTS attempts (
     registrar TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, http_status INTEGER, message TEXT);
 CREATE INDEX IF NOT EXISTS attempts_ref ON attempts(kind, ref_id, id);
 
+-- Every purchase the app made (never edited away: the spending limits count them) and the names you own.
+CREATE TABLE IF NOT EXISTS purchases (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, tld TEXT, at TEXT NOT NULL, registrar TEXT NOT NULL,
+    cost REAL NOT NULL DEFAULT 0, estimated INTEGER NOT NULL DEFAULT 0, source TEXT);
+CREATE INDEX IF NOT EXISTS purchases_at ON purchases(at);
+CREATE TABLE IF NOT EXISTS portfolio (
+    id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, registrar TEXT, registered_at TEXT, expires TEXT,
+    cost REAL, estimated INTEGER NOT NULL DEFAULT 0, renewal REAL, renewals REAL NOT NULL DEFAULT 0, asking REAL,
+    status TEXT NOT NULL DEFAULT 'owned',        -- owned|sold|gone
+    sold_price REAL, sold_at TEXT, score INTEGER, source TEXT, notes TEXT,
+    checked_at TEXT, registry TEXT, reminded INTEGER);
+-- Names you lost or skipped, looked up again later (results.py).
+CREATE TABLE IF NOT EXISTS outcomes (
+    domain TEXT PRIMARY KEY, added_at TEXT NOT NULL, score INTEGER, reason TEXT NOT NULL,   -- lost|skipped
+    tries INTEGER NOT NULL DEFAULT 0, check_at TEXT, checked_at TEXT, checks INTEGER NOT NULL DEFAULT 0,
+    result TEXT,                                  -- taken|free|kept|ours
+    registered_at TEXT, registrar TEXT, for_sale INTEGER, gap REAL);
+CREATE INDEX IF NOT EXISTS outcomes_due ON outcomes(check_at);
+
 CREATE TABLE IF NOT EXISTS lookups (
     id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, stage TEXT, expires TEXT,
     estimated_drop TEXT, confidence TEXT, source TEXT);
@@ -97,8 +118,15 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "contact": {},
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
-    "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True},
+    "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
+               "update": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
+    # What the app may buy by itself. usual_price stands in where a registrar doesn't report what it charged.
+    "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_month": 1000,
+                 "usual_price": 12},
+    "portfolio_started": False,
+    "updates": {"check": True, "auto": False},
+    "update_state": {},
     "scoring": {"gate": True, "min_score": 95},  # auto-buy only the very best; review the rest
     "droplists": {},
     "droplists_state": {},
@@ -115,7 +143,7 @@ SECRET_KEYS = {"password", "pat", "api_key", "secret_key", "api_secret", "api_to
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return utcnow().isoformat(timespec="milliseconds")
 
 
 def parse_dt(s: str | None) -> datetime | None:
@@ -144,7 +172,8 @@ class DB:
     # Columns added after a release: older databases get them on open.
     ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT"),
                      ("watches", "min_score", "REAL"), ("watches", "score", "INTEGER"),
-                     ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT")]
+                     ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT"),
+                     ("attempts", "ms", "INTEGER")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:
@@ -226,10 +255,10 @@ class DB:
 
     # ---- attempts ----
     def log_attempt(self, kind: str, ref_id: int | None, domain: str, registrar: str, status: str,
-                    error_code: str = "", http_status: int | None = None, message: str = "") -> None:
-        self.x("INSERT INTO attempts(kind, ref_id, at, domain, registrar, status, error_code, http_status, message) "
-               "VALUES (?,?,?,?,?,?,?,?,?)",
-               (kind, ref_id, now_iso(), domain, registrar, status, error_code, http_status, message[:500]))
+                    error_code: str = "", http_status: int | None = None, message: str = "", ms: int | None = None) -> None:
+        self.x("INSERT INTO attempts(kind, ref_id, at, domain, registrar, status, error_code, http_status, message, ms) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?)",
+               (kind, ref_id, now_iso(), domain, registrar, status, error_code, http_status, message[:500], ms))
 
     def attempt_stats(self, kind: str, ref_id: int) -> dict:
         rows = self.q("SELECT status, COUNT(*) AS n FROM attempts WHERE kind=? AND ref_id=? GROUP BY status",

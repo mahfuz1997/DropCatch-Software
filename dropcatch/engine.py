@@ -6,17 +6,16 @@ import asyncio
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Awaitable, Callable
 
+from .clock import utcnow
 from .db import DB
+from .money import BLOCKED, Spending
 from .registrars import REGISTRARS, Registrar, RegisterResult
+from .registrars.base import ERROR
 
 log = logging.getLogger("dropcatch.engine")
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class RegistrarPool:
@@ -78,6 +77,8 @@ class Racer:
         self.max_in_flight = max_in_flight
         self.on_result = on_result
         self.coupon = coupon or None  # None: each account's default coupon
+        self.spending = Spending.of(db)
+        self._told: dict[str, str] = {}  # name -> why it is held back, logged once
         self.caught: dict[str, str] = {}
         self.stopped = False
         self._in_flight = {r.key: 0 for r in registrars}
@@ -93,9 +94,12 @@ class Racer:
         try:
             if domain not in self.pending:
                 return
-            res = await reg.register(domain, coupon=self.coupon)
+            t = time.monotonic()
+            res = await self.spending.buy(domain, reg, self.coupon, source=self.kind)
+            if res.error_code == BLOCKED:
+                return self._hold(domain, reg)
             self.db.log_attempt(self.kind, self.ref_id, domain, reg.key, res.status,
-                                res.error_code, res.http_status, res.message)
+                                res.error_code, res.http_status, res.message, round((time.monotonic() - t) * 1000))
             if res.ok and domain in self.pending:
                 self.pending.remove(domain)
                 self.caught[domain] = reg.key
@@ -105,7 +109,17 @@ class Racer:
                 if asyncio.iscoroutine(out):
                     await out
         finally:
+            self.spending.release(domain, reg)
             self._in_flight[reg.key] -= 1
+
+    def _hold(self, domain: str, reg: Registrar) -> None:
+        """Held back by your limits or the stop button: say so once, and go on as soon as they allow it."""
+        why = self.spending.why_not(domain, reg, waiting=False)
+        if why and self._told.get(domain) != why:
+            self._told[domain] = why
+            self.db.log_attempt(self.kind, self.ref_id, domain, reg.key, ERROR, BLOCKED, None, why)
+            if self.on_result:
+                self.on_result(domain, reg, RegisterResult(ERROR, why, BLOCKED))
 
     def _tick(self, reg: Registrar) -> None:
         """Send this registrar the names whose turn it is, inside its limits. Orders it has accepted and
@@ -122,6 +136,13 @@ class Racer:
             if self._in_flight[reg.key] - waiting >= self._cap[reg.key] or now - self._last[reg.key] < gap:
                 self._next[reg.key] = (start + i) % len(names)
                 return
+            if self.spending.why_not(domain, reg):
+                if self.spending.why_not(domain, reg, waiting=False):
+                    self._hold(domain, reg)
+                    continue
+                self._next[reg.key] = (start + i) % len(names)  # only waiting for a place in your limits: it's next,
+                return                                          # so names already being asked for can't keep it out
+            self.spending.hold(domain, reg)
             self._last[reg.key] = now
             self._in_flight[reg.key] += 1
             t = asyncio.create_task(self._fire(domain, reg))

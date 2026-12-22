@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, CalendarClock, CalendarDays, Check, CircleUserRound, Gauge, KeyRound, LogOut, MapPin, Menu, Moon, Search, SearchCheck, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, Gauge, KeyRound, LogOut, MapPin, Menu, Moon, OctagonX, Search, SearchCheck, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -14,6 +14,8 @@ import { useNow } from "@/ui/rail";
 import { CaughtHost, useCatches } from "@/fx/caught";
 import { useLabels } from "@/ui/list";
 import { ScoreSheet } from "@/ui/score-sheet";
+import { stopBuying } from "@/ui/spending";
+import { UpdateHost, UpdatePill } from "@/ui/update";
 
 type Item = { to: string; label: string; icon: typeof Zap; badge?: (s: any) => number; live?: (s: any) => boolean };
 const NAV: [string, Item[]][] = [
@@ -32,6 +34,9 @@ const NAV: [string, Item[]][] = [
     { to: "/rules", label: "Scoring rules", icon: SlidersHorizontal },
     { to: "/check", label: "Availability checker", icon: SearchCheck },
     { to: "/prices", label: "Price alerts", icon: BellRing, badge: (s) => s.alerts_24h }]],
+  ["Your names", [
+    { to: "/portfolio", label: "Portfolio", icon: BriefcaseBusiness, badge: (s) => s.renewals },
+    { to: "/results", label: "Results", icon: Trophy }]],
   ["Setup", [
     { to: "/accounts", label: "Registrar accounts", icon: KeyRound },
     { to: "/settings", label: "Settings", icon: Settings }]],
@@ -61,7 +66,7 @@ function TopNav() {
         {NAV.map(([head, items]) => {
           const on = head === open[0], n = s ? items.reduce((t, i) => t + (i.badge?.(s) || 0), 0) : 0, live = s && items.some((i) => i.live?.(s));
           return (
-            <Link key={head} href={last.current[head] ?? items[0].to} aria-current={on ? "true" : undefined} className={cn("relative flex h-10 items-center gap-2 rounded-full px-4 text-[0.9375rem] font-medium whitespace-nowrap transition-colors duration-200 xl:px-5", on ? "text-bg" : "text-ink-2 hover:text-ink")}>
+            <Link key={head} href={last.current[head] ?? items[0].to} aria-current={on ? "true" : undefined} className={cn("relative flex h-10 items-center gap-2 rounded-full px-2.5 text-[0.9375rem] xl:px-3.5 font-medium whitespace-nowrap transition-colors duration-200 2xl:px-5", on ? "text-bg" : "text-ink-2 hover:text-ink")}>
               {on && <motion.span layoutId="nav" transition={spring} className="absolute inset-0 rounded-full bg-ink" />}
               <span className="relative">{head || "Today"}</span><span className="relative flex empty:hidden">{live ? <Live /> : n ? <Count n={n} /> : null}</span>
             </Link>);
@@ -105,12 +110,12 @@ function SideNav({ onGo }: { onGo: () => void }) {
   );
 }
 
-function Clock() {
-  const t = new Date(useNow(5000)).toISOString();
-  return <Tip text={`${t.slice(0, 10)}, all drop times are UTC`} side="bottom"><span className="num hidden h-10 cursor-default items-center gap-1 rounded-full border border-line px-4 text-ink-2 xl:flex"><b className="font-semibold text-ink">{t.slice(11, 16)}</b> UTC</span></Tip>;
+function Clock({ tight }: { tight: boolean }) {
+  const { data: s } = useSummary(), c = s?.clock, off = c?.offset ?? 0, t = new Date(useNow(5000) + off * 1000).toISOString();
+  return <Tip text={`${t.slice(0, 10)}, all drop times are UTC. ${c?.ok ? `Checked against internet ${c.source}: this PC is ${Math.abs(off).toFixed(2)} s ${off >= 0 ? "behind" : "ahead"}, and DropCatch corrects for it.` : "Not yet checked against internet time."}`} side="bottom"><span className={cn("num hidden h-10 cursor-default items-center gap-1 rounded-full border border-line px-4 text-ink-2", tight ? "2xl:flex" : "xl:flex")}><b className="font-semibold text-ink">{t.slice(11, 16)}</b> UTC</span></Tip>;
 }
 function Appearance() {
-  const { accent, theme, set } = usePrefs();
+  const { accent, theme, set } = usePrefs(), { data: s } = useSummary(), stopped = s?.spending.stopped;
   return (
     <Popover align="end" className="w-80" trigger={<Button variant="ghost" size="icon" aria-label="Account and appearance"><CircleUserRound className="size-4.5" /></Button>}>
       <div className="text-xs text-ink-3">Signed in as <b className="text-ink">{useSession((s) => s.user)}</b></div>
@@ -119,7 +124,8 @@ function Appearance() {
         <button key={k} type="button" aria-label={`${name} colours`} aria-pressed={(COLOURS[accent] ? accent : "sunset") === k} onClick={() => { set({ accent: k }); applyTheme(); }} className="group text-left text-xs text-ink-2">
           <span className="relative block h-12 overflow-hidden rounded-xl transition-transform group-hover:scale-[1.04]" style={{ background: `linear-gradient(135deg, ${a}, ${b} 60%, ${c})` }}><i className="absolute right-1.5 bottom-1.5 size-3.5 rounded-[5px]" style={{ background: pop }} />{(COLOURS[accent] ? accent : "sunset") === k && <Check className="absolute top-1.5 left-1.5 size-4 text-white" strokeWidth={3} />}</span>{name}</button>))}</div>
       <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label>
-      <PopClose asChild><Button variant="ghost" className="mt-3 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
+      <PopClose asChild><Button variant={stopped ? "plain" : "danger"} className="mt-4 w-full" onClick={() => stopBuying(!stopped)}><OctagonX className="size-4" />{stopped ? "Resume buying" : "Stop all buying"}</Button></PopClose>
+      <PopClose asChild><Button variant="ghost" className="mt-1 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
       <div className="mt-2 border-t border-line pt-3 text-xs text-ink-3">DropCatch {useSession((s) => s.version)}</div>
     </Popover>
   );
@@ -196,13 +202,15 @@ export function Shell({ children }: { children: ReactNode }) {
       <header className="grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10">
         <div className="flex min-w-0 items-center gap-2.5">
           <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Menu" onClick={() => ui.set({ nav: true })}><Menu className="size-5" /></Button>
-          <Link href="/" className="flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="text-xl font-semibold tracking-[-0.03em] max-xl:lg:hidden">DropCatch</span></Link>
+          <Link href="/" className="flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="text-xl font-semibold tracking-[-0.03em] max-sm:hidden max-xl:lg:hidden">DropCatch</span></Link>
         </div>
         <TopNav />
         <div className="flex items-center justify-end gap-1.5">
           <AnimatePresence>{!!s?.active_runs && <motion.span initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} transition={spring} title={`${s.active_runs} running now`} className="tile-grad num flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap"><Zap className="size-3.5 fill-current" />{s.active_runs}<span className="max-2xl:hidden">running</span></motion.span>}</AnimatePresence>
-          <button type="button" aria-label="Look up a domain or jump to a page" onClick={() => ui.set({ palette: true })} className="flex h-10 items-center gap-2 rounded-full border border-line px-3.5 text-ink-2 transition-colors hover:border-line-strong hover:text-ink"><Search className="size-4" /><span className="max-xl:hidden">Search</span><Kbd className="whitespace-nowrap max-xl:hidden">Ctrl K</Kbd></button>
-          <Clock />
+          <button type="button" aria-label="Look up a domain or jump to a page" onClick={() => ui.set({ palette: true })} className="flex h-10 items-center gap-2 rounded-full border border-line px-3.5 text-ink-2 transition-colors hover:border-line-strong hover:text-ink"><Search className="size-4" /><span className="max-2xl:hidden">Search</span><Kbd className="whitespace-nowrap max-2xl:hidden">Ctrl K</Kbd></button>
+          {s?.spending.stopped && <Tip text="All buying is stopped. Press to resume." side="bottom"><span><Button size="sm" variant="danger" aria-label="Resume buying" className="h-10 max-2xl:w-10 max-2xl:px-0" onClick={() => stopBuying(false)}><OctagonX className="size-4" /><span className="max-2xl:hidden">Resume buying</span></Button></span></Tip>}
+          <UpdatePill u={s?.update} />
+          <Clock tight={!!s?.spending.stopped} />
           <Button variant="ghost" size="icon" aria-label="Switch light or dark" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); }}><Moon className="size-4.5 dark:hidden" /><Sun className="hidden size-4.5 dark:block" /></Button>
           <Appearance />
         </div>
@@ -212,6 +220,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div key={at} className="page mx-auto flex min-h-full max-w-[110rem] flex-col gap-4 px-4 pt-2 pb-6 sm:px-6 xl:px-10">{children}</div>
       </main>
       <ScoreSheet />
+      <UpdateHost />
       <CaughtHost />
       <Palette />
     </div>

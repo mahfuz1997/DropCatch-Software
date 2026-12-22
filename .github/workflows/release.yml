@@ -55,6 +55,29 @@ jobs:
           if ($bulk -ne 0) { Write-Error "DropCatch.exe could not score a million names"; exit 1 }
           if ((Get-Content $log -Raw) -match "one core instead") { Write-Error "worker processes failed in DropCatch.exe"; exit 1 }
           if (-not ((Get-Content $log -Raw) -match "window loaded \(edgechromium\)")) { Write-Error "DropCatch.exe did not open its window"; exit 1 }
+      - name: Update an installed copy the way the app does
+        shell: pwsh
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\appdata2"
+          $app = "$env:RUNNER_TEMP\installed"; $new = "$env:RUNNER_TEMP\new"; $work = "$env:APPDATA\DropCatch\dropcatch-update"
+          Copy-Item dist\DropCatch $app -Recurse
+          Copy-Item dist\DropCatch $new -Recurse
+          New-Item -ItemType Directory "$app\sales", $work -Force | Out-Null
+          Set-Content "$app\sales\mine.csv" "keep me"; Set-Content "$app\_internal\old.txt" "old"; Set-Content "$new\_internal\new.txt" "new"; Set-Content "$new\portable.txt" "x"
+          function Up { foreach ($i in 1..120) { try { if ((Invoke-WebRequest http://127.0.0.1:3000/api/auth/state -UseBasicParsing -TimeoutSec 2).Content -match "setup_needed") { return $true } } catch {}; Start-Sleep -Milliseconds 500 }; return $false }
+          $old = Start-Process "$app\DropCatch.exe" -ArgumentList "--background" -PassThru
+          if (-not (Up)) { Write-Error "the installed copy did not start"; exit 1 }
+          @{ app = $app; new = $new; pid = $old.Id; version = "99.0"; from = "0.0"; background = $true } | ConvertTo-Json | Set-Content "$work\job.json" -Encoding ascii
+          $h = Start-Process "$new\DropCatch.exe" -ArgumentList "--apply-update", "`"$work\job.json`"" -PassThru
+          foreach ($i in 1..240) { if (Test-Path "$work\ready") { break }; Start-Sleep -Milliseconds 500 }
+          Set-Content "$work\go" "1"; Start-Sleep 1
+          Stop-Process -Id $old.Id -Force
+          $h.WaitForExit(240000) | Out-Null
+          Get-Content "$env:APPDATA\DropCatch\update.log", "$work\result.json" -ErrorAction SilentlyContinue
+          $ok = (Get-Content "$work\result.json" -Raw | ConvertFrom-Json).ok -and (Up) -and (Test-Path "$app\_internal\new.txt") -and -not (Test-Path "$app\_internal\old.txt") `
+            -and (Test-Path "$app\sales\mine.csv") -and -not (Test-Path "$app\portable.txt") -and -not (Test-Path "$app\_internal.old")
+          Get-Process DropCatch -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\*" } | Stop-Process -Force
+          if (-not $ok) { Write-Error "the in-app update did not work"; exit 1 }
       - name: Daily list against GoDaddy's live file (informational)
         continue-on-error: true
         shell: pwsh
