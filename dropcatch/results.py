@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from .clock import utcnow
+from .choice import Choice
 from .db import DB, now_iso, parse_dt
 from .scoring import lexicon as L
 
@@ -130,6 +131,7 @@ class Results:
         while True:
             await asyncio.sleep(120)
             try:
+                Choice.of(self.db).refresh()
                 await self.run()
             except Exception:  # noqa: BLE001
                 log.exception("results loop failed")
@@ -200,7 +202,7 @@ class Results:
         minimum = float(self.scores.settings().get("min_score") or 95)
         lost = self.losses()
         gaps = [r["gap"] for r in lost if r["gap"] is not None]
-        return {"days": days, "registrars": self.registrars(days), "losses": lost, "bands": bands, "minimum": minimum,
+        return {"days": days, "registrars": self.registrars(days), "best": Choice.of(self.db).table(), "losses": lost, "bands": bands, "minimum": minimum,
                 "advice": self.advice(bands, minimum),
                 "late": sum(g > 0 for g in gaps), "in_time": sum(g <= 0 for g in gaps),
                 "median_gap": sorted(gaps)[len(gaps) // 2] if gaps else None}

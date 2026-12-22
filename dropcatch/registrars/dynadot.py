@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import json
 
+import httpx
+
 from .base import (COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text,
                    number)
 
@@ -97,6 +99,33 @@ class DynadotRegistrar(Registrar):
         if self._ok(resp):
             return RegisterResult(CAUGHT, "registered", "", r.status_code)
         return self.fail(self._why(resp), str(resp.get("ResponseCode", "")), r.status_code)
+
+    # ---- backorders: v2 with the secret key, else the older API
+    async def _order(self, method: str, command: str, domain: str) -> tuple[bool, str]:
+        try:
+            if self.config["api_secret"]:
+                code, _, why = await self._v2(method, f"/restful/v2/aftermarket/backorders/requests/{domain}",
+                                              {} if method == "POST" else None)
+                return 200 <= code < 300, "" if 200 <= code < 300 else why
+            _, resp = await self._call({"command": command, "domain": domain})
+            return self._ok(resp), "" if self._ok(resp) else self._why(resp)
+        except httpx.HTTPError as e:
+            return False, f"Dynadot didn't answer ({type(e).__name__}): look at your backorders there before trying again"
+
+    async def backorder(self, domain: str) -> tuple[bool, str]:
+        return await self._order("POST", "add_backorder_request", domain)
+
+    async def cancel_backorder(self, domain: str) -> tuple[bool, str]:
+        return await self._order("DELETE", "delete_backorder_request", domain)
+
+    async def backorders(self) -> list[dict]:
+        if not self.config["api_secret"]:
+            raise ValueError("reading your Dynadot backorders needs the secret key: add it to your Dynadot account")
+        code, d, why = await self._v2("GET", "/restful/v2/aftermarket/backorders/requests")
+        if not 200 <= code < 300:
+            raise ValueError(f"Dynadot: {why}")
+        from ..backorders import dynadot_orders
+        return dynadot_orders(d)
 
     async def _owned(self, domain):
         _, resp = await self._call({"command": "domain_info", "domain": domain})

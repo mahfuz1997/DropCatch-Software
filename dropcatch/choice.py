@@ -1,0 +1,117 @@
+"""The "Best for the name" registrar: which of your accounts to use for an extension, from what each one did before.
+
+Your own order decides until there are results. An account only moves ahead of it with at least ENOUGH names tried and
+a clearly better record: more of the names caught, fewer refusals, faster answers. An account whose last requests were
+all refused (no balance, a bad key) is passed over.
+"""
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+
+from .clock import utcnow
+from .db import DB
+from .money import is_real
+from .registrars import REGISTRARS
+
+AUTO = "auto"
+DAYS, ENOUGH, LEAD, FRESH, STREAK = 90, 10, 1.15, 900, 5
+
+
+class Choice:
+    @classmethod
+    def of(cls, db: DB) -> "Choice":
+        if getattr(db, "_choice", None) is None:
+            db._choice = cls(db)
+        return db._choice
+
+    def __init__(self, db: DB):
+        self.db = db
+        self.at = 0.0
+        self.stats: dict[tuple[str, str], dict] = {}  # (registrar, extension or "" for all) -> what it did
+        self.failing: set[str] = set()
+
+    def refresh(self) -> None:
+        """Read the record of the last three months. Done in the background, so a drop never waits for it."""
+        since = (utcnow() - timedelta(days=DAYS)).isoformat()
+        got: dict[tuple[str, str], dict] = {}
+        for r in self.db.q(
+                "SELECT registrar, substr(domain, instr(domain, '.') + 1) tld, COUNT(*) n, COUNT(DISTINCT domain) names, "
+                "COUNT(DISTINCT CASE WHEN status='caught' THEN domain END) caught, SUM(status='error') bad, "
+                "AVG(ms) ms FROM attempts WHERE at > ? AND registrar NOT IN ('dryrun', '-') "
+                "AND COALESCE(error_code, '') != 'LIMIT' GROUP BY registrar, tld", (since,)):
+            for key in ((r["registrar"], r["tld"]), (r["registrar"], "")):
+                s = got.setdefault(key, {"n": 0, "names": 0, "caught": 0, "bad": 0, "ms": 0.0, "timed": 0})
+                for k in ("n", "names", "caught", "bad"):
+                    s[k] += r[k] or 0
+                if r["ms"] is not None:
+                    s["ms"] += r["ms"] * r["n"]
+                    s["timed"] += r["n"]
+        day = (utcnow() - timedelta(days=1)).isoformat()
+        failing = set()
+        for reg in {k for k, t in got if not t}:
+            last = self.db.q("SELECT status, at FROM attempts WHERE registrar=? AND COALESCE(error_code, '') != 'LIMIT' "
+                             "ORDER BY id DESC LIMIT ?", (reg, STREAK))
+            if len(last) == STREAK and last[0]["at"] > day and all(x["status"] == "error" for x in last):
+                failing.add(reg)
+        self.stats, self.failing, self.at = got, failing, time.monotonic()
+
+    def accounts(self) -> list[str]:
+        """The accounts that can be chosen, in your order. Test systems only when nothing else is there."""
+        on = [a for a in self.db.accounts(enabled_only=True) if a["registrar"] in REGISTRARS and a["registrar"] != "dryrun"]
+
+        class _R:  # is_real() reads these two
+            def __init__(self, a):
+                self.key, self.config = a["registrar"], a["config"]
+        real = [a for a in on if is_real(_R(a))]
+        return [a["registrar"] for a in real or on]
+
+    def _worth(self, reg: str, tld: str) -> tuple[float | None, dict | None]:
+        """How well an account does, 0 to 1, or None with too little to go on."""
+        for key in ((reg, tld), (reg, "")):
+            s = self.stats.get(key)
+            if s and s["names"] >= ENOUGH:
+                rate = (s["caught"] + 1) / (s["names"] + 10)  # a few lucky catches shouldn't decide it
+                ms = s["ms"] / s["timed"] if s["timed"] else 1000
+                return rate * (1 - s["bad"] / s["n"]) / (1 + ms / 2000), {**s, "ms": round(ms), "tld": key[1]}
+        return None, None
+
+    def explain(self, tld: str = "") -> dict:
+        if not self.at:
+            self.refresh()
+        names = self.accounts()
+        if not names:
+            return {"registrar": "dryrun", "why": "no account is switched on: simulated"}
+        usable = [k for k in names if k not in self.failing] or names
+        first = usable[0]
+        base, _ = self._worth(first, tld)
+        best, why = first, "first in your order"
+        if first != names[0]:
+            why = f"{REGISTRARS[names[0]].label} refused its last {STREAK} requests"
+        if base is not None:
+            top = base * LEAD
+            for k in usable[1:]:
+                w, s = self._worth(k, tld)
+                if w is not None and w > top:
+                    top, best = w, k
+                    why = (f"caught {s['caught']} of {s['names']} {'.' + s['tld'] + ' ' if s['tld'] else ''}names, "
+                           f"answers in {s['ms']} ms")
+        return {"registrar": best, "why": why}
+
+    def best(self, domain: str = "") -> str:
+        return self.explain(domain.partition(".")[2])["registrar"]
+
+    def table(self) -> list[dict]:
+        """For the Results page: the extensions with results, and what is chosen for each."""
+        if time.monotonic() - self.at > FRESH or not self.at:
+            self.refresh()
+        tlds: dict[str, int] = {}
+        for (_, t), s in self.stats.items():
+            if t:
+                tlds[t] = tlds.get(t, 0) + s["names"]
+        return [{"tld": t, "names": n, **self.explain(t)} for t, n in sorted(tlds.items(), key=lambda x: -x[1])[:12]]
+
+
+def pick(db: DB, pool, key: str, domain: str = ""):
+    """The live account for a saved choice: the one named, or the best one for this name."""
+    return pool.get(Choice.of(db).best(domain) if key == AUTO else key)

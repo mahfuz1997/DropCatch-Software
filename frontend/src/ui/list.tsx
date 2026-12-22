@@ -100,12 +100,12 @@ export const useAccounts = () => {
   return { all: data ?? [], loaded: !!data, on: on.length ? on : [{ registrar: "dryrun", label: "Dry run (simulated)", protocol: "simulation", rate_note: "" }], real: on.length > 0 };
 };
 /** The account an action will really use: the chosen one while it is switched on, else the first in your order. */
-export const useAccount = () => { const { on } = useAccounts(); return (v?: string) => (on.some((a) => a.registrar === v) ? v! : on[0].registrar); };
+export const useAccount = () => { const { on } = useAccounts(); return (v?: string) => ((v === "auto" && on.length > 1) || on.some((a) => a.registrar === v) ? v! : on[0].registrar); };
 export function AccountSelect({ value, onChange, size, prefix }: { value: string; onChange: (v: string) => void; size?: "sm"; prefix?: string }) {
   const { on } = useAccounts(), use = useAccount();
-  return <Select plain size={size} prefix={prefix} label="Registrar account" value={use(value)} onChange={onChange} options={on.map((a) => [a.registrar, a.label] as Opt)} />;
+  return <Select plain size={size} prefix={prefix} label="Registrar account" value={use(value)} onChange={onChange} options={[...(on.length > 1 ? [["auto", "Best for the name"] as Opt] : []), ...on.map((a) => [a.registrar, a.label] as Opt)]} />;
 }
-export const useLabels = () => { const { data } = useData<any[]>("/api/registrars"); return (k: string) => data?.find((r) => r.key === k)?.label ?? k; };
+export const useLabels = () => { const { data } = useData<any[]>("/api/registrars"); return (k: string) => k === "auto" ? "Best for the name" : data?.find((r) => r.key === k)?.label ?? k; };
 export function useCouponHint() {
   const { data } = useData<any[]>("/api/registrars");
   const n = (data ?? []).filter((r) => r.supports_coupon).map((r) => r.label);

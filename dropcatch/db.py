@@ -80,6 +80,13 @@ CREATE TABLE IF NOT EXISTS outcomes (
     registered_at TEXT, registrar TEXT, for_sale INTEGER, gap REAL);
 CREATE INDEX IF NOT EXISTS outcomes_due ON outcomes(check_at);
 
+-- Names ordered from a drop-catching service (backorders.py) and what the trademark register said (trademark.py).
+CREATE TABLE IF NOT EXISTS backorders (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, service TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'placed',
+    via TEXT, score INTEGER, price REAL, placed_at TEXT, drop_at TEXT, check_at TEXT, checked_at TEXT,
+    registrar TEXT, note TEXT, UNIQUE(domain, service));
+CREATE TABLE IF NOT EXISTS trademarks (domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, level TEXT NOT NULL, marks TEXT);
+
 CREATE TABLE IF NOT EXISTS lookups (
     id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, stage TEXT, expires TEXT,
     estimated_drop TEXT, confidence TEXT, source TEXT);
@@ -119,12 +126,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
-               "update": True},
+               "update": True, "backorder": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     # What the app may buy by itself. usual_price stands in where a registrar doesn't report what it charged.
     "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_month": 1000,
                  "usual_price": 12},
     "portfolio_started": False,
+    "backup": {"enabled": True, "keep": 14, "folder": ""},
+    "backup_state": {},
+    "trademarks": {"client_id": "", "client_secret": "", "block": True},
+    "server": {"url": "", "link_key": ""},  # the DropCatch on your server that this one runs
+    "link_key": {},                         # on the server: hash of the key that lets another copy run it
+    "selling": {"email": ""},
     "updates": {"check": True, "auto": False},
     "update_state": {},
     "scoring": {"gate": True, "min_score": 95},  # auto-buy only the very best; review the rest
@@ -139,7 +152,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 SECRET_KEYS = {"password", "pat", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
-               "secret_access_key", "access_key_secret", "session_token", "bot_token", "app_key"}
+               "secret_access_key", "access_key_secret", "session_token", "bot_token", "app_key", "client_secret", "link_key"}
 
 
 def now_iso() -> str:
@@ -173,7 +186,7 @@ class DB:
     ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT"),
                      ("watches", "min_score", "REAL"), ("watches", "score", "INTEGER"),
                      ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT"),
-                     ("attempts", "ms", "INTEGER")]
+                     ("attempts", "ms", "INTEGER"), ("portfolio", "floor", "REAL")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:

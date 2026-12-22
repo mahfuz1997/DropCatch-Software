@@ -9,6 +9,7 @@ import { useUi } from "@/lib/store";
 import { calm, cn, gradeOf } from "@/lib/util";
 import { Button, Panel, Skeleton, Tabs } from "./controls";
 import { Tag } from "./domain";
+import { Trademark } from "./trademark";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 const rise = (i: number) => ({ initial: { opacity: 0, y: 36 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.55, delay: 0.12 + i * 0.06, ease: EASE } });
@@ -77,6 +78,7 @@ function Page({ domain }: { domain: string }) {
                 <span className={cn("num text-right font-semibold", p.points < 0 && "text-bad")}>{p.points}{p.max ? <span className="font-normal text-ink-3"> / {p.max}</span> : ""}</span></div>))}</div>
             {b.offline_only && <p className="mt-5 text-ink-3">Scored from the name alone. A deep check adds free registry facts such as age and other extensions taken.</p>}
             {facts.length > 0 && <div className="mt-5 flex flex-wrap gap-1.5">{facts.map(([k, v]) => <Tag key={k} className="h-7 max-w-full px-3 text-xs"><span className="mr-1 text-ink-3">{k.replace(/_/g, " ")}</span><span className="truncate text-ink">{Array.isArray(v) ? v.join(", ") || "–" : String(v)}</span></Tag>)}</div>}
+            <Trademark domain={domain} />
           </Panel></motion.div>
           <motion.div {...rise(2)}><Panel className="grid h-full place-items-center p-6"><Fingerprint key={domain} size={290} score={r.score} factors={factors.filter((f) => f.pillar !== "info")} /></Panel></motion.div>
           <motion.div {...rise(3)} className="lg:col-span-2"><Panel className="p-6 sm:p-7">

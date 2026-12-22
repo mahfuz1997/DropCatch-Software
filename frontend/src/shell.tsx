@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, Gauge, KeyRound, LogOut, MapPin, Menu, Moon, OctagonX, Search, SearchCheck, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -28,7 +28,8 @@ const NAV: [string, Item[]][] = [
   ["Catch them", [
     { to: "/watch", label: "Auto-register", icon: ShieldCheck, badge: (s) => s.watches.available + s.watches.registering },
     { to: "/schedule", label: "Scheduled windows", icon: CalendarClock, badge: (s) => s.schedules.running + s.schedules.armed + s.schedules.queued, live: (s) => s.schedules.running > 0 },
-    { to: "/race", label: "Manual race", icon: Zap, live: (s) => s.races_running > 0 }]],
+    { to: "/race", label: "Manual race", icon: Zap, live: (s) => s.races_running > 0 },
+    { to: "/backorders", label: "Backorders", icon: Hourglass, badge: (s) => s.backorders }]],
   ["Research", [
     { to: "/score", label: "Domain scoring", icon: Gauge },
     { to: "/rules", label: "Scoring rules", icon: SlidersHorizontal },
@@ -39,6 +40,7 @@ const NAV: [string, Item[]][] = [
     { to: "/results", label: "Results", icon: Trophy }]],
   ["Setup", [
     { to: "/accounts", label: "Registrar accounts", icon: KeyRound },
+    { to: "/server", label: "My server", icon: Server },
     { to: "/settings", label: "Settings", icon: Settings }]],
 ];
 export const PAGES = NAV.flatMap(([, i]) => i);

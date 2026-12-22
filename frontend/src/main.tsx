@@ -12,6 +12,7 @@ import { Button, ConfirmHost } from "@/ui/controls";
 import { installCopy } from "@/ui/domain";
 import { loadSession, Login } from "./login";
 import Accounts from "./pages/accounts";
+import Backorders from "./pages/backorders";
 import Check from "./pages/check";
 import Closeouts from "./pages/closeouts";
 import Drops from "./pages/drops";
@@ -23,13 +24,14 @@ import Results from "./pages/results";
 import Rules from "./pages/rules";
 import Schedule from "./pages/schedule";
 import Score from "./pages/score";
+import ServerPage from "./pages/server";
 import Settings from "./pages/settings";
 import Today from "./pages/today";
 import Watch from "./pages/watch";
 import Words from "./pages/words";
 import { Shell } from "./shell";
 
-const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
+const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/backorders": Backorders, "/server": ServerPage, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
 
 function App() {
   const user = useSession((s) => s.user), [err, setErr] = useState("");

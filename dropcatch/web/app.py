@@ -16,7 +16,8 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, auth
+from .. import __version__, auth, backup, link, selling
+from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
 from ..engine import RegistrarPool, utcnow
 from ..jobs import RaceService, Scheduler, Watcher
@@ -31,6 +32,7 @@ from ..namebio import NameBioService
 from ..clock import Clock
 from ..money import Portfolio, Spending
 from ..results import Results
+from ..trademark import Trademarks
 from ..updates import Updater
 from ..feeds import FeedService
 from .. import geo as GEO
@@ -44,6 +46,7 @@ log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
+PRIVATE = ("backup_state", "server", "link_key")  # settings with their own routes
 
 
 class Services:
@@ -68,6 +71,10 @@ class Services:
         self.portfolio = Portfolio(db, self.rdap, self.notifier)
         self.results = self.drops.results = Results(db, self.rdap, self.scores)
         self.updates = Updater(db, self.notifier)
+        self.backups = backup.Backups(db, busy=lambda: bool(self.races.racers or self.scheduler.racers))
+        self.backorders = Backorders(db, self.pool, self.rdap, self.notifier)
+        self.trademarks = self.watcher.trademarks = Trademarks(db, self.scores)
+        self.server = link.Server(db, self.scheduler, self.scores)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
@@ -76,13 +83,16 @@ class Services:
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
                                                          self.drops, self.closeouts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
-                                                         self.updates)]
+                                                         self.updates, self.backups, self.backorders,
+                                                         self.trademarks, self.server)]
 
     async def stop(self):
         for t in self.tasks:
             t.cancel()
         for r in list(self.races.racers.values()) + list(self.scheduler.racers.values()):
             r.stop()
+        await self.trademarks.aclose()
+        await self.server.aclose()
         await self.prices.aclose()
         await self.rdap.aclose()
         await self.pool.aclose()
@@ -116,6 +126,7 @@ def _fast_json(payload) -> Response:
     return Response(json.dumps(payload, separators=(",", ":"), default=str), media_type="application/json")
 
 def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> FastAPI:
+    backup.apply_pending(db_path)
     db = DB(db_path)
     if db_path != ":memory:":
         from ..scoring.sales import auto_import, sales_dirs
@@ -135,6 +146,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.middleware("http")
     async def require_login(request: Request, call_next):
         path = request.url.path
+        if path.startswith("/api/link/"):  # another DropCatch with this one's link key; never the browser's login
+            if not link.key_ok(db, request.headers.get("authorization")):
+                return JSONResponse({"detail": "wrong link key"}, status_code=401)
+            return await call_next(request)
         if path.startswith("/api/") and not path.startswith("/api/auth/"):
             if not auth.session_user(db, request.cookies.get(COOKIE)):
                 return JSONResponse({"detail": "login required"}, status_code=401)
@@ -194,6 +209,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             "spending": {**svc.spending.config(), **svc.spending.totals()},
             "renewals": c("SELECT COUNT(*) n FROM portfolio WHERE status='owned' AND expires <= ?",
                           ((utcnow() + timedelta(days=30)).isoformat(),)),
+            "backorders": c("SELECT COUNT(*) n FROM backorders WHERE status='caught'"),
+            "backup": {k: v for k, v in db.setting("backup_state").items() if k in ("ok", "at", "last_ok", "message")},
+            "server": {"linked": svc.server.linked(), "error": svc.server.error},
             "update": {k: v for k, v in svc.updates.state().items() if k not in ("notes", "asset")},
             "switches": {k: db.setting(k) for k in ("schedule_enabled", "watch_enabled", "price_enabled")},
         }
@@ -586,7 +604,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     async def spending_stop(body: dict = Body(...)):
         db.set_setting("spending", {**db.setting("spending"), "stopped": bool(body.get("stopped", True))})
         svc.spending.fresh()
-        return {"ok": True}
+        return {"ok": True, "server": await svc.server.stop_buying(bool(body.get("stopped", True)))}
 
     @app.get("/api/portfolio")
     def portfolio_get():
@@ -657,24 +675,232 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         svc.updates.seen()
         return {"ok": True}
 
+    # ------------------------------------------------------------------ backups
+    def bad(e: Exception) -> HTTPException:
+        return HTTPException(400, str(e.args[0] if e.args else e))
+
+    @app.get("/api/backup")
+    def backup_get():
+        return svc.backups.state()
+
+    @app.post("/api/backup")
+    async def backup_now():
+        try:
+            st = await svc.backups.make()
+        except ValueError as e:
+            raise bad(e) from e
+        if not st["ok"]:
+            raise HTTPException(500, st["message"])
+        return st
+
+    @app.post("/api/backup/restore")
+    async def backup_restore(body: dict = Body(...)):
+        try:
+            await asyncio.to_thread(svc.backups.restore, str(body.get("name") or ""))
+        except ValueError as e:
+            raise bad(e) from e
+        return {"ok": True}
+
+    @app.delete("/api/backup/restore")
+    def backup_cancel():
+        svc.backups.cancel()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ backorders
+    @app.get("/api/backorders")
+    def backorders_get(min_score: float = 75):
+        return _fast_json({"rows": svc.backorders.rows(), "candidates": svc.backorders.candidates(min_score),
+                           "api": svc.backorders.api_ready(),
+                           "services": [{"key": k, "label": s["label"], "link": s["link"]} for k, s in BACKORDER_SERVICES.items()]})
+
+    @app.post("/api/backorders")
+    async def backorders_add(body: dict = Body(...)):
+        names, skipped = clean(lines(body.get("domains", "")))
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        try:
+            if body.get("place"):
+                return {"placed": await svc.backorders.place(names)}
+            return {"added": svc.backorders.add(names, str(body.get("service") or "")), "skipped": skipped}
+        except (KeyError, ValueError) as e:
+            raise bad(e) from e
+
+    @app.post("/api/backorders/sync")
+    async def backorders_sync():
+        try:
+            return await svc.backorders.sync()
+        except (KeyError, ValueError, OSError) as e:
+            raise bad(e) from e
+
+    @app.patch("/api/backorders/{bid}")
+    def backorders_edit(bid: int, body: dict = Body(...)):
+        try:
+            svc.backorders.edit(bid, body.get("status"), body.get("price"), body.get("note"))
+        except KeyError as e:
+            raise HTTPException(404, "no such backorder") from e
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+        return {"ok": True}
+
+    @app.post("/api/backorders/{bid}/check")
+    async def backorders_check(bid: int):
+        r = db.one("SELECT domain FROM backorders WHERE id=?", (bid,))
+        return {"status": await svc.backorders.look(r["domain"]) if r else None}
+
+    @app.post("/api/backorders/{bid}/cancel")
+    async def backorders_cancel(bid: int):
+        try:
+            return await svc.backorders.cancel(bid)
+        except KeyError as e:
+            raise HTTPException(404, "no such backorder") from e
+
+    @app.delete("/api/backorders/{bid}")
+    def backorders_del(bid: int):
+        db.x("DELETE FROM backorders WHERE id=?", (bid,))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ selling
+    @app.post("/api/selling/site")
+    def selling_site(body: dict = Body(...)):
+        try:
+            data, n = selling.site(db, body.get("email"))
+        except ValueError as e:
+            raise bad(e) from e
+        db.set_setting("selling", {"email": str(body["email"]).strip()})
+        return {"b64": base64.b64encode(data).decode(), "names": n}
+
+    @app.post("/api/selling/template")
+    def selling_template(body: dict = Body(...)):
+        try:
+            return selling.fill(db, base64.b64decode(body["b64"]))
+        except KeyError as e:
+            raise HTTPException(400, "choose the marketplace's template file") from e
+        except ValueError as e:
+            raise bad(e) from e
+
+    # ------------------------------------------------------------------ trademarks
+    @app.get("/api/trademarks/{domain}")
+    def trademark_get(domain: str):
+        return {"ready": svc.trademarks.ready(), "error": svc.trademarks.error, "result": svc.trademarks.known(domain.lower())}
+
+    @app.post("/api/trademarks/{domain}")
+    async def trademark_look(domain: str):
+        names, _ = clean([domain])
+        if not names or not svc.trademarks.ready():
+            raise HTTPException(400, "add your EUIPO client ID and secret under Settings first" if names else "not a domain name")
+        try:
+            return {"ready": True, "error": "", "result": await svc.trademarks.look(names[0])}
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, svc.trademarks.error or str(e)) from e
+
+    # ------------------------------------------------------------------ this copy running the one on your server
+    def server_error(e: Exception) -> HTTPException:
+        return HTTPException(502 if isinstance(e, ConnectionError) else 400, str(e))
+
+    @app.get("/api/server")
+    def server_get():
+        k = db.setting("link_key")
+        return {**svc.server.state(), "key_made": k.get("at")}
+
+    @app.put("/api/server")
+    async def server_put(body: dict = Body(...)):
+        try:
+            await svc.server.save(body.get("url"), body.get("link_key"))
+        except (OSError, ValueError) as e:
+            raise server_error(e) from e
+        return svc.server.state()
+
+    @app.delete("/api/server")
+    async def server_unlink():
+        svc.server.unlink()
+        return {"ok": True}
+
+    @app.post("/api/server/watches")
+    async def server_send(body: dict = Body(...)):
+        names, _ = clean(lines(body.get("domains", "")))
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        try:
+            return await svc.server.send(names, {k: body[k] for k in ("mode", "max_price", "min_score", "auto_window")
+                                                 if k in body})
+        except (OSError, ValueError) as e:
+            raise server_error(e) from e
+
+    @app.delete("/api/server/watches/{domain}")
+    async def server_drop(domain: str):
+        try:
+            await svc.server.drop(domain)
+        except (OSError, ValueError) as e:
+            raise server_error(e) from e
+        return {"ok": True}
+
+    @app.post("/api/link-key")
+    def link_key_make():
+        return {"key": link.new_key(db)}
+
+    @app.delete("/api/link-key")
+    def link_key_drop():
+        db.set_setting("link_key", {})
+        return {"ok": True}
+
+    # what a linked copy may do here
+    @app.get("/api/link/state")
+    def link_state():
+        return _fast_json(link.server_state(svc, __version__))
+
+    @app.post("/api/link/watches")
+    def link_watch(body: dict = Body(...)):
+        names, _ = clean([str(d) for d in body.get("domains") or []][:5000])
+        if body.get("mode") != "notify" and not db.accounts(enabled_only=True):
+            raise HTTPException(400, "no registrar account is switched on here, so nothing would be bought")
+        num = lambda k: float(body[k]) if body.get(k) not in (None, "") else None  # noqa: E731
+        try:
+            n = svc.watcher.add(names, 15, "auto", "notify" if body.get("mode") == "notify" else "auto",
+                                bool(body.get("auto_window", True)), num("max_price"), min_score=num("min_score"))
+        except (KeyError, TypeError, ValueError) as e:
+            raise bad(e) from e
+        return {"added": n, "names": names}
+
+    @app.delete("/api/link/watches/{domain}")
+    def link_unwatch(domain: str):
+        for r in db.q("SELECT id FROM schedules WHERE domain=? AND status IN ('queued','armed','running','paused')", (domain,)):
+            svc.scheduler.delete(r["id"])
+        db.x("DELETE FROM watches WHERE domain=?", (domain,))
+        return {"ok": True}
+
+    @app.post("/api/link/stop")
+    async def link_stop(body: dict = Body(...)):
+        db.set_setting("spending", {**db.setting("spending"), "stopped": bool(body.get("stopped", True))})
+        svc.spending.fresh()
+        return {"ok": True}
+
     # ------------------------------------------------------------------ settings
     @app.get("/api/settings")
     def get_settings():
-        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists", "closeouts", "update_", "portfolio_"))}
-        for k in ("smtp", "sedo", "godaddy_auctions", "telegram"):
+        s = {k: v for k, v in db.all_settings().items() if not k.startswith(("feed_", "droplists", "closeouts", "update_", "portfolio_", *PRIVATE))}
+        for k in ("smtp", "sedo", "godaddy_auctions", "telegram", "trademarks"):
             s[k] = mask(s[k])
         return s
 
     @app.put("/api/settings")
     async def put_settings(body: dict = Body(...)):
         for k, v in body.items():
-            if k not in db.all_settings() or k.startswith(("feed_", "droplists", "closeouts", "update_", "portfolio_")):
+            if k not in db.all_settings() or k.startswith(("feed_", "droplists", "closeouts", "update_", "portfolio_", *PRIVATE)):
                 continue
             old = db.setting(k)
             if isinstance(v, dict) and isinstance(old, dict):
                 v = unmask(v, old)
             if k == "spending":
                 v = spending_ok({**old, **v})
+            if k == "backup":
+                try:
+                    v = {"enabled": bool(v.get("enabled")), "keep": min(365, max(1, int(v.get("keep") or 14))),
+                         "folder": svc.backups.check_folder(v.get("folder")) if v.get("folder") != old["folder"]
+                         else old["folder"]}
+                except (TypeError, ValueError) as e:
+                    raise HTTPException(400, str(e)) from e
+            if k == "trademarks" and v != old:
+                svc.trademarks.reset()
             db.set_setting(k, v)
             svc.spending.fresh()
             if k == "contact":

@@ -160,7 +160,7 @@ class Spending:
 
 class Portfolio:
     EDITABLE = {"registrar": str, "registered_at": str, "expires": str, "cost": float, "renewal": float,
-                "asking": float, "status": str, "sold_price": float, "sold_at": str, "notes": str, "renewals": float}
+                "asking": float, "floor": float, "status": str, "sold_price": float, "sold_at": str, "notes": str, "renewals": float}
 
     def __init__(self, db: DB, rdap, notifier):
         self.db, self.rdap, self.notifier = db, rdap, notifier

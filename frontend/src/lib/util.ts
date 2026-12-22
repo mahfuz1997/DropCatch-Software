@@ -71,6 +71,7 @@ export const STATUS: Record<string, [string, Tone]> = {
   "for sale": ["For sale", "info"], auction: ["In auction", "info"], expired: ["Expired (grace)", "info"], grace: ["Expired (grace)", "info"], redemption: ["Redemption", "info"],
   pending_delete: ["Pending delete", "warn"], needs_attention: ["Needs attention", "warn"], rate_limited: ["Rate limited", "warn"],
   alert: ["Alert", "bad"], falling: ["Falling", "bad"], lost: ["Lost", "bad"], missed: ["Missed", "bad"], error: ["Error", "bad"], timeout: ["Timeout", "bad"],
+  bo_placed: ["Waiting", "info"], bo_caught: ["Caught by service", "warn"], bo_won: ["Won", "ok"], bo_lost: ["Lost", "bad"], bo_free: ["Still free", "info"], bo_cancelled: ["Cancelled", "neutral"],
   owned: ["Owned", "ok"], sold: ["Sold", "accent"], gone: ["Let go", "neutral"], free: ["Still free", "info"], kept: ["Renewed by owner", "neutral"], ours: ["Yours", "ok"], checking: ["Checking", "neutral"],
   active: ["Taken", "neutral"], taken: ["Taken", "neutral"], queued: ["Queued", "neutral"], paused: ["Paused", "neutral"], "not checked": ["Not checked", "neutral"],
 };

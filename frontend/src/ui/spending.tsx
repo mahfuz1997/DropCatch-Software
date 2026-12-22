@@ -7,9 +7,10 @@ const usd = (n: number) => "$" + n.toLocaleString("en-US", { maximumFractionDigi
 /** The big switch: nothing is bought while it is on, by the app or by hand. */
 export async function stopBuying(stop: boolean) {
   if (!stop && !(await confirm({ title: "Resume buying?", body: "Auto-register, scheduled windows and races can buy names again, within your limits.", action: "Resume buying" }))) return;
-  await api("/api/spending/stop", { method: "POST", body: { stopped: stop } });
-  await refresh("/api/summary", "/api/settings");
+  const r = await api("/api/spending/stop", { method: "POST", body: { stopped: stop } });
+  await refresh("/api/summary", "/api/settings", "/api/server");
   if (stop) toast.success("All buying is stopped", { description: "Nothing is registered until you resume." }); else toast.success("Buying resumed");
+  if (r.server) toast.error("Your server didn't get this", { description: `${r.server}. ${stop ? "It may still buy names." : "It is still stopped."}` });
 }
 /** Which limit is reached, in words, or "". */
 export function atLimit(s: any): string {

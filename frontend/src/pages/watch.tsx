@@ -12,6 +12,7 @@ import { Button, confirm, Empty, Field, Fold, Input, Panel, SearchBox, Section, 
 import { Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { AccountSelect, Found, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
+import { sendToServer } from "./server";
 import { ServiceSwitch } from "./schedule";
 
 const STATES = ["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "needs_attention", "error"];
@@ -90,6 +91,7 @@ export default function Watch() {
       </Panel>
       <SelectionBar selection={sel}>
         <Button size="sm" onClick={async () => { for (const r of picked) await check(r.id); await refresh("/api/watches"); }}>Check now</Button>
+        {s?.server.linked && <Button size="sm" onClick={async () => { if (await sendToServer(picked.map((r) => r.domain), picked.length)) sel.clear(); }}>Move to my server</Button>}
         <Button size="sm" variant="danger" onClick={async () => { if (await confirm({ title: `Stop watching ${picked.length} ${picked.length === 1 ? "name" : "names"}?`, action: "Stop watching", danger: true })) { await drop(picked); sel.clear(); } }}>Stop watching</Button>
       </SelectionBar>
     </>

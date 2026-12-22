@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { BriefcaseBusiness, HandCoins, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
@@ -8,13 +8,14 @@ import { cn, csvOf, day } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Section, Select, Sheet, Stats, Tabs, Textarea, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { CsvButton, Found, useDraft, useLabels, useNames } from "@/ui/list";
+import { Selling } from "@/ui/selling";
 import { Meters, stopBuying } from "@/ui/spending";
 import { type Col, DataTable } from "@/ui/table";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 export default function Portfolio() {
   const { data } = useData("/api/portfolio", 10_000), { data: sum } = useSummary(), rows: any[] = data?.rows ?? [], s = data?.summary, label = useLabels();
-  const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false);
+  const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false);
   const c = (k: string) => rows.filter((r) => r.status === k).length, shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}</DomainName> },
@@ -33,7 +34,7 @@ export default function Portfolio() {
   ];
   return (
     <>
-      <PageHead title="Portfolio" sub="Every name DropCatch registers is added here. You're reminded 30, 7 and 1 day before each one expires."><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button>{sum && !sum.spending.stopped && <Button variant="danger" onClick={() => stopBuying(true)}>Stop all buying</Button>}</PageHead>
+      <PageHead title="Portfolio" sub="Every name DropCatch registers is added here. You're reminded 30, 7 and 1 day before each one expires."><Button onClick={() => setSelling(true)}><HandCoins className="size-4" />Sell names</Button><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button>{sum && !sum.spending.stopped && <Button variant="danger" onClick={() => stopBuying(true)}>Stop all buying</Button>}</PageHead>
       <Stats loading={!data} loud="Profit so far" items={[{ label: "Owned", value: s?.owned ?? 0 }, { label: "Paid for them", value: usd(s?.invested) }, { label: "Asking in total", value: usd(s?.asking) }, { label: "Sold", value: s?.sold ?? 0 }, { label: "Profit so far", value: usd(s?.profit), tip: "Sales, less what sold and let-go names cost" }, { label: "Due in 30 days", value: s?.due ?? 0, tone: "warn", tip: s?.due_cost ? `About ${usd(s.due_cost)} to renew them all` : "" }]} />
       <Section title="Spending"><Meters /></Section>
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
@@ -41,6 +42,7 @@ export default function Portfolio() {
         <DataTable loading={!data} id="portfolio" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={BriefcaseBusiness} title={rows.length ? "No names match" : "No names yet"} action={!rows.length && <Button onClick={() => setAdding(true)}>Add names you own</Button>}>{rows.length ? "" : "Names appear here when DropCatch registers them. You can also add the ones you already have."}</Empty>} />
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.domain}>{edit && <Edit key={edit.id} r={edit} close={() => setEdit(null)} />}</Sheet>
+      <Sheet open={selling} onClose={() => setSelling(false)} title="Sell your names">{selling && <Selling rows={rows} />}</Sheet>
       <Sheet open={adding} onClose={() => setAdding(false)} title="Add names you own" sub="Expiry dates are read from the registry.">{adding && <Add close={() => setAdding(false)} />}</Sheet>
     </>
   );
@@ -50,7 +52,7 @@ function Edit({ r, close }: { r: any; close: () => void }) {
   const inp = (k: string, l: string, type = "number", hint?: string) => <Field label={l} hint={hint}><Input type={type} min={type === "number" ? 0 : undefined} step={type === "number" ? "any" : undefined} value={d[k] ?? ""} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
   const save = async () => {
     const was: any = { ...r, registered_at: day(r.registered_at), expires: day(r.expires), sold_at: day(r.sold_at) };
-    const body = Object.fromEntries(["status", "sold_price", "sold_at", "asking", "cost", "renewals", "renewal", "registrar", "registered_at", "expires", "notes"].filter((k) => String(d[k] ?? "") !== String(was[k] ?? "")).map((k) => [k, d[k]]));
+    const body = Object.fromEntries(["status", "sold_price", "sold_at", "asking", "floor", "cost", "renewals", "renewal", "registrar", "registered_at", "expires", "notes"].filter((k) => String(d[k] ?? "") !== String(was[k] ?? "")).map((k) => [k, d[k]]));
     await api(`/api/portfolio/${r.id}`, { method: "PATCH", body });
     await refresh("/api/portfolio", "/api/summary"); close();
   };
@@ -59,7 +61,7 @@ function Edit({ r, close }: { r: any; close: () => void }) {
       <Field label="Status"><Select value={d.status} onChange={(status) => set({ status })} options={[["owned", "Owned"], ["sold", "Sold"], ["gone", "Let go (not renewed)"]]} /></Field>
       <div className="grid gap-4 sm:grid-cols-2">
         {d.status === "sold" && <>{inp("sold_price", "Sold for ($, after fees)")}{inp("sold_at", "Sold on", "date")}</>}
-        {inp("asking", "Asking price ($)")}{inp("cost", "Paid at registration ($)")}{inp("renewals", "Paid for renewals ($)")}{inp("renewal", "Renewal price a year ($)", "number", "Added to renewals when the registry shows a renewal")}{inp("registered_at", "Registered on", "date")}{inp("expires", "Expires on", "date")}{inp("registrar", "Registrar", "text")}
+        {inp("asking", "Asking price ($)")}{inp("floor", "Lowest price you'd take ($)", "number", "For marketplaces that ask for a floor or minimum")}{inp("cost", "Paid at registration ($)")}{inp("renewals", "Paid for renewals ($)")}{inp("renewal", "Renewal price a year ($)", "number", "Added to renewals when the registry shows a renewal")}{inp("registered_at", "Registered on", "date")}{inp("expires", "Expires on", "date")}{inp("registrar", "Registrar", "text")}
       </div>
       <Field label="Notes"><Textarea className="font-sans" value={d.notes ?? ""} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="flex justify-end gap-2 border-t border-line pt-4"><Button onClick={close}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>

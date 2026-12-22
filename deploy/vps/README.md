@@ -85,6 +85,18 @@ All of it lives in `deploy/vps/data/` on the VPS:
 
 Copy `data/backups/` off the server from time to time. To move from the desktop app, stop it, copy its database file to `data/dropcatch.db`, then run `docker compose restart dropcatch`.
 
+## Run it from your PC
+
+The desktop app can manage this server, so you don't need its web page every day:
+
+1. On the server's web page, add your registrar accounts under **Registrar accounts**. Registrars that check IP addresses need the server's address on their allow list.
+2. Open **My server** there and press **Create link key**. Copy the key; it is shown once.
+3. On your PC open **My server**, enter `https://your-domain` and the key, and press **Link**.
+
+You can now move names to the server from Auto-register or by pasting them. The server watches and buys them with its own accounts and spending limits, and the PC stops watching them. What the server buys is added to the PC's portfolio and counts towards the PC's limits too. **Stop all buying** on the PC also stops the server.
+
+The key can't read registrar accounts, change settings or sign in to the web page. To cut the link, press **Remove key** on the server.
+
 ## Small servers
 
 Scoring a million names uses every CPU core, about 300 MB of RAM each. On a small VPS, limit it in `.env`, then run `docker compose up -d`:

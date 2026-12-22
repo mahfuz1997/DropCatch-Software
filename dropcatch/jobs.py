@@ -8,6 +8,7 @@ import logging
 import time
 from datetime import datetime, timedelta
 
+from .choice import pick
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
 from .lifecycle import Stage
@@ -92,7 +93,7 @@ class Scheduler:
         name = normalize(domain)
         if not name:
             raise ValueError(f"not a domain name: {domain}")
-        self.pool.get(registrar)  # validate now, not at drop time
+        pick(self.db, self.pool, registrar, name)  # validate now, not at drop time
         return self.db.x(
             "INSERT INTO schedules(domain, start_at, end_at, interval_ms, registrar, status, created_at, source, coupon) "
             "VALUES (?,?,?,?,?, 'queued', ?, ?, ?)",
@@ -122,8 +123,8 @@ class Scheduler:
             self.db.update("schedules", sid, last_response=f"{res.status}: {res.error_code or res.message}"[:200])
 
         try:
-            racer = Racer(self.db, "schedule", sid, [row["domain"]], [self.pool.get(row["registrar"])],
-                          row["interval_ms"], parse_dt(row["end_at"]), on_result=on_result,
+            reg = pick(self.db, self.pool, row["registrar"], row["domain"])
+            racer = Racer(self.db, "schedule", sid, [row["domain"]], [reg], row["interval_ms"], parse_dt(row["end_at"]), on_result=on_result,
                           coupon=row.get("coupon"))
         except KeyError as e:
             self.db.update("schedules", sid, status="missed", last_response=str(e))
@@ -137,10 +138,10 @@ class Scheduler:
         if not cur:
             return
         if caught:
-            self.db.update("schedules", sid, status="caught", caught_by=row["registrar"])
+            self.db.update("schedules", sid, status="caught", caught_by=caught[row["domain"]])
             self.db.x("UPDATE watches SET status='secured' WHERE domain=?", (row["domain"],))
             await self.notifier.send("caught", f"Caught {row['domain']}",
-                                     f"{row['domain']} was registered through {row['registrar']} "
+                                     f"{row['domain']} was registered through {caught[row['domain']]} "
                                      f"in its scheduled window.")
         elif cur["status"] == "running":
             if utcnow() >= parse_dt(row["end_at"]):
@@ -195,12 +196,13 @@ class Watcher:
                  scheduler: Scheduler):
         self.db, self.pool, self.notifier, self.rdap, self.scheduler = db, pool, notifier, rdap, scheduler
         self.scorer = ScoreService(db)
+        self.trademarks = None  # set by the app: keeps auto-register away from registered brand names
         self._busy: set[int] = set()
 
     def add(self, domains: list[str], every_min: int, registrar: str, mode: str = "auto",
             auto_window: bool = True, max_price: float | None = None, coupon: str | None = None,
             min_score: float | None = None) -> int:
-        self.pool.get(registrar)
+        pick(self.db, self.pool, registrar)
         n = 0
         for d in clean(domains)[0]:
             try:
@@ -267,6 +269,8 @@ class Watcher:
 
         auto = w["mode"] == "auto"
         gate = self.below_gate(w) if auto and status in ("pending_delete", "available") else None
+        if auto and not gate and self.trademarks and status in ("pending_delete", "available"):
+            gate = await self.trademarks.why_not(w["domain"])
         if gate:
             auto = False
             fields["note"] = gate
@@ -288,7 +292,7 @@ class Watcher:
                 self.db.update("watches", wid, notified=1)
                 await self.notifier.send("available", f"{w['domain']} is available",
                                          f"{w['domain']} is free to register right now. "
-                                         f"Open DropCatch and press Register now to buy it via {w['registrar']}.")
+                                         "Open DropCatch and press Register now to buy it.")
             return
         self.db.update("watches", wid, **fields)
 
@@ -307,7 +311,8 @@ class Watcher:
 
     async def _held(self, w: dict, why: str) -> dict:
         """Free, but your limits or the stop button hold it back: tell you once, look again every minute."""
-        full = Spending.of(self.db).why_not(w["domain"], self.pool.get(w["registrar"]), waiting=False)
+        reg = pick(self.db, self.pool, w["registrar"], w["domain"])
+        full = Spending.of(self.db).why_not(w["domain"], reg, waiting=False)
         self.db.update("watches", w["id"], status="available", note=f"not bought: {why}",
                        next_check=(utcnow() + timedelta(seconds=RETRY_HELD_SECONDS if full else RETRY_FREE_SECONDS)).isoformat())
         if full and not w["notified"]:
@@ -322,7 +327,7 @@ class Watcher:
         w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
         if not w:
             return {"ok": False, "message": "not found"}
-        reg = self.pool.get(w["registrar"])
+        reg = pick(self.db, self.pool, w["registrar"], w["domain"])
         spending = Spending.of(self.db)
         if why := spending.why_not(w["domain"], reg, manual):
             return await self._held(w, why)

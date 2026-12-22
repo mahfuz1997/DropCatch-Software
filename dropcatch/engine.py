@@ -26,6 +26,9 @@ class RegistrarPool:
         self._cache: dict[str, tuple[str, Registrar]] = {}
 
     def get(self, key: str) -> Registrar:
+        if key == "auto":  # chosen without a name in mind; choice.pick() looks at the name too
+            from .choice import Choice
+            key = Choice.of(self.db).best()
         if key not in REGISTRARS:
             raise KeyError(f"unknown registrar '{key}'")
         acct = self.db.account(key)

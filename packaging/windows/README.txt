@@ -21,8 +21,9 @@ Where your data is kept
   Installed version:  %APPDATA%\DropCatch\dropcatch.db
   Zip version:        the "data" folder next to DropCatch.exe
                       (because portable.txt is present)
-Back up dropcatch.db to keep your accounts, watches and history. It holds your
-registrar API keys, so keep the backup private.
+A backup is made every day in "backups\daily" next to dropcatch.db. Under
+Settings > Backups you can add a second folder on another disk, and restore an
+older copy. Backups hold your registrar API keys, so keep them private.
 
 Updating
   When a new version is out, an Update button appears at the top of the window.
