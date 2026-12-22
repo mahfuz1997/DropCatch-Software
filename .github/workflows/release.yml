@@ -62,11 +62,12 @@ jobs:
           $app = "$env:RUNNER_TEMP\installed"; $new = "$env:RUNNER_TEMP\new"; $work = "$env:APPDATA\DropCatch\dropcatch-update"
           Copy-Item dist\DropCatch $app -Recurse
           Copy-Item dist\DropCatch $new -Recurse
-          New-Item -ItemType Directory "$app\sales", $work -Force | Out-Null
+          New-Item -ItemType Directory "$app\sales" | Out-Null
           Set-Content "$app\sales\mine.csv" "keep me"; Set-Content "$app\_internal\old.txt" "old"; Set-Content "$new\_internal\new.txt" "new"; Set-Content "$new\portable.txt" "x"
           function Up { foreach ($i in 1..120) { try { if ((Invoke-WebRequest http://127.0.0.1:3000/api/auth/state -UseBasicParsing -TimeoutSec 2).Content -match "setup_needed") { return $true } } catch {}; Start-Sleep -Milliseconds 500 }; return $false }
           $old = Start-Process "$app\DropCatch.exe" -ArgumentList "--background" -PassThru
           if (-not (Up)) { Write-Error "the installed copy did not start"; exit 1 }
+          Start-Sleep 3; New-Item -ItemType Directory $work -Force | Out-Null  # the app clears an unused one when it starts
           @{ app = $app; new = $new; pid = $old.Id; version = "99.0"; from = "0.0"; background = $true } | ConvertTo-Json | Set-Content "$work\job.json" -Encoding ascii
           $h = Start-Process "$new\DropCatch.exe" -ArgumentList "--apply-update", "`"$work\job.json`"" -PassThru
           foreach ($i in 1..240) { if (Test-Path "$work\ready") { break }; Start-Sleep -Milliseconds 500 }
