@@ -15,7 +15,7 @@ import { type Col, DataTable } from "@/ui/table";
 
 export function ServiceSwitch({ k, on, label }: { k: "schedule_enabled" | "watch_enabled" | "price_enabled"; on?: boolean; label: string }) {
   return (
-    <span className="flex h-9 items-center gap-2.5 rounded-lg border border-line-strong bg-raised px-3"><span className="font-medium">{on ? `${label} on` : `${label} off`}</span>
+    <span className="flex h-11 items-center gap-3 rounded-full border border-line bg-panel pr-2.5 pl-5"><span className="font-medium">{on ? `${label} on` : `${label} off`}</span>
       <Switch label={label} checked={!!on} onChange={async (v) => { await api("/api/settings", { method: "PUT", body: { [k]: v } }); await refresh("/api/summary"); }} /></span>
   );
 }
@@ -52,7 +52,7 @@ export default function Schedule() {
     <>
       <PageHead title="Scheduled windows" sub="DropCatch fires at the registrar through each window, with this screen open or closed."><ServiceSwitch k="schedule_enabled" on={s?.switches.schedule_enabled} label="Windows" /></PageHead>
       {s && !s.switches.schedule_enabled && <p className="text-warn">Windows are off, so nothing fires until you switch them on.</p>}
-      <Panel className="p-5"><DayRail windows={rows} /></Panel>
+      <Panel className="p-6"><DayRail windows={rows} /></Panel>
       <Stats loading={!data} items={[{ label: "Running", value: count("running"), tone: "accent" }, { label: "Scheduled", value: count("queued", "armed") }, { label: "Caught", value: count("caught"), tone: "ok" }, { label: "Missed", value: count("missed"), tone: "bad" }, { label: "Next window in", value: next ? until(next.start_at) : "–" }]} />
       <Section title="Add a drop window" sub="All times are UTC. Registries delete .com and .net from about 12:00.">
         <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -68,17 +68,17 @@ export default function Schedule() {
       </Section>
       <AnimatePresence initial={false}>
         {live.map((r) => { const from = Math.max(Date.parse(r.start_at), Date.parse(r.created_at)), end = Date.parse(r.end_at), el = Math.max(1, (now - from) / 1000); return (
-          <motion.div key={r.id} layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }}><Panel className="p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3 text-[0.9375rem]"><DomainName name={r.domain} /><Status s={r.status} /></div>{buttons(r)}</div>
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-accent transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, ((now - from) / Math.max(1, end - from)) * 100)}%` }} /></div>
+          <motion.div key={r.id} layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }}><Panel className="p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-4 text-3xl font-semibold tracking-[-0.045em]"><DomainName name={r.domain} /><span className="text-base font-normal tracking-normal"><Status s={r.status} /></span></div>{buttons(r)}</div>
+            <div className="mt-4 h-4 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-[image:var(--grad)] transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, ((now - from) / Math.max(1, end - from)) * 100)}%` }} /></div>
             <div className="num mt-3 flex flex-wrap gap-x-6 gap-y-1 text-ink-3"><span><b className="text-ink">{r.attempts.toLocaleString("en-US")}</b> attempts</span><span><b className="text-ink">{(r.attempts / el).toFixed(1)}</b> a second</span><span><b className="text-ink">{hms((end - now) / 1000)}</b> left</span><span className="truncate">{label(r.registrar)}{r.last_response ? `: ${r.last_response}` : ""}</span></div>
           </Panel></motion.div>); })}
       </AnimatePresence>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">
-        <div className="border-b border-line px-5 py-3"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["", "All", rows.length], ...(["running", "armed", "queued", "paused", "caught", "missed"].map((k) => [k, k[0].toUpperCase() + k.slice(1), count(k)]) as [string, string, number][])]} /></div>
+        <div className="border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["", "All", rows.length], ...(["running", "armed", "queued", "paused", "caught", "missed"].map((k) => [k, k[0].toUpperCase() + k.slice(1), count(k)]) as [string, string, number][])]} /></div>
         <DataTable loading={!data} id="schedule" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={CalendarClock} title={rows.length ? "Nothing in this state" : "No windows yet"}>{rows.length ? "" : "Add one above. Auto-register also arms windows for the names it watches."}</Empty>} />
       </Panel>
-      <Sheet wide open={!!log} onClose={() => setLog(null)} title={log && <span>Request log for {log.domain}</span>} sub={log && `Window ${log.id}, ${day(log.start_at)}`} footer={log && <a href={`/api/attempts/schedule/${log.id}.csv`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-raised px-3.5 font-medium hover:bg-hover"><Download className="size-4" />Export CSV</a>}>
+      <Sheet wide open={!!log} onClose={() => setLog(null)} title={log && <span>Request log for <span className="domain-name select-text">{log.domain}</span></span>} sub={log && `Window ${log.id}, ${day(log.start_at)}`} footer={log && <a href={`/api/attempts/schedule/${log.id}.csv`} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3.5 font-medium hover:bg-hover"><Download className="size-4" />Export CSV</a>}>
         {log && <div className="flex h-full flex-col gap-4">{a?.stats && <Mix s={a.stats} />}<AttemptLog className="flex-1" live={log.status === "running"} filter={show} onFilter={setShow} path={(q) => `/api/attempts/schedule/${log.id}?${q}`} /></div>}
       </Sheet>
     </>

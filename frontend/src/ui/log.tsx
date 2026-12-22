@@ -14,7 +14,7 @@ export function Mix({ s }: { s: any }) {
   const total = Math.max(1, KINDS.reduce((n, [k]) => n + (s[k] ?? 0), 0));
   return (
     <div>
-      <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-line">{KINDS.map(([k, , bg]) => <motion.span key={k} className={cn("h-full first:rounded-l-full last:rounded-r-full", bg)} animate={{ width: `${((s[k] ?? 0) / total) * 100}%` }} initial={false} transition={{ duration: 0.5, ease: "easeOut" }} />)}</div>
+      <div className="flex h-5 gap-1 overflow-hidden rounded-lg">{KINDS.map(([k, , bg]) => <motion.span key={k} className={cn("h-full rounded-md", bg)} animate={{ width: `${((s[k] ?? 0) / total) * 100}%` }} initial={false} transition={{ duration: 0.5, ease: "easeOut" }} />)}</div>
       <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1">{KINDS.map(([k, l, bg, t]) => <span key={k} className="flex items-center gap-1.5 text-ink-3"><i className={cn("size-2 rounded-full", bg)} />{l}<b className={cn("num font-semibold", s[k] ? t : "text-ink-3")}>{(s[k] ?? 0).toLocaleString("en-US")}</b></span>)}</div>
     </div>
   );

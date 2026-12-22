@@ -1,5 +1,6 @@
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { toast } from "sonner";
 import { openScore } from "@/lib/store";
 import { cn, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
 import { Tip, toneText } from "./controls";
@@ -8,13 +9,13 @@ const TINT: Record<Tone, string> = {
   ok: "bg-ok/12 text-ok", warn: "bg-warn/13 text-warn", bad: "bg-bad/12 text-bad", info: "bg-info/12 text-info",
   accent: "bg-accent/14 text-accent-text", neutral: "bg-hover text-ink-2",
 };
-export const Tag = ({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) => <span className={cn("inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-2xs font-medium whitespace-nowrap", TINT[tone], className)}>{children}</span>;
+export const Tag = ({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) => <span className={cn("inline-flex h-5.5 shrink-0 items-center rounded-full px-2 text-2xs font-medium whitespace-nowrap", TINT[tone], className)}>{children}</span>;
 
 export function Status({ s, label }: { s?: string | null; label?: string }) {
   const [text, tone] = statusOf(s), live = s === "running" || s === "registering" || s === "available";
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
-      <span className={cn("relative size-1.5 rounded-full bg-current", tone === "neutral" ? "text-ink-3" : toneText(tone))}>
+      <span className={cn("relative size-2 rounded-full bg-current", tone === "neutral" ? "text-ink-3" : toneText(tone))}>
         {live && <span className="absolute inset-0 animate-[ping-soft_1.8s_ease-out_infinite] rounded-full bg-current opacity-60" />}
       </span>
       <span className={tone === "neutral" ? "text-ink-2" : "text-ink"}>{label ?? text}</span>
@@ -22,12 +23,12 @@ export function Status({ s, label }: { s?: string | null; label?: string }) {
   );
 }
 
-/** The name is always plain, selectable text. Copy and the marketplace link sit beside it. */
+/** The name is always plain, selectable text: double-click copies it. Copy and the marketplace link sit beside it. */
 export function DomainName({ name, link, children }: { name: string; link?: string | null; children?: ReactNode }) {
   const [done, setDone] = useState(false), href = safeHref(link), dot = name.indexOf(".");
   return (
     <span className="group/name inline-flex max-w-full min-w-0 items-center gap-1">
-      <span className="domain-name truncate font-medium select-text">{name.slice(0, dot)}<span className="text-ink-3">{name.slice(dot)}</span></span>
+      <span title="Double-click to copy" className="domain-name truncate text-[1.03em] font-medium select-text">{name.slice(0, dot)}<span className="text-ink-3">{name.slice(dot)}</span></span>
       {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
       {children}
       <button type="button" aria-label={`Copy ${name}`} title="Copy" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover/name:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
@@ -37,8 +38,17 @@ export function DomainName({ name, link, children }: { name: string; link?: stri
     </span>
   );
 }
-/** Dragging over a table copies only the domain names, one per line. */
+/** Double-clicking a name anywhere copies it. Dragging over a table copies only the domain names, one per line. */
 export function installCopy() {
+  document.addEventListener("dblclick", async (e) => {
+    const el = (e.target as Element).closest?.<HTMLElement>(".domain-name"), name = el?.dataset.name ?? el?.textContent?.trim();
+    if (!el || !name) return;
+    getSelection()?.removeAllRanges();
+    try { await copyText(name); } catch (x) { toast.error((x as Error).message); return; }
+    el.removeAttribute("data-copied"); void el.offsetWidth; el.setAttribute("data-copied", "");
+    setTimeout(() => el.removeAttribute("data-copied"), 720);
+    toast.success(`Copied ${name}`, { id: "copied", duration: 1600 });
+  });
   const at = (n: Node, off: number, end: boolean) => n.nodeType === Node.TEXT_NODE ? n.parentElement?.closest(".domain-name")
     : (n as Element).closest?.(".domain-name") ?? (n.childNodes[off - Number(end)] as Element)?.closest?.(".domain-name");
   document.addEventListener("copy", (e) => {
@@ -56,10 +66,10 @@ export function installCopy() {
 export function ScoreBadge({ score, domain, row }: { score?: number | null; domain?: string; row?: any }) {
   if (score === null || score === undefined) return <span className="text-ink-3">–</span>;
   const g = gradeOf(score), bonus = row ? tldBonus(row) : null;
-  const badge = <span className={cn("num inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-semibold", TINT[gradeTone(g)])}>{score}<span className="text-2xs font-medium opacity-75">{g}</span></span>;
+  const badge = <span className={cn("num inline-flex items-baseline gap-1 text-[1.0625rem] leading-7 font-[650] tracking-[-0.03em]", toneText(gradeTone(g)))}>{score}<span className="text-xs font-medium tracking-normal opacity-70">{g}</span></span>;
   return (
     <span className="inline-flex items-center gap-1.5">
-      {domain ? <button type="button" title="Why this score?" onClick={() => openScore(domain)} className="rounded-md transition-[filter,transform] hover:brightness-125 active:scale-95">{badge}</button> : badge}
+      {domain ? <button type="button" title="Why this score?" onClick={(e) => openScore(domain, e.currentTarget)} className="-mx-2 rounded-full px-2 transition-[background,transform] hover:bg-hover active:scale-95">{badge}</button> : badge}
       {!!bonus && <Tip text={`Bonus, not part of the score: also taken in .${row.tld_list.join(", .")}. .com/.ai/.io +3, .net/.org/.app +2, .co +1.5, others +0.5, and +2 when 3 or more of .ai/.io/.net/.org/.app are taken.`}>
         <span className="num text-xs font-medium text-ok">+{bonus % 1 ? bonus.toFixed(1) : bonus}</span></Tip>}
     </span>

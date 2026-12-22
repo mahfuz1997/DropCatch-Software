@@ -6,7 +6,7 @@ import { useLocation } from "wouter";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { usePrefs, useUi } from "@/lib/store";
-import { ago, cn, dt, lines, statusOf } from "@/lib/util";
+import { ago, cn, dt, statusOf } from "@/lib/util";
 import { act, Button, confirm, Empty, Fold, Input, Panel, Skeleton, Stats, toneText } from "@/ui/controls";
 import { DomainName, Status, Tag } from "@/ui/domain";
 import { useAccount } from "@/ui/list";
@@ -37,7 +37,7 @@ export default function Check() {
     { id: "expires", head: "Expires", w: "146px", sort: (x) => x.expires, cell: (x) => <span className="num text-ink-2">{dt(x.expires)}</span> },
     { id: "drop", head: "Estimated drop", w: "146px", sort: (x) => x.estimated_drop, cell: (x) => <span className="num text-ink-2">{dt(x.estimated_drop)}</span> },
     { id: "source", head: "Source", w: "90px", dim: true, cell: (x) => String(x.source || "").toUpperCase() },
-    { id: "at", head: "Checked", w: "104px", first: -1, sort: (x) => x.at, cell: (x) => <span className="num text-ink-2">{ago(x.at)}</span> },
+    { id: "at", head: "Checked", w: "112px", first: -1, sort: (x) => x.at, cell: (x) => <span className="num text-ink-2">{ago(x.at)}</span> },
     { id: "act", head: "", w: "100px", right: true, cell: (x) => <Button size="sm" variant="ghost" onClick={() => look(x.domain)}>Again</Button> },
   ];
   const facts: [string, string][] | null = r && [["Registrar", r.registrar ? `${r.registrar}${r.registrar_iana_id ? ` (IANA ${r.registrar_iana_id})` : ""}` : "–"], ["Registered", dt(r.registered)], ["Expires", dt(r.expires)], ["Last changed", dt(r.last_changed)], ["Nameservers", (r.nameservers ?? []).join(", ") || "–"], ["DNSSEC", r.dnssec == null ? "–" : r.dnssec ? "Signed" : "Unsigned"], ["Answered by", `${r.server || "–"} (${String(r.source || "").toUpperCase()})`], ["Checked", `${dt(r.checked_at)} UTC`]];
@@ -45,13 +45,13 @@ export default function Check() {
     <>
       <PageHead title="Availability checker" sub="Asks the registry over RDAP, then WHOIS. A failed lookup is shown as failed, never as available." />
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); act(look)(q); }}>
-        <div className="relative flex-1"><Search className="absolute top-1/2 left-4 size-4.5 -translate-y-1/2 text-ink-3" /><Input data-search autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="example.com" aria-label="Domain to look up" className="h-12 rounded-xl bg-panel pl-11 text-base" /></div>
-        <Button type="submit" variant="primary" busy={busy} className="h-12 rounded-xl px-6">Look up</Button>
+        <div className="relative flex-1"><Search className="absolute top-1/2 left-5 size-5 -translate-y-1/2 text-ink-3" /><Input data-search autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="example.com" aria-label="Domain to look up" className="h-14 rounded-full bg-panel pl-12 text-lg" /></div>
+        <Button type="submit" variant="primary" busy={busy} className="h-14 px-8 text-base">Look up</Button>
       </form>
       <AnimatePresence mode="wait">
         {busy && !r ? <Skeleton key="s" className="h-48" /> : r && <motion.div key={r.domain + r.checked_at} initial={{ opacity: 0, y: 12 }} animate={{ opacity: busy ? 0.5 : 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>
-          <Panel className="p-6">
-            <div className="flex flex-wrap items-start justify-between gap-6"><div><DomainName name={r.domain} /><div className={cn("text-3xl font-semibold tracking-tight", tone === "neutral" ? "text-ink" : toneText(tone))}>{VERDICT[r.stage] || r.stage}</div><p className="mt-1 max-w-[60ch] text-ink-2">{r.note || STAGES[r.stage]}</p></div>
+          <Panel className="p-7">
+            <div className="flex flex-wrap items-start justify-between gap-6"><div><DomainName name={r.domain} /><div className={cn("text-6xl leading-[1.15] font-[650] tracking-[-0.055em]", tone === "neutral" ? "text-ink" : toneText(tone))}>{VERDICT[r.stage] || r.stage}</div><p className="mt-1 max-w-[60ch] text-ink-2">{r.note || STAGES[r.stage]}</p></div>
               {r.estimated_drop && <div className="sm:text-right"><div className="text-xs text-ink-3">Estimated drop, {ago(r.estimated_drop)}</div><div className="num text-xl font-semibold">{dt(r.estimated_drop)} UTC</div>{r.confidence && <div className="text-xs text-ink-3">Confidence: {String(r.confidence).toLowerCase()}</div>}</div>}</div>
             {r.timeline?.length > 0 && <div className="mt-6 flex overflow-x-auto pb-1">{r.timeline.map((t: any, i: number) => <div key={t.stage} title={STAGES[t.stage]} className="relative min-w-32 flex-1 pr-3">
               <div className="flex items-center"><motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.1 + i * 0.07 }} className={cn("size-3 shrink-0 rounded-full", t.current ? "bg-accent ring-4 ring-accent/25" : "bg-line-strong")} />{i < r.timeline.length - 1 && <span className="ml-2 h-px flex-1 bg-line-strong" />}</div>
@@ -59,14 +59,14 @@ export default function Check() {
             {["pending_delete", "redemption", "grace", "available"].includes(r.stage) && <div className="mt-6 flex flex-wrap gap-2">
               <Button variant="primary" onClick={async () => { await api("/api/watches", { method: "POST", body: { domains: r.domain, every_min: 15, registrar: account("") } }); toast.success(`Watching ${r.domain}`, { description: "It is registered for you when it drops, if it passes your score limit." }); }}>Watch and auto-register</Button>
               <Button onClick={() => { ui.set({ window: { domain: r.domain, drop: r.estimated_drop } }); go("/schedule"); }}>Schedule a window</Button>
-              <Button onClick={() => { const p = usePrefs.getState(), o = { ...RACE, ...p.filters.race }; p.set({ filters: { ...p.filters, race: { ...o, domains: lines(`${o.domains}\n${r.domain}`).join("\n") } } }); go("/race"); }}>Add to manual race</Button></div>}
+              <Button onClick={() => { const p = usePrefs.getState(), o = { ...RACE, ...p.filters.race }; p.set({ filters: { ...p.filters, race: { ...o, domains: `${o.domains}\n${r.domain}`.trim() } } }); go("/race"); }}>Add to manual race</Button></div>}
             {r.stage !== "error" && <div className="mt-6 border-t border-line pt-5"><dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">{facts!.map(([k, v]) => <div key={k} className="min-w-0"><dt className="text-xs text-ink-3">{k}</dt><dd className="num break-words">{v}</dd></div>)}</dl>
               {r.statuses?.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{r.statuses.map((x: string) => <Tag key={x}>{x}</Tag>)}</div>}
               <div className="mt-5"><Fold title="Raw answer"><pre className="max-h-80 overflow-auto rounded-lg bg-sunk p-3 font-mono text-xs select-text">{typeof r.raw === "string" ? r.raw : JSON.stringify(r.raw, null, 2)}</pre></Fold></div></div>}
           </Panel></motion.div>}
       </AnimatePresence>
       <Stats loading={!h} items={[{ label: "Lookups", value: h?.stats.lookups ?? 0 }, { label: "Available", value: h?.stats.available ?? 0, tone: "ok" }, { label: "Pending delete", value: h?.stats.dropping ?? 0, tone: "warn" }]} />
-      <Panel className="flex h-0 min-h-[22rem] grow basis-0 flex-col overflow-hidden"><div className="flex items-center justify-between border-b border-line px-5 py-3"><h2 className="text-[0.9375rem] font-semibold tracking-tight">Lookup history</h2><Button size="sm" variant="ghost" disabled={!h?.rows.length} onClick={async () => { if (await confirm({ title: "Clear the lookup history?", action: "Clear history", danger: true })) { await api("/api/lookups", { method: "DELETE" }); await refresh("/api/lookups"); } }}>Clear history</Button></div>
+      <Panel className="flex h-0 min-h-[22rem] grow basis-0 flex-col overflow-hidden"><div className="flex items-center justify-between border-b border-line px-6 py-4"><h2 className="text-xl font-semibold tracking-[-0.03em]">Lookup history</h2><Button size="sm" variant="ghost" disabled={!h?.rows.length} onClick={async () => { if (await confirm({ title: "Clear the lookup history?", action: "Clear history", danger: true })) { await api("/api/lookups", { method: "DELETE" }); await refresh("/api/lookups"); } }}>Clear history</Button></div>
         <DataTable loading={!h} id="lookups" className="flex-1" cols={cols} rows={h?.rows ?? []} rowKey={(x) => String(x.id)} empty={<Empty icon={SearchCheck} title="No lookups yet">Type a name above to ask its registry.</Empty>} /></Panel>
     </>
   );

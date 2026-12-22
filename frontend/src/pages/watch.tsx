@@ -6,11 +6,11 @@ import { celebrate } from "@/fx/caught";
 import { Link } from "wouter";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
-import { useFilters, useUi } from "@/lib/store";
-import { ago, CLOSED, cn, dt, lines, statusOf, until } from "@/lib/util";
+import { openScore, useFilters, useUi } from "@/lib/store";
+import { ago, CLOSED, cn, dt, statusOf, until } from "@/lib/util";
 import { Button, confirm, Empty, Field, Fold, Input, Panel, SearchBox, Section, Select, Stats, Textarea, Tick, Tip } from "@/ui/controls";
 import { Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
-import { AccountSelect, useAccount, useCouponHint, useLabels } from "@/ui/list";
+import { AccountSelect, Found, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { ServiceSwitch } from "./schedule";
 
@@ -25,7 +25,7 @@ export default function Watch() {
   const { data: s } = useSummary(), { data } = useData<any[]>("/api/watches", 3000), { data: gate } = useData("/api/score/settings"), rows = data ?? [], label = useLabels(), hint = useCouponHint(), account = useAccount(), sel = useSelection();
   const [f, set] = useFilters("watch", { st: "", q: "", every: 15 as number | "", reg: "", mode: "auto", max: "", coupon: "", minScore: "", win: true });
   const [names, setNames] = useState(() => { const n = useUi.getState().watchNames; if (n) queueMicrotask(() => useUi.getState().set({ watchNames: "" })); return n; });
-  const c = (...k: string[]) => rows.filter((r) => k.includes(r.status)).length, n = lines(names).length;
+  const c = (...k: string[]) => rows.filter((r) => k.includes(r.status)).length, found = useNames(names), n = found.total;
   const next = rows.filter((r) => !CLOSED.includes(r.status) && r.next_check).map((r) => r.next_check).sort()[0];
   const ready = rows.filter((r) => ["available", "registering"].includes(r.status)), stuck = c("needs_attention"), shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
   const check = async (id: number) => { await api(`/api/watches/${id}/check`, { method: "POST" }); };
@@ -51,16 +51,20 @@ export default function Watch() {
       {s && !s.switches.watch_enabled && <p className="text-warn">The service is off: names are not checked until you switch it on.</p>}
       <Stats loading={!data} items={[{ label: "Watching", value: c("queued", "taken", "expired", "redemption", "pending_delete", "error") }, { label: "Free now", value: ready.length, tone: "ok" }, { label: "Registered", value: c("secured"), tone: "ok" }, { label: "Lost", value: c("lost"), tone: "bad" }, { label: "Needs attention", value: stuck, tone: "warn" }, { label: "Next check in", value: next ? until(next) : "–" }]} />
       <AnimatePresence initial={false}>
-        {stuck > 0 && <motion.div key="stuck" id="w-paused" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex flex-wrap items-center gap-3 rounded-2xl border border-warn/35 bg-warn/8 px-5 py-3.5">
+        {stuck > 0 && <motion.div key="stuck" id="w-paused" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex flex-wrap items-center gap-3 rounded-[1.75rem] border border-warn/35 bg-warn/8 px-5 py-3.5">
           <TriangleAlert className="size-5 shrink-0 text-warn" /><div className="min-w-0 flex-1 basis-56"><b className="font-semibold">{stuck} {stuck === 1 ? "name is" : "names are"} paused after five account errors.</b> <span className="text-ink-2">Check the account's credentials and balance, then add each name again to resume.</span></div>
           <Button size="sm" onClick={() => set({ st: "needs_attention", q: "" })}>Show them</Button><Link href="/accounts" className="text-xs font-medium underline">Registrar accounts</Link></motion.div>}
-        {ready.map((r) => <motion.div key={r.id} layout initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-ok/35 bg-ok/8 px-5 py-3.5">
+        {ready.length > 0 && <motion.div key="ready" exit={{ opacity: 0 }} className="tiles grid gap-4 md:grid-cols-2">{ready.slice(0, 4).map((r, i) => <div key={r.id} data-tile className={cn("flex min-h-48 flex-col rounded-[1.75rem] p-7 last:odd:md:col-span-2", i % 4 === 0 || i % 4 === 3 ? "tile-pop" : "tile-grad")}>
+          <span className="text-lg font-medium">{statusOf(r.status)[0]}</span><div className="fit my-auto" style={{ "--n": Math.max(9, r.domain.length), "--max": "4.25rem" } as React.CSSProperties}><div className="leading-[1.25] font-[650] tracking-[-0.05em]"><span title="Double-click to copy" className="domain-name whitespace-nowrap select-text">{r.domain}</span></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><span className="min-w-0 flex-1 font-medium">{r.score != null && <button type="button" className="underline decoration-current/40 underline-offset-4 hover:decoration-current" onClick={(e) => openScore(r.domain, e.currentTarget)}>Scores {r.score}</button>}{r.score != null && r.available_since && ", "}{r.available_since ? `free ${ago(r.available_since)}` : r.score == null ? r.note : ""}</span>
+            {r.status === "available" && <Button size="lg" variant={i % 4 === 0 || i % 4 === 3 ? "dark" : "white"} onClick={register(r, label(r.registrar))}>Register now</Button>}</div></div>)}</motion.div>}
+        {ready.slice(4).map((r) => <motion.div key={r.id} layout initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-[1.75rem] border border-line bg-panel px-6 py-3.5">
           <Status s={r.status} /><span className="text-[0.9375rem]"><DomainName name={r.domain} /></span><ScoreBadge score={r.score} domain={r.domain} /><span className="min-w-0 flex-1 basis-32 truncate text-ink-2">{r.note || (r.available_since ? `Free ${ago(r.available_since)}` : "")}</span>
           {r.status === "available" && <Button variant="primary" onClick={register(r, label(r.registrar))}>Register now</Button>}</motion.div>)}
       </AnimatePresence>
       <Section title="Watch names">
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-          <Field label={`Names${n ? ` (${n})` : ", one a line or separated by commas"}`}><Textarea className="min-h-36 flex-1" placeholder={"expired-brand.com\nretiredshop.net"} value={names} onChange={(e) => setNames(e.target.value)} /></Field>
+          <div><Field label="Names"><Textarea className="min-h-36 flex-1" placeholder={"expired-brand.com\nretiredshop.net"} value={names} onChange={(e) => setNames(e.target.value)} /></Field><Found of={found} /></div>
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="When it's free"><Select value={f.mode} onChange={(mode) => set({ mode })} options={[["auto", "Register it"], ["notify", "Only alert me"]]} /></Field>
@@ -71,7 +75,7 @@ export default function Watch() {
               <Field label="Coupon code"><Input placeholder="Optional" title={hint} value={f.coupon} onChange={(e) => set({ coupon: e.target.value })} /></Field>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3"><Tick checked={f.win} onChange={(win) => set({ win })}>Also race a window at the predicted drop</Tick>
-              <Button variant="primary" disabled={!n} onClick={async () => {
+              <Button variant="primary" disabled={!n || found.busy} onClick={async () => {
                 const r = await api("/api/watches", { method: "POST", body: { domains: names, every_min: Number(f.every) || 15, registrar: account(f.reg), mode: f.mode, auto_window: f.win, max_price: f.max, coupon: f.coupon.trim(), min_score: f.minScore } });
                 setNames(""); toast.success(`Watching ${r.added} ${r.added === 1 ? "name" : "names"}`, r.skipped?.length ? { description: `Skipped ${r.skipped.length} that are not domain names: ${r.skipped.slice(0, 3).join(", ")}` } : undefined); await refresh("/api/watches", "/api/summary");
               }}>Watch {n > 1 ? `${n} names` : "name"}</Button></div>
@@ -80,7 +84,7 @@ export default function Watch() {
         <div className="mt-5"><Fold title="How retries work"><p className="max-w-[80ch] text-ink-2">Checks use RDAP, then WHOIS, and a failed lookup never counts as free. While a name is free, automatic mode retries every 10 seconds: "taken" answers, rate limits and timeouts don't stop it. Five account errors in a row pause that name. A name only counts as lost once someone else holds it.</p></Fold></div>
       </Section>
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
-        <div id="w-filters" className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3"><SearchBox value={f.q} onChange={(q) => set({ q })} />
+        <div id="w-filters" className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4"><SearchBox value={f.q} onChange={(q) => set({ q })} />
           <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={[["", `All (${rows.length})`], ...STATES.filter((k) => c(k) || f.st === k).map((k) => [k, `${statusOf(k)[0]} (${c(k)})`] as [string, string])]} /></div>
         <DataTable loading={!data} id="watch" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={ShieldCheck} title={rows.length ? "No names match" : "Nothing watched yet"}>{rows.length ? "" : "Paste names above, or press Watch next to a name in any list."}</Empty>} />
       </Panel>

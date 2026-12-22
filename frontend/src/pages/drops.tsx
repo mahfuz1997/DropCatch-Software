@@ -49,7 +49,7 @@ export default function Drops() {
     { id: "order", head: "Place in run", tip: "Position in the registry's deletion run, from NameBio.com", w: "112px", sort: (r) => r.drop_order ?? null, cell: (r) => <span className="num text-ink-3">{r.drop_order ? int(r.drop_order) : ""}</span> },
     { id: "type", head: "Type", w: "136px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "verdict", head: "Why", w: "minmax(180px,1.6fr)", dim: true, cell: (r) => <Why r={r} /> },
-    { id: "act", head: "", w: "168px", right: true, cell: (r) => (
+    { id: "act", head: "", w: "186px", right: true, cell: (r) => (
       <span className="flex justify-end gap-1.5">
         {r.kind === "expiring" && DROPPING.concat("unknown", "not checked").includes(r.status) && <Button size="sm" onClick={() => watchDrops([r.domain], reg)}>Watch</Button>}
         <Button size="sm" variant="ghost" className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100" onClick={() => recheck([r.domain])}>Recheck</Button>

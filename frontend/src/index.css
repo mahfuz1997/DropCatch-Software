@@ -5,43 +5,46 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --accent: #3d5afe;
+  --accent: #7a3cff; --g2: #ff4d8d; --g3: #ff9a5a; --pop: #c8ff4d; --pop-ink: #141a02;
   --accent-ink: #ffffff;
-  --bg: #f4f5f8;
+  --grad: linear-gradient(135deg, var(--accent), var(--g2) 60%, var(--g3));
+  --bg: #f6f4fb;
   --panel: #ffffff;
   --raised: #ffffff;
-  --sunk: #eef0f4; --field: #ffffff;
-  --hover: rgb(20 28 48 / 0.045);
-  --line: rgb(20 28 48 / 0.09);
-  --line-strong: rgb(20 28 48 / 0.17);
-  --ink: #12161f;
-  --ink-2: #505869;
-  --ink-3: #6d7588;
-  --ok: #0b7f51;
-  --warn: #9a5b00;
-  --bad: #c42b3c;
-  --info: #2f62c9;
-  --shadow: 0 1px 2px rgb(20 28 48 / 0.05), 0 12px 32px -16px rgb(20 28 48 / 0.16);
-  --shadow-pop: 0 2px 6px rgb(20 28 48 / 0.07), 0 24px 64px -20px rgb(20 28 48 / 0.32);
+  --sunk: #f0edf8; --field: #faf9fd;
+  --hover: rgb(40 24 90 / 0.05);
+  --line: rgb(30 18 70 / 0.085);
+  --line-strong: rgb(30 18 70 / 0.17);
+  --ink: #17122a;
+  --ink-2: #565069;
+  --ink-3: #6f6986;
+  --ok: #3f7600;
+  --warn: #9a5400;
+  --bad: #c9264a;
+  --info: #6a35e8;
+  --glow: 26%;
+  --shadow: 0 1px 2px rgb(40 24 90 / 0.04), 0 16px 40px -24px rgb(40 24 90 / 0.22);
+  --shadow-pop: 0 2px 6px rgb(40 24 90 / 0.07), 0 28px 70px -20px rgb(40 24 90 / 0.36);
   color-scheme: light;
 }
 .dark {
-  --bg: #0a0c11;
-  --panel: #10131a;
-  --raised: #171b24;
-  --sunk: #0c0f15; --field: #0c0f15;
-  --hover: rgb(200 214 255 / 0.05);
-  --line: rgb(200 214 255 / 0.085);
-  --line-strong: rgb(200 214 255 / 0.17);
-  --ink: #edf0f7;
-  --ink-2: #a3acbf;
-  --ink-3: #7d8699;
-  --ok: #43d391;
-  --warn: #f2b354;
-  --bad: #ff7482;
-  --info: #7fa8ff;
-  --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset;
-  --shadow-pop: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 28px 80px -16px rgb(0 0 0 / 0.75);
+  --bg: #0b0a12;
+  --panel: #17151f;
+  --raised: #221f2d;
+  --sunk: #100e18; --field: #100e18;
+  --hover: rgb(226 216 255 / 0.055);
+  --line: rgb(226 216 255 / 0.085);
+  --line-strong: rgb(226 216 255 / 0.17);
+  --ink: #f6f4ff;
+  --ink-2: #b8b3ca;
+  --ink-3: #918ba6;
+  --ok: #c8ff4d;
+  --warn: #ffb35a;
+  --bad: #ff7a90;
+  --info: #b99bff;
+  --glow: 30%;
+  --shadow: none;
+  --shadow-pop: 0 30px 80px -16px rgb(0 0 0 / 0.8);
   color-scheme: dark;
 }
 
@@ -61,6 +64,8 @@
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
   --color-accent-text: var(--accent-text);
+  --color-pop: var(--pop);
+  --color-pop-ink: var(--pop-ink);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
@@ -71,14 +76,14 @@
   --text-2xs--line-height: 1rem;
 }
 /* The accent as text: pulled towards the ink so it stays readable on either theme. */
-:root { --accent-text: color-mix(in oklab, var(--accent) 82%, #000); }
-.dark { --accent-text: color-mix(in oklab, var(--accent) 62%, #fff); }
+:root { --accent-text: color-mix(in oklab, var(--accent) 88%, #000); }
+.dark { --accent-text: color-mix(in oklab, var(--accent) 48%, #fff); }
 
 @layer base {
   * { border-color: var(--line); }
   html, body, #root { height: 100%; }
   body {
-    background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 0.84375rem; line-height: 1.5;
+    background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 0.90625rem; line-height: 1.5;
     -webkit-font-smoothing: antialiased; overflow: hidden; font-feature-settings: "ss01", "cv11";
   }
   ::selection { background: color-mix(in oklab, var(--accent) 32%, transparent); }
@@ -97,6 +102,33 @@
 }
 
 @utility num { font-variant-numeric: tabular-nums; }
+
+/* The two loud tiles. White or dark ink is part of the tile. */
+@utility tile-grad { background: var(--grad); color: #fff; border-color: transparent; }
+@utility tile-pop { background: var(--pop); color: var(--pop-ink); border-color: transparent; }
+@utility glow {
+  background:
+    radial-gradient(60rem 34rem at 6% -8%, color-mix(in srgb, var(--accent) var(--glow), transparent), transparent 70%),
+    radial-gradient(56rem 32rem at 98% -8%, color-mix(in srgb, var(--g2) calc(var(--glow) * 0.75), transparent), transparent 70%),
+    var(--bg);
+}
+/* A name as large as its tile allows: --n is its length in characters. */
+@utility fit { container-type: inline-size; & > * { font-size: min(var(--max, 5.5rem), calc(100cqw / (var(--n) * 0.555))); } }
+
+/* A page's tiles glide into place one after the other. */
+@keyframes tile-in { from { opacity: 0; transform: translateY(1.75rem) scale(0.975); } }
+.page > *:not(.fixed, .sticky), .tiles > * { animation: tile-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+.page > *:nth-child(2), .tiles > *:nth-child(2) { animation-delay: 0.05s; }
+.page > *:nth-child(3), .tiles > *:nth-child(3) { animation-delay: 0.1s; }
+.page > *:nth-child(4), .tiles > *:nth-child(4) { animation-delay: 0.15s; }
+.page > *:nth-child(n + 5), .tiles > *:nth-child(n + 5) { animation-delay: 0.2s; }
+@keyframes digit { from { opacity: 0; transform: translateY(-45%); } }
+.digit { display: inline-block; animation: digit 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes copied { 0%, 45% { background: var(--pop); color: var(--pop-ink); box-shadow: 0 0 0 5px var(--pop); } }
+.domain-name[data-copied], .domain-name[data-copied] * { animation: copied 0.7s ease-out; }
+.domain-name[data-copied] { border-radius: 2px; }
+.domain-name[data-copied] * { animation-name: copied-ink; }
+@keyframes copied-ink { 0%, 45% { color: var(--pop-ink); } }
 
 /* Dialogs, sheets and menus driven by Radix's data-state. */
 @keyframes fade-in { from { opacity: 0; } }

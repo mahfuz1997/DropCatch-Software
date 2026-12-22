@@ -36,7 +36,7 @@ export default function Rules() {
       </PageHead>
       <Stats loading={!data} items={[{ label: "Parameters", value: all.length }, ...Object.entries(KINDS).map(([k, label]) => ({ label, value: all.filter((x) => x.kind === k).length })), { label: "Changed by you", value: all.filter((x) => x.scored && (!x.enabled || x.weight !== 1)).length, tone: "accent" as const }]} />
       <Panel className="flex h-0 min-h-[30rem] grow basis-0 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3"><SearchBox value={f.q} onChange={(q) => set({ q })} placeholder="Search parameters" />
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4"><SearchBox value={f.q} onChange={(q) => set({ q })} placeholder="Search parameters" />
           <Select size="sm" prefix="Category" value={f.cat} onChange={(cat) => set({ cat })} options={[["", "All"], ...cats.map((c) => [c, c] as Opt)]} /><Select size="sm" prefix="Measured" value={f.kind} onChange={(kind) => set({ kind })} options={[["", "Any way"], ...Object.entries(KINDS)] as Opt[]} />
           <Select size="sm" prefix="Show" value={f.changed} onChange={(changed) => set({ changed })} options={[["", "All"], ["1", "Changed by you"]]} /><span className="num ml-auto text-ink-3">{shown.length} shown</span></div>
         <DataTable loading={!data} id="rules" className="flex-1" rowH={58} cols={cols} rows={shown} rowKey={(x) => x.id} dimRow={(x) => x.scored && !x.enabled} empty={<Empty icon={SlidersHorizontal} title="No parameters match" />} />

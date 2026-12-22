@@ -32,17 +32,17 @@ def test_punycode_scores_like_unicode():
 
 def test_watch_api_normalizes_and_skips(client):  # noqa: F811
     login(client)
-    r = client.post("/api/watches", json={"domains": "WWW.Pet-Care.COM.\n-lead.com\nhttp://x.org/a",
+    r = client.post("/api/watches", json={"domains": ["WWW.Pet-Care.COM.", "-lead.com", "http://x.org/a"],
                                           "registrar": "dryrun"}, headers=H).json()
     assert r == {"added": 2, "skipped": ["-lead.com"]}
     assert sorted(w["domain"] for w in client.get("/api/watches", headers=H).json()) == ["pet-care.com", "x.org"]
-    assert client.post("/api/watches", json={"domains": "bad name.com", "registrar": "dryrun"},
+    assert client.post("/api/watches", json={"domains": ["bad name.com"], "registrar": "dryrun"},
                        headers=H).status_code == 400
 
 
 def test_race_and_schedule_reject_bad_names(client, db):  # noqa: F811
     login(client)
-    r = client.post("/api/races", json={"domains": "ok.com\n-bad.com", "registrars": ["dryrun"]}, headers=H)
+    r = client.post("/api/races", json={"domains": ["ok.com", "-bad.com"], "registrars": ["dryrun"]}, headers=H)
     assert r.status_code == 400 and "-bad.com" in r.text
     sch = Scheduler(db, FakePool([FakeReg("a")]), NullNotifier())
     now = datetime.now(timezone.utc)

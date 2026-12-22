@@ -23,7 +23,6 @@ export function ago(iso?: string | null) {
 }
 export const until = (iso?: string | null) => (iso && Date.parse(iso) <= Date.now() ? "now" : ago(iso).replace("in ", ""));
 
-export const lines = (text: string) => [...new Set(text.split(/[\s,]+/).map((d) => d.trim().toLowerCase()).filter((d) => d.includes(".")))];
 export const tldOf = (domain: string) => domain.split(".").slice(1).join(".");
 export const uniq = <T,>(a: T[]) => [...new Set(a.filter((x) => x !== undefined && x !== null && x !== ("" as T)))].sort();
 export const people = (n?: number) => (n ? (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n)) : "");
@@ -89,3 +88,6 @@ export async function copyText(text: string) {
   const ok = document.execCommand("copy"); t.remove();
   if (!ok) throw new Error("Copying was blocked by the browser");
 }
+/** No movement asked for in Windows, or nobody is looking. */
+export const calm = () => document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const longDay = (at: string) => { const D = 864e5, days = Math.floor(Date.parse(at) / D) - Math.floor(Date.now() / D); return days <= 0 ? "today" : days === 1 ? "tomorrow" : `on ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`; };

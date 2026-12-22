@@ -5,9 +5,10 @@ import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { ago, cn, dt, lines } from "@/lib/util";
+import { ago, cn, dt } from "@/lib/util";
 import { Button, Empty, Field, Input, Panel, Section, Select, Sheet, Stats, Tabs, Textarea, Tip, type Opt } from "@/ui/controls";
 import { DomainName, Status } from "@/ui/domain";
+import { Found, useNames } from "@/ui/list";
 import { type Col, DataTable } from "@/ui/table";
 import { ServiceSwitch } from "./schedule";
 
@@ -22,10 +23,10 @@ function Spark({ v }: { v: number[] }) {
 export default function Prices() {
   const { data: s } = useSummary(), { data: rowsD } = useData<any[]>("/api/prices", 5000), { data: alerts } = useData<any[]>("/api/alerts", 5000), { data: src } = useData<any[]>("/api/price-sources"), rows = rowsD ?? [];
   const [f, set] = useFilters("prices", { st: "", source: "sedo", every: 60 as number | "", pct: 10 as number | "", dir: "both" }), [names, setNames] = useState(""), [chart, setChart] = useState<any>(null);
-  const { data: hist } = useData<any[]>(chart ? `/api/prices/${chart.id}/history` : null), c = (k: string) => rows.filter((r) => r.status === k).length, n = lines(names).length;
+  const { data: hist } = useData<any[]>(chart ? `/api/prices/${chart.id}/history` : null), c = (k: string) => rows.filter((r) => r.status === k).length, found = useNames(names), n = found.total;
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
-    { id: "source", head: "Source", w: "130px", sort: (r) => r.source, cell: (r) => src?.find((x) => x.key === r.source)?.label ?? r.source },
+    { id: "source", head: "Source", w: "168px", sort: (r) => r.source, cell: (r) => src?.find((x) => x.key === r.source)?.label ?? r.source },
     { id: "status", head: "Status", w: "112px", sort: (r) => r.status, cell: (r) => <span title={r.error}><Status s={r.status} /></span> },
     { id: "price", head: "Price", w: "130px", first: -1, sort: (r) => r.price, cell: (r) => <span className="num font-medium">{fmt(r.price, r.currency)}</span> },
     { id: "change", head: "Change", w: "96px", first: -1, sort: change, cell: (r) => <span title={`Was ${fmt(r.prev_price, r.currency)}`}><Pct v={change(r)} /></span> },
@@ -43,18 +44,18 @@ export default function Prices() {
       <Stats loading={!rowsD} items={[{ label: "Watching", value: rows.length }, { label: "Alerts", value: c("alert"), tone: "bad" }, { label: "Rising", value: c("rising"), tone: "ok" }, { label: "Falling", value: c("falling"), tone: "bad" }, { label: "Errors", value: c("error"), tone: "warn" }]} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Section title="Watch listings">
-          <div className="grid gap-4 md:grid-cols-2"><Field label={`Names${n ? ` (${n})` : ", one a line"}`}><Textarea className="min-h-32 flex-1" placeholder={"brandname.com\nanother.io"} value={names} onChange={(e) => setNames(e.target.value)} /></Field>
+          <div className="grid gap-4 md:grid-cols-2"><div><Field label="Names"><Textarea className="min-h-32 flex-1" placeholder={"brandname.com\nanother.io"} value={names} onChange={(e) => setNames(e.target.value)} /></Field><Found of={found} /></div>
             <div className="grid grid-cols-2 content-start gap-4"><Field label="Marketplace"><Select value={f.source} onChange={(source) => set({ source })} options={(src ?? []).map((x) => [x.key, x.label] as Opt)} /></Field><Field label="Check every (minutes)"><Input type="number" min={5} value={f.every} onChange={(e) => set({ every: e.target.value === "" ? "" : +e.target.value })} /></Field>
               <Field label="Flag moves from (%)"><Input type="number" step={0.5} value={f.pct} onChange={(e) => set({ pct: e.target.value === "" ? "" : +e.target.value })} /></Field><Field label="Flag"><Select value={f.dir} onChange={(dir) => set({ dir })} options={[["both", "Either way"], ["down", "Drops only"], ["up", "Rises only"]]} /></Field>
-              <Button variant="primary" className="col-span-2" disabled={!n} onClick={async () => { const r = await api("/api/prices", { method: "POST", body: { domains: names, source: f.source, every_min: Number(f.every) || 60, threshold_pct: Number(f.pct) || 10, direction: f.dir } }); setNames(""); toast.success(`Watching ${r.added} ${r.added === 1 ? "listing" : "listings"}`); await refresh("/api/prices"); }}>Watch prices</Button></div></div>
+              <Button variant="primary" className="col-span-2" disabled={!n || found.busy} onClick={async () => { const r = await api("/api/prices", { method: "POST", body: { domains: names, source: f.source, every_min: Number(f.every) || 60, threshold_pct: Number(f.pct) || 10, direction: f.dir } }); setNames(""); toast.success(`Watching ${r.added} ${r.added === 1 ? "listing" : "listings"}`); await refresh("/api/prices"); }}>Watch prices</Button></div></div>
         </Section>
         <Section title="Recent alerts">{alerts?.length ? <div className="divide-y divide-line">{alerts.slice(0, 6).map((a) => <div key={a.id} className="flex items-center justify-between gap-3 py-2"><div className="min-w-0"><DomainName name={a.domain} /><div className="num text-xs text-ink-3">{fmt(a.prev_price)} to {fmt(a.price)}, {ago(a.at)}</div></div><Pct v={a.change_pct} /></div>)}</div> : <p className="text-ink-3">No price has passed your threshold yet.</p>}</Section>
       </div>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">
-        <div className="border-b border-line px-5 py-3"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["", "All", rows.length], ...(["alert", "rising", "falling", "stable", "queued", "unlisted", "error"].map((k) => [k, k[0].toUpperCase() + k.slice(1), c(k)]) as [string, string, number][])]} /></div>
+        <div className="border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["", "All", rows.length], ...(["alert", "rising", "falling", "stable", "queued", "unlisted", "error"].map((k) => [k, k[0].toUpperCase() + k.slice(1), c(k)]) as [string, string, number][])]} /></div>
         <DataTable loading={!rowsD} id="prices" className="flex-1" cols={cols} rows={rows.filter((r) => !f.st || r.status === f.st)} rowKey={(r) => String(r.id)} empty={<Empty icon={BellRing} title={rows.length ? "Nothing in this state" : "No listings watched"}>{rows.length ? "" : "Add names above. Sedo and GoDaddy need their keys under Settings."}</Empty>} />
       </Panel>
-      <Sheet wide open={!!chart} onClose={() => setChart(null)} title={chart?.domain} sub={chart && `${chart.source}, now ${fmt(chart.price, chart.currency)}`}>
+      <Sheet wide open={!!chart} onClose={() => setChart(null)} title={chart && <span className="domain-name select-text">{chart.domain}</span>} sub={chart && `${chart.source}, now ${fmt(chart.price, chart.currency)}`}>
         {(hist?.length ?? 0) < 2 ? <Empty icon={ChartLine} title="Not enough history yet">The chart appears after the second price check.</Empty> : <div className="h-80"><ResponsiveContainer><AreaChart data={hist} margin={{ left: 4, right: 8, top: 8 }}>
           <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity={0.35} /><stop offset="1" stopColor="var(--accent)" stopOpacity={0} /></linearGradient></defs>
           <CartesianGrid vertical={false} stroke="var(--line)" /><XAxis dataKey="at" tickFormatter={(v) => String(v).slice(5, 10)} stroke="var(--ink-3)" fontSize={11} tickLine={false} axisLine={false} minTickGap={40} /><YAxis stroke="var(--ink-3)" fontSize={11} tickLine={false} axisLine={false} width={64} domain={["auto", "auto"]} tickFormatter={(v) => Number(v).toLocaleString("en-US")} />

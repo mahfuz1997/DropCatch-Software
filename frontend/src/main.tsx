@@ -46,7 +46,7 @@ createRoot(document.getElementById("root")!).render(
       <Tooltip.Provider delayDuration={250} skipDelayDuration={400}>
         <App />
         <ConfirmHost />
-        <Toaster position="top-center" offset={14} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
+        <Toaster position="bottom-right" offset={20} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
       </Tooltip.Provider>
     </MotionConfig>
   </QueryClientProvider>,

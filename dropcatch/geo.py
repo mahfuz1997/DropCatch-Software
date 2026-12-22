@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 
 from . import geo_lists as G
 from .db import DB, now_iso
+from .findnames import find_names, tlds
 from .scoring import lexicon as L
 from .scoring import text as T
 
@@ -180,27 +181,31 @@ def geo_value(m: dict, domain: str) -> int:
 
 
 MAX_PASTE = 200_000
-_DOMAIN = re.compile(r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*$")
+_BARE = re.compile(r"[a-z0-9][a-z0-9-]*[a-z0-9]", re.I)
+_SPACED = re.compile(r"[a-z]+(?: [a-z-]+){1,3}\.([a-z]{2,24})", re.I)
+_TALK = frozenset("a an and at best bid buy by check checked domain domains dropped dropping expired expiring for free from get "
+                  "have here i in is it like listing look name names new now of on only or price register registered sale "
+                  "see sell sold taken the this to top try via visit want was we with you your available auction".split())
 
 
 def parse_pasted(text: str) -> list[str]:
-    """Domain names from pasted text: one a line, or the first name-like field of a CSV / tab line. Spaces inside
-    a name are dropped ("Mallorca photographer.com"), web addresses are cut to the host, and a bare name gets .com."""
-    out: dict[str, None] = {}
+    """Domain names from pasted text, however noisy. On top of find_names, this tab reads two things a list of city or
+    word names often holds: a space inside the name ("Mallorca photographer.com"), and a name without its extension,
+    which gets .com. In a noisy text a bare word only counts when it reads as several words run together."""
+    tidy = not find_names(text or "")
+    out = []
     for line in (text or "").splitlines():
-        for field in re.split(r"[,;\t|]", line):
-            f = field.strip().strip('"\'').lower()
-            f = re.sub(r"^[a-z]+://", "", f).split("/")[0]
-            f = f.removeprefix("www.").replace(" ", "").strip(".")
-            if not f or not any(ch.isalpha() for ch in f) or not _DOMAIN.match(f):
-                continue
-            if f in ("domain", "domains", "domainname", "name", "names"):
-                break
-            out.setdefault(f if "." in f else f + ".com")
-            break
-        if len(out) >= MAX_PASTE:
-            break
-    return list(out)
+        first = re.split(r"[,;\t|]", line)[0].strip().strip('"\'')
+        words = first.lower().rsplit(".", 1)[0].split()
+        if (m := _SPACED.fullmatch(first)) and m.group(1).lower() in tlds() and not _TALK.intersection(words):
+            line = first.replace(" ", "")
+        elif _BARE.fullmatch(first) and re.search("[a-z]", first, re.I) and first.lower() not in (
+                "domain", "domains", "domainname", "name", "names"):
+            plain = first.replace("-", "")
+            if tidy or (first == first.lower() and len(plain) >= 8 and T.zipf(plain) == 0 and len(T.segment(plain) or ()) > 1):
+                line = first + ".com"
+        out.append(line)
+    return find_names("\n".join(out))[:MAX_PASTE]
 
 
 def _ENGLISH() -> dict:

@@ -5,18 +5,15 @@ import asyncio
 import csv
 import io
 import json
-import re
 import zipfile
 from datetime import datetime, timezone
 
 from ..db import DB, now_iso
+from ..findnames import find_names
 from . import lexicon as L
 from .engine import Score, score_domain, split_domain, valid
 from .factors import FACTORS, PILLARS, default_weight
 from .sales import SalesStats
-
-DOMAIN_RE = re.compile(r"(?<![a-z0-9.-])((?:xn--)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:[a-z]{2,24}|xn--[a-z0-9-]+)(?:\.[a-z]{2,3})?)(?![a-z0-9-])",
-                       re.I)
 
 # Header names other tools use for the same number. Keys are what the factors read.
 METRIC_SYNONYMS = {
@@ -87,7 +84,7 @@ _HEADER = {s: key for key, names in METRIC_SYNONYMS.items() for s in names}
 
 
 def extract_domains(data: bytes | str, filename: str = "") -> list[str]:
-    """Every domain in a drop list: plain text, CSV in any layout, or a zip of those."""
+    """Every domain in a drop list: any text, however noisy, CSV in any layout, or a zip of those."""
     if isinstance(data, bytes):
         if filename.lower().endswith(".zip") or data[:2] == b"PK":
             out: list[str] = []
@@ -100,38 +97,7 @@ def extract_domains(data: bytes | str, filename: str = "") -> list[str]:
                     out += extract_domains(z.read(info), info.filename)
             return list(dict.fromkeys(out))
         data = data.decode("utf-8", "replace")
-    cells = _from_field(data)
-    if cells is not None:  # only look inside the domain column / field
-        data = "\n".join(cells)
-    seen = dict.fromkeys(_strip_www(m.group(1).lower()) for m in DOMAIN_RE.finditer(data))
-    return [d for d in seen if valid(d) and not d.endswith((".txt", ".csv", ".zip", ".png", ".jpg"))]
-
-
-_DOMAIN_KEYS = ("domain", "domainname", "domain_name", "domain name", "fqdn", "name")
-_JSON_FIELD = re.compile(r'"(?:domain|domainName|domain_name|DomainName|Domain|fqdn)"\s*:\s*"([^"]{3,260})"')
-
-
-def _from_field(text: str):
-    """Only the domain column of a CSV, or the domain field of a JSON export (GoDaddy, Dynadot,
-    ExpiredDomains...), so links and descriptions in the same file are not mistaken for names.
-    None when the file has no such column or field."""
-    head = text.lstrip()[:1]
-    if head in "[{" and head:
-        names = _JSON_FIELD.findall(text)
-        return names or None
-    first, _, rest = text.partition("\n")
-    if not rest:
-        return None
-    delim = max(",;\t|", key=first.count)
-    cols = [c.strip().strip('"').strip().lower() for c in first.split(delim)]
-    idx = next((cols.index(k) for k in _DOMAIN_KEYS if k in cols), None)
-    if idx is None or len(cols) < 2:
-        return None
-    return (row[idx] for row in csv.reader(io.StringIO(rest), delimiter=delim) if len(row) > idx)
-
-
-def _strip_www(d: str) -> str:
-    return d[4:] if d.startswith("www.") and d.count(".") >= 2 else d
+    return find_names(data)
 
 
 def _number(v: str):

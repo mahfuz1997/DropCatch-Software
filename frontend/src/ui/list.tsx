@@ -1,20 +1,44 @@
 import { Download, Settings2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useData } from "@/lib/api";
 import { ago, cn, dt } from "@/lib/util";
 import { Button, Field, Input, Panel, Select, Sheet, SwitchRow, Working, type Opt } from "./controls";
+import { api, useData } from "@/lib/api";
 import { SelectionBar, type useSelection } from "./table";
 
 export function NumFilter({ label, value, onChange, max = 100, placeholder = "0", tip }: { label: string; value: number; onChange: (n: number) => void; max?: number; placeholder?: string; tip?: string }) {
   return (
-    <label title={tip} className={cn("flex h-8 items-center gap-1.5 rounded-lg border bg-field pl-2.5 transition-colors focus-within:border-accent-text hover:border-ink-3/50", value ? "border-accent/45 bg-accent/8" : "border-line-strong")}>
+    <label title={tip} className={cn("flex h-9 items-center gap-1.5 rounded-full border bg-field pl-3.5 transition-colors focus-within:border-accent-text hover:border-ink-3/50", value ? "border-accent/45 bg-accent/8" : "border-line-strong")}>
       <span className="whitespace-nowrap text-ink-3">{label}</span>
       <input type="number" min={0} max={max} value={value || ""} placeholder={placeholder} onChange={(e) => onChange(Math.max(0, +e.target.value || 0))} className="w-12 bg-transparent outline-none placeholder:text-ink-3" />
     </label>
   );
 }
-export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-8" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;
+export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-9" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;
 export const ConfigButton = ({ onClick, on }: { onClick: () => void; on: boolean }) => <Button onClick={onClick}><Settings2 className="size-4" />List settings<span className={cn("size-1.5 rounded-full", on ? "bg-ok" : "bg-ink-3")} title={on ? "Runs every day" : "Daily run is off"} /></Button>;
+
+/** The names inside whatever is in a paste box, found by the same code that will use them. */
+export function useNames(text: string, kind?: "list") {
+  const [r, set] = useState<{ total: number; names: string[] }>({ total: 0, names: [] }), [busy, setBusy] = useState(false), has = !!text.trim();
+  useEffect(() => {
+    if (!has) { set({ total: 0, names: [] }); setBusy(false); return; }
+    let on = true; setBusy(true);
+    const t = setTimeout(() => api("/api/names/find", { method: "POST", body: { text, kind } }).then((x) => on && set(x), () => {}).finally(() => on && setBusy(false)), text.length > 1e6 ? 900 : 220);
+    return () => { on = false; clearTimeout(t); };
+  }, [text, kind]); // eslint-disable-line
+  return { ...r, busy, has, none: has && !busy && !r.total };
+}
+/** Shows what was picked out of a pasted text, so you can see it is right before you act on it. */
+export function Found({ of: { total, names, none } }: { of: ReturnType<typeof useNames> }) {
+  return (
+    <div aria-live="polite" className="mt-3 flex min-h-8 flex-wrap items-center gap-1.5">
+      {none ? <span className="text-warn">No domain names in this text yet</span> : total > 0 ? <>
+        <b className="num mr-1.5 font-semibold">{total.toLocaleString("en-US")} {total === 1 ? "name" : "names"} found</b>
+        {names.slice(0, 10).map((n) => <span key={n} title="Double-click to copy" className="domain-name inline-block max-w-64 animate-[pop-in_0.25s_ease-out] truncate rounded-full border border-line-strong bg-field px-3 py-1 text-[0.8125rem] font-medium select-text">{n}</span>)}
+        {total > 10 && <span className="num ml-1 text-ink-3">and {(total - 10).toLocaleString("en-US")} more</span>}
+      </> : <span className="text-ink-3">Paste anything: tables, e-mails, web pages. Only the domain names are used.</span>}
+    </div>
+  );
+}
 
 /** Where a background job stands: working, last result, or what went wrong. */
 export function RunLine({ st, working, done, idle, errors = [] }: { st: any; working: ReactNode; done: ReactNode; idle: ReactNode; errors?: any[] }) {
@@ -32,8 +56,8 @@ export function ListPanel({ toolbar, status, children, selection, actions }: { t
   return (
     <>
       <Panel className="flex h-0 min-h-[29rem] grow basis-0 flex-col overflow-hidden">
-        {status && <div className="px-5 pt-4">{status}</div>}
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">{toolbar}</div>
+        {status && <div className="px-6 pt-5">{status}</div>}
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4">{toolbar}</div>
         {children}
       </Panel>
       {selection && <SelectionBar selection={selection}>{actions}</SelectionBar>}

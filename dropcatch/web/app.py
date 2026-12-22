@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import io
 import json
@@ -30,6 +31,7 @@ from ..feeds import FeedService
 from .. import geo as GEO
 from ..geo import GeoService
 from .. import words as WORDS
+from ..findnames import find_names
 from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
 
@@ -75,9 +77,10 @@ class Services:
 
 
 def lines(text: str | list) -> list[str]:
+    """The names in a request: a list as sent, or the names found in pasted text, whatever surrounds them."""
     if isinstance(text, list):
         return [str(t).strip() for t in text if str(t).strip()]
-    return [p.strip() for p in str(text).replace(",", "\n").splitlines() if p.strip()]
+    return find_names(str(text))
 
 
 def parse_window(date: str, start: str, end: str) -> tuple[datetime, datetime]:
@@ -325,8 +328,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def add_watches(body: dict = Body(...)):
         mp = body.get("max_price")
         names, bad = clean(lines(body.get("domains", "")))
-        if bad and not names:
-            raise HTTPException(400, f"not a domain name: {', '.join(bad[:5])}")
+        if not names:
+            raise HTTPException(400, f"not a domain name: {', '.join(bad[:5])}" if bad else "no domain names found in the text")
         try:
             n = svc.watcher.add(names, int(body.get("every_min", 15)), body["registrar"],
                                 body.get("mode", "auto"), bool(body.get("auto_window", True)),
@@ -339,7 +342,6 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ domain scoring
     def _domains_from(body: dict) -> list[str]:
         if body.get("b64"):
-            import base64
             try:
                 raw = base64.b64decode(body["b64"])
             except ValueError as e:
@@ -349,6 +351,14 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             except Exception as e:  # noqa: BLE001 - a bad zip
                 raise HTTPException(400, f"file could not be read: {e}") from e
         return extract_domains(body.get("text") or "\n".join(lines(body.get("domains", ""))))
+
+    @app.post("/api/names/find")
+    def names_find(body: dict = Body(...)):
+        """What a paste box shows while you type: the names in the text. kind=list reads it as the City + service and
+        Dictionary tabs do."""
+        text = str(body.get("text") or "")
+        names = GEO.parse_pasted(text) if body.get("kind") == "list" else find_names(text)
+        return {"total": len(names), "names": names[:2000]}
 
     @app.post("/api/score")
     def score_list(body: dict = Body(...)):
@@ -387,14 +397,12 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def score_metrics(body: dict = Body(...)):
         text = body.get("text", "")
         if body.get("b64"):
-            import base64
             text = base64.b64decode(body["b64"]).decode("utf-8", "replace")
         n = svc.scores.import_metrics(text)
         return {"imported": n}
 
     @app.post("/api/score/sales")
     def score_sales(body: dict = Body(...)):
-        import base64
         try:
             text = base64.b64decode(body["b64"]).decode("utf-8", "replace") if body.get("b64") else body.get("text", "")
             return {**svc.scores.import_sales(text), **svc.scores.sales_summary()}

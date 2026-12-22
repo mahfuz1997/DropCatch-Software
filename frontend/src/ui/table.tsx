@@ -11,6 +11,8 @@ export type Col<R = any> = {
   id: string; head: string; tip?: string; w: string; cell: (r: R) => ReactNode;
   sort?: (r: R) => unknown; first?: 1 | -1; right?: boolean; dim?: boolean;
 };
+/** Column widths are written for the small type size of old; the text is larger now. */
+const wide = (w: string) => w.replace(/(\d+)px/g, (_, n) => `${Math.round(+n * 1.13)}px`);
 const blank = (v: unknown) => v === null || v === undefined || v === "";
 export function useSorted<R>(key: string, cols: Col<R>[], rows: R[]) {
   const s = usePrefs((p) => p.sorts[key]);
@@ -30,14 +32,14 @@ export function useSelection() {
 type Selection = ReturnType<typeof useSelection>;
 
 /** Every row is in the table, only those in view are drawn: thousands of names scroll and filter without a pause. */
-export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 46, className, dimRow, loading }: {
+export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading }: {
   id: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; selection?: Selection; empty: ReactNode; rowH?: number; className?: string; dimRow?: (r: R) => boolean; loading?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), s = usePrefs((p) => p.sorts[id]);
   const list = useSorted(id, cols, rows);
   const v = useVirtualizer({ count: list.length, getScrollElement: () => box.current, estimateSize: () => rowH, overscan: 14 });
-  const grid = (selection ? "2.75rem " : "") + cols.map((c) => c.w).join(" ");
-  const minWidth = (selection ? 60 : 16) + cols.reduce((n, c) => n + parseInt(c.w.replace("minmax(", "")), 0);
+  const grid = (selection ? "3rem " : "") + cols.map((c) => wide(c.w)).join(" ");
+  const minWidth = (selection ? 72 : 24) + cols.reduce((n, c) => n + parseInt(wide(c.w).replace("minmax(", "")), 0);
   const sortBy = (c: Col<R>) => {
     const p = usePrefs.getState(), first = c.first ?? 1;
     const next = s?.col !== c.id ? { col: c.id, dir: first } : s.dir === first ? { col: c.id, dir: -first as 1 | -1 } : null;
@@ -54,7 +56,7 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
   return (
     <div ref={box} role="table" aria-rowcount={list.length} className={cn("relative overflow-auto overscroll-contain", className)}>
       <div style={{ minWidth }}>
-        <div role="row" style={{ gridTemplateColumns: grid }} className="sticky top-0 z-10 grid h-9 items-center border-b border-line bg-panel px-2 text-xs text-ink-3">
+        <div role="row" style={{ gridTemplateColumns: grid }} className="sticky top-0 z-10 grid h-10 items-center border-b border-line bg-panel px-3 text-[0.8125rem] text-ink-3">
           {selection && <div className="px-3"><CheckMark label="Select all shown" checked={picked === 0 ? false : picked === list.length ? true : "indeterminate"} onChange={(on) => selection.setSel(on ? new Set(list.map(rowKey)) : new Set())} /></div>}
           {cols.map((c) => {
             const on = s?.col === c.id;
@@ -72,7 +74,7 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
               const r = list[it.index], k = rowKey(r), on = selection?.sel.has(k);
               return (
                 <div key={k} role="row" style={{ gridTemplateColumns: grid, height: rowH, transform: `translateY(${it.start}px)` }}
-                  className={cn("group/row absolute inset-x-0 top-0 grid items-center border-b border-line px-2 transition-colors duration-100 hover:bg-hover", on && "bg-accent/8 hover:bg-accent/12", dimRow?.(r) && "opacity-50")}>
+                  className={cn("group/row absolute inset-x-0 top-0 grid items-center border-b border-line px-3 transition-colors duration-100 hover:bg-hover", on && "bg-accent/16 hover:bg-accent/22", dimRow?.(r) && "opacity-50")}>
                   {selection && <div className="px-3"><CheckMark label={`Select ${k}`} checked={!!on} onClick={(e) => { shift.current = e.shiftKey; }} onChange={(x) => pick(it.index, x, shift.current)} /></div>}
                   {cols.map((c) => <div key={c.id} role="cell" className={cn("min-w-0 truncate px-3", c.id === "act" && "sticky right-0 grid h-[calc(100%-1px)] items-center bg-panel group-hover/row:bg-[image:linear-gradient(var(--hover),var(--hover))]", c.right && "text-right", c.dim && "text-xs text-ink-3")}>{c.cell(r)}</div>)}
                 </div>
@@ -99,8 +101,8 @@ export function SelectionBar({ selection, children }: { selection: Selection; ch
     <AnimatePresence>
       {n > 0 && (
         <motion.div initial={{ y: 72, opacity: 0, x: "-50%" }} animate={{ y: 0, opacity: 1, x: "-50%" }} exit={{ y: 72, opacity: 0, x: "-50%" }} transition={spring}
-          className="fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] items-center gap-1.5 overflow-x-auto rounded-2xl border border-line-strong bg-raised p-2 pl-4 shadow-pop">
-          <span className="num mr-2 font-medium whitespace-nowrap">{n.toLocaleString("en-US")} selected</span>
+          className="bar fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] items-center gap-1.5 overflow-x-auto rounded-full border border-line-strong bg-raised p-2.5 pl-6 shadow-pop">
+          <span className="num mr-3 font-semibold whitespace-nowrap">{n.toLocaleString("en-US")} selected</span>
           {children}
           <Button size="sm" onClick={async () => { await copyText([...selection.sel].join("\n")); toast.success(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "name" : "names"}`); }}><ClipboardCopy className="size-3.5" />Copy names</Button>
           <Button size="icon" variant="ghost" aria-label="Clear selection" onClick={clear}><X className="size-4" /></Button>

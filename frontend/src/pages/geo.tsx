@@ -94,10 +94,10 @@ function Lists({ data }: { data: any }) {
     <>
       <Panel>
         <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4">
-          <div><h2 className="text-[0.9375rem] font-semibold tracking-tight">Places</h2><p className="text-ink-3">{int(L.places)} on, {int(L.places_off)} off, {int(L.places_custom)} yours. {Object.entries<number>(L.kinds).map(([k, n]) => `${k} ${int(n)}`).join(", ")}.</p></div>
+          <div><h2 className="text-xl font-semibold tracking-[-0.03em]">Places</h2><p className="text-ink-3">{int(L.places)} on, {int(L.places_off)} off, {int(L.places_custom)} yours. {Object.entries<number>(L.kinds).map(([k, n]) => `${k} ${int(n)}`).join(", ")}.</p></div>
           <Button size="sm" title="Adds back built-in entries you deleted and switches every built-in entry on again. Your own entries stay." onClick={async () => { const r = await api("/api/geo/restore", { method: "POST" }); toast.success(`Built-in lists restored: ${r.places} places and ${r.services} services added back`); await again(); }}><RotateCcw className="size-3.5" />Restore built-in lists</Button>
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4">
           <SearchBox value={p.q} onChange={(q) => f({ q })} placeholder="Search places" />
           <Select size="sm" prefix="Kind" value={p.kind} onChange={(kind) => f({ kind })} options={[["", "Any"], ...data.kinds.map((k: string) => [k, k] as Opt)]} />
           <Select size="sm" prefix="Country" value={p.cc} onChange={(cc) => f({ cc })} options={[["", "Any"], ...L.countries.map((k: string) => [k, k] as Opt)]} />

@@ -4,16 +4,24 @@ import { persist } from "zustand/middleware";
 
 export type Sort = { col: string; dir: 1 | -1 };
 type Theme = "dark" | "light" | "system";
-export const ACCENTS = ["#3d5afe", "#0f9d8a", "#ff5a36", "#d6409f", "#e0a100", "#7c5cff"];
+/** Colour sets: the gradient's three stops and the loud tile. */
+export const COLOURS: Record<string, [name: string, a: string, b: string, c: string, pop: string]> = {
+  sunset: ["Sunset", "#7a3cff", "#ff4d8d", "#ff9a5a", "#c8ff4d"],
+  ocean: ["Ocean", "#2440ff", "#0a8fdc", "#16c4a4", "#ffe14d"],
+  forest: ["Forest", "#0a6b52", "#1b9a58", "#93c93b", "#ffd24d"],
+  ember: ["Ember", "#b0164f", "#f0492f", "#ffa53d", "#7deaff"],
+  grape: ["Grape", "#3f2bff", "#8f3ffc", "#ea5fd2", "#5dffc3"],
+  graphite: ["Graphite", "#3a3d4c", "#575c70", "#868da3", "#ffffff"],
+};
 
 interface Prefs {
-  theme: Theme; accent: string; collapsed: boolean; scene: boolean;
+  theme: Theme; accent: string; 
   filters: Record<string, any>; sorts: Record<string, Sort | null>;
   set: (p: Partial<Prefs>) => void;
 }
 export const usePrefs = create<Prefs>()(persist(
-  (set) => ({ theme: "dark", accent: ACCENTS[0], collapsed: false, scene: true, filters: {}, sorts: {}, set }),
-  { name: "dropcatch-ui", version: 1 },
+  (set) => ({ theme: "dark", accent: "sunset", filters: {}, sorts: {}, set }),
+  { name: "dropcatch-ui", version: 2, migrate: (p: any) => ({ ...p, accent: "sunset", collapsed: undefined, scene: undefined }) },
 ));
 
 /** A page's filters: remembered between visits and restarts. */
@@ -37,28 +45,25 @@ export const useSession = create<Session>((set) => ({
 
 /** What one page hands to another, and overlays that can open from anywhere. */
 interface Ui {
-  score: string | null; palette: boolean; nav: boolean;
+  score: string | null; from: DOMRect | null; palette: boolean; nav: boolean;
   watchNames: string; lookup: string; window: { domain: string; drop?: string } | null;
   scored: { rows: any[]; total: number; grades: Record<string, number> | null };
   set: (p: Partial<Ui>) => void;
 }
 export const useUi = create<Ui>((set) => ({
-  score: null, palette: false, nav: false, watchNames: "", lookup: "", window: null,
+  score: null, from: null, palette: false, nav: false, watchNames: "", lookup: "", window: null,
   scored: { rows: [], total: 0, grades: null }, set,
 }));
-export const openScore = (domain: string) => useUi.getState().set({ score: domain });
+/** Opens a name's score page. It grows out of the row or tile you clicked. */
+export const openScore = (domain: string, at?: Element | null) => useUi.getState().set({ score: domain, from: (at?.closest("[data-tile], [role=row]") ?? at)?.getBoundingClientRect() ?? null });
 
 // ------------------------------------------------------------------ theme
-const luminance = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
 const isDark = (t: Theme) => t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
 export function applyTheme() {
   const { theme, accent } = usePrefs.getState(), el = document.documentElement;
   el.classList.toggle("dark", isDark(theme));
-  el.style.setProperty("--accent", accent);
-  el.style.setProperty("--accent-ink", luminance(accent) > 0.3 ? "#101218" : "#ffffff");
+  const [, a, b, c, pop] = COLOURS[accent] ?? COLOURS.sunset;
+  Object.entries({ "--accent": a, "--g2": b, "--g3": c, "--pop": pop }).forEach(([k, v]) => el.style.setProperty(k, v));
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 

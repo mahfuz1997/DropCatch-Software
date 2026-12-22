@@ -1,16 +1,20 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { api } from "@/lib/api";
-import { calm, Water } from "./water";
+import { calm } from "@/lib/util";
 
-type Catch = { name: string; by: string; practice: boolean };
+type Catch = { name: string; by: string; practice: boolean; x: number; y: number };
 const useCatch = create<{ queue: Catch[] }>(() => ({ queue: [] }));
 const told = new Set<string>();
+let press = { x: 0, y: 0, at: -1e9 };
+addEventListener("pointerdown", (e) => { press = { x: e.clientX, y: e.clientY, at: performance.now() }; }, true);
+
 /** A name is yours: the one moment that takes over the whole screen. Told once per name. */
 export function celebrate(name: string, account: string, label: string) {
   if (told.has(name)) return;
-  told.add(name); useCatch.setState((s) => ({ queue: [...s.queue, { name, by: label, practice: account === "dryrun" }].slice(-4) }));
+  const near = performance.now() - press.at < 20_000; // it spreads from the button you pressed, else from the middle
+  told.add(name); useCatch.setState((s) => ({ queue: [...s.queue, { name, by: label, practice: account === "dryrun", x: near ? press.x : innerWidth / 2, y: near ? press.y : innerHeight / 2 }].slice(-4) }));
 }
 /** Watches the totals for a new catch by any route: auto-register, a window or your own click. */
 export function useCatches(summary: any, label: (k: string) => string) {
@@ -29,26 +33,28 @@ export function CaughtHost() {
   const now = useCatch((s) => s.queue[0]), close = () => useCatch.setState((s) => ({ queue: s.queue.slice(1) }));
   useEffect(() => {
     if (!now) return;
-    let t = 0; const time = () => { clearTimeout(t); if (!document.hidden) t = window.setTimeout(close, 6500); }; // waits for you if the window is away
+    let t = 0; const time = () => { clearTimeout(t); if (!document.hidden) t = window.setTimeout(close, now.practice ? 3200 : 6000); }; // waits for you if the window is away
     time(); document.addEventListener("visibilitychange", time);
     const k = (e: KeyboardEvent) => { if (e.key === "Escape" || e.key === "Enter") close(); };
     addEventListener("keydown", k); return () => { clearTimeout(t); document.removeEventListener("visibilitychange", time); removeEventListener("keydown", k); };
   }, [now]);
-  const dot = now?.name.indexOf(".") ?? 0, size = now ? `clamp(1.5rem, ${Math.min(11, 118 / now.name.length)}vw, 9rem)` : "";
+  return <AnimatePresence>{now && <Moment key={now.name} now={now} close={close} />}</AnimatePresence>;
+}
+
+const EASE = [0.16, 1, 0.3, 1] as const, SHARDS = ["var(--accent)", "var(--g2)", "var(--g3)", "var(--pop-ink)"];
+/** Colour floods the window from where you clicked, then the name rises letter by letter. */
+function Moment({ now, close }: { now: Catch; close: () => void }) {
+  const dot = now.name.indexOf("."), far = Math.hypot(Math.max(now.x, innerWidth - now.x), Math.max(now.y, innerHeight - now.y)), still = calm();
+  const shards = useMemo(() => Array.from({ length: still ? 0 : 22 }, (_, i) => { const a = (i / 22) * Math.PI * 2 + Math.random() * 0.25, d = 0.34 + Math.random() * 0.3; return { x: Math.cos(a) * innerWidth * d, y: Math.sin(a) * innerHeight * d, s: 14 + Math.random() * 34, r: (Math.random() - 0.5) * 300, c: SHARDS[i % 4] }; }), []); // eslint-disable-line
   return (
-    <AnimatePresence>
-      {now && (
-        <motion.div key={now.name} role="status" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.35 }} className="fixed inset-0 z-[90] cursor-pointer bg-bg">
-          <Water rain={40} className="size-full" onReady={(s) => { s.drip(0, 2, 0.75, 11); if (!calm()) [900, 1500, 2300, 3300].forEach((ms, i) => setTimeout(() => s.splash(0, 2, 1.8 - i * 0.3), ms)); }}>
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-6 text-center">
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1 }} className={now.practice ? "text-lg font-medium text-warn" : "text-lg font-medium text-ok"}>{now.practice ? "Practice catch" : "Caught"}</motion.div>
-              <div aria-label={now.name} className="flex leading-none font-semibold tracking-[-0.045em]" style={{ fontSize: size }}>
-                {[...now.name].map((c, i) => <motion.span key={i} aria-hidden initial={{ y: "0.9em", opacity: 0, filter: "blur(14px)" }} animate={{ y: 0, opacity: 1, filter: "blur(0px)" }} transition={{ type: "spring", stiffness: 130, damping: 15, delay: 0.75 + i * 0.035 }} className={i >= dot ? "text-ink-3" : ""}>{c}</motion.span>)}
-              </div>
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.6 }} className="text-ink-2">{now.practice ? "Simulated, so nothing was bought" : `Registered with ${now.by}`}</motion.div>
-            </div>
-          </Water>
-        </motion.div>)}
-    </AnimatePresence>
+    <motion.div role="status" aria-label={`${now.practice ? "Practice catch" : "Caught"}: ${now.name}`} onClick={close} exit={{ opacity: 0, y: "-4%" }} transition={{ duration: 0.3 }} className="fixed inset-0 z-[90] flex cursor-pointer flex-col items-center justify-center overflow-hidden px-6 text-center text-[#141a02]">
+      <motion.span className="absolute size-[200px] rounded-full" style={{ left: now.x - 100, top: now.y - 100, background: now.practice ? "#ffb35a" : "var(--pop)" }} initial={{ scale: 0 }} animate={{ scale: far / 100 + 0.1 }} transition={{ duration: 0.75, ease: [0.3, 0, 0.1, 1] }} />
+      {shards.map((s, i) => <motion.span key={i} className="absolute rounded-[28%]" style={{ width: s.s, height: s.s, background: s.c }} initial={{ x: 0, y: 0, scale: 0, rotate: 0 }} animate={{ x: s.x, y: s.y, scale: [0, 1, 1, 0], rotate: s.r }} transition={{ duration: 2.2, delay: 0.5, ease: EASE, scale: { duration: 2.2, delay: 0.5, times: [0, 0.18, 0.72, 1] } }} />)}
+      <motion.div className="relative text-3xl font-semibold tracking-[-0.03em]" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.4, ease: EASE }}>{now.practice ? "Practice catch" : "Caught"}</motion.div>
+      <div className="fit relative w-full max-w-[90rem]" style={{ "--n": Math.max(6, now.name.length), "--max": "12rem" } as React.CSSProperties}>
+        <div className="flex justify-center leading-[1.25] font-[650] tracking-[-0.06em]">{[...now.name].map((c, i) => <motion.span key={i} className={i >= dot ? "opacity-45" : ""} initial={{ y: "70%", opacity: 0 }} animate={{ y: 0, opacity: i >= dot ? 0.45 : 1 }} transition={{ duration: 0.6, delay: 0.45 + i * 0.028, ease: EASE }}>{c}</motion.span>)}</div>
+      </div>
+      <motion.div className="relative text-lg font-medium" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4, delay: 1.1 }}>{now.practice ? "Simulated, so nothing was bought" : `Registered with ${now.by}`}</motion.div>
+    </motion.div>
   );
 }

@@ -8,14 +8,14 @@ import { useFilters, usePrefs, useUi } from "@/lib/store";
 import { dtm, fileB64, gradeOf, int, saveCsv, tldOf, uniq } from "@/lib/util";
 import { Button, confirm, Empty, Field, FileButton, Input, SearchBox, Section, Select, Stats, SwitchRow, Tabs, Textarea, Tick, type Opt } from "@/ui/controls";
 import { DomainName, ScoreBadge, TldCount, Why } from "@/ui/domain";
-import { AccountSelect, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useDraft } from "@/ui/list";
+import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, RunLine, useAccount, useDraft } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { RACE } from "./race";
 
 const wordsOf = (r: any): string[] => (Array.isArray(r.words) ? r.words : String(r.words || "").split(" ").filter(Boolean));
 export default function ScorePage() {
   const { data: cfg } = useData("/api/score/settings"), { scored, set: ui } = useUi(), [, go] = useLocation(), sel = useSelection();
-  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "" }), [text, setText] = useState("");
+  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "" }), [text, setText] = useState(""), found = useNames(text);
   const rows = scored.rows, grades = useMemo(() => scored.grades ?? rows.reduce<Record<string, number>>((o, r) => { const g = r.grade || gradeOf(r.score); o[g] = (o[g] || 0) + 1; return o; }, {}), [scored]); // eslint-disable-line
   const show = (r: any) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null } }); sel.clear(); };
   const shown = useMemo(() => rows.filter((r) => r.score >= f.min && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [rows, f]); // eslint-disable-line
@@ -39,9 +39,9 @@ export default function ScorePage() {
       <PageHead title="Domain scoring" sub={<>Scores names from 0 to 100 on {cfg?.factors ?? "all"} investor parameters, offline. <Link href="/rules" className="underline decoration-line-strong underline-offset-2 hover:text-ink">Change the weights</Link></>} />
       <div><Tabs className="inline-flex" value={f.view} onChange={(view) => set({ view })} options={[["score", "Score a list"], ["feed", "GoDaddy auctions"], ["data", "Data and limits"]]} /></div>
       {f.view === "score" && <Section title="Score a list" sub="Paste names, or open a .txt, .csv, .json or .zip of up to 2 million.">
-        <Textarea aria-label="Names to score" value={text} onChange={(e) => setText(e.target.value)} placeholder={"carinsurance.com\ndallasroofing.com\nzorvex.io"} />
+        <Textarea aria-label="Names to score" value={text} onChange={(e) => setText(e.target.value)} placeholder={"carinsurance.com\ndallasroofing.com\nzorvex.io"} /><Found of={found} />
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button variant="primary" disabled={!text.trim()} onClick={() => score({ text })}>Score names</Button>
+          <Button variant="primary" disabled={!found.total || found.busy} onClick={() => score({ text })}>Score names</Button>
           <FileButton accept=".txt,.csv,.json,.zip,.tsv,text/plain" onFiles={async ([x]) => { const id = toast.loading(`Scoring ${x.name}. A million names takes about a minute.`); try { await score({ b64: await fileB64(x), filename: x.name }); } finally { toast.dismiss(id); } }}><Upload className="size-4" />Open a file</FileButton>
           <span className="flex-1" />
           <Button variant="ghost" onClick={async () => { const r = await api<any[]>("/api/score/history?limit=5000"); show({ rows: r, total: r.length }); set({ min: 0 }); }}>Show saved scores</Button>
