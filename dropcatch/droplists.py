@@ -16,13 +16,15 @@ import csv
 import io
 import logging
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
 from .db import DB, now_iso
 from .tldcount import count_rows
 from .names import clean
+from .lifecycle import TLD_POLICIES
+from .namebio import DROP_ORDER_URL
 from .notify import Notifier
 
 log = logging.getLogger("dropcatch.droplists")
@@ -32,6 +34,8 @@ DEFAULT_SOURCES = [
     {"name": "WhoisFreaks free feed: dropped", "url": WF + "0-latest-free-dropped-domains.csv", "kind": "dropped",
      "enabled": True},
     {"name": "WhoisFreaks free feed: expiring", "url": WF + "0-latest-free-expired-domains.csv", "kind": "expiring",
+     "enabled": True},
+    {"name": "NameBio drop order: next .com/.net deletions", "url": DROP_ORDER_URL, "kind": "expiring",
      "enabled": True},
 ]
 DEFAULTS = {"enabled": False, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
@@ -67,6 +71,27 @@ def parse_list(raw: bytes) -> list[str]:
     else:
         items = [ln.strip() for ln in lines]
     return clean(items)[0]
+
+
+_ORDER_HEAD = b"DOMAIN:EXPIRES_DATE"
+
+
+def parse_drop_order(raw: bytes, now: datetime) -> dict[str, tuple[str, int]] | None:
+    """NameBio's Verisign drop-order file ("NAME.COM:2026-12-20" lines, in release order): the names of the
+    next run that has not happened yet, each with (day, position). None if `raw` is some other list."""
+    if not raw.lstrip(b"\xef\xbb\xbf").startswith(_ORDER_HEAD):
+        return None
+    # the run starts around the registry's .com drop hour, 12:00 UTC; after that, today's names are gone
+    first = (now.date() + timedelta(days=now.hour >= TLD_POLICIES["com"].drop_hour_utc)).isoformat()
+    days: dict[str, list[str]] = {}
+    for line in raw.decode("utf-8-sig", "replace").splitlines()[1:]:
+        name, _, day = line.strip().rpartition(":")
+        if name and day >= first:
+            days.setdefault(day, []).append(name.lower())
+    if not days:
+        raise ValueError("the drop-order file has no upcoming day")
+    day = min(days)
+    return {d: (day, i) for i, d in enumerate(days[day], 1)}
 
 
 def _bonus_note(r: dict) -> str:
@@ -277,8 +302,20 @@ class DropListService:
                         lists.append((await self._download(s["url"]), s["kind"], s["name"]))
                     except Exception as e:  # noqa: BLE001 - one broken source must not stop the others
                         report.append({"name": s["name"], "ok": False, "message": f"{type(e).__name__}: {e}"[:200]})
+            order: dict[str, tuple[str, int]] = {}
             for raw, kind, name in lists:
-                got = await asyncio.to_thread(parse_list, raw)
+                try:
+                    found = await asyncio.to_thread(parse_drop_order, raw, datetime.now(timezone.utc))
+                    if found is None:
+                        got = await asyncio.to_thread(parse_list, raw)
+                    else:
+                        order.update(found)
+                        got, _ = await asyncio.to_thread(clean, list(found))
+                except Exception as e:  # noqa: BLE001 - one broken list must not stop the others
+                    if imported:
+                        raise
+                    report.append({"name": name, "ok": False, "message": f"{type(e).__name__}: {e}"[:200]})
+                    continue
                 for d in got:
                     if d not in names or kind == "dropped":  # a name in both lists has dropped already
                         names[d] = (kind, name)
@@ -287,6 +324,9 @@ class DropListService:
                 raise ValueError("no names in any list" + ("" if imported else ": check the sources"))
             res = await asyncio.to_thread(self._score, names, cfg)
             rows = res["rows"]
+            for r in rows:
+                if r["domain"] in order:
+                    r["drop_day"], r["drop_order"] = order[r["domain"]]
             await self.check(rows, cfg["check_top"])
             # other extensions of the same name: free and expiring names only, the rest are someone else's
             await count_rows(self.rdap, [r for r in rows if r["status"] not in ("taken", "unknown")], cfg["tld_top"])

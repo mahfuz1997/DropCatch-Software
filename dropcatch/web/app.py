@@ -25,6 +25,7 @@ from ..rdap import RdapClient
 from ..registrars import REGISTRARS
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
+from ..namebio import NameBioService
 from ..feeds import FeedService
 from .. import geo as GEO
 from ..geo import GeoService
@@ -54,12 +55,14 @@ class Services:
         self.closeouts = CloseoutService(db, self.scores, self.pool, self.notifier, self.rdap)
         self.geo = GeoService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
         self.words = WORDS.WordService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
+        self.namebio = NameBioService(db, self.scores)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
         self.races.recover()
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
-                                                         self.drops, self.closeouts, self.geo, self.words)]
+                                                         self.drops, self.closeouts, self.geo, self.words,
+                                                         self.namebio)]
 
     async def stop(self):
         for t in self.tasks:
@@ -401,6 +404,15 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.delete("/api/score/sales")
     def score_sales_clear():
         svc.scores.clear_sales()
+        svc.namebio.enable(False)  # or tomorrow's download would bring them back
+        return svc.scores.sales_summary()
+
+    @app.post("/api/score/sales/namebio")
+    async def score_sales_namebio():
+        svc.namebio.enable(True)
+        res = await svc.namebio.update()
+        if not res["ok"]:
+            raise HTTPException(502, res["message"])
         return svc.scores.sales_summary()
 
     @app.get("/api/score/factors")
@@ -423,7 +435,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/score/settings")
     def score_settings_get():
         from ..scoring import FACTORS
-        return {**svc.scores.settings(), "factors": len(FACTORS), "sales": svc.scores.sales_summary()}
+        return {**svc.scores.settings(), "factors": len(FACTORS), "sales": svc.scores.sales_summary(),
+                "namebio": svc.namebio.state()}
 
     @app.put("/api/score/settings")
     def score_settings(body: dict = Body(...)):

@@ -142,11 +142,12 @@ async def test_watch_expiring_adds_notify_watches_but_keeps_yours(db):
 async def test_a_broken_source_is_reported_and_the_rest_still_run(db):
     respx.get(DROPPED).mock(return_value=httpx.Response(404))
     respx.get(EXPIRING).mock(return_value=httpx.Response(200, text="lawyer.com\n"))
+    respx.get(DEFAULT_SOURCES[2]["url"]).mock(return_value=httpx.Response(200, text="DOMAIN:EXPIRES_DATE\n"))
     svc, _, _ = service(db, {"lawyer.com": RuntimeError("registry down")})
     svc.save_config({"min_score": 0})
     assert (await svc.run())["ok"]
     st = svc.state()
-    assert [s["ok"] for s in st["sources"]] == [False, True] and "404" in st["sources"][0]["message"]
+    assert [s["ok"] for s in st["sources"]] == [False, True, False] and "404" in st["sources"][0]["message"]
     assert st["rows"][0]["status"] == "unknown"  # a failed lookup never reads as free
 
 
@@ -173,7 +174,7 @@ def test_due_and_settings(db):
 def test_drops_api(client):  # noqa: F811
     login(client)
     r = client.get("/api/drops", headers=H).json()
-    assert r["config"]["enabled"] is False and r["auto_min"] == 95 and len(r["config"]["sources"]) == 2
+    assert r["config"]["enabled"] is False and r["auto_min"] == 95 and len(r["config"]["sources"]) == 3
     assert client.put("/api/drops", json={"hour_utc": 30}, headers=H).json()["hour_utc"] == 23
     assert client.put("/api/drops", json={"auto_register": True, "registrar": "nope"}, headers=H).status_code == 400
     assert "droplists" not in client.get("/api/settings", headers=H).json()

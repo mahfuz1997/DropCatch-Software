@@ -754,6 +754,7 @@ PAGE.score = {
               <p class="muted">Import a <b>keyword</b> stats CSV (sales count and average price per keyword, at the start, end or as the whole name) and/or an <b>extension</b> stats CSV. Every word in a name is then scored on its real retail sales. The data stays in your own database; import only files you're licensed to use. You can also drop the CSVs into a <code>sales</code> folder next to DropCatch (or next to its database); they're imported automatically on start.</p>
               <p id="sc-sales-state">${set.sales?.keywords || set.sales?.extensions ? `Loaded: <b>${(set.sales.keywords || 0).toLocaleString()}</b> keywords, <b>${(set.sales.extensions || 0).toLocaleString()}</b> extensions. <button class="btn sm ghost danger" id="sc-sales-clear">Remove</button>` : `<span class="muted">Nothing loaded.</span>`}</p>
               <input id="sc-sales" type="file" accept=".csv" multiple>
+              <p class="muted">${set.namebio?.enabled ? `Updated daily from <a href="https://namebio.com" target="_blank" rel="noopener">NameBio.com</a>'s free statistics${set.namebio.updated ? ` (last: ${esc(set.namebio.updated.slice(0, 10))})` : ""}.` : `Daily updates from <a href="https://namebio.com" target="_blank" rel="noopener">NameBio.com</a> are off.`} <button class="btn sm ghost" id="sc-sales-nb">Update now</button>${set.namebio?.message ? ` <span class="err">${esc(set.namebio.message)}</span>` : ""}</p>
             </details>
             <div class="switch"><div><b>Only auto-register good names</b><div class="muted">Auto-register watches skip names under the minimum score (each watch can set its own).</div></div>${toggle("sc-gate", set.gate)}</div>
             <label>Minimum score for auto-register<input id="sc-gate-min" type="number" min="0" max="100" value="${set.min_score}"></label>
@@ -785,6 +786,7 @@ PAGE.score = {
       }
       PAGE.score.render();
     });
+    $("#sc-sales-nb").onclick = run(async () => { toast("Downloading NameBio statistics…"); await api("/api/score/sales/namebio", { method: "POST" }); PAGE.score.render(); });
     $("#sc-sales-clear")?.addEventListener("click", run(async () => { await api("/api/score/sales", { method: "DELETE" }); PAGE.score.render(); }));
     $("#sc-gate").onclick = run(async (e) => { const on = !e.target.classList.contains("on"); await api("/api/score/settings", { method: "PUT", body: { gate: on } }); e.target.classList.toggle("on", on); toast(on ? "Auto-register now skips low scores" : "Score gate off"); });
     $("#sc-gate-min").onchange = run(async (e) => { await api("/api/score/settings", { method: "PUT", body: { min_score: +e.target.value } }); toast("Saved"); });
@@ -961,7 +963,7 @@ PAGE.drops = {
       <div class="table-wrap" style="max-height:62vh"><table data-sk="drops"><thead><tr><th>Domain</th><th>Score</th><th title="Same name registered in other extensions">TLDs</th><th>Type</th><th>Registry</th><th>Drops</th><th>List</th><th>Verdict</th><th></th></tr></thead><tbody>
       ${shown.slice(0, lim_drops).map((r) => `<tr><td><b>${domainName(r.domain)}</b></td><td style="white-space:nowrap">${scoreBadge(r.score, r.domain)}${bonusTag(r)}</td>${tldCell(r)}<td>${esc(r.type)}</td>
         <td>${st(DROP_ST[r.status] || r.status)}${r.checked ? `<div class="muted" style="font-size:11px">${ago(r.checked)}</div>` : ""}</td>
-        <td class="muted">${r.drop ? esc(r.drop.slice(0, 10)) : ""}</td><td class="muted" style="font-size:12px">${esc(r.source || "")}</td>
+        <td class="muted">${r.drop || r.drop_day ? esc((r.drop || r.drop_day).slice(0, 10)) : ""}${r.drop_order ? `<br><span style="font-size:11px" title="Place in the registry's deletion run (NameBio.com)">#${r.drop_order.toLocaleString()}</span>` : ""}</td><td class="muted" style="font-size:12px">${esc(r.source || "")}</td>
         <td class="muted" style="font-size:12px">${esc(r.verdict)}</td>
         <td class="row gap">${r.status === "available" ? `<button class="btn sm primary" data-dreg="${esc(r.domain)}">Register</button>` : ""}
           ${r.kind === "expiring" && !["available", "taken", "secured"].includes(r.status) ? `<button class="btn sm" data-dwatch="${esc(r.domain)}">Watch</button>` : ""}

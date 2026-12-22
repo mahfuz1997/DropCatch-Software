@@ -22,14 +22,15 @@ async def test_404_means_available():
 @respx.mock
 @pytest.mark.asyncio
 async def test_pending_delete_parsed_and_raw_kept():
+    changed = (datetime.now(timezone.utc) - timedelta(days=1)).replace(hour=8, minute=0, second=0, microsecond=0)
     body = {"status": ["pending delete", "server hold"], "events": [
         {"eventAction": "expiration", "eventDate": "2026-09-01T00:00:00Z"},
-        {"eventAction": "last changed", "eventDate": "2026-12-14T08:00:00Z"}]}
+        {"eventAction": "last changed", "eventDate": changed.isoformat()}]}
     respx.get(URL + "dropping.com").mock(return_value=httpx.Response(200, json=body))
     c = RdapClient()
     st = await c.lookup("dropping.com")
     assert st.stage is Stage.PENDING_DELETE
-    assert st.estimated_drop.isoformat() == "2026-12-20T12:00:00+00:00"
+    assert st.estimated_drop == changed.replace(hour=12) + timedelta(days=6)  # 5 days pending, run the next
     assert st.raw == body
     await c.aclose()
 

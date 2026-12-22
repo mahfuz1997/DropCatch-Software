@@ -103,6 +103,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "droplists": {},
     "droplists_state": {},
     "sales_files": {},
+    "namebio": {"enabled": True},  # daily download of NameBio's free sales statistics
+    "namebio_state": {},
     "feed_godaddy": {},
     "feed_godaddy_state": {},
     "feed_godaddy_bids": {},  # names that had bids in the last file: [bids, first seen] for momentum
