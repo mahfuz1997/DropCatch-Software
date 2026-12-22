@@ -55,9 +55,16 @@ hu.net jp.net us.org
 """.split())
 
 
+_SCHEME_RE = re.compile(r"^[a-z]+://")
+_TLD_RE = re.compile(r"[a-z]{2,24}(\.[a-z]{2,3})?|xn--[a-z0-9-]+")
+_DIGIT_RE = re.compile(r"\d")
+_NOT_LETTER = re.compile(r"[^a-z]")
+
+
 def split_domain(domain: str) -> tuple[str, str]:
     d = domain.strip().lower().rstrip(".")
-    d = re.sub(r"^[a-z]+://", "", d).split("/")[0]
+    if "/" in d:
+        d = _SCHEME_RE.sub("", d).split("/")[0]
     if d.startswith("www.") and d.count(".") >= 2:
         d = d[4:]
     head, _, last = d.rpartition(".")
@@ -73,7 +80,7 @@ def classify(sld: str) -> tuple[str, list[str]]:
     plain = sld.replace("-", "")
     if plain.isdigit():
         return "numeric", []
-    if re.search(r"\d", plain):
+    if _DIGIT_RE.search(plain):
         return "mixed", [t for t in T.tokens(sld) if not t.isdigit() and T.zipf(t) > 0]
     words = list(T.segment(plain) or [])
     if "-" in sld:  # respect the owner's own split if every part is a word
@@ -99,7 +106,7 @@ def context(domain: str, lookup: dict | None = None, metrics: dict | None = None
         except UnicodeError:
             pass
     kind, words = classify(sld)
-    letters = re.sub(r"[^a-z]", "", sld)
+    letters = _NOT_LETTER.sub("", sld)
     return Ctx(name, sld, tld, letters, words, kind, lookup or {}, metrics or {}, sales=sales or None)
 
 
@@ -126,7 +133,11 @@ def grade_for(score: float) -> str:
 def valid(domain: str) -> bool:
     sld, tld = split_domain(domain)
     return bool(tld) and bool(_LABEL_RE.match(sld)) and not sld.startswith("-") and not sld.endswith("-") \
-        and re.fullmatch(r"[a-z]{2,24}(\.[a-z]{2,3})?|xn--[a-z0-9-]+", tld) is not None
+        and _TLD_RE.fullmatch(tld) is not None
+
+
+class Settings(dict):
+    """Weights or switches that never change once made: a bulk run needn't compare them again for every name."""
 
 
 _PLAN: dict = {}  # (has lookup, has metrics/sales, kind of name) -> (weights, enabled, plan): reused while the settings don't change
@@ -138,13 +149,14 @@ def _plan(weights: dict, enabled: dict, look: bool, data: bool, kind: str) -> tu
     return nothing, and skipping them roughly halves the time a plain drop list takes."""
     key = (look, data, kind)
     hit = _PLAN.get(key)
-    if hit is None or hit[0] != weights or hit[1] != enabled:
+    if hit is None or (hit[0] is not weights and hit[0] != weights) or (hit[1] is not enabled and hit[1] != enabled):
         plan = [(f, float(weights.get(f.id, default_weight(f.id))), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
                 if f.fn is not None and enabled.get(f.id, True)
                 and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)]
         together = fit.plan([(i, f, float(weights.get(f.id, 1.0))) for i, f in enumerate(FACTORS)
                              if f.id in fit.CATALOGUE and kind in f.kinds and enabled.get(f.id, True)])
-        hit = _PLAN[key] = (dict(weights), dict(enabled), (plan, together))
+        keep = [x if type(x) is Settings else dict(x) for x in (weights, enabled)]
+        hit = _PLAN[key] = (*keep, (plan, together))
     return hit[2]
 
 
@@ -176,7 +188,7 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     raw = {p: 0.0 for p in PILLARS}
     hits = []
     breaker = False
-    single, together = _plan(weights or {}, enabled or {}, bool(lookup), bool(metrics) or bool(sales), c.kind)
+    single, together = _plan(weights if weights is not None else {}, enabled if enabled is not None else {}, bool(lookup), bool(metrics) or bool(sales), c.kind)
     for f, w, brk in single:
         try:
             res = f.fn(c)

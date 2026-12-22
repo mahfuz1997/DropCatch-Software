@@ -631,7 +631,7 @@ def _(c):
 
 
 # ============================================================================ sound, spelling and word-building
-_SILENT = [re.compile(p) for p in N.SILENT_PATTERNS]
+_SILENT = re.compile("|".join(f"(?:{p})" for p in N.SILENT_PATTERNS))
 
 
 @factor("snd_silent_letters", "Sound & spelling", "brand", "Silent letters",
@@ -642,7 +642,7 @@ def _(c):
     if not c.is_letters:
         return None
     parts = c.words or [c.letters]
-    hits = [w for w in parts if any(p.search(w) for p in _SILENT)]
+    hits = [w for w in parts if _SILENT.search(w)]
     if not hits:
         return None
     return (-1 if c.words else -2), f"silent letters in '{hits[0]}'"
@@ -741,12 +741,13 @@ def _(c):
     s = c.letters
     if len(s) < 5 or c.words and "".join(c.words) == s and len(c.words) == 1:
         return None
-    for v in _swaps(s):
-        if v != s and v in L.BRANDS:
+    swaps = [v for v in _swaps(s) if v != s]
+    for v in swaps:
+        if v in L.BRANDS:
             return -3, f"'{s}' is '{v}' with two letters swapped"
     if not c.words:
-        for v in _swaps(s):
-            if v != s and T.zipf(v) >= 3.5:
+        for v in swaps:
+            if T.zipf(v) >= 3.5:
                 return -1, f"reads as a misspelt '{v}'"
     return None
 
@@ -894,12 +895,16 @@ def _(c):
     return (3 if c.tld in ("de", "at", "ch") else 1), f"German: {sp[0]} + {sp[1]}"
 
 
+_CELEBRITY = T.Inside(N.CELEBRITIES, 6)
+_POLITICIAN = T.Inside(N.POLITICIANS, 5)
+
+
 @factor("leg_celebrity_name", "Legal", "risk", "Celebrity's name",
         "A living celebrity's name: celebrities who trade on their names win UDRP cases, and nobody else can use it.",
         "-12", "S39", kind="auto")
 def _(c):
     s = c.letters
-    hit = next((n for n in N.CELEBRITIES if len(n) >= 6 and n in s), None)
+    hit = _CELEBRITY.first(s)
     return (-12, f"contains the name of '{hit}'") if hit else None
 
 
@@ -909,6 +914,8 @@ def _(c):
         "-4", "S39", kind="auto")
 def _(c):
     s = c.letters
+    if not _POLITICIAN.first(s):
+        return None
     hit = next((n for n in N.POLITICIANS if len(n) >= 5 and (n == s or s.startswith(n) and
                 any(s.endswith(x) for x in N.POLITICAL_SUFFIXES) or len(n) >= 9 and n in s)), None)
     return (-4, f"'{hit}' is a politician's name") if hit else None
@@ -955,12 +962,22 @@ def _(c):
     return None
 
 
+_EMBLEM, _CHILD, _EXTREME = T.Inside(N.EMBLEMS, 6), T.Inside(N.CHILD_HARD, 6), T.Inside(N.EXTREMIST, 5)
+
+
+def _listed(entries, inside: T.Inside, words, s: str) -> str | None:
+    """The first entry that is one of the name's words, or a long one sitting anywhere inside the name."""
+    if inside.first(s) is None and not any(w in entries for w in words):
+        return None
+    return next((e for e in entries if e in words or e in inside.words and e in s), None)
+
+
 @factor("leg_charity_emblem", "Legal", "risk", "Protected emblem",
         "Olympic, Red Cross, UNICEF, Interpol: protected by treaty or statute, no private buyer can use them.",
         "-3 or -10", "S39", kind="auto")
 def _(c):
     s = c.letters
-    hit = next((e for e in N.EMBLEMS if (e in c.words) or (len(e) >= 6 and e in s)), None)
+    hit = _listed(N.EMBLEMS, _EMBLEM, c.words, s)
     if hit:
         return -10, f"'{hit}' is a protected name"
     if "charity" in c.words:
@@ -974,7 +991,7 @@ def _(c):
         "-15, score capped at 5", "S39", kind="auto")
 def _(c):
     s = c.letters
-    hard = next((t for t in N.CHILD_HARD if (t in c.words) or (len(t) >= 6 and t in s)), None)
+    hard = _listed(N.CHILD_HARD, _CHILD, c.words, s)
     child = next((w for w in c.words if w in N.CHILD_TERMS), None)
     adult = next((w for w in c.words if w in L.ADULT), None)
     if hard or (child and adult):
@@ -989,7 +1006,7 @@ def _(c):
         "-12, score capped at 10", "S39", kind="auto")
 def _(c):
     s = c.sld.replace("-", "")
-    hit = next((t for t in N.EXTREMIST if t == s or t in c.words or (len(t) >= 5 and t in s)), None)
+    hit = _listed(N.EXTREMIST, _EXTREME, (s, *c.words), s)
     if not hit and (s == "isis" or ("isis" in c.words and set(c.words) & L.NEGATIVE)):
         hit = "isis"
     if not hit:

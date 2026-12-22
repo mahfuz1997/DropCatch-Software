@@ -19,6 +19,12 @@ TWO_LETTER = {"go", "my", "me", "we", "us", "up", "in", "on", "at", "to", "do", 
               "am", "pr", "hr", "vr", "ar", "ev", "bi", "dj", "ad"}
 
 
+_NOT_LETTER = re.compile(r"[^a-z]")
+_VOWELS = re.compile(r"[aeiouy]+")
+_CONSONANTS = re.compile(r"[bcdfghjklmnpqrstvwxz]+")
+_PIECES = re.compile(r"[a-z]+|[0-9]+")
+
+
 def _load_tsv(name: str) -> dict[str, float]:
     out: dict[str, float] = {}
     with open(DATA / name, encoding="utf-8") as f:
@@ -97,6 +103,13 @@ def _usable(w: str) -> float | None:
     return z if z >= MIN_ZIPF else None
 
 
+@lru_cache(maxsize=1)
+def _costs() -> tuple[dict[str, float], int]:
+    """What each usable word costs a split (3 + 8 - its zipf), and the longest one: looked up for every substring."""
+    out = {w: 3 + (8 - z) for w in {*english(), *trade_words()} if len(w) <= 24 and (z := _usable(w)) is not None}
+    return out, max(map(len, out))
+
+
 @lru_cache(maxsize=50_000)
 def segment(s: str) -> tuple[str, ...] | None:
     """Best split of a letters-only string into dictionary words, or None.
@@ -105,18 +118,20 @@ def segment(s: str) -> tuple[str, ...] | None:
     n = len(s)
     if n == 0 or n > 40:
         return None
+    costs, longest = _costs()
     best: list[tuple[float, int] | None] = [None] * (n + 1)
     best[0] = (0.0, 0)
+    reached = [0]  # where a split so far can end
     for i in range(1, n + 1):
-        for j in range(max(0, i - 24), i):
-            if best[j] is None:
-                continue
-            z = _usable(s[j:i])
-            if z is None:
-                continue
-            cost = best[j][0] + 3 + (8 - z)
-            if best[i] is None or cost < best[i][0]:
-                best[i] = (cost, j)
+        top = None
+        for j in reached:
+            if i - j <= longest and (z := costs.get(s[j:i])) is not None:
+                cost = best[j][0] + z
+                if top is None or cost < top[0]:
+                    top = (cost, j)
+        if top is not None:
+            best[i] = top
+            reached.append(i)
     if best[n] is None:
         return None
     words, i = [], n
@@ -130,7 +145,7 @@ def segment(s: str) -> tuple[str, ...] | None:
 def tokens(sld: str) -> list[str]:
     """Split on hyphens and letter/digit boundaries, then split letter runs into words."""
     out: list[str] = []
-    for part in re.findall(r"[a-z]+|[0-9]+", sld):
+    for part in _PIECES.findall(sld):
         if part.isdigit():
             out.append(part)
         else:
@@ -139,11 +154,12 @@ def tokens(sld: str) -> list[str]:
     return out
 
 
+@lru_cache(maxsize=20_000)
 def syllables(word: str) -> int:
-    w = re.sub(r"[^a-z]", "", word.lower())
+    w = _NOT_LETTER.sub("", word.lower())
     if not w:
         return 0
-    groups = re.findall(r"[aeiouy]+", w)
+    groups = _VOWELS.findall(w)
     n = len(groups)
     if w.endswith("e") and not w.endswith(("le", "ee", "ye")) and n > 1:
         n -= 1
@@ -170,7 +186,7 @@ def _trigrams() -> tuple[dict[str, float], float]:
 @lru_cache(maxsize=4096)  # several factors ask about the same name
 def pronounceability(s: str) -> float:
     """0..1: how English-like the letter sequence is (common trigrams, no impossible clusters)."""
-    s = re.sub(r"[^a-z]", "", s)
+    s = _NOT_LETTER.sub("", s)
     if len(s) < 2:
         return 0.5
     probs, floor = _trigrams()
@@ -182,7 +198,7 @@ def pronounceability(s: str) -> float:
 
 
 def max_consonant_run(s: str) -> int:
-    runs = re.findall(r"[bcdfghjklmnpqrstvwxz]+", s)
+    runs = _CONSONANTS.findall(s)
     return max((len(r) for r in runs), default=0)
 
 
@@ -214,6 +230,33 @@ def _deletes(s: str) -> set[str]:
     return {s[:i] + s[i + 1:] for i in range(len(s))}
 
 
+@lru_cache(maxsize=512)  # two word lists are checked for every name
+def _near_keys(s: str) -> frozenset[str]:
+    return frozenset(_deletes(s) | {s})
+
+
+@lru_cache(maxsize=512)  # a score looks for a dozen word lists inside the same name
+def grams(s: str, k: int) -> frozenset[str]:
+    """Every run of k letters in s."""
+    return frozenset([s[i:i + k] for i in range(len(s) - k + 1)])
+
+
+class Inside:
+    """Finds which entries of a word list sit inside a name. Almost no name contains any, and comparing the name's
+    letter runs with the entries' first letters rules that out at once, however long the list is."""
+
+    def __init__(self, words, shortest: int = 1):
+        self.words = tuple(w for w in words if len(w) >= shortest)
+        self.k = min(map(len, self.words))
+        self.starts = frozenset(w[:self.k] for w in self.words)
+
+    def first(self, s: str) -> str | None:
+        """The first entry, in list order, that is inside s."""
+        if self.starts.isdisjoint(grams(s, self.k)):
+            return None
+        return next((w for w in self.words if w in s), None)
+
+
 _DEL_INDEX: dict[int, tuple] = {}  # id(words) -> (words, index); keyed by identity: hashing a big tuple each call is slow
 
 
@@ -235,8 +278,9 @@ def one_edit_matches(s: str, words: tuple[str, ...]) -> list[str]:
     """Words in `words` within one edit (insert, delete, substitute, swap of neighbours) of s."""
     idx = deletion_index(words)
     found: set[str] = set()
-    for k in _deletes(s) | {s}:
-        found.update(idx.get(k, ()))
+    for k in _near_keys(s):
+        if k in idx:
+            found.update(idx[k])
     return [w for w in found if w != s and edit_distance_le1(s, w)]
 
 

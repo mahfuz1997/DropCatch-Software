@@ -81,7 +81,7 @@ CON = dict(
 )
 
 
-@lru_cache(None)
+@lru_cache(20_000)
 def g2p(w):
     """letters -> list of phones with stress digits; ordered spelling rules"""
     s = w
@@ -253,19 +253,27 @@ def sylls(ph):
     return out
 
 
+@lru_cache(20_000)
+def _heard(w):
+    """A word's phones and syllables: common words come up in name after name."""
+    p = phones(w)
+    return p, sylls(p)
+
+
 class Spoken:
     """One name as sounds: phones of every word, its vowels, consonants, syllables and stress."""
 
     def __init__(self, c):
         self.c, self.k, self.s = c, c.kind, c.letters
         self.w = list(c.words) or ([c.letters] if c.letters else [])
-        self.pw = [phones(w) for w in self.w]
+        heard = [_heard(w) for w in self.w]
+        self.pw = [p for p, _ in heard]
         self.ph = [p for w in self.pw for p in w]
         self.b = [base(p) for p in self.ph]
         self.vw = [p for p in self.ph if p[-1].isdigit()]
         self.vb = [base(p) for p in self.vw]
         self.cb = [p for p in self.b if p not in V]
-        self.sy = [sylls(p) for p in self.pw]
+        self.sy = [y for _, y in heard]
         self.fs = [x for y in self.sy for x in y]
         self.nsy = len(self.vw)
         self.ok = self.k in ("word", "words", "brandable") and self.nsy > 0
@@ -375,13 +383,9 @@ def impossible_start(n):
             return -1
 
 
-SPELL_ON = {re.match("[^aeiouy]*", w).group(0) for w, z in T.english().items() if z >= 3.6 and w in CMU}
-SPELL_ON = {
-    o
-    for o in SPELL_ON
-    if sum((1 for w, z in T.english().items() if z >= 3.2 and w in CMU and (re.match("[^aeiouy]*", w).group(0) == o)))
-    >= 6
-}
+_starts = [(re.match("[^aeiouy]*", w).group(0), z) for w, z in T.english().items() if z >= 3.2 and w in CMU]
+_often = Counter(o for o, _ in _starts)
+SPELL_ON = {o for o, z in _starts if z >= 3.6 and _often[o] >= 6}
 
 
 @f

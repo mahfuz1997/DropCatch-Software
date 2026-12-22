@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import datetime, timezone
+from functools import lru_cache
 
 from . import investor_lists as I
 from . import lexdata as X
@@ -55,7 +56,7 @@ def _subs(c) -> list[str]:
     hit = c.cache.get("subs")
     if hit is None or hit[0] != len(_LONG):
         s, n, mx = c.letters, len(c.letters), _MAXLEN[0]
-        found = [x for i in range(n - 4) if s[i:i + 5] in _START5
+        found = [] if n < 5 or _START5.isdisjoint(T.grams(s, 5)) else [x for i in range(n - 4) if s[i:i + 5] in _START5
                  for k in range(5, min(mx, n - i) + 1) if (x := s[i:i + k]) in _ALL_LONG]
         found.sort(key=len, reverse=True)  # longest first (stable: leftmost first among equals)
         hit = (len(_LONG), found)
@@ -65,13 +66,19 @@ def _subs(c) -> list[str]:
 
 def _in_letters(c, words) -> str | None:
     """The longest 5+ letter entry of the set found inside the name, if any."""
-    big, _ = _long(words)
-    return next((x for x in _subs(c) if x in big), None) if big else None
+    big = (_LONG.get(id(words)) or _long(words))[0]
+    subs = c.cache.get("subs")
+    for x in (subs[1] if subs is not None and subs[0] == len(_LONG) else _subs(c)):
+        if x in big:
+            return x
+    return None
 
 
 def _has(c, words: set[str]) -> str | None:
-    hit = next((w for w in c.words if w in words), None)
-    return hit if hit is not None else _in_letters(c, words)  # joined forms: nearme, sameday
+    for w in c.words:
+        if w in words:
+            return w
+    return _in_letters(c, words)  # joined forms: nearme, sameday
 
 
 # =========================================================================== meaning and semantics
@@ -734,6 +741,7 @@ def _(c):
     return None
 
 
+@lru_cache(maxsize=4096)
 def _foreign_hits(word: str, min_z: float = 3.5) -> list[str]:
     return [lang for lang in X.LANGS if X.foreign(lang).get(word, 0) >= min_z]
 

@@ -3,7 +3,7 @@ IP whitelisting applies on the ConnectReseller side."""
 
 from __future__ import annotations
 
-from .base import CAUGHT, TAKEN, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import CAUGHT, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text
 
 API = "https://api.connectreseller.com/ConnectReseller/ESHOP"
 
@@ -62,3 +62,14 @@ class ConnectResellerRegistrar(Registrar):
         if code == 400 and "not available" in text.lower():
             return RegisterResult(TAKEN, text, "400", r.status_code)
         return self.fail(text or "order failed", str(code or ""), r.status_code)
+
+    async def _owned(self, domain):
+        _, _, code, _ = await self._get("ViewDomain", {"websiteName": domain})
+        return {200: True, 404: False}.get(code)
+
+    async def _ready(self):
+        _, d, code, text = await self._get("checkdomainavailable", {"websiteName": self.spare_name()})
+        if code not in (200, 400):
+            return [Note("fail", f"{code or ''} {text}. Check the key, and that this computer's IP is whitelisted".strip())]
+        return [Note("ok", "The API key and IP work"),
+                Note("warn", "ConnectReseller doesn't show the customer's balance here: make sure it can pay")]

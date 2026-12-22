@@ -6,8 +6,13 @@ race table can show them side by side: caught, taken, rate_limited, error, timeo
 
 from __future__ import annotations
 
+import asyncio
 import re
+import secrets
+import time
+import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 
 import httpx
@@ -20,8 +25,23 @@ TIMEOUT = "timeout"
 
 _TAKEN_RE = re.compile(
     r"not.?available|unavailable|already (?:registered|exists)|exists|is taken|"
-    r"\btaken\b|not free|registered|object exists|cause_exist|2302", re.I)
-_RATE_RE = re.compile(r"rate.?limit|too many|throttl|slow down|quota|\b429\b|exceeded", re.I)
+    r"\btaken\b|not free|(?<!not )(?<!not yet )registered|object exists|cause_exist|2302", re.I)
+_RATE_RE = re.compile(r"rate.?limit|too many|throttl|slow down|quota|\b429\b|exceeded|system.?busy|"
+                      r"at a time|still processing|multiple connections", re.I)
+# Something only you can fix at the registrar. Checked first: "monthly spend limit exceeded" is not a
+# rate limit, and "IP is not registered" is not a taken name.
+_ACCOUNT_RE = re.compile(
+    r"insufficient|not enough|(?:low|account) (?:balance|funds?|credit)|spend.?limit|payment|billing|"
+    r"domainlimitexceeded|invalid (?:api.?)?(?:key|token|user|contact|password)|unauthori[sz]ed|unauthenticated|"
+    r"forbidden|whitelist|allow.?list|not verified|verify your|access denied|(?:pric\w+|cost)\b.{0,30}"
+    r"(?:match|incorrect|unavailable)", re.I)
+_DOWN_RE = re.compile(r"service (?:is )?(?:temporarily )?unavailable|try again later|temporarily|"
+                      r"not responding|internal (?:server|system) error|bad gateway", re.I)
+
+FOLLOW_EVERY = 2.0    # seconds between looks at an order the registrar accepted but hasn't finished
+FOLLOW_FOR = 90.0     # how long one attempt waits for it; the next attempt picks up the same order
+ORDER_MEMORY = 6 * 3600.0
+SPEED = 1.0           # tests shorten the waits
 
 
 @dataclass
@@ -74,11 +94,76 @@ CONTACT_FIELDS = [
 
 def classify_failure(message: str, error_code: str = "", http_status: int | None = None) -> str:
     text = f"{message} {error_code}"
-    if http_status == 429 or _RATE_RE.search(text):
+    if http_status == 429:
+        return RATE_LIMITED
+    if http_status in (401, 402) or _ACCOUNT_RE.search(text):
+        return ERROR
+    if (http_status or 0) >= 500 or _DOWN_RE.search(text):
+        return TIMEOUT  # the registrar is having trouble, not you: worth trying again
+    if _RATE_RE.search(text):
         return RATE_LIMITED
     if _TAKEN_RE.search(text):
         return TAKEN
     return ERROR
+
+
+def contact_problems(contact: dict) -> list[str]:
+    """What a registrar would refuse in the Settings contact."""
+    out = [f"{f.replace('_', ' ')} is empty" for f in
+           ("first_name", "last_name", "email", "phone", "address1", "city", "postal_code", "country")
+           if not str(contact.get(f) or "").strip()]
+    phone, country = str(contact.get("phone") or "").strip(), str(contact.get("country") or "").strip()
+    if phone and not re.fullmatch(r"\+\d{1,3}\.\d{4,14}", phone):
+        out.append(f"phone {phone!r} must look like +1.5555550100 (country code, a dot, then digits only)")
+    if country and not re.fullmatch(r"[A-Za-z]{2}", country):
+        out.append(f"country {country!r} must be a two-letter code such as US")
+    if country.upper() in ("US", "CA", "AU") and not str(contact.get("state") or "").strip():
+        out.append(f"state is empty (needed for {country.upper()})")
+    email = str(contact.get("email") or "").strip()
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        out.append(f"email {email!r} doesn't look right")
+    return out
+
+
+def dig(data, *words: str) -> float | None:
+    """The first number stored under a key containing one of `words`, anywhere in an API answer."""
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if any(w in str(k).lower() for w in words):
+                n = number(v)
+                if n is not None:
+                    return n
+        for v in data.values():
+            n = dig(v, *words)
+            if n is not None:
+                return n
+    elif isinstance(data, list):
+        for v in data:
+            n = dig(v, *words)
+            if n is not None:
+                return n
+    return None
+
+
+def number(v) -> float | None:
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        m = re.search(r"-?\d[\d,]*(?:\.\d+)?", v)
+        return float(m.group(0).replace(",", "")) if m else None
+    return None
+
+
+@dataclass
+class Note:
+    """One line of the go-live check."""
+    level: str  # ok | warn | fail
+    text: str
+
+
+Poll = Callable[[], Awaitable["RegisterResult | None"]]
 
 
 class Registrar(ABC):
@@ -89,6 +174,7 @@ class Registrar(ABC):
     fields: list[Field] = []
     needs_contact: bool = False
     max_in_flight: int | None = None  # registrar-imposed cap on concurrent requests
+    min_gap: float = 0.0  # seconds between registration requests that keep a race inside the published limit
     supports_coupon: bool = False  # the API takes a coupon/promo code on registration (add COUPON_FIELDS)
 
     def __init__(self, contact: dict | None = None, client: httpx.AsyncClient | None = None,
@@ -102,6 +188,11 @@ class Registrar(ABC):
         self.config = config
         self.client = client or httpx.AsyncClient(timeout=timeout)
         self._refused_coupons: set[str] = set()
+        self.contact = {k: v.strip() if isinstance(v, str) else v for k, v in self.contact.items()}
+        self.following: dict[str, int] = {}               # orders being waited on right now
+        self._orders: dict[str, tuple[float, Poll]] = {}  # accepted orders that hadn't finished when we stopped waiting
+        self._unsure: set[str] = set()                    # names whose request got no answer: it may have gone through
+        self._idem: dict[str, str] = {}
 
     @classmethod
     def describe(cls) -> dict:
@@ -126,6 +217,81 @@ class Registrar(ABC):
     async def _register(self, domain: str, years: int, coupon: str = "") -> RegisterResult:
         """Register `domain`. Adapters with supports_coupon apply `coupon` when it isn't empty."""
 
+    async def _owned(self, domain: str) -> bool | None:
+        """Is the name in this account? None when the adapter can't tell."""
+        return None
+
+    async def _ready(self) -> list[Note]:
+        """Read-only checks of the account: credentials, balance, contact IDs. Must never buy."""
+        return []
+
+    async def ready(self) -> list[Note]:
+        """Everything worth knowing before spending real money. Never raises and never buys."""
+        notes = []
+        if any(self.config.get(k) for k in ("ote", "test", "sandbox")):
+            notes.append(Note("warn", "This account uses the test environment: names aren't really registered"))
+        if self.needs_contact:
+            bad = contact_problems(self.contact)
+            notes += [Note("fail", f"Settings contact: {b}") for b in bad] or [Note("ok", "Contact details are complete")]
+        try:
+            notes += await asyncio.wait_for(self._ready(), 45)
+        except (httpx.TimeoutException, asyncio.TimeoutError):
+            notes.append(Note("fail", f"{self.label} didn't answer in time"))
+        except Exception as e:  # noqa: BLE001
+            notes.append(Note("fail", f"{e}" if isinstance(e, (RuntimeError, ValueError)) else f"{type(e).__name__}: {e}"))
+        for n in notes:
+            n.text = re.sub(r"\.\.(?= |$)", ".", n.text)
+        return notes
+
+    @staticmethod
+    def balance_note(amount: float | None, currency: str = "USD") -> list[Note]:
+        if amount is None:
+            return [Note("warn", "Connected, but the balance couldn't be read")]
+        money = f"{amount:,.2f} {currency}"
+        if amount <= 0:
+            return [Note("fail", f"Balance is {money}: add funds, or no order will go through")]
+        if amount < 15:
+            return [Note("warn", f"Balance is {money}: enough for one cheap name at most")]
+        return [Note("ok", f"Balance is {money}")]
+
+    @staticmethod
+    def spare_name() -> str:
+        """A name nobody owns, for free quotes and rehearsals."""
+        return f"dropcatch-check-{secrets.token_hex(6)}.com"
+
+    def idem(self, domain: str) -> str:
+        """An idempotency key that stays the same until the registrar answers, so a retry after a
+        lost answer can't buy twice."""
+        return self._idem.setdefault(domain, str(uuid.uuid4()))
+
+    async def follow(self, domain: str, poll: Poll, what: str = "order", every: float | None = None) -> RegisterResult:
+        """Wait for an accepted order to finish. `poll` returns the final result, or None while pending.
+
+        "Accepted" isn't "registered": a name is only reported caught when the registrar says so. If the
+        order is still open when we stop waiting, the next register() for the name resumes it instead of
+        ordering again."""
+        self.following[domain] = self.following.get(domain, 0) + 1
+        self._orders.setdefault(domain, (time.monotonic(), poll))
+        every, end = FOLLOW_EVERY if every is None else every, time.monotonic() + FOLLOW_FOR * SPEED
+        problem = ""
+        try:
+            while True:
+                try:
+                    res = await poll()
+                    if res is not None:
+                        self._orders.pop(domain, None)
+                        return res
+                except Exception as e:  # noqa: BLE001 - one failed look says nothing about the order
+                    problem = f"; last look failed: {type(e).__name__}"
+                if time.monotonic() >= end:
+                    return RegisterResult(TIMEOUT, f"{self.label} accepted the {what} and is still processing it"
+                                          f"{problem}. It will be looked at again, not ordered twice", "PENDING", 202)
+                await asyncio.sleep(every * SPEED)
+        finally:
+            self.following[domain] -= 1
+            if not self.following[domain]:
+                del self.following[domain]
+
     async def check(self, domain: str) -> CheckResult:
         try:
             return await self._check(domain)
@@ -139,6 +305,12 @@ class Registrar(ABC):
 
         If the registrar refuses the coupon, the attempt is retried at once without it (unless the
         account says not to), and that code isn't sent again by this adapter instance."""
+        if domain in self.following:
+            return RegisterResult(TIMEOUT, f"an order for this name is already open at {self.label}", "PENDING", 202)
+        started, poll = self._orders.get(domain, (0.0, None))
+        if poll and time.monotonic() - started < ORDER_MEMORY:
+            return await self.follow(domain, poll)
+        self._orders.pop(domain, None)
         code = self.coupon_for(coupon)
         fallback = self.config.get("coupon_fallback", True) not in (False, "false", "0", 0)
         if code in self._refused_coupons:
@@ -166,11 +338,30 @@ class Registrar(ABC):
 
     async def _safe_register(self, domain: str, years: int, coupon: str) -> RegisterResult:
         try:
-            return await self._register(domain, years, coupon)
-        except httpx.TimeoutException:
+            res = await self._register(domain, years, coupon)
+            self._idem.pop(domain, None)
+            if res.status == TAKEN and domain in self._unsure:
+                # An earlier request got no answer, and now the name is gone. It may be yours.
+                try:
+                    mine = await self._owned(domain)
+                except Exception:  # noqa: BLE001
+                    mine = None
+                if mine:
+                    res = RegisterResult(CAUGHT, "registered (an earlier request got no answer; "
+                                         "the name is in your account)", "", res.http_status)
+                elif mine is False:
+                    self._unsure.discard(domain)
+            if res.status == CAUGHT:
+                self._unsure.discard(domain)
+            elif res.status == TIMEOUT and res.error_code != "PENDING":
+                self._unsure.add(domain)
+            return res
+        except (httpx.TimeoutException, asyncio.TimeoutError):
+            self._unsure.add(domain)
             return RegisterResult(TIMEOUT, "request timed out", "ETIMEDOUT", 504)
-        except httpx.HTTPError as e:
-            return RegisterResult(ERROR, f"{type(e).__name__}: {e}", "HTTP_ERROR")
+        except (httpx.TransportError, OSError, EOFError) as e:
+            self._unsure.add(domain)
+            return RegisterResult(TIMEOUT, f"connection problem: {type(e).__name__}: {e}", "HTTP_ERROR")
         except Exception as e:  # noqa: BLE001
             return RegisterResult(ERROR, f"{type(e).__name__}: {e}", "EXCEPTION")
 
@@ -185,14 +376,15 @@ class Registrar(ABC):
         return sld, tld
 
 
-def json_or_text(r: httpx.Response):
+def json_or_text(r: httpx.Response) -> dict:
     try:
-        return r.json()
+        d = r.json()
     except ValueError:
         return {"_text": r.text[:500]}
+    return d if isinstance(d, dict) else {"_list": d} if isinstance(d, list) else {"_text": str(d)}
 
 
 __all__ = [
     "CAUGHT", "TAKEN", "RATE_LIMITED", "ERROR", "TIMEOUT", "CONTACT_FIELDS", "COUPON_FIELDS",
-    "RegisterResult", "CheckResult", "Field", "Registrar", "classify_failure", "json_or_text",
+    "RegisterResult", "CheckResult", "Field", "Note", "contact_problems", "dig", "number", "Registrar", "classify_failure", "json_or_text",
 ]

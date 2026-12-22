@@ -111,7 +111,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 SECRET_KEYS = {"password", "pat", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
-               "secret_access_key", "access_key_secret", "session_token", "bot_token"}
+               "secret_access_key", "access_key_secret", "session_token", "bot_token", "app_key"}
 
 
 def now_iso() -> str:

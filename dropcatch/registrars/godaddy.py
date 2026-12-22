@@ -7,16 +7,13 @@ COMPLETED or FAILED. Prices come in the currency's minor unit (cents for USD).
 
 from __future__ import annotations
 
-import asyncio
-import uuid
 from datetime import datetime, timezone
 
-from .base import CAUGHT, ERROR, TAKEN, TIMEOUT, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
 
 PROD = "https://api.godaddy.com"
 OTE = "https://api.ote-godaddy.com"
 POLL_EVERY = 1.5     # seconds between operation polls (v3)
-POLL_FOR = 90.0      # give up polling after this long; the order may still finish at GoDaddy
 
 
 def godaddy_contact(c) -> dict:
@@ -60,7 +57,7 @@ def _err(d: dict, status: int) -> tuple[str, str]:
     """(message, code) from a v3 error body."""
     e = d.get("error") if isinstance(d.get("error"), dict) else d
     details = "; ".join(x.get("description", "") for x in e.get("details") or [] if isinstance(x, dict))
-    msg = e.get("message") or d.get("_text") or f"HTTP {status}"
+    msg = e.get("message") or d.get("_text") or ("the token or key was refused (HTTP 401)" if status == 401 else f"HTTP {status}")
     return (f"{msg} ({details})" if details else msg), str(e.get("name") or e.get("code") or "")
 
 
@@ -70,9 +67,14 @@ class GoDaddyRegistrar(Registrar):
     protocol = "REST · v3 (v1 with an API key)"
     rate_note = "60/min per endpoint"
     needs_contact = True
+    min_gap = 1.0
     fields = [
         Field("pat", "Personal access token (v3)", secret=True, required=False, default="",
               help="From developer.godaddy.com, with the domains.domain:read and domains.domain:create scopes"),
+        Field("accept_agreements", "Accept GoDaddy's agreements automatically", kind="bool", required=False,
+              default=True, help="Before each registration GoDaddy lists the legal agreements for that name. On: "
+              "DropCatch accepts exactly those on your behalf, with the time, and logs which. Off: nothing "
+              "is bought and the log shows the agreements to read."),
         Field("api_key", "API key (older v1, optional)", secret=True, required=False, default="",
               help="Only if you have no token"),
         Field("api_secret", "API secret (v1)", secret=True, required=False, default=""),
@@ -139,40 +141,86 @@ class GoDaddyRegistrar(Registrar):
             return self.fail(*_err(qd, q.status_code), q.status_code)
         if not qd.get("available") or not qd.get("quoteToken"):
             return RegisterResult(TAKEN, "not available (GoDaddy quote)", "UNAVAILABLE", 200)
+        agreements = [a for a in qd.get("requiredAgreements") or [] if isinstance(a, dict) and a.get("agreementType")]
+        if agreements and not self.accepts:
+            return self._not_accepted([(a.get("title") or a["agreementType"], a.get("url")) for a in agreements])
         if qd.get("fees"):
             return RegisterResult(ERROR, "premium price at GoDaddy; not bought automatically", "PREMIUM", 200)
         body = {
             "domain": domain, "period": years, "quoteToken": qd["quoteToken"], "profile": profile,
             "consent": {"agreedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                        "agreementTypes": [a["agreementType"] for a in qd.get("requiredAgreements") or []]},
+                        "agreementTypes": [a["agreementType"] for a in agreements]},
         }
         r = await self.client.post(f"{self.base}/v3/domains/registrations", json=body,
-                                   headers={**self.headers, "Idempotency-Key": str(uuid.uuid4())})
+                                   headers={**self.headers, "Idempotency-Key": self.idem(domain)})
         d = json_or_text(r)
         if r.status_code not in (200, 201, 202):
             return self.fail(*_err(d, r.status_code), r.status_code)
-        status, op = d.get("status") or "", d.get("operationId")
-        waited, polls = 0.0, 0
-        # The spec asks clients to poll at least once, even when the answer already looks final.
-        while op and (status not in ("COMPLETED", "FAILED") or polls == 0):
-            if waited >= POLL_FOR or polls >= 200:
-                return RegisterResult(TIMEOUT, f"still {status or 'processing'} at GoDaddy after "
-                                      f"{POLL_FOR:.0f}s; check the account (operation {op})", "PENDING", 202)
-            await asyncio.sleep(POLL_EVERY)
-            waited += POLL_EVERY
-            polls += 1
-            p = await self.client.get(f"{self.base}/v3/domains/operations/{op}", headers=self.headers)
-            if p.status_code == 200:
-                pd = json_or_text(p)
-                status = pd.get("status") or status
-                if status == "FAILED":
-                    return self.fail(*_err(pd.get("error") or {}, p.status_code), p.status_code)
-        if status == "COMPLETED":
-            return RegisterResult(CAUGHT, "registered", "", r.status_code)
-        if status == "FAILED":
-            return self.fail(*_err(d.get("error") or d, r.status_code), r.status_code)
-        return RegisterResult(TIMEOUT, f"GoDaddy accepted the order ({status or 'no status'}); check the account",
-                              "PENDING", r.status_code)
+        money = qd.get("price") or {}
+        price = money["value"] / 100 if money.get("value") is not None else None
+        done = "registered" + (f"; accepted {', '.join(a.get('title') or a['agreementType'] for a in agreements)}"
+                               if agreements else "")
+        if d.get("operationId"):
+            url = f"{self.base}/v3/domains/operations/{d['operationId']}"
+        elif d.get("registrationId"):
+            url = f"{self.base}/v3/domains/registrations/{d['registrationId']}"
+        elif d.get("status") == "COMPLETED":
+            return RegisterResult(CAUGHT, done, "", r.status_code, price)
+        else:
+            return self.fail(f"GoDaddy answered {d.get('status') or 'nothing'} without an order number", "", 504)
+
+        async def poll():
+            p = await self.client.get(url, headers=self.headers)
+            pd = json_or_text(p)
+            status = pd.get("status") if p.status_code == 200 else None
+            if status in ("COMPLETED", "PARTIAL_SUCCESS"):  # partial: registered, but an extra such as DNS wasn't set
+                return RegisterResult(CAUGHT, done, "", r.status_code, price)
+            if status == "FAILED":
+                return self.fail(*_err(pd.get("error") or pd, p.status_code), p.status_code)
+            return None
+        return await self.follow(domain, poll, "registration", every=POLL_EVERY)
+
+    @property
+    def accepts(self) -> bool:
+        return self.config["accept_agreements"] not in (False, 0, "0", "false")
+
+    @staticmethod
+    def _not_accepted(items) -> RegisterResult:
+        listed = "; ".join(f"{t}{f' ({u})' if u else ''}" for t, u in items)
+        return RegisterResult(ERROR, f"not bought: GoDaddy asks you to accept {listed}. Turn on \"Accept GoDaddy's "
+                              f"agreements automatically\" in the account", "AGREEMENTS")
+
+    async def _owned(self, domain):
+        if self.v3:
+            return None
+        r = await self.client.get(f"{self.base}/v1/domains/{domain}", headers=self.headers)
+        return {200: True, 404: False}.get(r.status_code)
+
+    async def _ready(self):
+        on = Note("ok", "Agreements are accepted automatically") if self.accepts else \
+            Note("fail", "Agreements aren't accepted automatically, so nothing can be registered")
+        if not self.v3:
+            r = await self.client.get(f"{self.base}/v1/domains", params={"limit": 1}, headers=self.headers)
+            if r.status_code != 200:
+                return [Note("fail", json_or_text(r).get("message") or f"HTTP {r.status_code}"), on]
+            return [Note("ok", "The API key works"), on, Note("warn", "GoDaddy charges the account's payment method "
+                    "or Good As Gold balance: make sure one is set up")]
+        # A quote is free, reserves nothing and checks the contact the way a real order would.
+        name, person = self.spare_name(), v3_contact(self.contact)
+        q = await self.client.post(f"{self.base}/v3/domains/registration-quotes", headers=self.headers, json={
+            "domain": name, "period": 1, "profile": {"contacts": {k: person for k in
+                                                                 ("registrant", "admin", "tech", "billing")},
+                                                     "privacy": False, "autoRenew": True}})
+        d = json_or_text(q)
+        if q.status_code != 200 or not d.get("quoteToken"):
+            return [Note("fail", f"GoDaddy refused a free quote: {_err(d, q.status_code)[0]}"), on]
+        money = d.get("price") or {}
+        price = f" (.com for {money['value'] / 100:.2f} {money.get('currencyCode', '')})" if money.get("value") else ""
+        types = ", ".join(str(a.get("title") or a.get("agreementType")) for a in d.get("requiredAgreements") or [])
+        return [Note("ok", f"The token works and GoDaddy quoted a test name{price}"), on,
+                *([Note("ok", f"It asks for: {types}")] if types else []),
+                Note("warn", "The token must also have domains.domain:create, and the account a payment method: "
+                     "neither can be tested without buying")]
 
     # ---------------------------------------------------------------- v1
     async def _check_v1(self, domain):
@@ -189,7 +237,14 @@ class GoDaddyRegistrar(Registrar):
         tld = domain.rsplit(".", 1)[-1]
         ag = await self.client.get(f"{self.base}/v1/domains/agreements", headers=self.headers,
                                    params={"tlds": tld, "privacy": "false"})
-        keys = [a["agreementKey"] for a in ag.json()] if ag.status_code == 200 else []
+        listed = json_or_text(ag)
+        if ag.status_code != 200 or not listed.get("_list"):
+            return self.fail(f"couldn't get GoDaddy's agreements: {listed.get('message') or f'HTTP {ag.status_code}'}",
+                             str(listed.get("code") or ""), ag.status_code)
+        agreements = [a for a in listed["_list"] if a.get("agreementKey")]
+        if not self.accepts:
+            return self._not_accepted([(a.get("title") or a["agreementKey"], a.get("url")) for a in agreements])
+        keys = [a["agreementKey"] for a in agreements]
         contact = godaddy_contact(self.contact)
         body = {
             "domain": domain, "period": years, "privacy": False, "renewAuto": True,
@@ -199,6 +254,7 @@ class GoDaddyRegistrar(Registrar):
         }
         r = await self.client.post(f"{self.base}/v1/domains/purchase", json=body, headers=self.headers)
         d = json_or_text(r)
-        if r.status_code == 200:
-            return RegisterResult(CAUGHT, "registered", "", 200)
+        if r.status_code == 200 and d.get("orderId"):
+            return RegisterResult(CAUGHT, "registered; accepted " + ", ".join(a.get("title") or a["agreementKey"]
+                                  for a in agreements), "", 200, (number(d.get("total")) or 0) / 1_000_000 or None)
         return self.fail(d.get("message", d.get("_text", "")), d.get("code", ""), r.status_code)

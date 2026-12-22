@@ -11,7 +11,7 @@ import string
 import struct
 from xml.sax.saxutils import escape
 
-from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Registrar, RegisterResult
+from .base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar, RegisterResult
 
 EPP_NS = 'xmlns="urn:ietf:params:xml:ns:epp-1.0"'
 DOM_NS = 'xmlns:domain="urn:ietf:params:xml:ns:domain-1.0"'
@@ -53,9 +53,17 @@ class EppRegistrar(Registrar):
         assert self._writer and self._reader
         self._writer.write(frame(xml))
         await self._writer.drain()
-        head = await self._reader.readexactly(4)
-        (length,) = struct.unpack(">I", head)
+        return await self._read()
+
+    async def _read(self) -> str:
+        (length,) = struct.unpack(">I", await self._reader.readexactly(4))
         return (await self._reader.readexactly(length - 4)).decode("utf-8", "replace")
+
+    def _drop(self) -> None:
+        """Forget the connection: after an error or timeout a late answer would be read as the next one's."""
+        if self._writer:
+            self._writer.close()
+        self._reader = self._writer = None
 
     def _trid(self) -> str:
         self._tr += 1
@@ -67,30 +75,32 @@ class EppRegistrar(Registrar):
         ctx = ssl.create_default_context()
         self._reader, self._writer = await asyncio.wait_for(
             asyncio.open_connection(self.config["host"], int(self.config["port"]), ssl=ctx), 15)
-        await self._reader.readexactly(4)  # length of greeting
-        await self._reader.read(65536)     # greeting body
+        await asyncio.wait_for(self._read(), 15)  # greeting
         login = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command><login>'
                  f'<clID>{escape(self.config["client_id"])}</clID><pw>{escape(self.config["password"])}</pw>'
                  f'<options><version>1.0</version><lang>en</lang></options><svcs>'
                  f'<objURI>urn:ietf:params:xml:ns:domain-1.0</objURI>'
                  f'<objURI>urn:ietf:params:xml:ns:contact-1.0</objURI></svcs>'
                  f'</login>{self._trid()}</command></epp>')
-        code, msg = result_code(await self._send(login))
+        code, msg = result_code(await asyncio.wait_for(self._send(login), 15))
         if code != "1000":
-            self._writer.close()
-            self._writer = None
+            self._drop()
             raise RuntimeError(f"EPP login failed: {code} {msg}")
 
     async def _cmd(self, body: str) -> str:
         async with self._lock:
-            await self._connect()
             xml = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command>{body}'
                    f'{self._trid()}</command></epp>')
-            try:
-                return await asyncio.wait_for(self._send(xml), 15)
-            except (OSError, asyncio.IncompleteReadError):
-                self._writer = None
-                raise
+            for attempt in (1, 2):
+                reused = self._writer is not None and not self._writer.is_closing()
+                try:
+                    await self._connect()
+                    return await asyncio.wait_for(self._send(xml), 15)
+                except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError) as e:
+                    self._drop()
+                    # Servers close idle sessions. On an old connection that's no answer at all: log in again.
+                    if attempt == 2 or not reused or isinstance(e, asyncio.TimeoutError):
+                        raise
 
     async def _check(self, domain):
         xml = await self._cmd(f'<check><domain:check {DOM_NS}><domain:name>{escape(domain)}</domain:name>'
@@ -112,13 +122,46 @@ class EppRegistrar(Registrar):
             f'<domain:authInfo><domain:pw>{pw}</domain:pw></domain:authInfo>'
             f'</domain:create></create>')
         code, msg = result_code(xml)
-        if code in ("1000", "1001"):
+        if code == "1000":
             return RegisterResult(CAUGHT, msg or "created", code, 200)
+        if code == "1001":  # accepted, action pending
+            async def poll():
+                return RegisterResult(CAUGHT, "registered", code, 200) if await self._owned(domain) else None
+            return await self.follow(domain, poll, every=5.0)
         if code == "2302":
             return RegisterResult(TAKEN, msg or "object exists", code, 200)
         if code in ("2502", "2306"):
             return RegisterResult(RATE_LIMITED, msg, code, 200)
+        if code in ("2400", "2500"):  # command failed at the server's side
+            self._drop()
+            return RegisterResult(TIMEOUT, msg, code, 200)
+        if code in ("2104", "2200", "2201"):  # billing, authentication, authorization
+            return RegisterResult(ERROR, msg, code, 200)
         return self.fail(msg, code, 200)
+
+    async def _info(self, kind: str, ident: str) -> tuple[str, str, str]:
+        ns = f'xmlns:{kind}="urn:ietf:params:xml:ns:{kind}-1.0"'
+        tag = "name" if kind == "domain" else "id"
+        xml = await self._cmd(f"<info><{kind}:info {ns}><{kind}:{tag}>{escape(ident)}</{kind}:{tag}>"
+                              f"</{kind}:info></info>")
+        return (*result_code(xml), xml)
+
+    async def _owned(self, domain):
+        code, _, xml = await self._info("domain", domain)
+        if code != "1000" or "pendingCreate" in xml:
+            return False
+        m = re.search(r"<(?:\w+:)?clID>([^<]+)<", xml)
+        return m.group(1).strip().lower() == str(self.config["client_id"]).lower() if m else None
+
+    async def _ready(self):
+        notes = []
+        for role in ("registrant", "admin", "tech"):
+            if self.config[role]:
+                code, msg, _ = await self._info("contact", self.config[role])
+                notes.append(Note("ok", f"The {role} contact exists") if code == "1000" else
+                             Note("fail", f"The {role} contact: {code} {msg}"))
+        return [Note("ok", "Logged in to the EPP server"), *notes,
+                Note("warn", "EPP has no standard balance command: check it with the registrar")]
 
     async def aclose(self):
         if self._writer:

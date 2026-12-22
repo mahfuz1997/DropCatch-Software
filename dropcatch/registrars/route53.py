@@ -7,7 +7,7 @@ import hmac
 import json
 from datetime import datetime, timezone
 
-from .base import CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import CAUGHT, ERROR, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text
 
 HOST = "route53domains.us-east-1.amazonaws.com"
 REGION, SERVICE = "us-east-1", "route53domains"
@@ -52,6 +52,7 @@ class Route53Registrar(Registrar):
     rate_note = "1 request/second; one operation in flight per name"
     needs_contact = True
     max_in_flight = 1
+    min_gap = 1.0
     fields = [
         Field("access_key_id", "Access key ID"),
         Field("secret_access_key", "Secret access key", secret=True),
@@ -70,19 +71,24 @@ class Route53Registrar(Registrar):
         c = {
             "FirstName": self.c("first_name"), "LastName": self.c("last_name"),
             "ContactType": "COMPANY" if self.c("organization") else "PERSON",
-            "AddressLine1": self.c("address1"), "City": self.c("city"), "State": self.c("state"),
-            "CountryCode": self.c("country"), "ZipCode": self.c("postal_code"),
+            "AddressLine1": self.c("address1"), "City": self.c("city"),
+            "CountryCode": self.c("country").upper(), "ZipCode": self.c("postal_code"),
             "PhoneNumber": self.c("phone"), "Email": self.c("email"),
         }
-        if self.c("organization"):
-            c["OrganizationName"] = self.c("organization")
+        # Route 53 refuses empty values, so optional ones are left out.
+        for key, ours in (("OrganizationName", "organization"), ("AddressLine2", "address2"), ("State", "state")):
+            if self.c(ours):
+                c[key] = self.c(ours)
         return c
 
     async def _check(self, domain):
         r, d = await self._call("CheckDomainAvailability", {"DomainName": domain})
         if r.status_code != 200:
             return CheckResult(None, message=d.get("message", d.get("Message", f"HTTP {r.status_code}")))
-        return CheckResult(d.get("Availability") == "AVAILABLE")
+        a = str(d.get("Availability") or "")
+        if a in ("AVAILABLE", "UNAVAILABLE", "RESERVED", "UNAVAILABLE_PREMIUM", "UNAVAILABLE_RESTRICTED"):
+            return CheckResult(a == "AVAILABLE", premium=a == "UNAVAILABLE_PREMIUM", message=a.replace("_", " ").lower())
+        return CheckResult(None, message=f"Route 53 answered {a or 'nothing'}")
 
     async def _register(self, domain, years, coupon=""):
         c = self._contact()
@@ -90,7 +96,29 @@ class Route53Registrar(Registrar):
             "DomainName": domain, "DurationInYears": years, "AutoRenew": False,
             "AdminContact": c, "RegistrantContact": c, "TechContact": c,
         })
-        if r.status_code == 200 and d.get("OperationId"):
-            return RegisterResult(CAUGHT, f"accepted (operation {d['OperationId']})", "", 200)
-        code = d.get("__type", "").split("#")[-1]
-        return self.fail(d.get("message", d.get("Message", "")), code, r.status_code)
+        op = d.get("OperationId")
+        if r.status_code == 200 and op:
+            async def poll():
+                _, p = await self._call("GetOperationDetail", {"OperationId": op})
+                if p.get("Status") == "SUCCESSFUL":
+                    return RegisterResult(CAUGHT, "registered", "", 200)
+                if p.get("Status") in ("FAILED", "ERROR"):
+                    return self.fail(p.get("Message") or "the registration failed", p["Status"], 200)
+                return None
+            return await self.follow(domain, poll, "registration", every=5.0)
+        code = str(d.get("__type") or "").split("#")[-1]
+        if code == "DomainLimitExceeded":
+            return RegisterResult(ERROR, d.get("message") or "your AWS account can't hold more names", code, r.status_code)
+        return self.fail(d.get("message") or d.get("Message") or d.get("_text") or "", code, r.status_code)
+
+    async def _owned(self, domain):
+        r, d = await self._call("GetDomainDetail", {"DomainName": domain})
+        return True if r.status_code == 200 else None
+
+    async def _ready(self):
+        r, d = await self._call("ListDomains", {"MaxItems": 1})
+        if r.status_code != 200 or "Domains" not in d:
+            return [Note("fail", str(d.get("message") or d.get("Message") or d.get("_text") or f"HTTP {r.status_code}"))]
+        return [Note("ok", "The access key works"),
+                Note("warn", "AWS bills your account's payment method. The key also needs the "
+                     "route53domains:RegisterDomain and GetOperationDetail permissions; new accounts can hold 20 names")]

@@ -24,6 +24,7 @@ from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
+from ..registrars.base import Note
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..namebio import NameBioService
@@ -205,7 +206,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         cfg = unmask(body.get("config", {}), old)
         for f in cls.fields:
             if f.kind == "bool":
-                cfg[f.name] = bool(cfg.get(f.name))
+                # Accounts saved before an option existed get its default, not "off".
+                cfg[f.name] = bool(cfg[f.name]) if f.name in cfg else bool(f.default)
             elif f.kind == "number" and cfg.get(f.name) not in (None, ""):
                 cfg[f.name] = float(cfg[f.name])
         try:
@@ -233,9 +235,19 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             reg = svc.pool.get(key)
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
-        chk = await reg.check(body.get("domain") or "example.com")
+        chk = await reg.check((body.get("domain") or "example.com").strip().lower())
         return {"available": chk.available, "price": chk.price, "currency": chk.currency,
                 "premium": chk.premium, "message": chk.message}
+
+    @app.post("/api/accounts/{key}/ready")
+    async def account_ready(key: str):
+        """The go-live check: credentials, contact, balance and permissions. Read-only, never buys."""
+        try:
+            notes = await svc.pool.get(key).ready()
+        except (KeyError, ValueError) as e:
+            notes = [Note("fail", str(e.args[0] if e.args else e))]
+        level = next((x for x in ("fail", "warn") if any(n.level == x for n in notes)), "ok")
+        return {"level": level, "notes": [{"level": n.level, "text": n.text} for n in notes]}
 
     # ------------------------------------------------------------------ manual race
     @app.post("/api/races")

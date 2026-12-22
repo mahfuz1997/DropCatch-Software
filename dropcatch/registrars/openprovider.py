@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from .base import COUPON_FIELDS, CAUGHT, CheckResult, Field, Registrar, RegisterResult, json_or_text
+from .base import (COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text)
 
 API = "https://api.openprovider.eu/v1beta"
 
@@ -18,6 +18,8 @@ class OpenProviderRegistrar(Registrar):
         Field("username", "Username"),
         Field("password", "Password", secret=True),
         Field("handle", "Customer handle (owner/admin/tech/billing)", help="e.g. AB123456-US"),
+        Field("ns_group", "Nameserver group", required=False, default="dns-openprovider",
+              help="An order without nameservers is refused. This is OpenProvider's own set"),
         *COUPON_FIELDS,
     ]
     supports_coupon = True
@@ -37,14 +39,23 @@ class OpenProviderRegistrar(Registrar):
         self._token_at = time.time()
         return {"Authorization": f"Bearer {self._token}"}
 
+    async def _send(self, method, path, **kw):
+        """One call, logging in again if the session has run out."""
+        for attempt in (1, 2):
+            r = await self.client.request(method, f"{API}{path}", headers=await self._auth(), **kw)
+            d = json_or_text(r)
+            if attempt == 1 and (r.status_code == 401 or d.get("code") == 196):
+                self._token = ""
+                continue
+            return r, d
+
     async def _check(self, domain):
         sld, tld = self.split(domain)
-        r = await self.client.post(f"{API}/domains/check", headers=await self._auth(),
-                                   json={"domains": [{"name": sld, "extension": tld}], "with_price": True})
-        d = json_or_text(r)
+        _, d = await self._send("POST", "/domains/check",
+                                json={"domains": [{"name": sld, "extension": tld}], "with_price": True})
         res = ((d.get("data") or {}).get("results") or [{}])[0]
-        if d.get("code") not in (0, None) and not res:
-            return CheckResult(None, message=d.get("desc", "check failed"))
+        if d.get("code") not in (0, None) or not res.get("status"):
+            return CheckResult(None, message=d.get("desc") or "check failed")
         price = (((res.get("price") or {}).get("reseller") or {}).get("price"))
         return CheckResult(res.get("status") == "free", price, premium=bool(res.get("is_premium")))
 
@@ -52,11 +63,39 @@ class OpenProviderRegistrar(Registrar):
         sld, tld = self.split(domain)
         h = self.config["handle"]
         body = {"domain": {"name": sld, "extension": tld}, "period": years, "autorenew": "off",
-                "owner_handle": h, "admin_handle": h, "tech_handle": h, "billing_handle": h}
+                "owner_handle": h, "admin_handle": h, "tech_handle": h, "billing_handle": h,
+                "ns_group": self.config["ns_group"]}
         if coupon:
             body["promo_code"] = coupon
-        r = await self.client.post(f"{API}/domains", json=body, headers=await self._auth())
-        d = json_or_text(r)
-        if d.get("code") == 0:
-            return RegisterResult(CAUGHT, (d.get("data") or {}).get("status", "registered"), "0", r.status_code)
-        return self.fail(d.get("desc", d.get("_text", "")), str(d.get("code", "")), r.status_code)
+        r, d = await self._send("POST", "/domains", json=body)
+        if d.get("code") != 0:
+            return self.fail(d.get("desc") or d.get("_text") or "failed", str(d.get("code", "")), r.status_code)
+        data = d.get("data") or {}
+        if data.get("status", "ACT") == "ACT":
+            return RegisterResult(CAUGHT, "registered", "0", r.status_code)
+
+        async def poll():  # REQ = requested: wait until it's active or refused
+            _, p = await self._send("GET", f"/domains/{data.get('id')}")
+            status = (p.get("data") or {}).get("status")
+            if status == "ACT":
+                return RegisterResult(CAUGHT, "registered", "0", 200)
+            if status in ("FAI", "DEL"):
+                return self.fail("OpenProvider couldn't complete the registration", status, 200)
+            return None
+        return await self.follow(domain, poll)
+
+    async def _owned(self, domain):
+        _, d = await self._send("GET", "/domains", params={"full_name": domain, "limit": 1})
+        if d.get("code") != 0:
+            return None
+        return any(x.get("status") == "ACT" for x in (d.get("data") or {}).get("results") or [])
+
+    async def _ready(self):
+        _, d = await self._send("GET", "/resellers")
+        if d.get("code") != 0:
+            return [Note("fail", d.get("desc") or "no answer")]
+        notes = [Note("ok", "The login works"), *self.balance_note(dig(d, "balance"), "account currency")]
+        _, d = await self._send("GET", f"/customers/{self.config['handle']}")
+        notes.append(Note("ok", "The customer handle exists") if d.get("code") == 0 else
+                     Note("fail", f"Customer handle: {d.get('desc') or 'not found'}"))
+        return notes

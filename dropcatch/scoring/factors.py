@@ -61,12 +61,16 @@ class Ctx:
         return self.kind in ("short", "word", "words", "brandable")
 
     def industries(self) -> list[tuple[str, int, str]]:
-        out = []
-        for w in self.words:
-            for name, (tier, words) in L.INDUSTRIES.items():
-                if w in words:
-                    out.append((name, tier, w))
+        out = self.cache.get("industries")
+        if out is None:
+            out = self.cache["industries"] = [(name, tier, w) for w in self.words for name, tier in _TRADES.get(w, ())]
         return out
+
+
+_TRADES: dict[str, list[tuple[str, int]]] = {}  # word -> the industries it belongs to
+for _name, (_tier, _words) in L.INDUSTRIES.items():
+    for _w in _words:
+        _TRADES.setdefault(_w, []).append((_name, _tier))
 
 
 Result = tuple[float, str] | None
@@ -178,8 +182,9 @@ def _(c):
         "0 or +2", "S6")
 def _(c):
     t = c.tld
-    for _name, (_tier, words) in L.INDUSTRIES.items():
-        if t in words and any(w in words for w in c.words):
+    if t in _TRADES:
+        mine = {name for name, _ in _TRADES[t]}
+        if any(name in mine for name, _, _ in c.industries()):
             return 2, f".{t} fits the keyword"
     return None
 
@@ -638,6 +643,12 @@ def _(c):
 
 
 def _city(c):
+    if "city" not in c.cache:
+        c.cache["city"] = _find_city(c)
+    return c.cache["city"]
+
+
+def _find_city(c):
     best = None
     for w in c.words + ["".join(c.words)]:
         if w in T.cities() and (best is None or T.cities()[w][0] > best[1][0]):
@@ -908,7 +919,7 @@ def _find_brand(c) -> str | None:
     s = c.sld.replace("-", "")
     hits = [b for b in (s, *c.words) if b in _SHORT_BRANDS]
     n = len(s)
-    if n >= 5:
+    if n >= 5 and not _BRAND_STARTS.isdisjoint(T.grams(s, 5)):
         hits += [x for k in range(min(n, _MAX_BRAND), 4, -1) for i in range(n - k + 1) if (x := s[i:i + k]) in _BIG_BRANDS]
     hit = min(hits, key=lambda b: (-len(b), b)) if hits else None  # the longest brand, then alphabetical
     c.cache["brand"] = hit
@@ -916,6 +927,7 @@ def _find_brand(c) -> str | None:
 
 
 _BIG_BRANDS = frozenset(b for b in L.BRANDS if len(b) >= 5)
+_BRAND_STARTS = frozenset(b[:5] for b in _BIG_BRANDS)
 _SHORT_BRANDS = frozenset(b for b in L.BRANDS if len(b) < 5)
 _MAX_BRAND = max(map(len, _BIG_BRANDS))
 
@@ -1034,13 +1046,15 @@ def _(c):
     return (-1, f"'{hit}': licensed buyers only") if hit else None
 
 
+_RX_INSIDE = T.Inside(d for d in L.RX_DRUGS if d != "ambien")  # ambien sits inside 'ambient'
+
+
 @factor("risk_rx_drug", "Risks", "risk", "Prescription drug",
         "Valium, Xanax, tramadol: the words of spam pharmacies. Brand names are trademarks, and every such name "
         "faces ad bans and pharmacy licensing, so no legitimate buyer pays for one.",
         "0 or -15", "S11 S18")
 def _(c):
-    hit = next((w for w in c.words if w in L.RX_DRUGS), None) or next(
-        (d for d in L.RX_DRUGS if d != "ambien" and d in c.letters), None)  # ambien sits inside 'ambient'
+    hit = next((w for w in c.words if w in L.RX_DRUGS), None) or _RX_INSIDE.first(c.letters)
     return (-15, f"'{hit}': a prescription drug") if hit else None
 
 

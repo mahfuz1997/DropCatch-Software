@@ -76,3 +76,51 @@ def test_extract_reads_only_the_domain_column_or_field():
 def test_api_takes_two_million_names():
     from dropcatch.web import app
     assert app.MAX_SCORE_LIST == 2_000_000
+
+
+@pytest.fixture
+def fresh_pool():
+    bulk.POOL.close()
+    yield bulk.POOL
+    bulk.POOL.close()
+
+
+def test_workers_stay_ready_and_are_shared(db, parallel, fresh_pool):
+    from concurrent.futures import ThreadPoolExecutor
+    svc = ScoreService(db)
+    svc.score_bulk(names(60), save=False, keep=None)
+    pool = fresh_pool.pool
+    assert pool is not None and fresh_pool.users == 0 and fresh_pool.timer
+    with ThreadPoolExecutor(2) as ex:  # two lists at once use the same workers
+        a, b = ex.map(lambda k: svc.score_bulk(names(200, seed=k), save=False, keep=None), (4, 5))
+    assert fresh_pool.pool is pool and a["total"] and b["total"] and a != b
+    fresh_pool.close()
+    assert fresh_pool.pool is None
+
+
+def test_ready_workers_follow_changed_settings(db, parallel, fresh_pool, monkeypatch):
+    svc = ScoreService(db)
+    lst = names(150)
+    before = svc.score_bulk(lst, save=False, keep=None)
+    svc.set_factor("len_chars", weight=0.0)
+    after = svc.score_bulk(lst, save=False, keep=None)
+    monkeypatch.setenv("DROPCATCH_WORKERS", "1")
+    assert after == svc.score_bulk(lst, save=False, keep=None) != before
+
+
+def test_a_failed_save_lets_the_workers_go(db, parallel, fresh_pool):
+    def fail(rows):
+        raise ValueError("disk full")
+    with pytest.raises(ValueError):
+        bulk.score_many(names(400), {}, {}, None, lambda p: ({}, {}), fail, None, 0)
+    assert fresh_pool.users == 0
+    assert bulk.score_many(names(100), {}, {}, None, lambda p: ({}, {}), lambda r: None, None, 0)["total"] == 103
+
+
+def test_word_lists_inside_a_name_match_a_plain_search():
+    from dropcatch.scoring import industry, industry_lists as N, text as T
+    look = T.Inside(N.CELEBRITIES, 6)
+    for s in ("shoptaylorswiftnow", "carinsurance", "ab", "", *N.CELEBRITIES):
+        plain = {w for w in N.CELEBRITIES if len(w) >= 6 and w in s}
+        assert (look.first(s) in plain) if plain else look.first(s) is None
+    assert industry._listed({"abc", "terrorgroup"}, T.Inside({"terrorgroup"}), ["abc"], "abcx") == "abc"

@@ -9,11 +9,12 @@ from __future__ import annotations
 import time
 import xml.etree.ElementTree as ET
 
-from .base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, CheckResult, Field, Registrar, RegisterResult
+from .base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar, RegisterResult, number
 
 API = "https://www.above.com/registrar/api/query.html"
 TAKEN_CODES = {"601", "608"}           # already registered / not available
-RATE_CODES = {"532"}                   # multiple connections not allowed
+RATE_CODES = {"532", "609"}            # multiple connections not allowed / register limit reached
+DOWN_CODES = {"500"}                   # system unavailable
 
 
 class AboveRegistrar(Registrar):
@@ -59,5 +60,16 @@ class AboveRegistrar(Registrar):
         r, _, code, msg = await self._call(params)
         if code == "100":
             return RegisterResult(CAUGHT, "registered", code, r.status_code)
-        status = TAKEN if code in TAKEN_CODES else RATE_LIMITED if code in RATE_CODES else ERROR
+        status = TAKEN if code in TAKEN_CODES else RATE_LIMITED if code in RATE_CODES else \
+            TIMEOUT if code in DOWN_CODES else ERROR
         return RegisterResult(status, msg or f"code {code}", code, r.status_code)
+
+    async def _ready(self):
+        _, root, code, msg = await self._call({"query": "balance"})
+        if code != "100":
+            return [Note("fail", f"{code} {msg}".strip())]
+        notes = [Note("ok", "The API key works"), *self.balance_note(number("".join(root.itertext()).strip()))]
+        if not self.config["contact_id"]:
+            notes.append(Note("warn", "No contact ID: Above.com uses the default contact of each TLD, and refuses "
+                              "the order (606) if there is none"))
+        return notes

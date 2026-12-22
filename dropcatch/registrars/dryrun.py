@@ -6,7 +6,7 @@ import asyncio
 import random
 import time
 
-from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Registrar, RegisterResult
+from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult
 
 
 class DryRunRegistrar(Registrar):
@@ -39,3 +39,6 @@ class DryRunRegistrar(Registrar):
         if roll > 0.95:
             return RegisterResult(RATE_LIMITED, "[dry-run] rate limited", "RATE_LIMIT", 429)
         return RegisterResult(TAKEN, "[dry-run] not available", "not_available", 200)
+
+    async def _ready(self):
+        return [Note("ok", "Simulator: nothing is ever bought")]

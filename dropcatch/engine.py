@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Awaitable, Callable
 
@@ -63,7 +64,8 @@ class Racer:
     """Each tick, send a registration request for every pending domain to every registrar in
     the pool. A domain stops being raced the moment any registrar catches it. Requests to a
     registrar that already has `max_in_flight` requests outstanding are skipped for that tick,
-    so a slow API can't pile up thousands of open requests."""
+    so a slow API can't pile up thousands of open requests. A registrar with a published limit
+    (`min_gap`) isn't asked faster than that: a refused request would only use up the allowance."""
 
     def __init__(self, db: DB, kind: str, ref_id: int | None, domains: list[str],
                  registrars: list[Registrar], interval_ms: int, until: datetime,
@@ -80,6 +82,8 @@ class Racer:
         self.stopped = False
         self._in_flight = {r.key: 0 for r in registrars}
         self._cap = {r.key: min(max_in_flight, r.max_in_flight or max_in_flight) for r in registrars}
+        self._next = {r.key: 0 for r in registrars}       # whose turn it is, so no name starves
+        self._last = {r.key: 0.0 for r in registrars}
         self._tasks: set[asyncio.Task] = set()
 
     def stop(self) -> None:
@@ -103,17 +107,32 @@ class Racer:
         finally:
             self._in_flight[reg.key] -= 1
 
+    def _tick(self, reg: Registrar) -> None:
+        """Send this registrar the names whose turn it is, inside its limits. Orders it has accepted and
+        is still processing don't hold a slot and aren't sent again."""
+        names, now = list(self.pending), time.monotonic()
+        gap = getattr(reg, "min_gap", 0.0)
+        following = getattr(reg, "following", {})
+        waiting = sum(d in following for d in names)
+        start = self._next[reg.key] % len(names) if names else 0
+        for i in range(len(names)):
+            domain = names[(start + i) % len(names)]
+            if domain in following:
+                continue
+            if self._in_flight[reg.key] - waiting >= self._cap[reg.key] or now - self._last[reg.key] < gap:
+                self._next[reg.key] = (start + i) % len(names)
+                return
+            self._last[reg.key] = now
+            self._in_flight[reg.key] += 1
+            t = asyncio.create_task(self._fire(domain, reg))
+            self._tasks.add(t)
+            t.add_done_callback(self._tasks.discard)
+
     async def run(self) -> dict[str, str]:
         while self.pending and not self.stopped and utcnow() < self.until:
-            for domain in list(self.pending):
-                for reg in self.registrars:
-                    if self._in_flight[reg.key] >= self._cap[reg.key]:
-                        continue
-                    self._in_flight[reg.key] += 1
-                    t = asyncio.create_task(self._fire(domain, reg))
-                    self._tasks.add(t)
-                    t.add_done_callback(self._tasks.discard)
+            for reg in self.registrars:
+                self._tick(reg)
             await asyncio.sleep(self.interval)
         if self._tasks:
-            await asyncio.wait(set(self._tasks), timeout=30)
+            await asyncio.wait(set(self._tasks), timeout=100)  # long enough for an open order to finish
         return self.caught

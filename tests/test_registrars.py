@@ -54,12 +54,18 @@ async def test_dynadot():
 @pytest.mark.asyncio
 async def test_spaceship():
     route = respx.post("https://spaceship.dev/api/v1/domains/a.com")
+    op = respx.get("https://spaceship.dev/api/v1/async-operations/op1").mock(side_effect=[
+        httpx.Response(200, json={"status": "pending"}), httpx.Response(200, json={"status": "success"})])
     route.mock(return_value=httpx.Response(202, headers={"spaceship-async-operationid": "op1"}))
     r = await make("spaceship", api_key="k", api_secret="s", contact_id="c").register("a.com")
-    assert r.status == "caught" and "op1" in r.message
-    route.mock(return_value=httpx.Response(422, json={"detail": "Domain is not available", "code": "DOMAIN_UNAVAILABLE"}))
+    assert r.status == "caught" and op.call_count == 2
+    op.mock(side_effect=None, return_value=httpx.Response(200, json={"status": "failed", "details": {"error": "Domain is not available"}}))
     r = await make("spaceship", api_key="k", api_secret="s", contact_id="c").register("a.com")
-    assert r.status == "taken" and r.http_status == 422
+    assert r.status == "taken"  # accepted, then lost: never reported as caught
+    route.mock(return_value=httpx.Response(422, json={"detail": "Domain is not available"},
+                                           headers={"spaceship-error-code": "domains.unavailable"}))
+    r = await make("spaceship", api_key="k", api_secret="s", contact_id="c").register("a.com")
+    assert r.status == "taken" and r.http_status == 422 and r.error_code == "domains.unavailable"
 
 
 @respx.mock
@@ -73,8 +79,9 @@ async def test_spaceship_check():
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_namesilo():
-    route = respx.get("https://www.namesilo.com/api/registerDomain")
+async def test_namesilo(monkeypatch):
+    monkeypatch.setattr("dropcatch.registrars.namesilo.in_drop_window", lambda: False)
+    route = respx.get("https://www.namesilo.com/apibatch/registerDomain")
     route.mock(return_value=httpx.Response(200, json={"reply": {"code": 300, "detail": "success"}}))
     assert (await make("namesilo", api_key="k").register("a.com")).status == "caught"
     route.mock(return_value=httpx.Response(200, json={"reply": {"code": 261, "detail": "Domain is not available"}}))
@@ -84,7 +91,7 @@ async def test_namesilo():
 @respx.mock
 @pytest.mark.asyncio
 async def test_namecom():
-    respx.post("https://api.name.com/v4/domains").mock(return_value=httpx.Response(200, json={"totalPaid": 12.99}))
+    respx.post("https://api.name.com/core/v1/domains").mock(return_value=httpx.Response(200, json={"totalPaid": 12.99}))
     r = await make("namecom", username="u", api_token="t").register("a.com")
     assert r.status == "caught" and r.price == 12.99
 
@@ -101,11 +108,6 @@ async def test_gandi_taken():
 GD3 = "https://api.godaddy.com/v3/domains"
 
 
-@pytest.fixture
-def fast_godaddy_poll(monkeypatch):
-    monkeypatch.setattr("dropcatch.registrars.godaddy.POLL_EVERY", 0)
-
-
 def test_godaddy_needs_a_token_or_a_key():
     with pytest.raises(ValueError, match="personal access token"):
         make("godaddy")
@@ -116,7 +118,7 @@ def test_godaddy_needs_a_token_or_a_key():
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_godaddy_v3_quote_register_poll(fast_godaddy_poll):
+async def test_godaddy_v3_quote_register_poll():
     import json
     quote = respx.post(f"{GD3}/registration-quotes").mock(return_value=httpx.Response(200, json={
         "available": True, "domain": "a.com", "period": 1, "quoteToken": "qt-1", "fees": [],
@@ -141,7 +143,7 @@ async def test_godaddy_v3_quote_register_poll(fast_godaddy_poll):
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_godaddy_v3_taken_premium_and_failed(fast_godaddy_poll):
+async def test_godaddy_v3_taken_premium_and_failed():
     q = respx.post(f"{GD3}/registration-quotes")
     reg = respx.post(f"{GD3}/registrations")
     q.mock(return_value=httpx.Response(200, json={"available": False, "domain": "a.com"}))
@@ -180,7 +182,7 @@ async def test_godaddy_v3_check_and_bad_phone():
 @pytest.mark.asyncio
 async def test_godaddy():
     respx.get("https://api.godaddy.com/v1/domains/agreements").mock(
-        return_value=httpx.Response(200, json=[{"agreementKey": "DNRA"}]))
+        return_value=httpx.Response(200, json=[{"agreementKey": "DNRA", "title": "Registration Agreement"}]))
     buy = respx.post("https://api.godaddy.com/v1/domains/purchase")
     buy.mock(return_value=httpx.Response(422, json={"code": "UNAVAILABLE_DOMAIN", "message": "unavailable"}))
     r = await make("godaddy", api_key="k", api_secret="s", client_ip="1.2.3.4").register("a.com")
@@ -241,8 +243,14 @@ async def test_joker():
         return_value=httpx.Response(200, text="Status-Code: 0\nAuth-Sid: abc\n\n"))
     respx.get("https://dmapi.joker.com/request/domain-register").mock(
         return_value=httpx.Response(200, text="Status-Code: 0\nProc-ID: 42\n\n"))
+    result = respx.get("https://dmapi.joker.com/request/result-list")
+    result.mock(return_value=httpx.Response(200, text="Status-Code: 0\n\n20261222 X-1 42 domain-register a.com ack -"))
     r = await make("joker", api_key="k", contact_handle="C").register("a.com")
     assert r.status == "caught" and "42" in r.message
+    result.mock(return_value=httpx.Response(200, text="Status-Code: 0\n\n20261222 X-1 42 domain-register a.com nack -"))
+    respx.get("https://dmapi.joker.com/request/result-retrieve").mock(
+        return_value=httpx.Response(200, text="Status-Code: 0\n\nObject exists"))
+    assert (await make("joker", api_key="k", contact_handle="C").register("a.com")).status == "taken"
 
 
 def test_parse_dmapi():
@@ -253,11 +261,12 @@ def test_parse_dmapi():
 @respx.mock
 @pytest.mark.asyncio
 async def test_route53_signs_requests():
-    route = respx.post("https://route53domains.us-east-1.amazonaws.com/").mock(
-        return_value=httpx.Response(200, json={"OperationId": "op-1"}))
+    route = respx.post("https://route53domains.us-east-1.amazonaws.com/").mock(side_effect=[
+        httpx.Response(200, json={"OperationId": "op-1"}), httpx.Response(200, json={"Status": "IN_PROGRESS"}),
+        httpx.Response(200, json={"Status": "SUCCESSFUL"})])
     r = await make("route53", access_key_id="AKID", secret_access_key="SECRET").register("a.com")
-    assert r.status == "caught"
-    req = route.calls.last.request
+    assert r.status == "caught" and route.call_count == 3
+    req = route.calls[0].request
     assert req.headers["x-amz-target"] == "Route53Domains_v20140515.RegisterDomain"
     assert req.headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=AKID/")
 
@@ -391,14 +400,16 @@ async def test_gname_signs_and_parses():
     route = respx.post("https://api.gname.com/api/domain/reg")
     route.mock(return_value=httpx.Response(200, json={"code": 1, "msg": "submit domain registration successfully", "data": 9.52}))
     reg = make("gname", app_id="ID", app_key="KEY")
+    info = respx.post("https://api.gname.com/api/domain/info").mock(side_effect=[
+        httpx.Response(200, json={"code": 1, "data": {"zt": 8}}), httpx.Response(200, json={"code": 1, "data": {"zt": 0}})])
     r = await reg.register("a.com")
-    assert r.status == "caught" and r.price == 9.52
+    assert r.status == "caught" and r.price == 9.52 and info.call_count == 2
     sent = {k: v[0] for k, v in parse_qs(route.calls.last.request.content.decode()).items()}
     token = sent.pop("gntoken")
     assert sent["ym"] == "a.com" and token == sign(sent, "KEY")
     route.mock(return_value=httpx.Response(200, json={"code": -3, "msg": "premium", "data": {"price": "110.00"}}))
     r = await reg.register("a.com")
-    assert r.status == "taken" and "not bought" in r.message
+    assert r.status == "error" and "not bought" in r.message
 
 
 @respx.mock
@@ -414,7 +425,7 @@ async def test_gname_check_unavailable_vs_bad_key():
 # ---------------------------------------------------------------- coupons
 def test_coupon_support_is_declared_only_where_the_api_takes_one():
     assert sorted(k for k, c in REGISTRARS.items() if c.supports_coupon) == [
-        "alibaba", "dynadot", "namecheap", "namesilo", "openprovider"]
+        "alibaba", "dynadot", "namecheap", "namecom", "namesilo", "openprovider"]
     for k, c in REGISTRARS.items():
         assert c.supports_coupon == any(f.name == "coupon" for f in c.fields), k
 
@@ -427,7 +438,7 @@ async def test_coupon_is_sent_in_each_registrars_own_field():
     await make("dynadot", api_key="k", coupon="SAVE5").register("a.com")
     assert dd.calls.last.request.url.params["coupon"] == "SAVE5"
 
-    ns = respx.get("https://www.namesilo.com/api/registerDomain").mock(
+    ns = respx.get("https://www.namesilo.com/apibatch/registerDomain").mock(
         return_value=httpx.Response(200, json={"reply": {"code": 300, "detail": "success"}}))
     await make("namesilo", api_key="k").register("a.com", coupon="NS1")
     assert ns.calls.last.request.url.params["coupon"] == "NS1"
@@ -438,11 +449,13 @@ async def test_coupon_is_sent_in_each_registrars_own_field():
     await make("namecheap", api_user="u", api_key="k", client_ip="1.2.3.4", coupon="NCPROMO").register("a.com")
     assert nc.calls.last.request.url.params["PromotionCode"] == "NCPROMO"
 
-    ali = respx.get(url__startswith="https://domain.aliyuncs.com/").mock(
-        return_value=httpx.Response(200, json={"TaskNo": "T1"}))
-    await make("alibaba", access_key_id="a", access_key_secret="s", registrant_profile_id="1").register(
+    ali = respx.get(url__startswith="https://domain-intl.aliyuncs.com/").mock(side_effect=[
+        httpx.Response(200, json={"TaskNo": "T1"}),
+        httpx.Response(200, json={"Data": {"TaskDetail": [{"DomainName": "a.com", "TaskStatusCode": 2}]}})])
+    res = await make("alibaba", access_key_id="a", access_key_secret="s", registrant_profile_id="1").register(
         "a.com", coupon="ALI9")
-    p = ali.calls.last.request.url.params
+    assert res.status == "caught"
+    p = ali.calls[0].request.url.params
     assert p["UseCoupon"] == "true" and p["CouponNo"] == "ALI9"
 
 

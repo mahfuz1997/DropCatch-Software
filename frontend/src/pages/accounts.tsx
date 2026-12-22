@@ -1,39 +1,63 @@
-import { GripVertical, KeyRound, Pencil, Plus } from "lucide-react";
-import { Reorder, useDragControls } from "motion/react";
+import { CircleAlert, CircleCheck, CircleX, GripVertical, KeyRound, Pencil, Plus, ShieldCheck } from "lucide-react";
+import { AnimatePresence, motion, Reorder, useDragControls } from "motion/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { cn } from "@/lib/util";
-import { Button, confirm, Empty, Field, Fold, Input, Panel, Popover, Section, Sheet, spring, Switch, Tick } from "@/ui/controls";
+import { Button, confirm, Empty, Field, Fold, Input, Panel, Popover, Section, Sheet, spring, Switch, Tick, Working } from "@/ui/controls";
 import { Tag } from "@/ui/domain";
 
 const again = () => refresh("/api/accounts", "/api/summary");
-function Row({ a, onEdit, onDrop }: { a: any; onEdit: () => void; onDrop: () => void }) {
+type Health = { level: "ok" | "warn" | "fail"; notes: { level: "ok" | "warn" | "fail"; text: string }[] };
+const MARK = { ok: [CircleCheck, "text-ok"], warn: [CircleAlert, "text-warn"], fail: [CircleX, "text-bad"] } as const;
+const VERDICT = { ok: "Ready to register names", warn: "Works. Read the notes below", fail: "Not ready: orders would fail" };
+/** What the go-live check found, worst first. */
+function Report({ h }: { h: Health | "busy" }) {
+  if (h === "busy") return <div className="space-y-2 pb-4 pl-8"><Working /><p className="text-xs text-ink-3">Checking. Nothing is bought.</p></div>;
+  const rank = { fail: 0, warn: 1, ok: 2 }, [Icon, tone] = MARK[h.level];
+  return (
+    <div className="space-y-2.5 pb-4 pl-8" role="status"><p className={cn("flex items-center gap-2 font-medium", tone)}><Icon className="size-4 shrink-0" />{VERDICT[h.level]}</p>
+      <ul className="space-y-1.5">{[...h.notes].sort((x, y) => rank[x.level] - rank[y.level]).map((n, i) => { const [I, t] = MARK[n.level]; return <li key={i} className="flex items-start gap-2 text-ink-2"><I aria-label={n.level} className={cn("mt-0.5 size-3.5 shrink-0", t)} /><span className="max-w-[80ch] break-words">{n.text}</span></li>; })}</ul></div>
+  );
+}
+function Row({ a, h, onCheck, onEdit, onDrop }: { a: any; h?: Health | "busy"; onCheck: () => unknown; onEdit: () => void; onDrop: () => void }) {
   const drag = useDragControls(), [d, setD] = useState("example.com"), [out, setOut] = useState("");
   return (
-    <Reorder.Item value={a} dragListener={false} dragControls={drag} onDragEnd={onDrop} transition={spring} whileDrag={{ scale: 1.01, zIndex: 5 }} className="relative flex items-center gap-4 border-b border-line bg-panel px-4 py-3.5 last:border-0">
+    <Reorder.Item value={a} dragListener={false} dragControls={drag} onDragEnd={onDrop} transition={spring} whileDrag={{ scale: 1.01, zIndex: 5 }} className="relative border-b border-line bg-panel px-4 last:border-0">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3.5">
       <button type="button" aria-label={`Move ${a.label}`} onPointerDown={(e) => drag.start(e)} className="cursor-grab touch-none text-ink-3 hover:text-ink active:cursor-grabbing"><GripVertical className="size-4" /></button>
       <div className={cn("min-w-0 flex-1 transition-opacity", !a.enabled && "opacity-55")}><div className="font-semibold">{a.label}</div><div className="truncate text-xs text-ink-3">{a.protocol}{a.rate_note ? `. ${a.rate_note}` : ""}</div></div>
-      <Popover align="end" className="w-80" trigger={<Button size="sm">Test</Button>}>
+      <Popover align="end" className="w-80" trigger={<Button size="sm">Look up a name</Button>}>
         <form onSubmit={(e) => e.preventDefault()}><Field label="Ask this registrar about"><Input value={d} onChange={(e) => setD(e.target.value)} /></Field>
           <Button type="submit" variant="primary" className="mt-3 w-full" onClick={async () => { setOut(""); const r = await api(`/api/accounts/${a.registrar}/test`, { method: "POST", body: { domain: d.trim() } }); setOut(r.available == null ? `Check failed: ${r.message}` : `The account works. ${d} is ${r.available ? "available" : "not available"}${r.price ? `, ${r.price} ${r.currency}` : ""}.`); }}>Check the name</Button>
           {out && <p className={cn("mt-3", out.startsWith("Check failed") ? "text-bad" : "text-ok")}>{out}</p>}</form>
       </Popover>
+      <Button size="sm" onClick={onCheck}><ShieldCheck className="size-3.5" />Go-live check</Button>
       <Button size="sm" onClick={onEdit}><Pencil className="size-3.5" />Edit</Button>
       <Switch label={`Use ${a.label}`} checked={a.enabled} onChange={async (enabled) => { await api(`/api/accounts/${a.registrar}`, { method: "PUT", body: { config: a.config, enabled } }); await again(); }} />
+      </div>
+      <AnimatePresence initial={false}>{h && <motion.div key="report" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={spring} className="overflow-hidden"><Report h={h} /></motion.div>}</AnimatePresence>
     </Reorder.Item>
   );
 }
 export default function Accounts() {
-  const { data } = useData<any[]>("/api/accounts"), { data: regs } = useData<any[]>("/api/registrars"), [list, setList] = useState<any[]>([]), [edit, setEdit] = useState<string | null>(null);
+  const { data } = useData<any[]>("/api/accounts"), { data: regs } = useData<any[]>("/api/registrars"), [list, setList] = useState<any[]>([]), [edit, setEdit] = useState<string | null>(null), [health, setHealth] = useState<Record<string, Health | "busy">>({});
   useEffect(() => { if (data) setList(data); }, [data]);
+  const check = async (key: string) => {
+    setHealth((x) => ({ ...x, [key]: "busy" }));
+    let h: Health;
+    try { h = await api(`/api/accounts/${key}/ready`, { method: "POST" }); } catch (e: any) { h = { level: "fail", notes: [{ level: "fail", text: e.message }] }; }
+    setHealth((x) => ({ ...x, [key]: h }));
+  };
   const have = new Map((data ?? []).map((a) => [a.registrar, a])), r = regs?.find((x) => x.key === edit);
   return (
     <>
-      <PageHead title="Registrar accounts" sub="Drag to set the order used in races and menus. Credentials stay in your own database on this machine." />
-      <Panel className="overflow-hidden">{list.length ? <Reorder.Group axis="y" values={list} onReorder={setList}>{list.map((a) => <Row key={a.registrar} a={a} onEdit={() => setEdit(a.registrar)} onDrop={() => { setList((l) => { api("/api/accounts/order", { method: "POST", body: { keys: l.map((x) => x.registrar) } }).then(again, (e) => toast.error(e.message)); return l; }); }} />)}</Reorder.Group>
+      <PageHead title="Registrar accounts" sub="Drag to set the order used in races and menus. Credentials stay in your own database on this machine.">
+        {list.some((a) => a.enabled) && <Button variant="primary" onClick={() => Promise.all(list.filter((a) => a.enabled).map((a) => check(a.registrar)))}><ShieldCheck className="size-4" />Check every account</Button>}
+      </PageHead>
+      <Panel className="overflow-hidden">{list.length ? <Reorder.Group axis="y" values={list} onReorder={setList}>{list.map((a) => <Row key={a.registrar} a={a} h={health[a.registrar]} onCheck={() => check(a.registrar)} onEdit={() => setEdit(a.registrar)} onDrop={() => { setList((l) => { api("/api/accounts/order", { method: "POST", body: { keys: l.map((x) => x.registrar) } }).then(again, (e) => toast.error(e.message)); return l; }); }} />)}</Reorder.Group>
         : data && <Empty icon={KeyRound} title="No accounts yet">Until you add one, races and windows use the simulator and buy nothing.</Empty>}</Panel>
       <Section title="Add an account"><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{(regs ?? []).filter((x) => !have.has(x.key)).map((x) => (
         <button key={x.key} type="button" onClick={() => setEdit(x.key)} className="group flex items-center gap-3 rounded-[1.25rem] border border-line bg-sunk px-5 py-4 text-left transition-[border,background,transform] hover:border-line-strong hover:bg-raised active:scale-[0.99]">
@@ -44,14 +68,15 @@ export default function Accounts() {
 }
 function Form({ r, acct, onDone }: { r: any; acct: any; onDone: () => void }) {
   const [c, setC] = useState<any>(() => Object.fromEntries(r.fields.map((f: any) => [f.name, acct?.config?.[f.name] ?? f.default ?? (f.kind === "bool" ? false : "")])));
-  const field = (f: any) => f.kind === "bool" ? <Tick key={f.name} checked={!!c[f.name]} onChange={(v) => setC({ ...c, [f.name]: v })}>{f.label}</Tick>
+  const field = (f: any) => f.kind === "bool" ? <div key={f.name} className="space-y-1"><Tick checked={!!c[f.name]} onChange={(v) => setC({ ...c, [f.name]: v })}>{f.label}</Tick>{f.help && <p className="pl-7 text-xs text-ink-3">{f.help}</p>}</div>
     : <Field key={f.name} label={`${f.label}${f.required ? " (required)" : ""}`} hint={f.help}><Input data-field={f.name} type={f.secret ? "password" : f.kind === "number" ? "number" : "text"} step="any" autoComplete="off" value={c[f.name] ?? ""} onChange={(e) => setC({ ...c, [f.name]: e.target.value })} /></Field>;
   const by = Object.fromEntries(r.fields.map((f: any) => [f.name, f]));
   return (
     <form className="space-y-5" onSubmit={(e) => e.preventDefault()}>
       {r.needs_contact && <p className="text-ink-2">Uses the registrant contact from <Link href="/settings" className="underline">Settings</Link>.</p>}
       {r.supports_coupon && <p className="text-ink-2">A default coupon here applies to every registration through this account. A race, window or watch can set its own.</p>}
-      {r.key === "godaddy" ? <>{field(by.pat)}<Fold title="Use an API key instead (v1)" open={!acct?.config?.pat && !!acct?.config?.api_key}><div className="space-y-4"><p className="text-ink-3">Leave the token empty and fill in all three.</p>{[by.api_key, by.api_secret, by.client_ip].map(field)}</div></Fold>{field(by.ote)}</> : r.fields.map(field)}
+      {r.key === "godaddy" ? <>{field(by.pat)}<Fold title="Use an API key instead (v1)" open={!acct?.config?.pat && !!acct?.config?.api_key}><div className="space-y-4"><p className="text-ink-3">Leave the token empty and fill in all three.</p>{[by.api_key, by.api_secret, by.client_ip].map(field)}</div></Fold>
+        {field(by.accept_agreements)}{field(by.ote)}</> : r.fields.map(field)}
       <div className="flex items-center justify-between gap-2 border-t border-line pt-5">
         {acct ? <Button variant="danger" onClick={async () => { if (await confirm({ title: `Remove ${r.label}?`, body: "Its saved credentials are deleted from this machine.", action: "Remove account", danger: true })) { await api(`/api/accounts/${r.key}`, { method: "DELETE" }); await again(); onDone(); } }}>Remove account</Button> : <span />}
         <Button type="submit" variant="primary" onClick={async () => { await api(`/api/accounts/${r.key}`, { method: "PUT", body: { config: c, enabled: acct?.enabled ?? true } }); await again(); toast.success(`${r.label} saved`); onDone(); }}>Save account</Button>

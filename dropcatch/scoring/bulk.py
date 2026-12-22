@@ -1,25 +1,34 @@
 """Score very large lists (a day's drops: up to a million names) in batches, on every CPU core.
 
-Each worker process loads the word tables once, scores batches of names and sends back only the
-short result (domain, score, grade, type, words, verdict). The full breakdown is not
-kept for bulk lists: the app recomputes it in a millisecond when you open a name.
+One worker process per CPU thread. Each loads the word tables once (about two seconds), scores batches of names and
+sends back only the short result (domain, score, grade, type, words, verdict). The full breakdown is not kept for bulk
+lists: the app recomputes it in a millisecond when you open a name.
+
+The workers stay ready for a while after a list, so the next one starts at once, and lists scored at the same time
+share them. They run below normal priority: a drop race, the watchers and the window always come first.
 """
 from __future__ import annotations
 
+import gc
+import hashlib
 import heapq
 import logging
 import multiprocessing as mp
 import os
-from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
+import pickle
+import tempfile
+import threading
+from collections import Counter, deque
+from concurrent.futures import BrokenExecutor, ProcessPoolExecutor, wait
 from typing import Callable
 
-from .engine import score_domain
+from .engine import Settings, score_domain
 
 log = logging.getLogger("dropcatch.scoring")
-BATCH = 5_000
-PARALLEL_FROM = 20_000  # below this, starting worker processes costs more than it saves
+BATCH = 2_000           # at most; shorter lists use smaller batches, so every worker gets a share
+PARALLEL_FROM = 6_000   # below this, starting worker processes costs more than it saves...
+WARM_FROM = 1_000       # ...unless they are already running
+IDLE_MINUTES = 10       # then the workers close and give their memory back (about 260 MB each)
 
 _W: dict = {}
 
@@ -34,17 +43,104 @@ class _Last(str):
         return str.__lt__(self, other)
 
 
-def _init(weights: dict, enabled: dict, sales) -> None:
-    _W.update(weights=weights, enabled=enabled, sales=sales)
+def _use(weights: dict, enabled: dict, sales) -> None:
+    _W.update(weights=Settings(weights), enabled=Settings(enabled), sales=sales)
 
 
-def _score_batch(items: list[tuple[str, dict, dict]]) -> list[tuple]:
+def _start_worker() -> None:
+    """Runs once in each new worker process."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.GetCurrentProcess.restype = ctypes.c_void_p
+            k.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(5)
+    except Exception:  # noqa: BLE001 - only a courtesy to the rest of the app
+        pass
+    parent = mp.parent_process()
+    if parent is not None:  # never outlive the app, even if it was killed
+        def leave():
+            parent.join()
+            os._exit(0)
+        threading.Thread(target=leave, daemon=True).start()
+
+
+def _score_names(names: list[str], looks: dict, mets: dict) -> list[tuple]:
     w, en, sales = _W["weights"], _W["enabled"], _W["sales"]
     out = []
-    for d, look, met in items:
-        s = score_domain(d, weights=w, enabled=en, lookup=look, metrics=met, sales=sales, lean=True)
+    for d in names:
+        s = score_domain(d, weights=w, enabled=en, lookup=looks.get(d), metrics=mets.get(d), sales=sales, lean=True)
         out.append((s.domain, s.score, s.grade, s.type, " ".join(s.words), s.verdict))
     return out
+
+
+def _worker_batch(settings: tuple[str, str], names: list[str], looks: dict, mets: dict) -> list[tuple]:
+    """settings: (fingerprint, file) of the weights, switches and sales history this list is scored with. The file is
+    read only when they differ from the last batch's."""
+    key, path = settings
+    if _W.get("key") != key:
+        with open(path, "rb") as f:  # written by score_many for its own workers, in a file only this user can read
+            _use(*pickle.load(f))
+        _W["key"] = key
+    out = _score_names(names, looks, mets)
+    if not _W.get("settled"):  # the word tables are loaded now: the garbage collector needn't walk them again
+        _W["settled"] = True
+        gc.collect()
+        gc.freeze()
+    return out
+
+
+class _Pool:
+    """The worker processes, shared by every list and closed after IDLE_MINUTES without one."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pool = None
+        self.size = self.users = 0
+        self.timer: threading.Timer | None = None
+
+    def open(self, n: int):
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            if self.pool is not None and self.size != n and not self.users:
+                self._shut()
+            if self.pool is None:
+                ctx = mp.get_context("spawn")  # same behaviour on Windows, macOS and Linux
+                self.pool, self.size = ProcessPoolExecutor(n, mp_context=ctx, initializer=_start_worker), n
+            self.users += 1
+            return self.pool
+
+    def done(self, pool, broken: bool = False) -> None:
+        with self.lock:
+            self.users -= 1
+            if broken and self.pool is pool:
+                self._shut()
+            if not self.users and self.pool is not None:
+                self.timer = threading.Timer(IDLE_MINUTES * 60, self.close)
+                self.timer.daemon = True
+                self.timer.start()
+
+    def ready(self) -> bool:
+        return self.pool is not None
+
+    def close(self) -> None:
+        """Close the workers, unless a list is using them."""
+        with self.lock:
+            if not self.users:
+                self._shut()
+
+    def _shut(self) -> None:
+        pool, self.pool = self.pool, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+
+POOL = _Pool()
 
 
 def workers() -> int:
@@ -77,36 +173,53 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
             elif best[0][:2] < (r[1], _Last(r[0])):
                 heapq.heapreplace(best, (r[1], _Last(r[0]), r))
 
+    n = workers()
+    size = max(1, min(BATCH, max(250, len(names) // (n * 8))))
+
     def batches():
-        for i in range(0, len(names), BATCH):
-            part = names[i:i + BATCH]
-            looks, mets = extra(part)
-            yield [(d, looks.get(d, {}), mets.get(d, {})) for d in part]
+        for i in range(0, len(names), size):
+            part = names[i:i + size]
+            yield part, *extra(part)
 
     def serial() -> None:
-        _init(weights, enabled, sales)
+        _use(weights, enabled, sales)
         for b in batches():
-            take(_score_batch(b))
+            take(_score_names(*b))
 
-    n = workers()
-    if n == 1 or len(names) < PARALLEL_FROM:
+    enough = min(PARALLEL_FROM, WARM_FROM) if POOL.ready() else PARALLEL_FROM
+    if n == 1 or len(names) < enough:
         serial()
     else:
+        pool, broken, pending, path = None, False, deque(), ""
         try:
-            ctx = mp.get_context("spawn")  # same behaviour on Windows, macOS and Linux
-            with ProcessPoolExecutor(n, mp_context=ctx, initializer=_init,
-                                     initargs=(weights, enabled, sales)) as pool:
-                pending = []
-                for b in batches():
-                    pending.append(pool.submit(_score_batch, b))
-                    if len(pending) >= n * 2:  # keep memory flat: never queue the whole list
-                        take(pending.pop(0).result())
-                for f in pending:
-                    take(f.result())
-        except (BrokenProcessPool, OSError) as e:
+            fd, path = tempfile.mkstemp(prefix="dropcatch-", suffix=".settings")
+            data = pickle.dumps((weights, enabled, sales), pickle.HIGHEST_PROTOCOL)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            settings = hashlib.sha256(data).hexdigest(), path
+            pool = POOL.open(n)
+            for b in batches():
+                pending.append(pool.submit(_worker_batch, settings, *b))
+                if len(pending) >= n * 3:  # keep memory flat: never queue the whole list
+                    take(pending.popleft().result())
+            while pending:
+                take(pending.popleft().result())
+        except (BrokenExecutor, OSError) as e:
             log.warning("worker processes failed (%s); scoring on one core instead", e)
+            broken = True
             grades.clear(), best.clear(), every.clear()
             serial()
+        finally:
+            for f in pending:  # only after an error: the rest of this list isn't wanted
+                f.cancel()
+            if pool is not None:
+                POOL.done(pool, broken)
+            if path:
+                wait(pending, timeout=30)  # no worker may still need the file
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
     rows = every if keep is None else [r for _, _, r in best]
     rows.sort(key=lambda r: (-r[1], r[0]))
