@@ -126,12 +126,13 @@ def seed(db: DB, force: bool = False) -> dict:
     (Miami, Tampa) lose that mark."""
     if not force and (db.setting("geo_seed") or 0) >= SEED_VERSION:
         return {"places": 0, "services": 0}
+    places = builtin_places()  # read before taking the database: it takes a second or more
     with db.lock:
         db.conn.execute("BEGIN")
         try:
             a = db.conn.total_changes
             db.conn.executemany("INSERT OR IGNORE INTO geo_places(name, kind, cc, pop, region, common) "
-                                "VALUES (?, ?, ?, ?, ?, ?)", builtin_places())
+                                "VALUES (?, ?, ?, ?, ?, ?)", places)
             b = db.conn.total_changes
             services = builtin_services()
             db.conn.executemany("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)", services)

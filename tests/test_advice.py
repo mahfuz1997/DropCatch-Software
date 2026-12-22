@@ -1,0 +1,59 @@
+from datetime import timedelta
+
+import pytest
+from conftest import NullNotifier
+
+from dropcatch.advice import Advisor, nice
+from dropcatch.clock import utcnow
+from dropcatch.money import Portfolio
+from dropcatch.scoring.service import ScoreService
+
+HEAD = ("keyword,exact_sale_count,exact_price_avg,exact_price_max,exact_price_stddev,start_sale_count,start_price_avg,start_price_max,"
+        "start_price_stddev,end_sale_count,end_price_avg,end_price_max,end_price_stddev\n")
+
+
+@pytest.fixture
+def adv(db):
+    s = ScoreService(db)
+    a = Advisor(db, s)
+    assert a.price("solarhome.com") is None  # no sales figures, no suggestion
+    s.import_sales(HEAD + "solar,5,9000,30000,8000,900,3000,90000,4000,400,2500,60000,3000\n"
+                          "home,5,9000,30000,8000,900,2600,50000,3000,900,2800,80000,4000\n"
+                          "zebra,0,0,0,0,4,120,200,40,4,110,200,40\nlamp,0,0,0,0,5,130,200,40,5,120,220,40\n")
+    return Advisor(db, s)
+
+
+def own(**kw):
+    return {"domain": "solarhome.com", "status": "owned", "renewal": 11, "score": 88, "registered_at": utcnow().isoformat(), **kw}
+
+
+def test_a_price_comes_with_its_figures(adv):
+    p = adv.price("solarhome.com")
+    assert p["low"] < p["price"] < p["high"] and 500 < p["price"] < 5000
+    assert any('"solar" at the start: 900 sales, $3,000 on average, highest $90,000' in w for w in p["why"])
+    assert [nice(v) for v in (12, 1234, 98765)] == [50, 1200, 99000]
+
+
+def test_renew_or_drop(adv):
+    good, poor = adv.price("solarhome.com"), adv.price("zebralamp.com")
+    assert adv.renew(own(), good)["do"] == "keep"
+    a = adv.renew(own(domain="zebralamp.com", score=40), poor)
+    assert a["do"] == "drop" and "against $11 to renew" in a["why"]
+    assert adv.renew(own(domain="zebralamp.com", score=90), poor)["do"] == "think"  # a high score isn't thrown away
+    assert adv.renew(own(registered_at=(utcnow() - timedelta(days=1700)).isoformat()), good)["do"] == "think"
+    assert adv.renew(own(domain="zebralamp.com", score=40, offer=200), poor)["do"] == "keep"
+    assert adv.renew(own(status="sold"), good) is None
+    assert adv.renew(own(score=None), None) is None
+
+
+async def test_the_reminder_says_what_the_advice_is(db, adv):
+    p = Portfolio(db, None, n := NullNotifier())
+    p.advisor = adv
+    body = []
+
+    async def send(event, subject, text, **kw):
+        body.append(text)
+    n.send = send
+    p.add(["zebralamp.com"], "Porkbun", 11)
+    db.x("UPDATE portfolio SET expires=?, score=40", ((utcnow() + timedelta(days=5)).isoformat(),))
+    assert await p.remind() == 1 and "(Porkbun): probably not worth renewing" in body[0]

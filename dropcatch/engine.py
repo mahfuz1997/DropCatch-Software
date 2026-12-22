@@ -67,16 +67,22 @@ class Racer:
     the pool. A domain stops being raced the moment any registrar catches it. Requests to a
     registrar that already has `max_in_flight` requests outstanding are skipped for that tick,
     so a slow API can't pile up thousands of open requests. A registrar with a published limit
-    (`min_gap`) isn't asked faster than that: a refused request would only use up the allowance."""
+    (`min_gap`) isn't asked faster than that: a refused request would only use up the allowance.
+
+    With several registrars, a name one of them has an accepted order for isn't sent to the others until that order
+    is settled, so two accounts can't both be charged for it. `expect` (droptimes.py) says when the name should drop:
+    requests go out every `fast_ms` then, and less often before."""
 
     def __init__(self, db: DB, kind: str, ref_id: int | None, domains: list[str],
                  registrars: list[Registrar], interval_ms: int, until: datetime,
-                 max_in_flight: int = 4, on_result: ResultHook | None = None, coupon: str | None = None):
+                 max_in_flight: int = 4, on_result: ResultHook | None = None, coupon: str | None = None,
+                 expect: dict | None = None, fast_ms: int = 200):
         self.db, self.kind, self.ref_id = db, kind, ref_id
         self.pending = list(dict.fromkeys(d.lower().strip() for d in domains if d.strip()))
         self.registrars = registrars
         self.interval = max(interval_ms, 20) / 1000
         self.until = until
+        self.expect, self.fast = expect, min(self.interval, max(fast_ms, 20) / 1000)
         self.max_in_flight = max_in_flight
         self.on_result = on_result
         self.coupon = coupon or None  # None: each account's default coupon
@@ -134,7 +140,7 @@ class Racer:
         start = self._next[reg.key] % len(names) if names else 0
         for i in range(len(names)):
             domain = names[(start + i) % len(names)]
-            if domain in following:
+            if domain in following or any(domain in getattr(r, "following", {}) for r in self.registrars):
                 continue
             if self._in_flight[reg.key] - waiting >= self._cap[reg.key] or now - self._last[reg.key] < gap:
                 self._next[reg.key] = (start + i) % len(names)
@@ -152,11 +158,20 @@ class Racer:
             self._tasks.add(t)
             t.add_done_callback(self._tasks.discard)
 
+    def pause(self, now: datetime | None = None) -> float:
+        """Seconds until the next round: shortest around the expected drop, longest before it."""
+        if not self.expect:
+            return self.interval
+        now = now or utcnow()
+        if now < self.expect["from"]:  # it can't be free yet; never sleep past the moment it can
+            return min(max(self.interval, min(self.interval * 4, 2.0)), max(0.02, (self.expect["from"] - now).total_seconds()))
+        return self.fast if now <= self.expect["to"] else self.interval
+
     async def run(self) -> dict[str, str]:
         while self.pending and not self.stopped and utcnow() < self.until:
             for reg in self.registrars:
                 self._tick(reg)
-            await asyncio.sleep(self.interval)
+            await asyncio.sleep(self.pause())
         if self._tasks:
             await asyncio.wait(set(self._tasks), timeout=100)  # long enough for an open order to finish
         return self.caught

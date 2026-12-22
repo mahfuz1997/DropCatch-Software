@@ -48,9 +48,11 @@ class FakePool:
 class NullNotifier:
     def __init__(self):
         self.sent = []
+        self.buttons = None
 
-    async def send(self, event, subject, body, force=False):
+    async def send(self, event, subject, body, force=False, buttons=None):
         self.sent.append((event, subject))
+        self.buttons = buttons
 
 
 @pytest.fixture(autouse=True)

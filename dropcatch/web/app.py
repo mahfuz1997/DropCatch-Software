@@ -8,6 +8,7 @@ import csv
 import io
 import json
 import logging
+import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,7 +30,10 @@ from ..registrars.base import Note
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..namebio import NameBioService
+from ..advice import Advisor
 from ..clock import Clock
+from ..droptimes import DropTimes
+from ..telegram_bot import TelegramBot
 from ..money import Portfolio, Spending
 from ..results import Results
 from ..trademark import Trademarks
@@ -75,16 +79,29 @@ class Services:
         self.backorders = Backorders(db, self.pool, self.rdap, self.notifier)
         self.trademarks = self.watcher.trademarks = Trademarks(db, self.scores)
         self.server = link.Server(db, self.scheduler, self.scores)
+        self.times = self.scheduler.times = self.drops.times = DropTimes(db, self.rdap)
+        self.times.busy = lambda: self.drops.running or self.drops.due()
+        self.advisor = self.portfolio.advisor = Advisor(db, self.scores)
+        self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
         self.tasks: list[asyncio.Task] = []
 
     def start(self):
+        # Scoring runs in threads. With Python's usual 5 ms turns, a request or a race waits that long for each of its
+        # many small database reads; shorter turns cut the longest waits to a fifth and cost the scoring nothing.
+        sys.setswitchinterval(0.0005)
         self.races.recover()
         self.spending.backfill()
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
                                                          self.drops, self.closeouts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server)]
+                                                         self.trademarks, self.server, self.times, self.bot)]
+
+    async def stop_buying(self, stopped: bool = True) -> str | None:
+        """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
+        self.db.set_setting("spending", {**self.db.setting("spending"), "stopped": stopped})
+        self.spending.fresh()
+        return await self.server.stop_buying(stopped)
 
     async def stop(self):
         for t in self.tasks:
@@ -92,6 +109,7 @@ class Services:
         for r in list(self.races.racers.values()) + list(self.scheduler.racers.values()):
             r.stop()
         await self.trademarks.aclose()
+        await self.bot.aclose()
         await self.server.aclose()
         await self.prices.aclose()
         await self.rdap.aclose()
@@ -206,7 +224,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                             ((utcnow() - timedelta(days=1)).isoformat(),)),
             "accounts": len(db.accounts(enabled_only=True)),
             "clock": svc.clock.status(),
-            "spending": {**svc.spending.config(), **svc.spending.totals()},
+            "telegram": svc.bot.state(),
+            "spending": {**svc.spending.config(), **{k: v for k, v in svc.spending.totals().items() if k != "orders"}},
             "renewals": c("SELECT COUNT(*) n FROM portfolio WHERE status='owned' AND expires <= ?",
                           ((utcnow() + timedelta(days=30)).isoformat(),)),
             "backorders": c("SELECT COUNT(*) n FROM backorders WHERE status='caught'"),
@@ -342,6 +361,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             r["attempts"] = st["sent"]
             racer = svc.scheduler.racers.get(r["id"])
             r["live"] = bool(racer)
+            r["expect"] = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in x.items()} \
+                if r["status"] not in ("caught", "missed") and (x := svc.scheduler.expect(r)) else None
+            r["accounts"] = [g.key for g in racer.registrars] if racer else []
         return rows
 
     @app.post("/api/schedules")
@@ -593,22 +615,21 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ money, portfolio, results, clock, updates
     def spending_ok(v: dict) -> dict:
         try:
-            nums = {k: max(0.0, float(v[k] or 0)) for k in ("names_day", "max_day", "max_month", "usual_price")}
+            nums = {k: max(0.0, float(v[k] or 0)) for k in ("names_day", "max_day", "max_month", "usual_price", "backorder_price")}
             if not all(n < 1e9 for n in nums.values()):
                 raise ValueError
         except (KeyError, TypeError, ValueError) as e:
             raise HTTPException(400, "limits must be numbers") from e
-        return {"stopped": bool(v.get("stopped")), "limits": bool(v.get("limits")), **nums}
+        return {"stopped": bool(v.get("stopped")), "limits": bool(v.get("limits")),
+                "backorders": bool(v.get("backorders")), **nums}
 
     @app.post("/api/spending/stop")
     async def spending_stop(body: dict = Body(...)):
-        db.set_setting("spending", {**db.setting("spending"), "stopped": bool(body.get("stopped", True))})
-        svc.spending.fresh()
-        return {"ok": True, "server": await svc.server.stop_buying(bool(body.get("stopped", True)))}
+        return {"ok": True, "server": await svc.stop_buying(bool(body.get("stopped", True)))}
 
     @app.get("/api/portfolio")
     def portfolio_get():
-        rows = svc.portfolio.rows()
+        rows = svc.advisor.add(svc.portfolio.rows())
         return _fast_json({"rows": rows, "summary": svc.portfolio.summary(rows)})
 
     @app.post("/api/portfolio")
@@ -647,7 +668,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/results")
     def results_get(days: int = 90):
-        return svc.results.report(max(1, min(days, 3650)))
+        return {**svc.results.report(max(1, min(days, 3650))), "drop_times": svc.times.state()}
 
     @app.post("/api/clock")
     async def clock_check():
@@ -892,6 +913,14 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 v = unmask(v, old)
             if k == "spending":
                 v = spending_ok({**old, **v})
+            if k in ("droptimes", "boost", "window"):
+                try:
+                    v = {"droptimes": lambda: {"focus": bool(v["focus"]), "fast_ms": min(5000, max(20, int(v["fast_ms"])))},
+                         "boost": lambda: {"enabled": bool(v["enabled"]), "min_score": min(100.0, max(0.0, float(v["min_score"]))),
+                                           "accounts": min(10, max(2, int(v["accounts"])))},
+                         "window": lambda: {n: max(0, int(v[n])) for n in ("lead_minutes", "after_minutes", "interval_ms")}}[k]()
+                except (KeyError, TypeError, ValueError) as e:
+                    raise HTTPException(400, "the drop window settings must be numbers") from e
             if k == "backup":
                 try:
                     v = {"enabled": bool(v.get("enabled")), "keep": min(365, max(1, int(v.get("keep") or 14))),
@@ -1158,7 +1187,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if problem:
             raise HTTPException(400, problem)
         try:
-            found = await telegram_find_chat(cfg["bot_token"])
+            # while the buttons are on, the app itself has read the messages to the bot
+            seen = svc.bot.last_chat if svc.bot.on() else None
+            found = seen[1] if seen and seen[0] == cfg["bot_token"] else await telegram_find_chat(cfg["bot_token"])
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, _hide(str(e), cfg["bot_token"])) from e
         db.set_setting("telegram", {**cfg, "chat_id": found["chat_id"]})

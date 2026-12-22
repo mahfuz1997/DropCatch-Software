@@ -50,11 +50,18 @@ class RdapClient:
         )
         self._servers: dict[str, str] = dict(FALLBACK_SERVERS)
         self._bootstrap_loaded_at = 0.0
+        self._bootstrap_lock = asyncio.Lock()
 
     async def aclose(self) -> None:
         await self._client.aclose()
 
     async def _load_bootstrap(self) -> None:
+        """Read IANA's list of registry servers once a day. Hundreds of lookups can need it at the same moment:
+        the first one reads it and the others wait."""
+        async with self._bootstrap_lock:
+            await self._read_bootstrap()
+
+    async def _read_bootstrap(self) -> None:
         if time.time() - self._bootstrap_loaded_at < 86400:
             return
         try:

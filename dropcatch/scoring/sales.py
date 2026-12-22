@@ -69,8 +69,12 @@ class SalesStats:
     @classmethod
     def load(cls, db) -> "SalesStats":
         kws: dict = {}
-        for r in db.q("SELECT keyword, position, n, avg, mx, sd FROM sales_keywords"):
-            kws.setdefault(r["keyword"], {})[r["position"]] = (r["n"], r["avg"], r["mx"] or r["avg"], r["sd"] or 0.0)
+        last = 0  # in parts: reading all of it at once would keep every request and race waiting for the database
+        while rows := db.q("SELECT rowid id, keyword, position, n, avg, mx, sd FROM sales_keywords WHERE rowid > ? "
+                           "ORDER BY rowid LIMIT 4000", (last,)):
+            last = rows[-1]["id"]
+            for r in rows:
+                kws.setdefault(r["keyword"], {})[r["position"]] = (r["n"], r["avg"], r["mx"] or r["avg"], r["sd"] or 0.0)
         tlds = {}
         for r in db.q("SELECT * FROM sales_tlds"):
             t = json.loads(r["data"]) if r.get("data") else {}

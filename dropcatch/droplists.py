@@ -109,6 +109,7 @@ class DropListService:
     def __init__(self, db: DB, scores, watcher, notifier: Notifier, rdap):
         self.db, self.scores, self.watcher, self.notifier, self.rdap = db, scores, watcher, notifier, rdap
         self.running = False
+        self.times = None    # set by the app: keeps the drop file to find names in later (droptimes.py)
         self.results = None  # set by the app: remembers names that weren't bought (results.py)
         self._daily_from_now_on()
 
@@ -362,6 +363,8 @@ class DropListService:
                     if found is None:
                         got = await asyncio.to_thread(parse_list, raw)
                     else:
+                        if self.times:
+                            await asyncio.to_thread(self.times.keep, raw)
                         order.update(found)
                         got, _ = await asyncio.to_thread(clean, list(found))
                 except Exception as e:  # noqa: BLE001 - one broken list must not stop the others

@@ -19,6 +19,7 @@ log = logging.getLogger("dropcatch.money")
 
 BLOCKED = "LIMIT"  # error code of a purchase this app refused to make
 REMIND_DAYS = (30, 7, 1)
+ORDER_DAYS = 14  # a caught backorder you never marked Won or Lost stops counting then
 SETTLE_DAYS = 3  # a registry may take a while to show a new name
 
 
@@ -59,7 +60,50 @@ class Spending:
         q = lambda since: self.db.one("SELECT COUNT(DISTINCT domain) n, COALESCE(SUM(cost), 0) s FROM purchases WHERE at >= ?",  # noqa: E731
                                       (since,))
         d, m = q(day), q(month)
-        return {"day_names": d["n"], "day": round(d["s"], 2), "month_names": m["n"], "month": round(m["s"], 2)}
+        out = {"day_names": d["n"], "day": round(d["s"], 2), "month_names": m["n"], "month": round(m["s"], 2)}
+        orders = self.orders()
+        today = [p for day_, p in orders.values() if day_ == now.strftime("%Y-%m-%d")]
+        this = [p for day_, p in orders.values() if day_[:7] == now.strftime("%Y-%m")]
+        return {**out, "orders": orders, "ordered_day": len(today), "ordered_day_cost": round(sum(today), 2),
+                "ordered_month_cost": round(sum(this), 2)}
+
+    def orders(self) -> dict[str, tuple[str, float]]:
+        """Backorders that may still be charged: name -> (the day it drops, or today when that is past; its price)."""
+        cfg = self.config()
+        if not cfg["backorders"]:
+            return {}
+        today, out = utcnow().strftime("%Y-%m-%d"), {}
+        old = (utcnow() - timedelta(days=ORDER_DAYS)).isoformat()
+        for r in self.db.q("SELECT domain, price, drop_at FROM backorders WHERE status='placed' OR (status='caught' AND checked_at > ?)",
+                           (old,)):
+            p = float(r["price"] if r["price"] is not None else cfg["backorder_price"] or 0)
+            day = max(today, (r["drop_at"] or "")[:10])
+            if r["domain"] in out:  # ordered at several services: one of them gets it
+                day, p = min(day, out[r["domain"]][0]), max(p, out[r["domain"]][1])
+            out[r["domain"]] = (day, p)
+        return out
+
+    def why_not_order(self, domain: str, drop_at: str | None) -> str | None:
+        """Why a backorder would pass your limits on the day the name drops, or None."""
+        cfg = self.config()
+        if cfg["stopped"]:
+            return "all buying is stopped: resume it to place backorders"
+        if not cfg["limits"] or not cfg["backorders"]:
+            return None
+        tot, today = self.totals(), utcnow().strftime("%Y-%m-%d")
+        day, price = max(today, (drop_at or "")[:10]), float(cfg["backorder_price"] or 0)
+        rest = [(d, p) for n, (d, p) in tot["orders"].items() if n != domain]
+        here = [p for d, p in rest if d == day]
+        month = [p for d, p in rest if d[:7] == day[:7]]
+        names, spent = (tot["day_names"], tot["day"]) if day == today else (0, 0)
+        when = "that day" if day != today else "today"
+        if cfg["names_day"] and names + len(here) >= cfg["names_day"]:
+            return f"your limit of {cfg['names_day']:g} names a day is reached for {when}"
+        if cfg["max_day"] and spent + sum(here) + price > cfg["max_day"]:
+            return f"it would pass your limit of ${cfg['max_day']:,.0f} a day for {when}"
+        if cfg["max_month"] and (tot["month"] if day[:7] == today[:7] else 0) + sum(month) + price > cfg["max_month"]:
+            return f"it would pass your limit of ${cfg['max_month']:,.0f} a month"
+        return None
 
     def expected(self, domain: str, reg_key: str) -> float:
         """What the name will probably cost: the last price paid for its extension there, else your usual price."""
@@ -79,20 +123,25 @@ class Spending:
         if manual or not cfg["limits"]:
             return None
         others = {d: p for d, p in self._held.items() if d != domain} if waiting else {}
-        if cfg["names_day"] and tot["day_names"] + len(others) >= cfg["names_day"]:
-            return f"your limit of {cfg['names_day']:g} names a day is reached"
+        now = utcnow().strftime("%Y-%m-%d")
+        ordered = {d: x for d, x in tot["orders"].items() if d != domain and d not in others}
+        due = [p for day, p in ordered.values() if day == now]
+        note = f", with {len(due)} open backorder{'s' * (len(due) > 1)}" if due else ""
+        if cfg["names_day"] and tot["day_names"] + len(others) + len(due) >= cfg["names_day"]:
+            return f"your limit of {cfg['names_day']:g} names a day is reached{note}"
         if cfg["max_day"] or cfg["max_month"]:
             more = sum(others.values()) + (self._held[domain] if domain in self._held else self.expected(domain, reg.key))
-            for limit, spent, word in ((cfg["max_day"], tot["day"], "day"), (cfg["max_month"], tot["month"], "month")):
-                if limit and spent + more > limit:
-                    return f"it would pass your limit of ${limit:,.0f} a {word} (${spent:,.2f} spent)"
+            month = [p for day, p in ordered.values() if day[:7] == now[:7]]
+            for limit, spent, open_, word in ((cfg["max_day"], tot["day"], due, "day"), (cfg["max_month"], tot["month"], month, "month")):
+                if limit and spent + sum(open_) + more > limit:
+                    return (f"it would pass your limit of ${limit:,.0f} a {word} (${spent:,.2f} spent"
+                            + (f", ${sum(open_):,.2f} in open backorders)" if open_ else ")"))
         return None
 
     def hold(self, domain: str, reg) -> None:
         """Take a place in the limits for a request about to be sent; give it back with release()."""
         if is_real(reg):
-            if domain not in self._held:
-                self._held[domain] = self.expected(domain, reg.key)
+            self._held[domain] = max(self._held.get(domain, 0.0), self.expected(domain, reg.key))
             self._count[domain] = self._count.get(domain, 0) + 1
 
     def release(self, domain: str, reg) -> None:
@@ -164,6 +213,7 @@ class Portfolio:
 
     def __init__(self, db: DB, rdap, notifier):
         self.db, self.rdap, self.notifier = db, rdap, notifier
+        self.advisor = None  # set by the app (advice.py)
 
     def rows(self) -> list[dict]:
         out = self.db.q("SELECT * FROM portfolio ORDER BY status='owned' DESC, expires")
@@ -265,7 +315,8 @@ class Portfolio:
             if step is None or left < -30 or (r["reminded"] is not None and r["reminded"] <= step):
                 continue
             when = f"expires on {r['expires'][:10]}" if left > 0 else f"expired on {r['expires'][:10]}"
-            lines.append(f"{r['domain']} {when}" + (f" ({r['registrar']})" if r["registrar"] else ""))
+            lines.append(f"{r['domain']} {when}" + (f" ({r['registrar']})" if r["registrar"] else "")
+                         + (self.advisor.line(r) if self.advisor else ""))
             marks.append((r["id"], step))
         if lines:
             await self.notifier.send("renewal", f"{len(lines)} {'name' if len(lines) == 1 else 'names'} to renew",

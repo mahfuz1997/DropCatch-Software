@@ -84,6 +84,7 @@ class Backorders:
                       "price=excluded.price, registrar=NULL, note=NULL",
                       (d, service, via, score["score"] if score else None, now_iso(), drop, self._next_check(drop), price))
             n += 1
+        Spending.of(self.db).fresh()
         return n
 
     @staticmethod
@@ -107,6 +108,7 @@ class Backorders:
                 raise ValueError("unknown status")
             new.update(status=status, check_at=self._next_check(r["drop_at"]) if status == "placed" else None)
         self.db.update("backorders", bid, **new)
+        Spending.of(self.db).fresh()
         if status == "won" and r["status"] != "won":
             Spending.of(self.db).record(r["domain"], r["service"], new.get("price", r["price"]), "backorder")
 
@@ -117,12 +119,16 @@ class Backorders:
 
     async def place(self, names: list[str]) -> list[dict]:
         """Order at Dynadot. It charges you when it catches the name (more people wanting it means an auction)."""
-        if self.db.setting("spending")["stopped"]:
+        spending = Spending.of(self.db)
+        if spending.config()["stopped"]:
             raise ValueError("all buying is stopped: resume it to place backorders")
         if not self.api_ready():
             raise ValueError("add your Dynadot account first")
         reg, out = self.pool.get("dynadot"), []
         for d in clean(names)[0]:
+            if held := spending.why_not_order(d, self._drop_of(d)):
+                out.append({"domain": d, "ok": False, "message": held})
+                continue
             ok, why = await reg.backorder(d)
             if ok:
                 self.add([d], "dynadot", via="api")

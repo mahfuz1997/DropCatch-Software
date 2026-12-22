@@ -5,6 +5,7 @@ import asyncio
 import csv
 import io
 import json
+import threading
 import zipfile
 from datetime import datetime, timezone
 
@@ -148,6 +149,9 @@ def parse_metrics(text: str) -> dict[str, dict]:
     return out
 
 
+_SALES = threading.Lock()
+
+
 class ScoreService:
     def __init__(self, db: DB, rdap=None):
         self.db, self.rdap = db, rdap
@@ -195,17 +199,22 @@ class ScoreService:
     def sales(self) -> SalesStats:
         cached = getattr(self.db, "_sales_stats", None)
         if cached is None:
-            cached = self.db._sales_stats = SalesStats.load(self.db)
+            with _SALES:  # built once, however many ask for it at the same moment
+                cached = getattr(self.db, "_sales_stats", None)
+                if cached is None:
+                    cached = self.db._sales_stats = SalesStats.load(self.db)
         return cached
 
     def import_sales(self, text: str) -> dict:
         res = SalesStats.import_csv(self.db, text)
-        self.db._sales_stats = None
+        with _SALES:  # a load that began before this must not come back later
+            self.db._sales_stats = None
         return res
 
     def clear_sales(self) -> None:
         SalesStats.clear(self.db)
-        self.db._sales_stats = None
+        with _SALES:  # a load that began before this must not come back later
+            self.db._sales_stats = None
 
     def sales_summary(self) -> dict:
         return SalesStats.summary(self.db)

@@ -3,7 +3,7 @@
 ; Build it yourself and keep the result private: never publish an installer that contains licensed data.
 ;   1. unzip DropCatch-<version>-windows-portable.zip from a release
 ;   2. put your CSVs in a folder
-;   3. makensis -DVERSION=0.10.0 -DSRC=<unzipped DropCatch folder> -DSALES=<csv folder> -DOUT=DropCatch-setup.exe DropCatch-with-sales.nsi
+;   3. makensis -DVERSION=0.11.0 -DSRC=<unzipped DropCatch folder> -DSALES=<csv folder> -DOUT=DropCatch-setup.exe DropCatch-with-sales.nsi
 ; makensis runs on Windows, macOS and Linux (apt install nsis).
 Unicode true
 !include "MUI2.nsh"

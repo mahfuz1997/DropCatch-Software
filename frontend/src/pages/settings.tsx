@@ -1,8 +1,9 @@
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
-import { PageHead } from "@/shell";
+import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { Button, Field, Input, Section, Skeleton, spring, Tick } from "@/ui/controls";
+import { cn } from "@/lib/util";
 import { useDraft } from "@/ui/list";
 import { queryClient } from "@/lib/api";
 import { useState } from "react";
@@ -12,21 +13,21 @@ import { UpdateStatus } from "@/ui/update";
 
 const CONTACT = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone", "+1.5555550100"], ["address1", "Address"], ["address2", "Address, second line"], ["city", "City"], ["state", "State or province"], ["postal_code", "Postal code"], ["country", "Country", "2 letters, such as US"]];
 const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["backorder", "A backordered name dropped"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"]];
-const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "backup", "trademarks"];
+const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "droptimes", "boost", "backup", "trademarks"];
 export default function SettingsPage() {
   const { data } = useData("/api/settings"), [gen, setGen] = useState(0);
   if (!data) return <><PageHead title="Settings" /><Skeleton className="h-64" /><Skeleton className="h-64" /></>;
   return <Form key={gen} data={data} again={() => setGen(gen + 1)} />;
 }
 function Form({ data, again }: { data: any; again: () => void }) {
-  const [d, set, dirty] = useDraft<any>(data);
+  const [d, set, dirty] = useDraft<any>(data), { data: sum } = useSummary();
   const g = (k: string, p: any) => set({ [k]: { ...d[k], ...p } });
-  const inp = (grp: string, k: string, label: string, opt: { type?: string; hint?: string; ph?: string } = {}) => (
-    <Field key={k} label={label} hint={opt.hint}><Input placeholder={opt.ph} type={opt.type ?? "text"} autoComplete="off" value={d[grp]?.[k] ?? ""} onChange={(e) => g(grp, { [k]: opt.type === "number" && e.target.value !== "" ? +e.target.value : e.target.value })} /></Field>);
+  const inp = (grp: string, k: string, label: string, opt: { type?: string; hint?: string; ph?: string; min?: number; max?: number; disabled?: boolean } = {}) => (
+    <Field key={k} label={label} hint={opt.hint}><Input placeholder={opt.ph} min={opt.min} max={opt.max} disabled={opt.disabled} type={opt.type ?? "text"} autoComplete="off" value={d[grp]?.[k] ?? ""} onChange={(e) => g(grp, { [k]: opt.type === "number" && e.target.value !== "" ? +e.target.value : e.target.value })} /></Field>);
   const save = async () => {
     const body = Object.fromEntries(GROUPS.map((k) => [k, d[k]]));
     for (const [k, n] of [["port", d.smtp?.port]]) if (n === "") throw new Error(`Enter the SMTP ${k}`);
-    if (Object.values(d.window ?? {}).some((v) => v === "")) throw new Error("Fill in all three window settings");
+    if ([...Object.values(d.window ?? {}), ...Object.values(d.droptimes ?? {}), ...Object.values(d.boost ?? {})].some((v) => v === "")) throw new Error("Fill in all the drop window settings");
     await api("/api/settings", { method: "PUT", body });
   };
   const done = async () => { await queryClient.refetchQueries({ queryKey: ["/api/settings"] }); again(); await refresh("/api/summary"); };
@@ -47,9 +48,17 @@ function Form({ data, again }: { data: any; again: () => void }) {
         <div className="mt-4"><Tick checked={!!d.smtp.starttls} onChange={(starttls) => g("smtp", { starttls })}>Use STARTTLS</Tick></div></Section>
       <Section title="Telegram" sub={<>Message <b className="text-ink">@BotFather</b>, send <code className="font-mono text-ink">/newbot</code> and paste the token here. Open your new bot, press Start, then find your chat ID. For a group, add the bot and send a message there first.</>}
         action={<div className="flex gap-2"><Button onClick={async () => { await save(); const r = await api("/api/settings/telegram-chat", { method: "POST" }); await done(); toast.success(`Chat found${r.name ? `: ${r.name}` : ""}. Now send a test.`); }}>Find my chat ID</Button><Button onClick={async () => { await save(); await api("/api/settings/test-telegram", { method: "POST" }); await done(); toast.success("Test message sent"); }}>Send a test</Button></div>}>
-        <div className={grid}>{inp("telegram", "bot_token", "Bot token", { type: "password" })}{inp("telegram", "chat_id", "Chat ID")}</div><div className="mt-4"><Tick checked={d.telegram.enabled !== false} onChange={(enabled) => g("telegram", { enabled })}>Send alerts to Telegram</Tick></div></Section>
+        <div className={grid}>{inp("telegram", "bot_token", "Bot token", { type: "password" })}{inp("telegram", "chat_id", "Chat ID")}</div><div className="mt-4"><Tick checked={d.telegram.enabled !== false} onChange={(enabled) => g("telegram", { enabled })}>Send alerts to Telegram</Tick></div>
+        <div className="mt-3"><Tick checked={!!d.telegram.buttons} onChange={(buttons) => g("telegram", { buttons })} tip="Register asks once more and shows the price. Only your own private chat with the bot gets the buttons.">Add Register, Skip and Stop all buying buttons</Tick></div>
+        {!!d.telegram.buttons && <p className={cn("mt-2 max-w-[80ch]", sum?.telegram?.error ? "text-bad" : "text-ink-3")}>{sum?.telegram?.error ? `The buttons don't work now: ${sum.telegram.error}.` : /^\d+$/.test(String(d.telegram.chat_id ?? "").trim()) || !d.telegram.chat_id ? "DropCatch must be running to act on a press. If you also have it on a server, switch the buttons on in one of the two." : "That chat ID is a group. Buttons only go to a private chat, because anyone in a group could press them."}</p>}</Section>
       <Section title="Marketplace keys" sub="For price alerts."><div className={grid}>{inp("sedo", "partner_id", "Sedo partner ID")}{inp("sedo", "sign_key", "Sedo sign key", { type: "password" })}{inp("godaddy_auctions", "api_key", "GoDaddy Auctions API key", { type: "password" })}</div></Section>
-      <Section title="Automatic drop windows" sub="When a watched name enters pending delete, a window is scheduled around its predicted drop."><div className={grid}>{inp("window", "lead_minutes", "Start before (minutes)", { type: "number" })}{inp("window", "after_minutes", "Keep going after (minutes)", { type: "number" })}{inp("window", "interval_ms", "Request every (ms)", { type: "number" })}</div></Section>
+      <Section title="Automatic drop windows" sub="When a watched name enters pending delete, a window is scheduled around its predicted drop."><div className={grid}>{inp("window", "lead_minutes", "Start before (minutes)", { type: "number" })}{inp("window", "after_minutes", "Keep going after (minutes)", { type: "number" })}{inp("window", "interval_ms", "Request every (ms)", { type: "number" })}</div>
+        <div className="mt-6 grid gap-x-12 gap-y-6 lg:grid-cols-2">
+          <div><Tick checked={!!d.droptimes.focus} onChange={(focus) => g("droptimes", { focus })}>Ask fastest around the moment a name should drop</Tick><p className="mt-1.5 mb-4 max-w-[62ch] text-ink-3">For .com and .net the moment comes from the name's place in that day's deletion run. For other extensions it is learned from the names you lose. Requests are sent less often before it. A registrar's own request limit still applies.</p>
+            {inp("droptimes", "fast_ms", "Then request every (ms)", { type: "number", min: 20, disabled: !d.droptimes.focus })}</div>
+          <div><Tick checked={!!d.boost.enabled} onChange={(enabled) => g("boost", { enabled })}>Send the best names through several accounts at once</Tick><p className="mt-1.5 mb-4 max-w-[62ch] text-ink-3">A registry gives a name to one registrar only. While one account has an open order for it, the others wait. A registrar that charges before it knows may still take the money first and refund it.</p>
+            <div className="grid gap-4 sm:grid-cols-2">{inp("boost", "min_score", "For names scoring at least", { type: "number", min: 0, max: 100, disabled: !d.boost.enabled })}{inp("boost", "accounts", "Accounts at once, at most", { type: "number", min: 2, max: 10, disabled: !d.boost.enabled })}</div></div>
+        </div></Section>
       <AnimatePresence>{dirty && <motion.div initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 60, opacity: 0 }} transition={spring} className="sticky bottom-0 z-20 flex items-center justify-between gap-4 rounded-full border border-line-strong bg-raised py-2.5 pr-2.5 pl-6 shadow-pop"><span className="text-ink-2">You have unsaved changes</span><div className="flex gap-2"><Button variant="ghost" onClick={again}>Discard</Button><Button variant="primary" onClick={async () => { await save(); await done(); toast.success("Settings saved"); }}>Save settings</Button></div></motion.div>}</AnimatePresence>
     </>
   );

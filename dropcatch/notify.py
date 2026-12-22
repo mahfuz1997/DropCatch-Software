@@ -6,6 +6,7 @@ bot any message, then press "Find my chat ID" in Settings (or paste the chat ID 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import smtplib
@@ -19,6 +20,7 @@ from .db import DB
 log = logging.getLogger("dropcatch.notify")
 
 TELEGRAM_API = "https://api.telegram.org"
+UPDATES = ["message", "channel_post", "my_chat_member", "callback_query"]
 TELEGRAM_MAX = 4096  # longest message Telegram accepts
 _TOKEN = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 
@@ -65,13 +67,20 @@ def _hide(err: str, token: str) -> str:
     return err.replace(token, "<token>") if token else err
 
 
-async def telegram_send(token: str, chat_id: str, subject: str, body: str, client: httpx.AsyncClient | None = None) -> None:
+def keyboard(rows: list) -> dict:
+    """[[(label, data), ...], ...] as Telegram's inline keyboard."""
+    return {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in rows]}
+
+
+async def telegram_send(token: str, chat_id: str, subject: str, body: str, client: httpx.AsyncClient | None = None,
+                        buttons: list | None = None) -> None:
     """Send one message; raises with Telegram's own explanation (bad token, bot not started, ...)."""
     own = client is None
     c = client or httpx.AsyncClient(timeout=20)
     try:
         r = await c.post(f"{TELEGRAM_API}/bot{token}/sendMessage",
-                         json={"chat_id": chat_id, "text": telegram_text(subject, body), "disable_web_page_preview": True})
+                         json={"chat_id": chat_id, "text": telegram_text(subject, body), "disable_web_page_preview": True,
+                               **({"reply_markup": keyboard(buttons)} if buttons else {})})
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         if r.status_code != 200 or not data.get("ok"):
             raise RuntimeError(f"Telegram said: {data.get('description') or f'HTTP {r.status_code}'}")
@@ -80,22 +89,30 @@ async def telegram_send(token: str, chat_id: str, subject: str, body: str, clien
             await c.aclose()
 
 
+def chat_of(u: dict) -> dict | None:
+    """The chat a message to the bot came from."""
+    m = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
+    chat = m.get("chat") or {}
+    if "id" not in chat:
+        return None
+    name = chat.get("title") or " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x) \
+        or chat.get("username") or ""
+    return {"chat_id": str(chat["id"]), "name": name}
+
+
 async def telegram_find_chat(token: str, client: httpx.AsyncClient | None = None) -> dict:
     """The chat that last messaged the bot (send it any message first): {"chat_id", "name"}."""
     own = client is None
     c = client or httpx.AsyncClient(timeout=20)
     try:
-        r = await c.get(f"{TELEGRAM_API}/bot{token}/getUpdates")
+        # named here because Telegram remembers the last list a bot asked for
+        r = await c.get(f"{TELEGRAM_API}/bot{token}/getUpdates", params={"allowed_updates": json.dumps(UPDATES)})
         data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         if r.status_code != 200 or not data.get("ok"):
             raise RuntimeError(f"Telegram said: {data.get('description') or f'HTTP {r.status_code}'}")
         for u in reversed(data.get("result") or []):
-            m = u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
-            chat = m.get("chat") or {}
-            if "id" in chat:
-                name = chat.get("title") or " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x) \
-                    or chat.get("username") or ""
-                return {"chat_id": str(chat["id"]), "name": name}
+            if chat := chat_of(u):
+                return chat
         raise RuntimeError("no messages yet: open your bot in Telegram, press Start or send it any message, then try again")
     finally:
         if own:
@@ -114,6 +131,11 @@ class Notifier:
         cfg = self.db.setting("telegram")
         return bool(cfg.get("enabled", True) and cfg.get("bot_token") and cfg.get("chat_id"))
 
+    def buttons_on(self) -> bool:
+        """Buttons go to a private chat only: in a group anyone could press them."""
+        cfg = self.db.setting("telegram")
+        return self.telegram_ready() and bool(cfg.get("buttons")) and str(cfg["chat_id"]).strip().isdigit()
+
     def configured(self) -> bool:
         return self.email_ready() or self.telegram_ready()
 
@@ -125,10 +147,11 @@ class Notifier:
             log.warning("email failed: %s", e)
             return f"email: {type(e).__name__}: {e}"
 
-    async def _telegram(self, subject: str, body: str) -> str | None:
+    async def _telegram(self, subject: str, body: str, buttons: list | None = None) -> str | None:
         cfg = self.db.setting("telegram")
         try:
-            await telegram_send(cfg["bot_token"], str(cfg["chat_id"]), subject, body)
+            await telegram_send(cfg["bot_token"], str(cfg["chat_id"]), subject, body,
+                                buttons=buttons if buttons and self.buttons_on() else None)
             return None
         except Exception as e:  # noqa: BLE001 - never let a failed alert stop a catch
             err = _hide(f"{type(e).__name__}: {e}", cfg.get("bot_token", ""))
@@ -136,7 +159,7 @@ class Notifier:
             return f"telegram: {err}"
 
     async def send(self, event: str, subject: str, body: str, force: bool = False,
-                   channels: tuple[str, ...] = ("email", "telegram")) -> str | None:
+                   channels: tuple[str, ...] = ("email", "telegram"), buttons: list | None = None) -> str | None:
         """Send to every channel that is set up, if this event type is switched on. Returns the errors or None."""
         if not force and not self.db.setting("notify").get(event, True):
             return None
@@ -144,7 +167,7 @@ class Notifier:
         if "email" in channels and self.email_ready():
             jobs.append(self._email(subject, body))
         if "telegram" in channels and self.telegram_ready():
-            jobs.append(self._telegram(subject, body))
+            jobs.append(self._telegram(subject, body, buttons))
         if not jobs:
             return {("email",): "SMTP is not configured",
                     ("telegram",): "Telegram is not set up: add the bot token and chat ID"}.get(

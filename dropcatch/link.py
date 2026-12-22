@@ -49,7 +49,7 @@ def server_state(svc, version: str) -> dict:
     races = db.q("SELECT id, domains, status, started_at, ended_at FROM races ORDER BY id DESC LIMIT 5")
     return {
         "version": version, "accounts": accounts, "clock": svc.clock.status(),
-        "spending": {**svc.spending.config(), **svc.spending.totals()},
+        "spending": {**svc.spending.config(), **{k: v for k, v in svc.spending.totals().items() if k != "orders"}},
         "switches": {k: db.setting(k) for k in ("watch_enabled", "schedule_enabled")},
         "watches": db.q(f"SELECT {', '.join(WATCH_FIELDS)} FROM watches ORDER BY estimated_drop IS NULL, estimated_drop, "
                         "domain LIMIT 2000"),

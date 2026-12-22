@@ -13,25 +13,31 @@ import { Meters, stopBuying } from "@/ui/spending";
 import { type Col, DataTable } from "@/ui/table";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
+const ADVICE: Record<string, [string, string, number]> = { drop: ["Let go", "text-bad", 0], think: ["Unsure", "text-warn", 1], keep: ["Renew", "text-ok", 2] };
+/** The figures a suggested price rests on. */
+function Why({ s }: { s: any }) {
+  return <span className="block space-y-1"><b className="block font-semibold">Suggested: {usd(s.price)}, usually {usd(s.low)} to {usd(s.high)}</b>{s.why.map((w: string) => <span key={w} className="block">{w}</span>)}<span className="block opacity-70">Averages of all reported sales with these words, from NameBio.com</span></span>;
+}
 export default function Portfolio() {
   const { data } = useData("/api/portfolio", 10_000), { data: sum } = useSummary(), rows: any[] = data?.rows ?? [], s = data?.summary, label = useLabels();
   const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false);
   const c = (k: string) => rows.filter((r) => r.status === k).length, shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
-  const cols: Col[] = [
-    { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}</DomainName> },
+  const hide = f.st === "owned" ? ["status", "profit"] : f.st ? ["status", "advice"] : [], cols: Col[] = ([
+    { id: "domain", head: "Domain", w: "minmax(210px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}</DomainName> },
     { id: "score", head: "Score", w: "76px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
     { id: "status", head: "Status", w: "104px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "registrar", head: "Registrar", w: "132px", sort: (r) => r.registrar, cell: (r) => <span className="truncate text-ink-2">{r.registrar ? label(r.registrar) : "–"}</span> },
     { id: "registered", head: "Registered", w: "108px", first: -1, sort: (r) => r.registered_at, cell: (r) => <span className="num text-ink-2">{day(r.registered_at) || "–"}</span> },
     { id: "expires", head: "Renew by", w: "152px", sort: (r) => (r.status === "owned" ? r.expires : null), cell: (r) => r.status !== "owned" || !r.expires ? <span className="text-ink-3">–</span> : <span className={cn("num", r.days_left <= 7 ? "text-bad" : r.days_left <= 30 ? "text-warn" : "text-ink-2")}>{day(r.expires)}, {r.days_left < 0 ? "past" : `${r.days_left}d`}</span> },
     { id: "paid", head: "Paid", w: "92px", first: -1, sort: (r) => r.paid, cell: (r) => <span className="num" title={r.estimated ? "The registrar didn't report the price: this is your usual price" : ""}>{r.cost === null ? "–" : `${r.estimated ? "~" : ""}${usd(r.paid)}`}</span> },
-    { id: "asking", head: "Asking", w: "96px", first: -1, sort: (r) => r.asking, cell: (r) => <span className="num font-medium">{usd(r.asking)}</span> },
+    { id: "asking", head: "Asking", w: "96px", first: -1, sort: (r) => r.asking, cell: (r) => r.asking === null && r.suggest ? <Tip text={<Why s={r.suggest} />}><span className="num text-ink-3">~{usd(r.suggest.price)}</span></Tip> : <span className="num font-medium">{usd(r.asking)}</span> },
+    { id: "advice", head: "Renew?", tip: "What another year costs against what it is likely to bring in", w: "104px", sort: (r) => (r.advice ? ADVICE[r.advice.do][2] : null), cell: (r) => r.advice ? <Tip text={r.advice.why[0].toUpperCase() + r.advice.why.slice(1) + "."}><span className={cn("font-medium", ADVICE[r.advice.do][1])}>{ADVICE[r.advice.do][0]}</span></Tip> : <span className="text-ink-3">–</span> },
     { id: "profit", head: "Profit", w: "96px", first: -1, sort: (r) => r.profit, cell: (r) => <span className={cn("num font-medium", r.profit > 0 ? "text-ok" : r.profit < 0 ? "text-bad" : "text-ink-3")}>{usd(r.profit)}</span> },
     { id: "act", head: "", w: "104px", right: true, cell: (r) => <span className="flex justify-end gap-1">
       <Tip text="Edit"><span><Button size="icon" variant="ghost" aria-label={`Edit ${r.domain}`} onClick={() => setEdit(r)}><Pencil className="size-3.5" /></Button></span></Tip>
       <Tip text="Read the registry's expiry date"><span><Button size="icon" variant="ghost" aria-label={`Check ${r.domain}`} onClick={async () => { const x = await api(`/api/portfolio/${r.id}/check`, { method: "POST" }); await refresh("/api/portfolio"); if (!x.ok) toast.error("The registry didn't answer"); }}><RefreshCw className="size-3.5" /></Button></span></Tip>
       <Tip text="Remove from this list"><span><Button size="icon" variant="ghost" aria-label={`Remove ${r.domain}`} onClick={async () => { if (await confirm({ title: `Remove ${r.domain} from this list?`, body: "It stays registered in your account. To keep its costs in your profit, mark it Sold or Let go instead.", action: "Remove", danger: true })) { await api(`/api/portfolio/${r.id}`, { method: "DELETE" }); await refresh("/api/portfolio", "/api/summary"); } }}><Trash2 className="size-3.5" /></Button></span></Tip></span> },
-  ];
+  ] as Col[]).filter((x) => !hide.includes(x.id));
   return (
     <>
       <PageHead title="Portfolio" sub="Every name DropCatch registers is added here. You're reminded 30, 7 and 1 day before each one expires."><Button onClick={() => setSelling(true)}><HandCoins className="size-4" />Sell names</Button><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button>{sum && !sum.spending.stopped && <Button variant="danger" onClick={() => stopBuying(true)}>Stop all buying</Button>}</PageHead>
@@ -63,6 +69,10 @@ function Edit({ r, close }: { r: any; close: () => void }) {
         {d.status === "sold" && <>{inp("sold_price", "Sold for ($, after fees)")}{inp("sold_at", "Sold on", "date")}</>}
         {inp("asking", "Asking price ($)")}{inp("floor", "Lowest price you'd take ($)", "number", "For marketplaces that ask for a floor or minimum")}{inp("cost", "Paid at registration ($)")}{inp("renewals", "Paid for renewals ($)")}{inp("renewal", "Renewal price a year ($)", "number", "Added to renewals when the registry shows a renewal")}{inp("registered_at", "Registered on", "date")}{inp("expires", "Expires on", "date")}{inp("registrar", "Registrar", "text")}
       </div>
+      {r.suggest && d.status === "owned" && <div className="rounded-xl border border-line bg-hover p-4"><div className="flex flex-wrap items-center justify-between gap-3"><span className="text-ink-2">Suggested asking price <b className="num ml-1 text-lg font-semibold text-ink">{usd(r.suggest.price)}</b></span><Button size="sm" onClick={() => set({ asking: String(r.suggest.price) })}>Use it</Button></div>
+        <p className="mt-1 text-ink-3">Names with these words usually sell for {usd(r.suggest.low)} to {usd(r.suggest.high)}. This doesn't know how well the words go together, so treat it as a starting point.</p>
+        <ul className="mt-2.5 space-y-1 text-ink-2">{r.suggest.why.map((w: string) => <li key={w}>{w}</li>)}</ul><p className="mt-2 text-ink-3">Sales figures from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>, averaged over all sales with each word</p></div>}
+      {r.advice && d.status === "owned" && <p className="text-ink-2"><b className={ADVICE[r.advice.do][1]}>{{ keep: "Renew it", think: "Renewing is your call", drop: "Let it go" }[r.advice.do as string]}</b>: {r.advice.why}.</p>}
       <Field label="Notes"><Textarea className="font-sans" value={d.notes ?? ""} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="flex justify-end gap-2 border-t border-line pt-4"><Button onClick={close}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>
     </div>

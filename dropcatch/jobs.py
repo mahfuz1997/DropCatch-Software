@@ -6,9 +6,10 @@ import asyncio
 import json
 import logging
 import time
+import zlib
 from datetime import datetime, timedelta
 
-from .choice import pick
+from .choice import pick, pick_all
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
 from .lifecycle import Stage
@@ -85,6 +86,16 @@ class Scheduler:
     def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier):
         self.db, self.pool, self.notifier = db, pool, notifier
         self.racers: dict[int, Racer] = {}
+        self.times = None  # set by the app: when each name should drop (droptimes.py)
+
+    def expect(self, row: dict) -> dict | None:
+        return self.times.expect(row["domain"], parse_dt(row["start_at"]), parse_dt(row["end_at"])) if self.times else None
+
+    def score_of(self, domain: str) -> float | None:
+        try:
+            return ScoreService(self.db).score(domain, save=False).score
+        except Exception:  # noqa: BLE001 - then it goes through one account, as usual
+            return None
 
     def add(self, domain: str, start_at: datetime, end_at: datetime, interval_ms: int, registrar: str,
             source: str = "manual", coupon: str | None = None) -> int:
@@ -123,9 +134,11 @@ class Scheduler:
             self.db.update("schedules", sid, last_response=f"{res.status}: {res.error_code or res.message}"[:200])
 
         try:
-            reg = pick(self.db, self.pool, row["registrar"], row["domain"])
-            racer = Racer(self.db, "schedule", sid, [row["domain"]], [reg], row["interval_ms"], parse_dt(row["end_at"]), on_result=on_result,
-                          coupon=row.get("coupon"))
+            score = self.score_of(row["domain"]) if self.db.setting("boost")["enabled"] else None
+            regs = pick_all(self.db, self.pool, row["registrar"], row["domain"], score)
+            racer = Racer(self.db, "schedule", sid, [row["domain"]], regs, row["interval_ms"], parse_dt(row["end_at"]),
+                          on_result=on_result, coupon=row.get("coupon"), expect=self.expect(row),
+                          fast_ms=int(self.db.setting("droptimes")["fast_ms"] or 200))
         except KeyError as e:
             self.db.update("schedules", sid, status="missed", last_response=str(e))
             return
@@ -189,6 +202,12 @@ RETRY_FREE_SECONDS = 10
 RETRY_HELD_SECONDS = 60  # held back by your spending limits or the stop button
 TRANSIENT = (TAKEN, RATE_LIMITED, TIMEOUT)
 STOPPED = ("secured", "lost", "needs_attention")
+
+
+def buttons_for(w: dict) -> list[list[tuple[str, str]]]:
+    """What you can press under a Telegram alert (telegram_bot.py)."""
+    ref = f"{w['id']}:{zlib.crc32(w['domain'].encode()):x}"  # a deleted watch's number can be used again
+    return [[("Register", f"r:{ref}"), ("Skip", f"s:{ref}")], [("Stop all buying", "x")]]
 
 
 class Watcher:
@@ -292,7 +311,7 @@ class Watcher:
                 self.db.update("watches", wid, notified=1)
                 await self.notifier.send("available", f"{w['domain']} is available",
                                          f"{w['domain']} is free to register right now. "
-                                         "Open DropCatch and press Register now to buy it.")
+                                         "Open DropCatch and press Register now to buy it.", buttons=buttons_for(w))
             return
         self.db.update("watches", wid, **fields)
 
@@ -319,7 +338,7 @@ class Watcher:
             self.db.update("watches", w["id"], notified=1)
             await self.notifier.send("available", f"{w['domain']} is available, not bought",
                                      f"{w['domain']} is free to register, but DropCatch held back: {why}. Press Register "
-                                     f"in the app to buy it anyway, or change the limits under Settings.")
+                                     f"in the app to buy it anyway, or change the limits under Settings.", buttons=buttons_for(w))
         return {"ok": False, "message": why}
 
     async def register_now(self, wid: int, manual: bool = False) -> dict:
@@ -327,7 +346,19 @@ class Watcher:
         w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
         if not w:
             return {"ok": False, "message": "not found"}
-        reg = pick(self.db, self.pool, w["registrar"], w["domain"])
+        regs = [pick(self.db, self.pool, w["registrar"], w["domain"])] if manual \
+            else pick_all(self.db, self.pool, w["registrar"], w["domain"], w["score"])
+        for reg in regs:  # already free: the next account gets it at once when one refuses for a reason of its own
+            res = await self._try(w, reg, manual)
+            if res.pop("next", False) and reg is not regs[-1]:
+                w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
+                if w:
+                    continue
+            break
+        return res
+
+    async def _try(self, w: dict, reg, manual: bool) -> dict:
+        wid = w["id"]
         spending = Spending.of(self.db)
         if why := spending.why_not(w["domain"], reg, manual):
             return await self._held(w, why)
@@ -336,7 +367,7 @@ class Watcher:
             if chk.price is not None and chk.price > w["max_price"]:
                 msg = f"price {chk.price} is over your max {w['max_price']}"
                 self.db.update("watches", wid, status="available", note=msg)
-                return {"ok": False, "message": msg}
+                return {"ok": False, "message": msg, "next": True}
         self.db.update("watches", wid, status="registering")
         t = time.monotonic()
         res = await spending.buy(w["domain"], reg, w.get("coupon"), manual, "watch")
@@ -353,7 +384,7 @@ class Watcher:
             # Not counted: keep trying for as long as the registry shows the name free.
             self.db.update("watches", wid, status="available", rejections=0,
                            note=f"{res.status.replace('_', ' ')}: {res.message}; trying again"[:300])
-            return {"ok": False, "message": res.message}
+            return {"ok": False, "message": res.message, "next": res.status == RATE_LIMITED}
         rejections = w["rejections"] + 1
         if rejections >= MAX_REJECTIONS:
             self.db.update("watches", wid, status="needs_attention", rejections=rejections,
@@ -365,7 +396,8 @@ class Watcher:
         else:
             self.db.update("watches", wid, status="available", rejections=rejections,
                            note=f"account error {rejections}/{MAX_REJECTIONS}: {res.message}"[:300])
-        return {"ok": False, "message": res.message}
+        # an accepted order that isn't settled yet may still be charged: no second account for that one
+        return {"ok": False, "message": res.message, "next": res.error_code != "PENDING"}
 
     async def loop(self) -> None:
         while True:

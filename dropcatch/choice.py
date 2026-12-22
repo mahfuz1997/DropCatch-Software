@@ -101,6 +101,17 @@ class Choice:
     def best(self, domain: str = "") -> str:
         return self.explain(domain.partition(".")[2])["registrar"]
 
+    def several(self, domain: str, first: str, n: int) -> list[str]:
+        """`first`, then your other accounts that work, best first: for a name sent through several at once."""
+        if first == "dryrun":
+            return [first]
+        if not self.at:
+            self.refresh()
+        tld = domain.partition(".")[2]
+        rest = [k for k in self.accounts() if k != first and k not in self.failing]
+        rest.sort(key=lambda k: -(self._worth(k, tld)[0] or 0))  # equal or unknown: your own order
+        return [first, *rest][:max(1, n)]
+
     def table(self) -> list[dict]:
         """For the Results page: the extensions with results, and what is chosen for each."""
         if time.monotonic() - self.at > FRESH or not self.at:
@@ -115,3 +126,18 @@ class Choice:
 def pick(db: DB, pool, key: str, domain: str = ""):
     """The live account for a saved choice: the one named, or the best one for this name."""
     return pool.get(Choice.of(db).best(domain) if key == AUTO else key)
+
+
+def pick_all(db: DB, pool, key: str, domain: str, score: float | None) -> list:
+    """The accounts to use for a name: one, or several for the best names when you switched that on."""
+    first = pick(db, pool, key, domain)
+    cfg = db.setting("boost")
+    if not cfg["enabled"] or (score or 0) < cfg["min_score"] or not is_real(first):
+        return [first]
+    out = [first]
+    for k in Choice.of(db).several(domain, first.key, int(cfg["accounts"]))[1:]:
+        try:
+            out.append(pool.get(k))
+        except KeyError:  # switched off meanwhile
+            continue
+    return [r for r in out if is_real(r)]

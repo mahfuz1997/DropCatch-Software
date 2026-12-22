@@ -132,3 +132,19 @@ async def test_a_dropped_connection_is_asked_once_more():
     with pytest.raises(httpx.ConnectError):  # twice in a row: the caller sees the failure, never "available"
         await c.lookup("down.com")
     await c.aclose()
+
+
+@respx.mock
+async def test_many_lookups_at_once_read_the_registry_list_once():
+    import asyncio
+
+    from dropcatch.rdap import IANA_BOOTSTRAP
+
+    async def slow(request):
+        await asyncio.sleep(0.02)
+        return httpx.Response(200, json={"services": [[["zzz"], ["https://rdap.zzz/"]]]})
+    got = respx.get(IANA_BOOTSTRAP).mock(side_effect=slow)
+    c = RdapClient()
+    assert set(await asyncio.gather(*(c.server_for(f"n{i}.zzz") for i in range(50)))) == {"https://rdap.zzz/"}
+    assert got.call_count == 1
+    await c.aclose()

@@ -16,7 +16,7 @@ const track = async (names: string[], s: Service) => { await api("/api/backorder
 /** Orders for real, through your Dynadot account. */
 const place = async (names: string[]) => {
   const what = names.length === 1 ? names[0] : `${names.length} names`;
-  if (!(await confirm({ title: `Backorder ${what} at Dynadot?`, body: "Dynadot charges your account for each name it catches. If others ordered the same name, it goes to an auction instead. Your spending limits don't cover backorders.", action: "Place backorder" }))) return;
+  if (!(await confirm({ title: `Backorder ${what} at Dynadot?`, body: "Dynadot charges your account for each name it catches. If others ordered the same name, it goes to an auction instead. It counts in your spending limits on the day the name drops, at your usual backorder price.", action: "Place backorder" }))) return;
   const { placed } = await api("/api/backorders", { method: "POST", body: { domains: names, place: true } }), bad = placed.filter((x: any) => !x.ok);
   await again();
   if (bad.length < placed.length) toast.success(`Dynadot accepted ${placed.length - bad.length} of ${placed.length}`);

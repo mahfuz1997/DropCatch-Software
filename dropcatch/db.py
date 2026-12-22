@@ -85,6 +85,9 @@ CREATE TABLE IF NOT EXISTS backorders (
     id INTEGER PRIMARY KEY, domain TEXT NOT NULL, service TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'placed',
     via TEXT, score INTEGER, price REAL, placed_at TEXT, drop_at TEXT, check_at TEXT, checked_at TEXT,
     registrar TEXT, note TEXT, UNIQUE(domain, service));
+-- Where .com and .net names stand in their day's deletion run, and how fast each run went (droptimes.py).
+CREATE TABLE IF NOT EXISTS drop_places (domain TEXT PRIMARY KEY, day TEXT NOT NULL, place INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS drop_pace (day TEXT PRIMARY KEY, pace REAL, names INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS trademarks (domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, level TEXT NOT NULL, marks TEXT);
 
 CREATE TABLE IF NOT EXISTS lookups (
@@ -121,16 +124,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "watch_enabled": True,
     "price_enabled": True,
     "smtp": {"host": "", "port": 587, "username": "", "password": "", "from": "", "to": "", "starttls": True},
-    "telegram": {"bot_token": "", "chat_id": "", "enabled": True},
+    "telegram": {"bot_token": "", "chat_id": "", "enabled": True, "buttons": False},
     "contact": {},
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
                "update": True, "backorder": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
+    "droptimes": {"focus": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
+    "boost": {"enabled": False, "min_score": 95, "accounts": 3},  # the best names through several accounts at once
     # What the app may buy by itself. usual_price stands in where a registrar doesn't report what it charged.
     "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_month": 1000,
-                 "usual_price": 12},
+                 "usual_price": 12, "backorders": True, "backorder_price": 20},
     "portfolio_started": False,
     "backup": {"enabled": True, "keep": 14, "folder": ""},
     "backup_state": {},

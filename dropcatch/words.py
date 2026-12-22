@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from functools import lru_cache
 
 from .geo import DEFAULTS as GEO_DEFAULTS, FIND_SOURCES, GeoService
@@ -121,8 +122,17 @@ def _foreign_inflected(w: str, base: dict, lang: str) -> bool:
         and (w[2:-1] + "en" in base or w[2:-2] + "en" in base)
 
 
-@lru_cache(maxsize=1)
+_LEXICON = threading.Lock()
+
+
 def lexicon() -> dict[str, dict[str, tuple[float, bool]]]:
+    """The word lists, built once: a second request waits for the first instead of building them again."""
+    with _LEXICON:
+        return _lexicon()
+
+
+@lru_cache(maxsize=1)
+def _lexicon() -> dict[str, dict[str, tuple[float, bool]]]:
     """language -> word -> (Zipf frequency, plural or -ing form)."""
     en_freq = T.english()
     wn = X.wordnet()
