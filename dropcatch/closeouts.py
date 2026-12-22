@@ -29,6 +29,8 @@ log = logging.getLogger("dropcatch.closeouts")
 
 GODADDY_URL = "https://inventory.auctions.godaddy.com/closeout_listings.json.zip"
 DYNADOT_API = "https://api.dynadot.com/restful/v2/aftermarket/get_expired_closeout_domains"
+# opens Dynadot on that one name; the API gives no address for a single closeout
+DYNADOT_PAGE_URL = "https://www.dynadot.com/domain/search?domain="
 SOURCES = {"godaddy": "GoDaddy closeouts", "dynadot": "Dynadot expired closeouts"}
 DEFAULTS = {"enabled": False, "hour_utc": 15, "min_score": 50, "top": 500, "email": True, "godaddy": True,
             "dynadot": False, "tld_top": 100}
@@ -83,6 +85,7 @@ def parse_dynadot(data) -> tuple[list[dict], str | None]:
         end = _known(it.get("end_time_stamp"))
         out.append({
             "domain": name,
+            "link": DYNADOT_PAGE_URL + name,
             "price": _cents(it.get("current_price")),
             "renewal": _cents(it.get("renewal_price")),
             "value": _cents(it.get("estibot_appraisal")),
@@ -117,6 +120,8 @@ class CloseoutService:
 
     def state(self, source: str | None = None) -> dict:
         st = self.db.setting("closeouts_state") or {}
+        for r in st.get("dynadot", {}).get("rows") or []:  # lists saved before the app added links
+            r.setdefault("link", DYNADOT_PAGE_URL + r["domain"])
         if source:
             return {**st.get(source, {}), "running": source in self.running}
         return {s: {**st.get(s, {}), "running": s in self.running} for s in SOURCES}
@@ -283,7 +288,9 @@ class CloseoutService:
         lines = [f"{len(rows)} of {res['total']:,} {SOURCES[source]} scored {cfg['min_score']}+.", ""]
         for r in rows[:150]:
             t = "" if r.get("tlds") is None else f"{r['tlds']} TLDs"
-            lines.append(f"{r['score']:>3} {r['grade']:<2}  {r['domain']:<34} {str(r.get('price') or ''):>7}  {t}")
+            ends = str(r.get("ends") or "")[:16].replace("T", " ")
+            lines.append(f"{r['score']:>3} {r['grade']:<2}  {r['domain']:<34} {str(r.get('price') or ''):>7}  {t:<8}"
+                         + (f"  ends {ends} UTC" if ends else ""))
         if len(rows) > 150:
             lines.append(f"... and {len(rows) - 150} more in the app.")
         lines += ["", "Closeouts are first come, first served at a fixed price: buy the ones you want at the registrar."]

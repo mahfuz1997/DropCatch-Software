@@ -5,7 +5,7 @@ import { celebrate } from "@/fx/caught";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { ago, day, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
+import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
 import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, TldCount, Why } from "@/ui/domain";
 import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useLabels } from "@/ui/list";
@@ -27,12 +27,15 @@ export async function watchDrops(names: string[], registrar: string) {
 
 export default function Drops() {
   const { data } = useData(PATH, (d) => (d?.state.running ? 3000 : 60_000));
-  const [f, set] = useFilters("drops", { view: "free", min: 0, tld: "", mintld: 0, q: "", reg: "" });
+  const [f, set] = useFilters("drops", { view: "free", day: "", min: 0, tld: "", mintld: 0, q: "", reg: "" });
   const [cfgOpen, setCfg] = useState(false), sel = useSelection(), label = useLabels();
   const c = data?.config, st = data?.state ?? {}, rows: any[] = st.rows ?? [];
   const free = rows.filter((r) => r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status)), soon = rows.filter((r) => r.kind === "expiring");
-  const base = f.view === "free" ? free : f.view === "expiring" ? soon : rows;
-  const shown = useMemo(() => base.filter((r) => r.score >= f.min && (!f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f]); // eslint-disable-line
+  const dayAfter = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+  const base = f.view === "free" ? free : f.view === "expiring" ? soon : rows, dropOf = (r: any) => day(r.drop_day || r.drop);
+  const today = new Date().toISOString().slice(0, 10), days = f.view === "free" ? [] : uniq(base.map(dropOf)).filter((d) => d >= today), onDay = days.includes(f.day) ? f.day : "";
+  const dayOpts: [string, string, number][] = [["", "All days", base.length], ...days.map((d) => [d, dropDay(d), base.filter((r) => dropOf(r) === d).length] as [string, string, number])];
+  const shown = useMemo(() => base.filter((r) => (!onDay || dropOf(r) === onDay) && r.score >= f.min && (!f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f]); // eslint-disable-line
   const reg = useAccount()(f.reg || c?.registrar);
   const recheck = async (domains: string[]) => {
     const out = await api<any[]>("/api/drops/recheck", { method: "POST", body: { domains: domains.slice(0, 300) } });
@@ -44,8 +47,8 @@ export default function Drops() {
     { id: "domain", head: "Domain", w: "minmax(230px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
-    { id: "status", head: "Registry", w: "154px", sort: (r) => r.status, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : undefined}><Status s={r.status} /></span> },
-    { id: "drop", head: "Drops", w: "112px", sort: (r) => r.drop || r.drop_day || null, cell: (r) => <span className="num text-ink-2">{day(r.drop || r.drop_day)}</span> },
+    { id: "status", head: "Registry", w: "154px", sort: (r) => r.status, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : r.drop_day ? "On the registry's deletion list. Checked again on its own day" : undefined}><Status s={r.status} /></span> },
+    { id: "drop", head: "Drops", w: "112px", sort: (r) => dropOf(r) || null, cell: (r) => dropOf(r) && <span className={cn("num whitespace-nowrap", dropOf(r) <= dayAfter ? "font-medium text-ink" : "text-ink-2")} title={dropOf(r)}>{dropDay(dropOf(r))}</span> },
     { id: "order", head: "Place in run", tip: "Position in the registry's deletion run, from NameBio.com", w: "112px", sort: (r) => r.drop_order ?? null, cell: (r) => <span className="num text-ink-3">{r.drop_order ? int(r.drop_order) : ""}</span> },
     { id: "type", head: "Type", w: "136px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "verdict", head: "Why", w: "minmax(180px,1.6fr)", dim: true, cell: (r) => <Why r={r} /> },
@@ -78,9 +81,10 @@ export default function Drops() {
           <AccountSelect size="sm" prefix="Buy with" value={reg} onChange={(reg) => set({ reg })} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span>
             <Button size="sm" variant="ghost" className="h-8" disabled={!shown.length} onClick={() => recheck(sorted.map((r) => r.domain))}>Recheck shown</Button>
-            <CsvButton onClick={() => saveCsv("daily-drops.csv", ["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "place_in_run", "list", "verdict"], sorted.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop || r.drop_day, r.drop_order, r.source, r.verdict]))} /></div></>}>
+            <CsvButton onClick={() => saveCsv("daily-drops.csv", ["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "place_in_run", "list", "verdict"], sorted.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop_day || r.drop, r.drop_order, r.source, r.verdict]))} /></div></>}>
+        {days.length > 1 && <div className="flex flex-wrap items-center gap-2.5 px-6 pt-4 pb-2"><span className="text-ink-3">Drops on</span><Tabs value={onDay} onChange={(day) => { set({ day }); sel.clear(); }} options={dayOpts} /></div>}
         <DataTable loading={!data} id="drops" className="flex-1" cols={view} rows={shown} rowKey={(r) => r.domain} selection={sel}
-          empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : <Button onClick={() => set({ q: "", min: 0, mintld: 0, tld: "" })}>Clear filters</Button>) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
+          empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, tld: "" })}>Clear filters</Button>) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
       </ListPanel>
       <DropConfig open={cfgOpen} onClose={() => setCfg(false)} cfg={c && { ...c, amin: data.auto_min }} />
     </>
@@ -119,7 +123,7 @@ function DropConfig({ open, onClose, cfg }: { open: boolean; onClose: () => void
             <FileButton accept=".csv,.txt,.zip" onFiles={async ([file]) => { await api("/api/drops/import", { method: "POST", body: { b64: await fileB64(file), filename: file.name, kind } }); toast(`Scoring ${file.name}…`); await refresh("/api/drops"); onClose(); }}><Upload className="size-4" />Choose file</FileButton></div>
           <p className="mt-1.5 text-xs text-ink-3">An ExpiredDomains.net member export works as downloaded.</p>
         </div>
-        <NumFields d={d} set={set} rows={[{ k: "hour_utc", label: "Run at (UTC hour)", max: 23 }, { k: "min_score", label: "Keep names scoring from" }, { k: "top", label: "Keep at most", max: 5000, min: 1 }, { k: "check_top", label: "Ask the registry about the best", max: 2000 }, { k: "tld_top", label: "Count other extensions for the best", max: 1000 }, { k: "watch_min", label: "Watch expiring names from" }]} />
+        <NumFields d={d} set={set} rows={[{ k: "hour_utc", label: "Run at (UTC hour)", max: 23 }, { k: "min_score", label: "Keep names scoring from" }, { k: "top", label: "Keep at most, each drop day", max: 5000, min: 1 }, { k: "check_top", label: "Ask the registry about the best", max: 2000 }, { k: "tld_top", label: "Count other extensions for the best", max: 1000 }, { k: "watch_min", label: "Watch expiring names from" }]} />
         <Field label="Account for registering"><AccountSelect value={d.registrar} onChange={(registrar) => set({ registrar })} /></Field>
         <div className="flex flex-col gap-2.5">
           <Tick checked={d.email} onChange={(email) => set({ email })}>Email me the list</Tick>

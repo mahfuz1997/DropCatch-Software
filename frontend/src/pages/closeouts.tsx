@@ -5,9 +5,9 @@ import { Link } from "wouter";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { cash, csvOf, dtm, int, num, tldOf, uniq } from "@/lib/util";
+import { cash, csvOf, int, num, tldOf, uniq } from "@/lib/util";
 import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick } from "@/ui/controls";
-import { DomainName, ScoreBadge, TldCount, Why } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
 import { ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 
@@ -23,7 +23,7 @@ export default function Closeouts() {
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "value", head: gd ? "GoDaddy value" : "Estibot value", tip: "The appraisal the list comes with", w: "122px", sort: (r) => num(r.value), first: -1, cell: (r) => <span className="num text-ink-2">{r.value ? cash(r.value) : ""}</span> },
     { id: "age", head: "Age", w: "70px", sort: (r) => num(r.age), first: -1, cell: (r) => <span className="num text-ink-2">{r.age ? `${r.age}y` : ""}</span> },
-    { id: "ends", head: "Ends (UTC)", w: "118px", sort: (r) => r.ends || null, cell: (r) => <span className="num text-ink-2">{r.ends ? dtm(String(r.ends)) : ""}</span> },
+    { id: "ends", head: "Ends (UTC)", tip: "Date and time the offer ends, in UTC. Point at it for your own time", w: "176px", sort: (r) => r.ends || null, cell: (r) => <Ends at={r.ends} /> },
     { id: "type", head: "Type", w: "112px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "verdict", head: "Why", w: "minmax(180px,1.6fr)", dim: true, cell: (r) => <Why r={r} /> },
   ];

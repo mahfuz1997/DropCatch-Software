@@ -5,9 +5,9 @@ import { Link, useLocation } from "wouter";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters, usePrefs, useUi } from "@/lib/store";
-import { dtm, fileB64, gradeOf, int, saveCsv, tldOf, uniq } from "@/lib/util";
+import { fileB64, gradeOf, int, saveCsv, tldOf, uniq } from "@/lib/util";
 import { Button, confirm, Empty, Field, FileButton, Input, SearchBox, Section, Select, Stats, SwitchRow, Tabs, Textarea, Tick, type Opt } from "@/ui/controls";
-import { DomainName, ScoreBadge, TldCount, Why } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
 import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, RunLine, useAccount, useDraft } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { RACE } from "./race";
@@ -29,7 +29,7 @@ export default function ScorePage() {
     ...(auction ? [{ id: "price", head: "Price", w: "92px", sort: (r: any) => (r.price ? parseFloat(String(r.price).replace(/[^0-9.]/g, "")) : null), cell: (r: any) => <span className="num" title={r.auction}>{r.price}</span> },
       { id: "bids", head: "Bids", w: "70px", first: -1 as const, sort: (r: any) => r.bids ?? null, cell: (r: any) => <span className="num">{r.bids ?? 0}</span> },
       { id: "value", head: "GoDaddy value", w: "120px", cell: (r: any) => <span className="num text-ink-2">{r.value}</span> },
-      { id: "ends", head: "Ends (UTC)", w: "118px", sort: (r: any) => r.ends || null, cell: (r: any) => <span className="num text-ink-2">{r.ends ? dtm(String(r.ends)) : ""}</span> }] : []),
+      { id: "ends", head: "Ends (UTC)", w: "176px", sort: (r: any) => r.ends || null, cell: (r: any) => <Ends at={r.ends} /> }] : []),
     { id: "verdict", head: "Why", w: "minmax(200px,1.8fr)", dim: true, cell: (r) => <Why r={r} /> },
   ];
   const sorted = useSorted("score", cols, shown);

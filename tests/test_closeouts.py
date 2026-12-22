@@ -197,3 +197,11 @@ def test_dynadot_numbers_reach_the_scoring_engine():
     assert m["lawyer.com"] == {"appraisal": 35.0, "backlinks": 40, "pageviews": 300, "listed_age": 1, "revenue": 0,
                                "closeout_price": 15.0, "closeout_renewal": 8.8}
     assert "appraisal" not in m["x.app"]
+
+
+def test_dynadot_names_open_on_dynadot(db):
+    recs, _ = parse_dynadot(page(item("Lawyer.com")))
+    assert recs[0]["link"] == "https://www.dynadot.com/domain/search?domain=lawyer.com"
+    assert recs[0]["ends"].endswith("Z") and "T" in recs[0]["ends"]
+    db.set_setting("closeouts_state", {"dynadot": {"rows": [{"domain": "old.com"}]}})  # saved by an older version
+    assert CloseoutService(db, None, None, None, None).state("dynadot")["rows"][0]["link"].endswith("=old.com")

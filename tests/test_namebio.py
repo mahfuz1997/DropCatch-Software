@@ -17,8 +17,9 @@ def at(day, hour):
     return datetime(2026, 12, day, hour, tzinfo=timezone.utc)
 
 
-def test_drop_order_keeps_the_next_run_with_positions():
-    assert parse_drop_order(ORDER, at(21, 4)) == {"first.com": ("2026-12-21", 1), "next.com": ("2026-12-21", 2)}
+def test_drop_order_keeps_every_coming_run_with_positions():
+    assert parse_drop_order(ORDER, at(21, 4)) == {"first.com": ("2026-12-21", 1), "next.com": ("2026-12-21", 2),
+                                                  "second-day.net": ("2026-12-22", 1)}
     assert parse_drop_order(ORDER, at(21, 13)) == {"second-day.net": ("2026-12-22", 1)}  # today's run is over
     assert parse_drop_order(b"domain\nlawyer.com\n", at(21, 4)) is None
 

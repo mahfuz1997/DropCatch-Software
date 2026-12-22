@@ -3,9 +3,9 @@ import { useMemo, useState } from "react";
 import { PageHead } from "@/shell";
 import { useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { csvOf, dtm, DROPPING, int, uniq } from "@/lib/util";
+import { csvOf, DROPPING, int, uniq } from "@/lib/util";
 import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick, type Opt } from "@/ui/controls";
-import { DomainName, ScoreBadge, Status, TldCount, ValueBadge } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, Status, TldCount, ValueBadge } from "@/ui/domain";
 import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { watchDrops } from "./drops";
@@ -25,7 +25,7 @@ export default function Words() {
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     { id: "word", head: "Word", w: "minmax(200px,1.6fr)", sort: (r) => r.word || null, cell: (r) => r.word ? <span>{r.word} <span className="text-xs text-ink-3">{langs[r.lang] || r.lang}, {r.wkind}{r.inflected ? ", word form" : ""}</span></span> : <span className="text-ink-3">Not a dictionary word</span> },
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
-    { id: "drop", head: "Drops / ends", w: "118px", sort: (r) => r.drop || r.ends || null, cell: (r) => <span className="num text-ink-2">{r.drop || r.ends ? dtm(String(r.drop || r.ends)) : ""}</span> },
+    { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => r.drop || r.ends || null, cell: (r) => <Ends at={r.drop || r.ends} /> },
     { id: "length", head: "Length", w: "78px", sort: (r) => r.domain.split(".")[0].length, cell: (r) => <span className="num text-ink-2">{r.domain.split(".")[0].length}</span> },
   ];
   const cols: Col[] = [...cols0.slice(0, 4), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...cols0.slice(4), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];

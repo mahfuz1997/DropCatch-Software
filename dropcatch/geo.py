@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from . import geo_lists as G
 from .db import DB, now_iso
 from .findnames import find_names, tlds
+from .lifecycle import TLD_POLICIES
 from .scoring import lexicon as L
 from .scoring import text as T
 
@@ -570,17 +571,21 @@ class GeoService:
         return {"ok": state["ok"], "message": state.get("message", "")}
 
     async def _from_drops(self) -> tuple[int, dict]:
-        from .droplists import parse_list
+        from .droplists import parse_drop_order, parse_list
         items: dict[str, dict] = {}
         n = 0
         for s in self.drops.config()["sources"]:
             if not s.get("enabled", True):
                 continue
-            got = await asyncio.to_thread(parse_list, await self.drops._download(s["url"]))
+            raw = await self.drops._download(s["url"])
+            order = await asyncio.to_thread(parse_drop_order, raw, datetime.now(timezone.utc))
+            got = order if order is not None else await asyncio.to_thread(parse_list, raw)
             n += len(got)
             for d in got:
                 if d not in items or s["kind"] == "dropped":
                     items[d] = {"source": "drops", "kind": s["kind"], "list": s["name"]}
+                if order is not None and items[d]["kind"] == "expiring":  # deletions start at the registry's drop hour
+                    items[d]["drop"] = f"{order[d][0]}T{TLD_POLICIES['com'].drop_hour_utc:02d}:00:00Z"
         return n, await asyncio.to_thread(self._match_all, items)
 
     async def _from_godaddy(self, url: str, source: str, kind: str) -> tuple[int, dict]:
@@ -594,7 +599,7 @@ class GeoService:
         key, cur = self.closeouts.dynadot_key()
         recs = await self.closeouts.fetch_dynadot(key, cur)
         items = {r["domain"]: {"source": "dynadot", "kind": "closeout", "price": r.get("price"),
-                               "value": r.get("value"), "ends": r.get("ends"), "age": r.get("age"),
+                               "value": r.get("value"), "ends": r.get("ends"), "age": r.get("age"), "link": r["link"],
                                "currency": cur} for r in recs}
         return len(recs), await asyncio.to_thread(self._match_all, items)
 
@@ -622,9 +627,11 @@ class GeoService:
                     st = await self.rdap.lookup_any(r["domain"])
                     r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
                     dropping = st.stage.value in ("grace", "redemption", "pending_delete")
-                    r["drop"] = st.estimated_drop.isoformat() if dropping and st.estimated_drop else None
+                    # the day in the registry's own deletion list beats an estimate from the dates
+                    r["drop"] = (r.get("drop") or (st.estimated_drop and st.estimated_drop.isoformat())
+                                 if dropping else None)
                 except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
-                    r["status"], r["drop"] = "unknown", None
+                    r["status"] = "unknown"
                     r["note"] = f"lookup failed: {e}"[:120]
                 done[0] += 1
 

@@ -2,7 +2,7 @@ import { ArrowUpRight, Check, Copy } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { openScore } from "@/lib/store";
-import { cn, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
+import { cn, dtm, utcMs, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
 import { Tip, toneText } from "./controls";
 
 const TINT: Record<Tone, string> = {
@@ -19,6 +19,17 @@ export function Status({ s, label }: { s?: string | null; label?: string }) {
         {live && <span className="absolute inset-0 animate-[ping-soft_1.8s_ease-out_infinite] rounded-full bg-current opacity-60" />}
       </span>
       <span className={tone === "neutral" ? "text-ink-2" : "text-ink"}>{label ?? text}</span>
+    </span>
+  );
+}
+
+/** When a sale ends (or a name drops): the UTC date and time, and how long is left. */
+export function Ends({ at }: { at?: string | null }) {
+  const t = utcMs(at), left = t - Date.now(), h = left / 36e5;
+  if (!at || isNaN(t)) return null;
+  return (
+    <span className="num whitespace-nowrap text-ink-2" title={`${new Date(t).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}, your time`}>
+      {dtm(at)} <span className={cn("ml-1 text-xs", left <= 0 ? "text-ink-3" : h < 6 ? "font-medium text-warn" : "text-ink-3")}>{left <= 0 ? "ended" : h < 1 ? `${Math.max(1, Math.round(h * 60))}m left` : h < 48 ? `${Math.floor(h)}h left` : `${Math.floor(h / 24)}d left`}</span>
     </span>
   );
 }

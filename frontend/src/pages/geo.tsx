@@ -4,9 +4,9 @@ import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { cn, csvOf, dtm, DROPPING, int, num, people, uniq } from "@/lib/util";
+import { cn, csvOf, DROPPING, int, num, people, uniq } from "@/lib/util";
 import { act, Button, CheckMark, Empty, Field, FileButton, Input, Panel, SearchBox, Section, Select, Stats, Tabs, Textarea, Tick, type Opt } from "@/ui/controls";
-import { DomainName, ScoreBadge, Status, Tag, TldCount, ValueBadge } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, Status, Tag, TldCount, ValueBadge } from "@/ui/domain";
 import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { watchDrops } from "./drops";
@@ -29,7 +29,7 @@ export default function Geo() {
     { id: "place", head: "Place", w: "minmax(140px,1.1fr)", sort: (r) => r.pop ?? null, first: -1, cell: place },
     { id: "service", head: "Service", w: "minmax(140px,1.1fr)", sort: (r) => r.service, cell: (r) => <span title={r.category}>{r.service} <span className="text-xs text-ink-3">{r.category}</span></span> },
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
-    { id: "drop", head: "Drops / ends", w: "118px", sort: (r) => r.drop || r.ends || null, cell: (r) => <span className="num text-ink-2">{r.drop || r.ends ? dtm(String(r.drop || r.ends)) : ""}</span> },
+    { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => r.drop || r.ends || null, cell: (r) => <Ends at={r.drop || r.ends} /> },
   ];
   const cols: Col[] = [...base.slice(0, 5), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...base.slice(5), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
   const sorted = useSorted("geo", cols, shown), psorted = useSorted("geo-paste", base, pshown);

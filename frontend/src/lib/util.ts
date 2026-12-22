@@ -90,4 +90,8 @@ export async function copyText(text: string) {
 }
 /** No movement asked for in Windows, or nobody is looking. */
 export const calm = () => document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** "Tomorrow", "Thu 24 Dec": a deletion day, in UTC like the registry. */
+export const dropDay = (d: string) => { const n = Math.round((Date.parse(d) - Date.parse(new Date().toISOString().slice(0, 10))) / 864e5); return n === 0 ? "Today" : n === 1 ? "Tomorrow" : new Date(d).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", ""); };
+/** An ISO time in UTC, whatever way the list wrote it. */
+export const utcMs = (iso?: string | null) => (iso ? Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso.replace(" ", "T") + "Z") : NaN);
 export const longDay = (at: string) => { const D = 864e5, days = Math.floor(Date.parse(at) / D) - Math.floor(Date.now() / D); return days <= 0 ? "today" : days === 1 ? "tomorrow" : `on ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`; };

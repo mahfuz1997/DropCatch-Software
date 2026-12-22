@@ -243,3 +243,29 @@ def test_older_settings_get_the_namebio_list_and_the_daily_run_once(tmp_path):
     svc = service(d, {})[0]
     assert not svc.config()["enabled"] and len(svc.config()["sources"]) == 1
     assert not upgraded("b.db", auto_register=True)[1].config()["enabled"]  # never starts buying by itself
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_every_coming_deletion_day_keeps_its_own_best_names(db):
+    from datetime import datetime, timedelta, timezone
+
+    from dropcatch.namebio import DROP_ORDER_URL
+    d1, d2 = ((datetime.now(timezone.utc) + timedelta(days=n)).date().isoformat() for n in (1, 3))
+    respx.get(DROPPED).mock(return_value=httpx.Response(200, text="petcare.com\n"))
+    respx.get(EXPIRING).mock(return_value=httpx.Response(200, text=""))
+    respx.get(DROP_ORDER_URL).mock(return_value=httpx.Response(
+        200, text=f"DOMAIN:EXPIRES_DATE\nLAWYER.COM:{d1}\nXQZTVB.COM:{d1}\nCARINSURANCE.COM:{d2}\nZZQXJKK.COM:{d2}\n"))
+    svc, n, _ = service(db, {"petcare.com": Stage.AVAILABLE, "lawyer.com": Stage.PENDING_DELETE})
+    svc.save_config({"min_score": 0, "top": 1, "check_top": 2, "watch_expiring": True, "watch_min": 0, "registrar": "a"})
+    assert (await svc.run())["ok"]
+    st = svc.state()
+    rows = {r["domain"]: r for r in st["rows"]}
+    assert set(rows) == {"petcare.com", "lawyer.com", "carinsurance.com"}  # the best one of each day
+    assert (rows["lawyer.com"]["drop_day"], rows["carinsurance.com"]["drop_day"]) == (d1, d2)
+    assert rows["carinsurance.com"]["drop_order"] == 1 and st["days"] == {d1: 2, d2: 2}
+    assert rows["lawyer.com"]["checked"] and "checked" not in rows["carinsurance.com"]  # soonest first
+    assert rows["carinsurance.com"]["status"] == "pending_delete"
+    assert [w["domain"] for w in db.q("SELECT domain FROM watches")] == ["lawyer.com"]  # later days wait
+    body = svc._email(st, svc.config())[1]
+    assert body.index("lawyer.com") < body.index("carinsurance.com") and body.count("Dropping ") == 2

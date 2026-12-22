@@ -35,7 +35,7 @@ DEFAULT_SOURCES = [
      "enabled": True},
     {"name": "WhoisFreaks free feed: expiring", "url": WF + "0-latest-free-expired-domains.csv", "kind": "expiring",
      "enabled": True},
-    {"name": "NameBio drop order: next .com/.net deletions", "url": DROP_ORDER_URL, "kind": "expiring",
+    {"name": "NameBio drop order: upcoming .com/.net deletions", "url": DROP_ORDER_URL, "kind": "expiring",
      "enabled": True},
 ]
 DEFAULTS = {"enabled": True, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
@@ -78,21 +78,23 @@ _ORDER_HEAD = b"DOMAIN:EXPIRES_DATE"
 
 
 def parse_drop_order(raw: bytes, now: datetime) -> dict[str, tuple[str, int]] | None:
-    """NameBio's Verisign drop-order file ("NAME.COM:2026-12-20" lines, in release order): the names of the
-    next run that has not happened yet, each with (day, position). None if `raw` is some other list."""
+    """NameBio's Verisign drop-order file ("NAME.COM:2026-12-20" lines, in release order): the names of
+    every run that has not happened yet (about six days), each with (day, position in that day's run). None if `raw`
+    is some other list."""
     if not raw.lstrip(b"\xef\xbb\xbf").startswith(_ORDER_HEAD):
         return None
     # the run starts around the registry's .com drop hour, 12:00 UTC; after that, today's names are gone
     first = (now.date() + timedelta(days=now.hour >= TLD_POLICIES["com"].drop_hour_utc)).isoformat()
-    days: dict[str, list[str]] = {}
+    out: dict[str, tuple[str, int]] = {}
+    count: dict[str, int] = {}
     for line in raw.decode("utf-8-sig", "replace").splitlines()[1:]:
         name, _, day = line.strip().rpartition(":")
         if name and day >= first:
-            days.setdefault(day, []).append(name.lower())
-    if not days:
+            count[day] = count.get(day, 0) + 1
+            out.setdefault(name.lower(), (day, count[day]))
+    if not out:
         raise ValueError("the drop-order file has no upcoming day")
-    day = min(days)
-    return {d: (day, i) for i, d in enumerate(days[day], 1)}
+    return out
 
 
 def _bonus_note(r: dict) -> str:
@@ -206,11 +208,29 @@ class DropListService:
                         raise ValueError("the list is over 200 MB")
         return bytes(buf)
 
-    def _score(self, names: dict[str, tuple[str, str]], cfg: dict) -> dict:
-        res = self.scores.score_bulk(list(names), keep=cfg["top"], min_score=cfg["min_score"])
-        rows = [{**r, "kind": names[r["domain"]][0], "source": names[r["domain"]][1], "status": "not checked"}
-                for r in res["rows"]]
-        return {"total": res["total"], "grades": res["grades"], "rows": rows}
+    def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple[str, int]]) -> dict:
+        """The best `top` names of each deletion day, and as many from the lists that carry no day."""
+        res = self.scores.score_bulk(list(names), keep=None if order else cfg["top"], min_score=cfg["min_score"])
+        rows, kept, days = [], {}, {}
+        for day, _ in order.values():
+            days[day] = days.get(day, 0) + 1
+        for r in res["rows"]:  # best first
+            kind, source = names[r["domain"]]
+            day, place = order.get(r["domain"], (None, None)) if kind == "expiring" else (None, None)
+            kept[day] = kept.get(day, 0) + 1
+            if kept[day] > cfg["top"]:
+                continue
+            row = {**r, "kind": kind, "source": source, "status": "not checked"}
+            if day:  # the registry's own deletion list, so the stage is known before we ask
+                row.update(drop_day=day, drop_order=place, status="pending_delete")
+            rows.append(row)
+        return {"total": res["total"], "grades": res["grades"], "rows": rows, "days": dict(sorted(days.items()))}
+
+    @staticmethod
+    def _soonest(rows: list[dict]) -> list[dict]:
+        """Rows in the order they deserve registry lookups: free now or next to drop first, best first within each."""
+        first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
+        return sorted(rows, key=lambda r: (max(r.get("drop_day") or "", first), -r["score"]))
 
     async def check(self, rows: list[dict], limit: int) -> None:
         """Ask the registry about the best `limit` rows, a few at a time."""
@@ -269,7 +289,10 @@ class DropListService:
                     r["status"] = res.get("status", r["status"])
                     bought += r["status"] == "secured"
         if cfg["watch_expiring"]:
+            # names of later days wait for their own day's run, so the watcher only follows what drops next
+            first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
             names = [r["domain"] for r in rows if r["kind"] == "expiring" and r["score"] >= cfg["watch_min"]
+                     and (r.get("drop_day") or "") <= first
                      and r["status"] not in ("taken", "available")]
             have = {w["domain"] for w in self.db.q("SELECT domain FROM watches")}
             names = [d for d in names if d not in have]  # never change a watch you set up yourself
@@ -350,20 +373,18 @@ class DropListService:
                 report.append({"name": name, "ok": True, "names": len(got), "kind": kind})
             if not names:
                 raise ValueError("no names in any list" + ("" if imported else ": check the sources"))
-            res = await asyncio.to_thread(self._score, names, cfg)
+            res = await asyncio.to_thread(self._score, names, cfg, order)
             rows = res["rows"]
-            for r in rows:
-                if r["domain"] in order:
-                    r["drop_day"], r["drop_order"] = order[r["domain"]]
-            await self.check(rows, cfg["check_top"])
+            soonest = self._soonest(rows)
+            await self.check(soonest, cfg["check_top"])
             # other extensions of the same name: free and expiring names only, the rest are someone else's
-            await count_rows(self.rdap, [r for r in rows if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
+            await count_rows(self.rdap, [r for r in soonest if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
             bought, watched = await self._act(rows, cfg)
             followed = await self.follow_up()
             free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
             state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),
                          free=len(free), bought=bought, watched=watched, followed=followed, rows=rows, sources=report,
-                         imported=imported[2] if imported else None, auto_min=self.auto_min(), message="")
+                         days=res["days"], imported=imported[2] if imported else None, auto_min=self.auto_min(), message="")
             if cfg["email"] and rows and (imported or not again or not before.get("ok")):  # a retry does not mail twice
                 await self.notifier.send("daily_list", *self._email(state, cfg))
             log.info("daily drops: scored %s names, kept %s, %s free to register", res["total"], len(rows), len(free))
@@ -371,7 +392,8 @@ class DropListService:
             log.exception("daily drops failed")
             old = self.db.setting("droplists_state") or {}
             state.update(ok=False, finished=now_iso(), message=f"{type(e).__name__}: {e}"[:300],
-                         rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"))
+                         rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"),
+                         days=old.get("days"))
         finally:
             self.running = False
         self.db.set_setting("droplists_state", state)
@@ -389,10 +411,13 @@ class DropListService:
             lines.append(f"... and {len(free) - 100} more in the app.")
         if state.get("bought"):
             lines += ["", f"{state['bought']} scored {state.get('auto_min', 95):g}+ and were registered for you."]
-        if soon:
-            lines += ["", "Expiring soon (not free yet):"]
-            lines += [f"{r['score']:>3} {r['grade']:<2}  {r['domain']}"
-                      + (f"  drops {r['drop'][:10]}" if r.get("drop") else "") for r in soon[:30]]
+        by_day: dict[str, list[dict]] = {}
+        for r in soon:
+            by_day.setdefault(r.get("drop_day") or (r.get("drop") or "")[:10], []).append(r)
+        for day in sorted(by_day, key=lambda d: d or "9"):
+            lines += ["", f"Dropping {datetime.fromisoformat(day):%a %d %b %Y}:" if day
+                      else "Expiring, drop day not known yet:"]
+            lines += [f"{r['score']:>3} {r['grade']:<2}  {r['domain']}" for r in by_day[day][:20]]
         if state.get("watched"):
             lines += ["", f"{state['watched']} expiring names were added to Auto-register to email you when they drop."]
         lines += ["", "Free names can be taken by anyone at any moment: register the ones you want soon."]
