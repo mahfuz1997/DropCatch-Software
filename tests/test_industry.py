@@ -10,9 +10,9 @@ def hits(domain, **kw):
     return s, {r["id"]: r["points"] for r in s.factors}
 
 
-def test_the_catalogue_has_exactly_333_parameters():
+def test_the_catalogue_has_exactly_666_parameters():
     ids = [f.id for f in FACTORS]
-    assert len(ids) == len(set(ids)) == 333
+    assert len(ids) == len(set(ids)) == 666
 
 
 def test_name_history_remembers_closeouts_cycles_drops_and_growth(db):

@@ -1,7 +1,7 @@
 """Score very large lists (a day's drops: up to a million names) in batches, on every CPU core.
 
 Each worker process loads the word tables once, scores batches of names and sends back only the
-short result (domain, score, grade, type, words, verdict). The full 120-factor breakdown is not
+short result (domain, score, grade, type, words, verdict). The full breakdown is not
 kept for bulk lists: the app recomputes it in a millisecond when you open a name.
 """
 from __future__ import annotations

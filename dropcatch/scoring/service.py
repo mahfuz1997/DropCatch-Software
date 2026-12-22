@@ -163,7 +163,7 @@ class ScoreService:
         for f in FACTORS:
             items.append({"id": f.id, "category": f.category, "pillar": f.pillar, "name": f.name,
                           "description": f.description, "kind": f.kind, "points": f.points, "source": f.source,
-                          "weight": w.get(f.id, default_weight(f.id)), "enabled": en.get(f.id, True), "scored": f.fn is not None})
+                          "weight": w.get(f.id, default_weight(f.id)), "default": default_weight(f.id), "enabled": en.get(f.id, True), "scored": f.kind != "manual"})
         return {"factors": items, "pillars": {k: {"label": v[1], "max": v[0]} for k, v in PILLARS.items()},
                 "settings": self.settings()}
 

@@ -1,0 +1,829 @@
+{
+ "meaning": {
+  "images": {
+   "geometry": "angle arc axis circle contour cube grid helix hexagon matrix parallel pixel polygon prism pyramid radius sphere spiral square symmetry tangent triangle vector",
+   "energy": "amp charge current dynamic dynamo electric energy force kinetic magnet magnetic mighty power powerful reactor robust strength strong turbine vigor volt watt",
+   "sight": "eye focus glimpse lens look mirror optic optics panorama scope see sight spectacle view viewpoint visible vision vista visual",
+   "connection": "bind bond bridge connect connected connection integrate join junction knot link linked match meet merge mesh network nexus pair relay splice sync unite weave",
+   "mind": "brain clever cognitive genius idea ideas insight insights intellect knowledge logic mind reason smart think thought thoughts wisdom wise",
+   "signal": "alert antenna beacon broadcast frequency ping pulse radar signal sonar transmit wave waves",
+   "hive": "ant ants bee beehive bees butterfly cocoon cricket dragonfly firefly hive honeybee swarm",
+   "future": "ahead beyond forward frontier future horizon next tomorrow",
+   "light": "aurora beam bright candle daylight flare gleam glimmer glow halo illuminate lamp lantern light lucent lumen lumina luminous moonlight radiance radiant ray shimmer shine spark sunlight torch",
+   "open": "access door doorway entrance gate gateway key keys open portal reveal unlock unlocked window",
+   "shield": "armor bastion defender fortress guard guardian lock protect safe secure security sentinel sentry shield vault",
+   "flow": "cascade drift flow fluid flux glide pour ripple river stream surge swell tide torrent",
+   "trust": "assure credible faithful honest honesty integrity loyal loyalty promise reliable sincere true trust trusted truth",
+   "clarity": "clarity clean clear crisp crystal lucid plain pure purity transparency transparent",
+   "color": "amber azure black blue coral crimson cyan gray green grey indigo magenta orange pink purple red scarlet teal turquoise violet white yellow",
+   "fusion": "alloy blend fusion hybrid medley mix mosaic remix",
+   "seafaring": "anchor captain compass fleet harbor helm lighthouse mast navigator pilot port raft sail sailor ship vessel voyage voyager",
+   "myth": "achilles apollo ares artemis athena atlas freya griffin helios hera hercules hermes juno minerva odin olympus orion pandora pegasus phoenix prometheus thor titan trident zeus",
+   "beginning": "begin birth dawn debut first genesis initial kickoff launch origin start starter sunrise",
+   "growth": "bloom blossom bud cultivate evergreen flourish germinate grow growth harvest orchard ripen root roots sapling seed seeds sprout thrive vine",
+   "space": "astro celestial comet constellation cosmic cosmos eclipse galaxy jupiter lunar mars meteor moon nebula neptune nova orbit planet pluto satellite saturn sky star stars stellar supernova universe venus",
+   "speed": "accelerate agile blitz bolt dash fast instant nimble quick rapid rush snappy speedy sprint swift turbo velocity zip",
+   "foundation": "backbone base bedrock center core cornerstone foundation kernel keystone pillar",
+   "stack": "deck layer level rail rails shelf stack tier",
+   "edge": "accurate arrow blade edge exact keen needle pinpoint point precise precision razor sharp spike thorn",
+   "zero_one": "double dual one single triple zero",
+   "small": "bit bite byte crumb dot drop little micro mini mite nano petite pocket small spot tiny",
+   "human": "human humanity humankind humans people person",
+   "whole": "all always complete entire every everyone everything omni total united unity universal whole",
+   "amplifier": "hyper max mega meta multi poly proto super ultra",
+   "greek": "alpha beta delta epsilon gamma kappa lambda omega omicron sigma theta zeta",
+   "season": "autumn season solstice spring summer winter",
+   "vehicle": "bike cart cruiser engine jet motor plane rocket train truck van wagon",
+   "weather": "breeze cloud cyclone frost gale lightning mist monsoon rainbow snow storm thunder tornado wind",
+   "magic": "alchemy charm enchant enchanted fable fairy genie magic magical miracle potion spell unicorn",
+   "workspace": "bench board counter desk table workbench",
+   "instrument": "clock dial gauge gear gears lever map meter sensor switch wheel",
+   "loop": "cycle loop renew restore revolve ring rotate rotor",
+   "cute_animal": "bunny dolphin duck duckling frog hedgehog kitten koala lamb monkey otter panda penguin pony puppy rabbit squirrel turtle",
+   "container": "bag barrel basket bottle bowl box bucket chest crate cup jar pouch",
+   "science_particle": "atom atomic electron element ion isotope molecule neutron nucleus particle photon plasma proton quantum",
+   "stage": "act actor cinema encore premiere scene spotlight stage theater",
+   "upward": "above ascend ascent climber elevate high higher lift rise skyward up uplift upper upward",
+   "fruit": "apple apricot banana berry blackberry blueberry cherry citrus coconut fig grape kiwi lemon lime mango melon olive papaya peach pear pineapple plum raspberry strawberry",
+   "path": "avenue expedition journey lane odyssey passage path pathway quest road roadmap route trail trek",
+   "voice": "ask call chat listen message messenger say speak speech talk tell voice word words",
+   "champion": "champion goal medal trophy victor victory win winner"
+  },
+  "avoid": {
+   "overused_royal": "crown duke emperor empire imperial king kingdom kings knight majestic monarch noble prince princess queen queens regal royal sovereign throne",
+   "overused_luxury": "boutique chic couture deluxe elegance elegant elite exclusive glamour lux luxe luxurious luxury opulent posh premium prestige vip",
+   "kinship": "aunt auntie bro bros brother brothers dad daddy dads daughter father grandma grandpa granny husband mama mom mommy moms mother papa sis sister sisters son uncle wife",
+   "people_type": "boy boys chick chicks dude gal gals gentleman girl girls guy guys ladies lady man men teen teens woman women",
+   "religious": "angel angels bible bless blessed buddha catholic christ christian church faith god gods gospel grace heaven hindu holy islam jesus lord ministries ministry muslim pastor prayer temple worship",
+   "clothing_item": "apparel bags boot boots coat dress handbag hat hats jacket jeans shirt shirts shoe shoes sock socks"
+  },
+  "verbs": {
+   "give_verb": "bring deliver donate give grant offer provide send serve share",
+   "build_verb": "arch assemble block blocks brick bricks build builder built column construct frame scaffold tower"
+  },
+  "points": {
+   "geometry": 1.5,
+   "energy": 1,
+   "sight": 1.5,
+   "connection": 1.5,
+   "mind": 1.5,
+   "signal": 1.5,
+   "future": 1.5,
+   "light": 1.5,
+   "open": 1,
+   "shield": 1.5,
+   "flow": 1.5,
+   "color": 1,
+   "beginning": 1,
+   "foundation": 1,
+   "stack": 1.5,
+   "edge": 1.5,
+   "give_verb": 1,
+   "zero_one": 1.5,
+   "small": 1,
+   "season": 1,
+   "weather": 1,
+   "workspace": 1.5,
+   "build_verb": 0.5,
+   "overused_royal": -1,
+   "overused_luxury": -1,
+   "kinship": -1,
+   "people_type": -1,
+   "religious": -1,
+   "clothing_item": -0.5
+  }
+ },
+ "sectors": {
+  "dental": {
+   "strong": "dental dentist dentists dentistry orthodontic orthodontics orthodontist braces aligner aligners invisalign veneers implant implants denture dentures endodontics periodontics pediatricdentist oralsurgery rootcanal toothache whitening",
+   "weak": "smile smiles tooth teeth gum gums molar crown bite floss enamel",
+   "points": 2.0
+  },
+  "medspa": {
+   "strong": "medspa aesthetics aesthetic botox filler fillers injectables microneedling liposuction facelift rhinoplasty cosmetic cosmetics plasticsurgery laser lasers coolsculpting dermal peel peels hydrafacial tattooremoval laserhair bodycontouring rejuvenation rejuvenate tummytuck hairtransplant hairrestoration",
+   "weak": "glow contour sculpt youth ageless facial facials",
+   "points": 0
+  },
+  "weightloss": {
+   "strong": "weightloss slim slimming glp1 metabolic obesity bariatric calorie calories fatloss appetite glucose bloodsugar keto semaglutide tirzepatide peptide peptides loseweight insulin diabetes diabetic dietitian",
+   "weak": "weight fat diet scale body metabolism lean",
+   "points": 1.0
+  },
+  "mentalhealth": {
+   "strong": "mentalhealth counseling counselor counselors therapist therapists psychology psychologist psychiatry psychiatrist anxiety depression adhd autism trauma ptsd neurofeedback behavioral psychotherapy bipolar burnout grief selfcare emdr",
+   "weak": "mind mindful calm therapy stress mental talk",
+   "points": 0.5
+  },
+  "addiction": {
+   "strong": "rehab rehabs detox sober sobriety addiction addictions alcoholism opioid suboxone methadone soberliving relapse substanceabuse drugrehab alcoholrehab recoverycenter treatmentcenter",
+   "weak": "treatment recover clean habit recovery intervention",
+   "points": 0.5
+  },
+  "seniorcare": {
+   "strong": "seniorcare eldercare elder elders senior seniors assistedliving homecare hospice caregiver caregivers caregiving memorycare dementia alzheimers nursinghome medicare medigap retirementhome aginginplace palliative geriatric homehealth stairlift walkin mobilityaid incontinence",
+   "weak": "aging retirement mobility companion nursing",
+   "points": 1.0
+  },
+  "physio": {
+   "strong": "chiro chiropractic chiropractor chiropractors physicaltherapy physio physiotherapy orthopedic orthopedics spine spinal backpain jointpain kneepain neckpain painrelief sciatica acupuncture massage massages rehabilitation osteopath podiatry podiatrist sportsmedicine posture arthritis",
+   "weak": "back joint knee neck pain motion foot",
+   "points": 0
+  },
+  "eyeear": {
+   "strong": "optical optics optometry optometrist eyecare eyewear eyeglasses sunglasses glasses lasik cataract ophthalmology contactlenses hearing hearingaid hearingaids audiology audiologist tinnitus glaucoma eyelid spectacles",
+   "weak": "eye eyes vision sight ear ears lens lenses",
+   "points": 0.5
+  },
+  "womenshealth": {
+   "strong": "fertility ivf pregnancy pregnant prenatal maternity postpartum menopause midwife midwives doula doulas obgyn gynecology ovulation birthing breastfeeding lactation surrogacy surrogate womenshealth hormone hormones pcos perimenopause femtech eggfreezing",
+   "weak": "mother cycle womb expecting bump birth period periods",
+   "points": 0.5
+  },
+  "longevity": {
+   "strong": "longevity biohack biohacking biohacker lifespan healthspan antiaging agingwell immortal cryo cryotherapy coldplunge redlight redlighttherapy sauna saunas ivtherapy testosterone collagen mitochondria nootropic nootropics hyperbaric telomere stemcell stemcells regenerative bloodtest biomarker biomarkers",
+   "weak": "plunge vitality ageless recovery",
+   "points": 0.5
+  },
+  "sleep": {
+   "strong": "sleep sleeping mattress mattresses pillow pillows bedding insomnia apnea sleepapnea snoring snore melatonin duvet duvets blanket blankets bedsheets linens cpap naps",
+   "weak": "nap bed beds dream night rest sleeper",
+   "points": 2.0
+  },
+  "supplements": {
+   "strong": "supplement supplements vitamin vitamins creatine probiotic probiotics protein magnesium collagen electrolyte electrolytes nutraceutical nutraceuticals nutrition nutritional ashwagandha turmeric multivitamin preworkout prebiotic minerals mineral zinc amino elderberry adaptogen adaptogens gummies herbal herbals",
+   "weak": "pill dose herb herbs root boost mushrooms",
+   "points": 0
+  },
+  "biotech": {
+   "strong": "biotech bio biosciences bioscience genomics genomic genetics genetic gene genes therapeutics biologics biopharma pharma dna rna mrna crispr proteomics antibody antibodies enzyme molecular peptide microbiome oncology immunology vaccine vaccines biomedical lifesciences pathology",
+   "weak": "lab labs science sciences helix clinical cell cells protein proteins molecule",
+   "points": 2.5
+  },
+  "meddevice": {
+   "strong": "medicalsupply medicaldevice medicaldevices medtech scrubs stethoscope wheelchair wheelchairs prosthetic prosthetics orthotics catheter syringe syringes ultrasound mri xray radiology imaging diagnostic diagnostics surgical sterile ventilator defibrillator bandage monitor monitors thermometer hospitalbed gloves",
+   "weak": "medical device scan test kit",
+   "points": 1.5
+  },
+  "medpractice": {
+   "strong": "clinic clinics physician physicians doctor doctors urgentcare primarycare familymedicine dermatology dermatologist cardiology cardiologist urology urologist neurology neurologist pediatrics pediatric pediatrician surgeon surgeons surgery surgical oncologist allergy asthma gastro pulmonary rheumatology veins vascular nephrology",
+   "weak": "care medical medicine health patient vein kidney heart concierge",
+   "points": 2.5
+  },
+  "cannabis": {
+   "strong": "cannabis cbd hemp marijuana weed dispensary dispensaries thc edibles ganja kush prerolls preroll terpenes delta8 indica sativa cannabinoid budtender vape vapes vaping vaporizer growroom",
+   "weak": "bud buds leaf green joint high grow",
+   "points": 0
+  },
+  "lending": {
+   "strong": "loan loans lender lenders lending microloan payday personalloan studentloan businessloan sbaloan factoring refinance refi installment creditline microfinance borrow borrower borrowers underwriting creditrepair debtrelief consolidation bridgeloan autoloan titleloan workingcapital merchantcash cashadvance",
+   "weak": "credit debt cash advance funding",
+   "points": 0
+  },
+  "mortgage": {
+   "strong": "mortgage mortgages homeloan homeloans heloc homeequity reversemortgage downpayment escrow titlecompany closingcosts homebuyer homebuyers firsthome preapproval refinance refi foreclosure foreclosures appraisal appraisals appraiser valoan fhaloan",
+   "weak": "equity rate rates closing title",
+   "points": 1.0
+  },
+  "wealth": {
+   "strong": "wealth advisor advisors adviser advisers advisory financial finance finances invest investing investor investors investment investments portfolio annuity annuities retirement retire pension ira dividend dividends familyoffice moneymanager assetmanagement stockmarket etf bonds treasury fiduciary",
+   "weak": "asset assets money equity stock stocks legacy",
+   "points": 0
+  },
+  "privatecapital": {
+   "strong": "capital fund funds ventures venture equity holdings privateequity venturecapital hedgefund syndicate acquisition acquisitions buyout seedfund investments secondaries endowment",
+   "weak": "asset growth seed invest group partners angel angels",
+   "points": 2.5
+  },
+  "taxaccounting": {
+   "strong": "tax taxes accounting accountant accountants bookkeeping bookkeeper cpa cpas payroll audit audits auditor auditors taxprep taxreturn taxrelief irs ledger ledgers invoicing invoice invoices taxpayer taxpayers cfo fractionalcfo bookkeepers taxcredit",
+   "weak": "books filing return returns balance",
+   "points": 0
+  },
+  "payments": {
+   "strong": "pay payment payments payroll payout payouts billing checkout merchant merchants fintech remit remittance neobank bank banking invoice banker prepaid debit transact transaction transactions paywall payable payables receivables cardless",
+   "weak": "card cards cash transfer swipe tip paid wallet wallets pos tap",
+   "points": 2.5
+  },
+  "insurance": {
+   "strong": "insurance insure insured insurer insurers insurtech coverage underwriter underwriters carinsurance homeinsurance lifeinsurance petinsurance healthinsurance autoinsurance renters workerscomp deductible annuity medigap medicare finalexpense surety bonding actuary policyholder reinsurance warranties",
+   "weak": "policy cover claim claims agent agents plan protect quote liability premium warranty",
+   "points": 0
+  },
+  "digitalassets": {
+   "strong": "stablecoin stablecoins custody tokenize tokenized tokenization onchain digitalassets blockchain ledger staking validator validators rollup cryptobank bitcoin btc",
+   "weak": "chain block node vault mint coin token crypto exchange treasury settlement oracle wallet",
+   "points": 0
+  },
+  "injurylaw": {
+   "strong": "injury injuries injurylawyer injurylaw accident accidents caraccident truckaccident malpractice wrongfuldeath slipandfall masstort classaction lawsuit lawsuits settlement settlements compensation whiplash mesothelioma asbestos negligence workerscomp personalinjury litigation plaintiff",
+   "weak": "claim claims crash victim justice",
+   "points": 0
+  },
+  "familylaw": {
+   "strong": "divorce divorces immigration immigrant visa visas greencard citizenship probate wills trusts estateplanning prenup bankruptcy dui dwi bail bailbonds criminaldefense eviction notary mediation mediator arbitration adoption alimony attorney attorneys lawyer lawyers paralegal lawfirm legal law counsel",
+   "weak": "estate trust court defense defend family will custody bond bonds",
+   "points": 0
+  },
+  "patentlaw": {
+   "strong": "patent patents trademark trademarks copyright intellectualproperty incorporate incorporation contracts contract esign esignature legaltech ediscovery licensing registeredagent franchise franchising corporatelaw deposition courtreporting",
+   "weak": "deed clause sign agreement brief",
+   "points": 0
+  },
+  "realtors": {
+   "strong": "realty realtor realtors realestate homesforsale houses housing homes homebuyers homeseller propertysale openhouse forsale mls brokerage househunting newhomes homefinder houseflipping webuyhouses sellmyhouse luxuryhomes townhomes townhouse townhouses condo condos",
+   "weak": "home house property properties estate estates living residence residences listing listings",
+   "points": 1.0
+  },
+  "proprental": {
+   "strong": "rental rentals rent rents renter renters landlord landlords tenant tenants lease leases leasing apartment apartments propertymanagement propertymanager sublet roommate roommates coliving studentliving studenthousing airbnb vacationrental vacationrentals shortterm multifamily hoa letting lettings subletting",
+   "weak": "unit units flat flats stay room rooms suite suites",
+   "points": 1.5
+  },
+  "commercialre": {
+   "strong": "officespace coworking warehouse warehouses warehousing industrialpark commercialproperty commercialrealestate landforsale acreage acres propertydevelopment storefront retailspace cowork workspace workspaces realestatefund selfstorage datacenter datacenters zoning",
+   "weak": "office offices land lot lots tower plaza industrial development developments developer developers parcel",
+   "points": 0
+  },
+  "exterior": {
+   "strong": "roofing roof roofs roofer roofers siding gutter gutters windows chimney decks decking fence fences fencing garagedoor garagedoors driveway driveways stucco shingles skylights patio patios awning awnings pergola pergolas sunroom sunrooms carport masonry metalroof exteriors",
+   "weak": "door doors concrete paving paver pavers brick porch gate gates window deck skylight",
+   "points": 2.5
+  },
+  "mechanical": {
+   "strong": "plumbing plumber plumbers hvac heating cooling furnace boiler boilers aircon airconditioning airconditioner heatpump heatpumps electrician electricians drain drains sewer septic waterheater waterheaters ductwork generator generators rewiring thermostat refrigeration pipefitting electrical radiator wiring",
+   "weak": "air heat duct pipe pipes electric leak",
+   "points": 1.0
+  },
+  "remodel": {
+   "strong": "remodel remodeling remodelers renovation renovations renovate cabinet cabinets cabinetry countertop countertops flooring floors hardwood tile tiles tiling drywall carpentry carpenter carpenters basements bathroom bathrooms kitchens homeimprovement painter painters painting carpet carpets backsplash vanities shower showers bathtub millwork staircase",
+   "weak": "kitchen bath floor paint wall walls closet closets basement vanity",
+   "points": 0
+  },
+  "landscape": {
+   "strong": "landscaping landscape landscapes landscaper landscapers lawn lawns lawncare turf mowing mower mowers irrigation sprinkler sprinklers treeservice treeremoval arborist stumpremoval hardscape hardscaping poolservice poolbuilder poolbuilders gardening gardener gardeners snowremoval hottub hottubs mulch artificialgrass nursery",
+   "weak": "garden gardens yard tree trees pool pools grass outdoor",
+   "points": 0
+  },
+  "cleaning": {
+   "strong": "cleaning cleaner cleaners maid maids janitorial housekeeping laundry laundromat drycleaning pressurewashing powerwashing carpetcleaning windowcleaning housecleaning officecleaning sanitizing disinfecting disinfection dustfree spotless scrub detergent softwash powerwash",
+   "weak": "clean wash shine dust mop tidy sparkle fresh",
+   "points": 0
+  },
+  "movingstorage": {
+   "strong": "movers mover relocation relocate selfstorage storageunit storageunits junkremoval junk hauling hauler haulers dumpster dumpsters dumpsterrental movingcompany unpacking ministorage removals movinghelp portablestorage",
+   "weak": "move box boxes haul truck unit moving storage packers packing",
+   "points": 0
+  },
+  "restoration": {
+   "strong": "restoration waterdamage firedamage moldremoval floodrepair waterproofing remediation asbestosremoval radon pest pests pestcontrol termite termites exterminator exterminators bedbug bedbugs rodent rodents wildliferemoval sewage leakdetection foundationrepair crawlspace",
+   "weak": "damage bug bugs fire water mold flood mosquito foundation",
+   "points": 1.0
+  },
+  "homesecurity": {
+   "strong": "locksmith locksmiths alarm alarms cctv surveillance homesecurity securitycamera securitycameras doorbell smarthome homeautomation smartlock smartlocks safes burglar intercom accesscontrol keyless deadbolt videodoorbell hometheater securityguard securityguards patrol bodyguard",
+   "weak": "lock locks camera cameras security guard safe",
+   "points": 0
+  },
+  "furniture": {
+   "strong": "furniture sofa sofas couch couches chair chairs desks lamp lamps lighting chandelier chandeliers rug rugs curtains curtain blinds decor homedecor interiors interiordesign bookshelf dresser wallpaper wallart candle candles nightstand recliner recliners cushions tableware cookware dinnerware",
+   "weak": "home light lights art interior shelf bench wall table tables desk shades vase",
+   "points": 1.0
+  },
+  "construction": {
+   "strong": "construction contractor contractors contracting builder builders homebuilder homebuilders generalcontractor excavation excavating demolition grading paving scaffolding scaffold surveying surveyor surveyors framing concrete asphalt civil steelbuilding prefab modularhomes tinyhomes tinyhome barndominium architect architects architecture",
+   "weak": "build site project structure structures works building buildings infrastructure",
+   "points": 0
+  },
+  "heavyequip": {
+   "strong": "excavator excavators forklift forklifts tractor tractors bulldozer backhoe skidsteer loader loaders machinery heavyequipment equipmentrental equipment aeriallift boomlift scissorlift compressor compressors trailer trailers hydraulic hydraulics conveyor conveyors welder trencher usedequipment toolrental generator",
+   "weak": "lift rig dozer dump hoist crane cranes machine machines attachments",
+   "points": 0
+  },
+  "materials": {
+   "strong": "steel aluminum lumber timber plywood concrete cement brick bricks granite marble quartz rubber plastic plastics polymer polymers resin resins copper brass bronze titanium carbon graphite ceramic ceramics fiberglass foam epoxy vinyl acrylic leather textile textiles fabric fabrics metal metals alloy alloys nickel lithium cobalt insulation adhesive adhesives coatings",
+   "weak": "wood iron silver paper clay wool cotton sand glass stone",
+   "points": 0
+  },
+  "tools": {
+   "strong": "tool tools hardware drill drills wrench wrenches hammer hammers chainsaw chainsaws screwdriver ladder ladders grinder grinders sander toolbox workbench welding welder welders powertools fastener fasteners screws caliper clamp clamps lathe drillbit sandpaper flashlight flashlights",
+   "weak": "kit bench blade blades gear bit bits saw saws socket sockets bolts nails router vise",
+   "points": 1.0
+  },
+  "cardealers": {
+   "strong": "cars car usedcars carsales dealership dealerships dealer dealers autosales autogroup automotive motors sellmycar cashforcars carfinder suv suvs sedan luxurycars classiccars exoticcars carbuyer carbuying carlease leasing preowned supercar supercars vehicle vehicles carauction carhistory",
+   "weak": "motor drive lot wheels autos auto",
+   "points": 0
+  },
+  "autorepair": {
+   "strong": "autorepair autobody bodyshop collision mechanic mechanics oilchange tire tires brake brakes transmission transmissions muffler mufflers windshield autoglass detailing cardetailing carwash carwashes autoparts carparts towing tow towtruck alignment radiator tint tinting windowtint carwrap autocare smogcheck turbo exhaust suspension",
+   "weak": "garage wash parts wrap repair engine rim rims",
+   "points": 0
+  },
+  "evcharging": {
+   "strong": "ev evcharging evcharger evchargers electriccar electriccars electricvehicle charger chargers charging chargingstation supercharge ebike ebikes escooter escooters emobility batterypack robotaxi micromobility fastcharge hypercar electricbike electricbikes",
+   "weak": "charge battery volt volts plug amp watt watts",
+   "points": 0
+  },
+  "trucking": {
+   "strong": "trucking trucker truckers freight freightbroker haulage hauling truckload flatbed semitruck semitrucks truckdriver truckdrivers truckstop dispatch dispatcher dispatchers cdl carrier carriers fleet fleets fleetmanagement drayage tanker intermodal railfreight hotshot truckdispatch loadboard",
+   "weak": "truck trucks load loads cargo haul road",
+   "points": 0
+  },
+  "logistics": {
+   "strong": "logistics shipping shipment shipments shipper shippers fulfillment supplychain delivery deliveries courier couriers lastmile parcel parcels warehouse warehousing customsbroker freightforwarder forwarder forwarding importexport import imports procurement inventory pallet pallets container containers crossdock distribution distributor distributors 3pl tracking",
+   "weak": "ship cargo port dock track transport customs export exports",
+   "points": 0
+  },
+  "aviation": {
+   "strong": "aviation aircraft airplanes privatejet privatejets jet jets jetcharter aircharter helicopter helicopters flightschool pilot pilots hangars airline airlines evtol airtaxi avionics aerospace aerial aero skydiving jetcard flighttraining cockpit airport airports turboprop",
+   "weak": "charter flight flights wing wings fly air sky airplane hangar runway",
+   "points": 1.5
+  },
+  "marine": {
+   "strong": "boat boats boating yacht yachts yachting marina marinas sailing sailboat sailboats marine pontoon pontoons jetski jetskis kayak kayaks canoe canoes boatrental boatrentals yachtcharter boatsales outboard catamaran mooring boatyard shipyard sailor sailors nautical watercraft paddleboard paddleboards",
+   "weak": "sail charter dock harbor anchor captain",
+   "points": 1.0
+  },
+  "powersports": {
+   "strong": "rv rvs rvrental rvpark rvparks camper campers campervan campervans motorhome motorhomes motorcycle motorcycles motorbike motorbikes atv atvs utv utvs offroad powersports dirtbike dirtbikes snowmobile vanlife golfcart golfcarts trailers overland overlanding moto scooter scooters choppers sidebyside quad",
+   "weak": "rider riders jeep bike bikes van vans trail",
+   "points": 0.5
+  },
+  "solarstorage": {
+   "strong": "solar solarpanel solarpanels solarenergy solarpower photovoltaic inverter inverters powerwall energystorage homebattery offgrid microgrid microgrids netmetering solarinstaller solarroof windpower turbine turbines windfarm renewable renewables solarfarm batterystorage",
+   "weak": "sun panel panels battery batteries power energy wind",
+   "points": 2.0
+  },
+  "oilgas": {
+   "strong": "oilfield oilandgas oilgas petroleum drilling pipeline pipelines propane diesel gasoline refinery refineries crude naturalgas lng wellhead fracking petro petrochemical lubricant lubricants fuel fuels fueldelivery gasstation gasstations upstream downstream offshore mineralrights royalties biodiesel",
+   "weak": "oil gas well wells rig",
+   "points": 0
+  },
+  "powergrid": {
+   "strong": "nuclear fusion fission reactor reactors hydrogen uranium geothermal powerplant electricity megawatt gigawatt terawatt substation smartgrid powergrid hydropower hydro tidal thorium smr electrification transmission demandresponse kilowatt baseload",
+   "weak": "power energy atomic atom volt current grid transformer transformers utility utilities",
+   "points": 0
+  },
+  "climate": {
+   "strong": "carbon climate decarbonize decarbonization netzero emissions sustainability sustainable esg carboncredit carboncredits carboncapture reforestation biodiversity regenerative greentech cleantech climatetech biochar circulareconomy lowcarbon zerowaste compostable renewable biofuel",
+   "weak": "earth green planet footprint forest offset offsets",
+   "points": 1
+  },
+  "water": {
+   "strong": "water waterfilter waterfilters filtration purifier purifiers watertreatment wastewater desalination hydration purewater springwater bottledwater alkaline alkalinewater watersoftener softener reverseosmosis hydroponics hydroponic stormwater pump pumps welldrilling aquifer aqua",
+   "weak": "filter filters pure spring drink",
+   "points": 0.5
+  },
+  "waste": {
+   "strong": "waste recycling recycle recycler recyclers recycled scrap scrapmetal trash garbage landfill compost composting junkyard junk ewaste wastemanagement dumpster dumpsters rubbish hazmat hazardouswaste shredding salvage skiphire reuse refurbished refurb upcycle upcycled",
+   "weak": "bin bins metal skip dispose",
+   "points": 0.5
+  },
+  "cyber": {
+   "strong": "cyber cybersecurity infosec firewall encryption encrypt encrypted malware ransomware phishing pentest pentesting zerotrust threatintel siem vpn antivirus endpoint appsec devsecops vulnerability incidentresponse authentication passwordless password passwords datasecurity cloudsecurity privacy",
+   "weak": "secure security shield sentinel guard breach key vault threat threats hacker hackers identity",
+   "points": 0
+  },
+  "devtools": {
+   "strong": "api apis sdk database databases devops kubernetes serverless opensource backend frontend fullstack lowcode nocode webhook webhooks debug debugger debugging compiler developer developers programmer programming python javascript typescript postgres sql query observability dataops datapipeline docker linux github coder coders codebase analytics dataset datasets",
+   "weak": "code data deploy dev cloud stack log logs script repo repos sandbox",
+   "points": 2.0
+  },
+  "aiinfra": {
+   "strong": "gpu gpus inference llm llms neural neuralnet deeplearning machinelearning genai generativeai foundationmodel finetune finetuning embedding embeddings vectordb prompt prompts promptengineering reasoning multimodal synthetic syntheticdata compute hypercompute supercomputer supercomputing tensor superintelligence guardrails copilot chatbot chatbots datalabeling voiceai",
+   "weak": "model models vector token tokens cluster train latent",
+   "points": 2.5
+  },
+  "chips": {
+   "strong": "semiconductor semiconductors silicon microchip microchips chipmaker photonics photonic wafer wafers fpga asic circuit circuits circuitboard pcb pcbs transistor transistors microcontroller sensor sensors electronics optoelectronics lidar laser lasers oscillator capacitor connector connectors diode firmware",
+   "weak": "chip chips signal signals optic board embedded led leds",
+   "points": 1.5
+  },
+  "quantum": {
+   "strong": "quantum qubit qubits quantumcomputing quantumai cryogenic cryogenics superconductor superconducting superconductors entanglement postquantum quantumsafe photon photons annealing metrology physics cryptography cryptographic deeptech nanotech nanotechnology nanomaterials metamaterials graphene",
+   "weak": "nano entangled atomic spin particle",
+   "points": 1.5
+  },
+  "robotics": {
+   "strong": "robot robots robotic robotics humanoid humanoids cobot cobots exoskeleton automaton actuator actuators mechatronics gripper grippers roboticarm autonomous autonomy physicalai droid droids warehouserobot robotaxi servo servos teleoperation androids machinevision",
+   "weak": "android arm automate automation motion mech embodied",
+   "points": 2.5
+  },
+  "drones": {
+   "strong": "drone drones uav uavs unmanned quadcopter quadcopters dronepilot dronepilots droneshow dronephotography counterdrone dronedelivery aerialphotography aerialsurvey dronemapping hexacopter multirotor droneservice droneservices",
+   "weak": "aerial mapping survey copter rotor swarm",
+   "points": 0
+  },
+  "defence": {
+   "strong": "defense defence military tactical warfare missile missiles munitions radar armor armored hypersonic warfighter navy naval battlefield veteran veterans homeland ballistic counterterrorism defensetech dualuse sonar deterrence airforce marines",
+   "weak": "shield command combat strike force ops army intelligence reconnaissance stealth sentry",
+   "points": 1.5
+  },
+  "space": {
+   "strong": "satellite satellites orbit orbital rocket rockets launchpad spacecraft spaceflight lunar astro astronaut astronauts astronomy cosmos interstellar payload cubesat spaceport aerospace galactic asteroid spacetech telescope telescopes groundstation propulsion martian earthobservation",
+   "weak": "space launch star stars zero gravity moon mars cosmic starship galaxy",
+   "points": 0
+  },
+  "manufacturing": {
+   "strong": "manufacturing manufacturer manufacturers machining cnc fabrication fabricator fabricators sheetmetal injectionmolding molding moulding casting castings forging tooling metalwork metalworks stamping prototyping prototype prototypes 3dprinting 3dprinter additive assembly factory factories industrial industries extrusion powdercoating anodizing galvanizing machineshop lasercutting packaging plating",
+   "weak": "mill forge foundry shop maker plant press print",
+   "points": 1.0
+  },
+  "industrialparts": {
+   "strong": "valve valves pump pumps bearing bearings gasket gaskets hydraulic hydraulics pneumatic pneumatics gearbox gearboxes compressor compressors nozzle nozzles flange flanges coupling couplings bushing fitting fittings hose hoses actuator actuators solenoid seal seals spring filter pipe pipes piping boiler heatexchanger switchgear",
+   "weak": "gear gears belt belts shaft tube tubes motor motors springs filters casters rollers",
+   "points": 0
+  },
+  "telecom": {
+   "strong": "telecom telecoms broadband wifi fiber fiberoptic fiberoptics voip 5g 6g simcard esim esims iot wireless ethernet internetprovider hotspot satellitephone cellular cellphone cellphones smartphone smartphones telephony callcenter callcenters pbx roaming antenna antennas router routers sms",
+   "weak": "network phone phones signal call calls mobile connect sim texting mesh",
+   "points": 0
+  },
+  "itservices": {
+   "strong": "itsupport msp managedit managedservices helpdesk techsupport computerrepair itservices datarecovery cloudmigration sysadmin backups softwaredevelopment webdevelopment webdesign appdevelopment systemsintegration laptop laptops printerrepair phonerepair saas software crm erp servers ticketing networking digitaltransformation",
+   "weak": "tech systems system support server cloud network it computer computers backup",
+   "points": 1.5
+  },
+  "coffee": {
+   "strong": "coffee coffees espresso latte lattes cappuccino barista baristas roast roaster roasters roastery coffeehouse coffeeshop coffeebeans coldbrew matcha tea teas teahouse chai boba bubbletea teashop teapot cafe cafes kombucha mocha java yerba yerbamate",
+   "weak": "bean beans brew brews mug cup cups grind pour",
+   "points": 1.5
+  },
+  "restaurants": {
+   "strong": "restaurant restaurants pizza pizzeria burger burgers taco tacos sushi ramen bbq barbecue steakhouse steak diner bistro trattoria tapas noodle noodles curry kebab falafel taqueria seafood sandwich sandwiches deli foodtruck foodtrucks takeout dimsum dumpling dumplings gyro burrito burritos grill eatery catering caterer",
+   "weak": "kitchen table bar chef dine dining eat eats wings chicken",
+   "points": 1.0
+  },
+  "bakery": {
+   "strong": "bakery bakeries bakers bake bread breads cake cakes cupcake cupcakes cookie cookies pastry pastries donut donuts doughnut doughnuts chocolate chocolates candy candies dessert desserts gelato icecream brownie brownies macaron macarons snack snacks popcorn pretzel pretzels bagel bagels waffle waffles pancake pancakes pie pies cheesecake sweets croissant sourdough",
+   "weak": "sweet sugar crumb honey flour treat treats baker baked",
+   "points": 0.5
+  },
+  "alcohol": {
+   "strong": "wine wines winery wineries vineyard vineyards beer beers brewery breweries brewing brewpub craftbeer distillery distilleries distilling whiskey whisky bourbon vodka gin rum tequila mezcal cocktail cocktails mixology champagne liquor liquors sommelier taproom cider mead sake winebar cellar cellars wineclub",
+   "weak": "bar pub barrel spirits spirit vine tasting",
+   "points": 0.5
+  },
+  "healthyfood": {
+   "strong": "organic organics vegan vegans vegetarian plantbased glutenfree dairyfree sugarfree lowcarb superfood superfoods wholefood wholefoods smoothie smoothies juicery juices coldpressed granola oatmilk almondmilk tofu tempeh kefir hummus quinoa acai paleo macros fermented babyfood proteinbar proteinbars mealprep healthyeating healthyfood",
+   "weak": "juice salad raw natural fresh nut nuts seed seeds",
+   "points": 0.5
+  },
+  "grocery": {
+   "strong": "grocery groceries grocer grocers butcher butchers beef pork meat meats lamb poultry sausage sausages cheese cheeses egg eggs farmfresh farmtotable produce spice spices sauce sauces hotsauce oliveoil honey jam pickles pasta rice salsa seasoning seasonings fruit fruits vegetable vegetables foodie gourmet mealkit mealkits fishmarket condiments jerky",
+   "weak": "food foods farm market pantry basket",
+   "points": 0
+  },
+  "beverages": {
+   "strong": "beverage beverages soda sodas drink drinks energydrink energydrinks lemonade seltzer seltzers sparklingwater mocktail mocktails tonic tonics cola colas hydration juicebar kombucha smoothie elixir elixirs mocktailbar nonalcoholic alcoholfree zeroproof softdrinks sparkling electrolyte aguafresca slush milkshake milkshakes",
+   "weak": "sip fizz juice thirst thirsty bubbly pop",
+   "points": 0
+  },
+  "apparel": {
+   "strong": "clothing apparel clothes streetwear menswear womenswear sportswear activewear athleisure swimwear swimsuit swimsuits bikini bikinis lingerie underwear bra bras socks sock jeans denim hoodie hoodies tshirt tshirts shirt shirts dress dresses jacket jackets coat coats leggings hat hats caps scarf scarves uniform uniforms workwear outfit outfits blouse skirt pajamas sweater sweaters knitwear bodysuit",
+   "weak": "wear fashion style thread threads cotton closet boutique",
+   "points": 0.5
+  },
+  "footwear": {
+   "strong": "shoes shoe footwear sneaker sneakers boots sandals sandal loafers slippers handbag handbags purse purses backpack backpacks wallet wallets luggage suitcase suitcases totebag tote totes belts umbrella umbrellas kicks cleats insoles gloves keychain keychains sneakerhead",
+   "weak": "bag bags sole soles leather lace laces case boot heels",
+   "points": 0
+  },
+  "jewelry": {
+   "strong": "jewelry jewellery jeweler jewelers jewels jewel diamond diamonds engagementring engagementrings necklace necklaces bracelet bracelets earring earrings gemstone gemstones gems gem pearl pearls sapphire sapphires emeralds turquoise pendant pendants wristwatch goldsmith labgrown moissanite bullion luxurywatches",
+   "weak": "gold silver watch watches charm charms carat karat ring rings ruby emerald opal amethyst",
+   "points": 0
+  },
+  "skincare": {
+   "strong": "skincare makeup cosmetics lipstick mascara serum serums moisturizer moisturizers sunscreen cleanser cleansers retinol acne lotion lotions eyeliner eyeshadow foundationmakeup spf exfoliate exfoliator facemask facemasks lipgloss kbeauty naturalbeauty cleanbeauty beautybox eczema psoriasis rosacea wrinkle wrinkles bodybutter soap soaps beauty",
+   "weak": "skin face glow lip lips derma blush cream balm",
+   "points": 0
+  },
+  "hairbarber": {
+   "strong": "hair haircare hairsalon haircut haircuts hairstyle hairstyles hairstylist barber barbers barbershop barbershops shampoo shampoos conditioner wig wigs hairextensions extensions braids braiding dreadlocks locs beard beards beardoil shaving shave razor razors salon salons balayage blowout hairloss mustache curls curly keratin",
+   "weak": "curl trim comb cut cuts groom gent",
+   "points": 0
+  },
+  "nailslash": {
+   "strong": "nails nailsalon nailart nailpolish manicure manicures pedicure pedicures lash lashes eyelash eyelashes lashextensions brow brows eyebrow eyebrows microblading waxing wax tanning tattoo tattoos piercing piercings henna permanentmakeup beautysalon esthetician estheticians cosmetology",
+   "weak": "nail polish beauty ink spa tan sugaring threading",
+   "points": 0
+  },
+  "fragrance": {
+   "strong": "fragrance fragrances perfume perfumes perfumery cologne colognes parfum scent scents scented candle candles incense aromatherapy essentialoil essentialoils diffuser diffusers deodorant aroma aromas bathbomb bathbombs sandalwood potpourri airfreshener",
+   "weak": "mist vanilla lavender jasmine cedar oil oils musk",
+   "points": 0
+  },
+  "petproducts": {
+   "strong": "petfood dogfood catfood petsupplies petsupply petstore petshop petshops petproducts dogtreats dogtoys dogbed dogbeds dogcollar dogcollars leash leashes harness aquarium aquariums fishtank birdcage kibble cattoys catlitter litterbox pets petcare pettoys puppyfood rawfood petfoods petbox reptile reptiles",
+   "weak": "pet dog dogs cat cats puppy puppies kitten paw paws tail bark bone bones",
+   "points": 0
+  },
+  "petservices": {
+   "strong": "vet vets veterinary veterinarian veterinarians animalhospital petinsurance dogtraining dogtrainer dogtrainers doggrooming petgrooming grooming groomer groomers dogwalking dogwalker dogwalkers petsitting petsitter petsitters doggydaycare dogdaycare dogboarding kennel kennels petadoption petboarding puppytraining cattery breeder breeders dogpark",
+   "weak": "pet pets dog dogs animal animals canine puppy rescue",
+   "points": 0
+  },
+  "farming": {
+   "strong": "farming farmer farmers agriculture agricultural agri agro agtech agritech ranch ranches rancher livestock cattle cow cows goat goats sheep poultry chickens dairy grains wheat corn soybean soybeans crop crops fertilizer fertilizers greenhouse greenhouses tractor tractors homestead homesteading orchard beekeeping hydroponics seeds feedstore",
+   "weak": "farm farms acre acres barn field seed pig pigs grain harvest soil",
+   "points": 0
+  },
+  "equestrian": {
+   "strong": "horse horses equine equestrian equestrians pony ponies saddle saddles saddlery stallion stallions thoroughbred thoroughbreds horseback horsebackriding horseracing horseriding stables horsetrailer horsetrailers dressage farrier horsefeed horsetack jockey hoof",
+   "weak": "stable tack bridle rein barn rider mare foal rodeo polo",
+   "points": 0
+  },
+  "babygear": {
+   "strong": "baby babies newborn newborns infant infants toddler toddlers stroller strollers diaper diapers crib cribs babyclothes babyfood babyshower babygear babycare babynames carseat carseats pacifier swaddle bassinet onesie onesies nursery babymonitor breastpump formula teether highchair",
+   "weak": "bump cradle mama mom moms little tiny",
+   "points": 0
+  },
+  "toys": {
+   "strong": "toy toys toystore plush plushies plushie doll dolls dollhouse lego puzzle puzzles playground playgrounds playset playhouse trampoline trampolines stuffedanimals teddybear teddybears actionfigure actionfigures boardgame boardgames slime slimes bouncehouse bouncehouses inflatables fidget fidgets kidstoys remotecontrol buildingblocks",
+   "weak": "play teddy block blocks bounce game kids",
+   "points": 0
+  },
+  "childcare": {
+   "strong": "childcare daycare preschool preschools nanny nannies babysitter babysitters babysitting kindergarten montessori aupair earlylearning afterschool playgroup childrens childcarecenter summercamp summercamps kidscamp parenting playschool earlychildhood toddlers playdate playdates daycarecenter creche",
+   "weak": "child children kid kids tots nursery",
+   "points": 0
+  },
+  "testprep": {
+   "strong": "tutor tutors tutoring testprep examprep gmat lsat mcat ielts toefl exam exams homework homeworkhelp mathtutor onlinetutor onlinetutoring flashcards studyguide admissions collegeprep scholarship scholarships essays studyabroad phonics gcse",
+   "weak": "math study college grade grades school learn essay",
+   "points": 0
+  },
+  "trades_training": {
+   "strong": "bootcamp bootcamps certification certifications certificate certificates apprenticeship apprentice apprentices vocational tradeschool drivingschool driverseducation driversed driving cdltraining upskill upskilling reskill workforce flightschool culinaryschool cosmetologyschool nursingschool continuingeducation professionaldevelopment safetytraining cpr firstaid osha accreditation",
+   "weak": "training trainer course skill skills career academy certified licensing",
+   "points": 0
+  },
+  "elearning": {
+   "strong": "elearning edtech onlinecourse onlinecourses onlinelearning onlineclasses onlineschool homeschool homeschooling masterclass webinar webinars curriculum lms microlearning classroom classrooms course courses lesson lessons lecture lectures ebook academy academies learning educational learner teach teacher teachers teaching virtualclassroom codingforkids",
+   "weak": "learn class study skill campus school education learners",
+   "points": 0
+  },
+  "languages": {
+   "strong": "translation translations translate translator translators interpreter interpreters interpreting language languages languageschool learnenglish learnspanish englishschool bilingual multilingual polyglot vocabulary grammar fluent fluency localization subtitles linguist transcription",
+   "weak": "speak words tongue voice accent spanish english french german chinese japanese korean italian arabic portuguese",
+   "points": 0
+  },
+  "golf": {
+   "strong": "golf golfer golfers golfing golfclub golfclubs golfcourse golfcourses golfswing golfcart golfcarts golftrip golftrips golfball golfballs putter putters putting driverange fairway fairways birdie caddie caddy golfsimulator golflessons minigolf discgolf teetime teetimes",
+   "weak": "swing green greens links tee tees par bogey eagle",
+   "points": 2.0
+  },
+  "racket": {
+   "strong": "pickleball padel tennis paddle paddles racket rackets racquet racquets racquetball squash badminton pingpong tabletennis pickleballcourt pickleballpaddles tenniscourt tenniscoach dinking platformtennis tennisclub padelclub pickler picklers pickleballclub",
+   "weak": "court courts serve ace rally dink match volley",
+   "points": 0
+  },
+  "endurance": {
+   "strong": "running marathon marathons triathlon triathlete cycling cyclist cyclists bicycle bicycles bikeshop bikeshops bikerental mountainbike mountainbikes trailrunning ultramarathon roadbike halfmarathon runningshoes peloton spinclass jogging gravelbike velodrome pedals ironman crossfit",
+   "weak": "run bike bikes ride trail pace mile miles sprint runner runners pedal",
+   "points": 1.0
+  },
+  "gyms": {
+   "strong": "gym gyms fitness workout workouts personaltrainer personaltrainers personaltraining pilates yoga yogastudio crossfit hiit kettlebell kettlebells dumbbell dumbbells strengthtraining calisthenics weightlifting powerlifting bodybuilding homegym barbell barbells athlete athletes athletic abs cardio zumba aerobics stretching gymnastics",
+   "weak": "fit strength muscle lift studio strong trainer flex",
+   "points": 0
+  },
+  "combat": {
+   "strong": "martialarts karate judo jiujitsu bjj mma kickboxing boxing taekwondo muaythai wrestling wrestler wrestlers dojo kungfu aikido selfdefense krav kravmaga grappling sparring fightclub ufc fencingclub capoeira taichi",
+   "weak": "fight ring punch belt knockout boxer boxers fighter fighters ninja samurai",
+   "points": 0.5
+  },
+  "watersnow": {
+   "strong": "surf surfing surfer surfers surfboard surfboards ski skis skiing skier skiers snowboard snowboards snowboarding skateboard skateboards skateboarding skate skating iceskating scuba scubadiving snorkel snorkeling diving diver divers wetsuit wetsuits kitesurfing windsurfing wakeboard paddleboarding swimming swimmer swim rowing hockey skateshop skipass skiresort",
+   "weak": "dive wave snow slope board boards lift",
+   "points": 0
+  },
+  "fishhunt": {
+   "strong": "fishing fishingcharter fishingcharters flyfishing fisherman angler anglers angling trout bait lures tackle hunting deer bowhunting duckhunting archery archer gamecamera icefishing walleye crappie decoys tacklebox taxidermy outfitter outfitters",
+   "weak": "fish hook hunt rod reel duck bow camo bass salmon lure hunter hunters decoy",
+   "points": 0
+  },
+  "teamsports": {
+   "strong": "soccer football baseball basketball softball volleyball lacrosse rugby cricket sports sport youthsports athletics tournament tournaments scoreboard jersey jerseys stadium referee cheerleading quarterback touchdown playoffs dugout sportsbar sportsmanship sporting sportsgear fantasyfootball",
+   "weak": "team teams ball club goal score play champion coach coaches coaching league leagues",
+   "points": 0
+  },
+  "videogames": {
+   "strong": "gaming gamer gamers esports esport videogame videogames gamedev gamestudio arcade arcades minecraft roblox speedrun consoles rpg retrogaming multiplayer joystick gamepad leaderboard respawn noob gameserver gameservers indiegame indiegames gamingpc",
+   "weak": "game games play player players quest level pvp clan console pixel pixels loot guild boss sandbox",
+   "points": 0
+  },
+  "collecting": {
+   "strong": "collectible collectibles collector collectors tradingcards tradingcard sportscards baseballcards comics comic comicbook comicbooks antique antiques vintage memorabilia autograph autographs stamps coincollecting figurines vinylrecords vinyl funko rarecoins auction auctions estatesale estatesales thrift thrifting pawn pawnshop flea fleamarket consignment",
+   "weak": "card cards coin coins rare toy records graded grading retro",
+   "points": 1.0
+  },
+  "crafts": {
+   "strong": "crafts crafting crafter crafters handmade knitting knit crochet yarn yarns quilt quilts quilting sewing embroidery scrapbook scrapbooking pottery ceramics woodworking woodcraft woodworker origami calligraphy beads beading diy candlemaking soapmaking macrame needlework cricut stitch stitches stitching weaving leathercraft fabric artsandcrafts",
+   "weak": "art paint thread make maker needle hobby wool craft",
+   "points": 0
+  },
+  "photovideo": {
+   "strong": "photography photographer photographers photobooth photobooths photo photos videography videographer videographers videoproduction filmmaker filmmakers filmmaking cinematography cinema cinematic headshot headshots portrait portraits animation animator animators animated postproduction videoediting editing camera cameras drone photoshoot photostudio film films documentary",
+   "weak": "video videos picture pictures studio lens shot frame",
+   "points": 0
+  },
+  "music": {
+   "strong": "music musician musicians guitar guitars piano pianos drum drums drummer violin song songs songwriter songwriting singer singers singing karaoke recordingstudio recordlabel soundtrack mixtape hiphop jazz techno dj concert concerts orchestra choir ukulele synth synths headphones headphone earbuds speakers audio musiclessons playlist",
+   "weak": "sound sounds beat beats band tune tunes melody rhythm bass records speaker",
+   "points": 0
+  },
+  "books": {
+   "strong": "book books bookstore bookstores bookshop bookclub publishing publisher publishers author authors writer writers writing novel novels poetry poet poets audiobook audiobooks ebook ebooks library libraries literary copywriting copywriter copywriters screenplay ghostwriter ghostwriting storytelling storyteller fiction manuscript booklovers bestseller editor editors proofreading selfpublishing",
+   "weak": "story stories page pages read reading tale tales press ink reader readers",
+   "points": 0
+  },
+  "creator": {
+   "strong": "creator creators influencer influencers streamer streamers streaming livestream livestreaming vlog vlogger vlogs followers subscribers subscriber patron patrons fanclub monetize monetization brandeals branddeal branddeals clipping merch merchandise thumbnail thumbnails linkinbio newsletter newsletters podcaster podcasters sidehustle passiveincome contentcreator",
+   "weak": "content channel audience fan follow stream post video fans clip clips shorts reels viral",
+   "points": 0
+  },
+  "media": {
+   "strong": "news journal gazette tribune herald insider weekly magazine chronicle bulletin podcast podcasts radio newsroom headlines newswire reporter briefing newsletter broadcast editorial almanac",
+   "weak": "review post report wire media today show times dispatch observer digest daily press",
+   "points": 0
+  },
+  "events": {
+   "strong": "event events eventplanner eventplanning eventspace party parties partyrental partyrentals partysupplies venue venues birthday birthdays photobooth balloon balloons conference conferences tradeshow tradeshows expo expos festival festivals gala banquet corporateevents invitation invitations celebration celebrations entertainer anniversary reception rsvp emcee",
+   "weak": "host hosting stage fest celebrate table",
+   "points": 0.5
+  },
+  "weddings": {
+   "strong": "wedding weddings bride brides bridal groom groomsmen bridesmaid bridesmaids weddingdress weddingdresses weddingvenue weddingvenues weddingplanner weddingphotographer weddingcake honeymoon honeymoons vows bachelorette bachelorparty elope elopement tuxedo tuxedos weddingrings justmarried officiant marriage",
+   "weak": "ring rings gown gowns bouquet veil altar love engagement engaged proposal",
+   "points": 1.5
+  },
+  "nightlife": {
+   "strong": "ticket tickets ticketing nightclub nightclubs nightlife concert concerts comedy comedian comedians theater theatre theaters cabaret karaoke burlesque hookah escaperoom escaperooms museum museums themepark themeparks waterpark circus magician magicians casino bowling billiards zoo gigs livemusic boxoffice sportsbar",
+   "weak": "show shows club party dance dancing lounge gig night amusement",
+   "points": 1.5
+  },
+  "hotels": {
+   "strong": "hotel hotels motel motels hostel hostels resort resorts inns lodge lodges lodging villa villas cabin cabins cottage cottages guesthouse guesthouses bedandbreakfast accommodation accommodations boutiquehotel chalet chalets glamping treehouse beachhouse ryokan homestay hospitality",
+   "weak": "stay stays room rooms suite getaway inn suites retreat retreats",
+   "points": 2.5
+  },
+  "travel": {
+   "strong": "travel travels traveler travelers traveling tour tours tourism tourist touring trip trips vacation vacations holiday holidays cruise cruises safari safaris itinerary travelagent travelagency backpacker backpacking sightseeing excursion excursions roadtrip roadtrips travelguide wanderlust jetlag flights flight airfare passport visa grouptravel citytour citytours ecotourism expedition expeditions voyage voyages",
+   "weak": "journey explore getaway island escape booking",
+   "points": 0
+  },
+  "camping": {
+   "strong": "camping camp camps campground campgrounds campsite campsites campfire tent tents hiking hiker hikers hike backpack backpacks backpacking climbing climber climbers mountaineering bushcraft survivalist prepper preppers trailhead outdoors outdoor outdoorsman wilderness hammock hammocks sleepingbag firepit bouldering canyoneering nationalparks outdoorgear stargazing",
+   "weak": "trail trails summit ridge basecamp peak gear wild survival",
+   "points": 0.5
+  },
+  "recruiting": {
+   "strong": "recruiting recruiter recruiters recruitment recruit staffing hiring hire hires jobs job jobboard jobsearch jobseeker jobseekers headhunter headhunters careers employment employer employers talent talents resume resumes freelancer freelancers freelance tempagency executivesearch workforce remotejobs remotework interview interviews outsourcing offshoring gigwork internship internships",
+   "weak": "career work worker workers staff candidate crew",
+   "points": 0
+  },
+  "hrpayroll": {
+   "strong": "hr payroll hris employee employees employeebenefits onboarding offboarding timesheet timesheets humanresources performancereview payroller workforce compensation coworker coworkers teamwork peopleops orgchart compliance timetracking timeclock attendance scheduling scheduler workplace",
+   "weak": "people staff team wage leave salary benefits schedule shift shifts perks",
+   "points": 0
+  },
+  "marketing": {
+   "strong": "marketing marketer marketers advertising advertise advertiser ads ad seo ppc branding copywriting leadgen leads leadgeneration emailmarketing socialmedia digitalmarketing contentmarketing influencermarketing affiliate affiliates affiliatemarketing publicrelations growthhacking adtech martech funnel funnels billboard billboards outreach coldemail telemarketing campaign campaigns adagency directmail sponsorship",
+   "weak": "brand brands growth media traffic promo agency lead",
+   "points": 0
+  },
+  "printsign": {
+   "strong": "printing printer printers printshop signage signs signshop signmaker banner banners packaging label labels labeling sticker stickers decal decals businesscards brochure brochures flyers screenprinting embroidery customboxes cardboard cartons carton engraving letterpress vinylwrap printondemand photoprint largeformat neon neonsign neonsigns bookbinding",
+   "weak": "print prints sign box boxes ink wrap paper packages envelope envelopes",
+   "points": 0.5
+  },
+  "ecomtools": {
+   "strong": "ecommerce ecom dropship dropshipping storefront marketplace marketplaces shopify wholesale wholesaler wholesalers onlinestore onlineshop retail retailer retailers reseller resellers checkout giftcard giftcards coupon coupons cashback rebate rebates loyalty rewards catalog liquidation closeout overstock outlet outlets privatelabel",
+   "weak": "store shop sell seller sellers deal deals order orders cart carts bulk",
+   "points": 1.0
+  },
+  "gifts": {
+   "strong": "gift gifts giftshop gifting giftbox giftboxes giftbasket giftbaskets flower flowers florist florists floral bouquet bouquets tulips giftideas personalizedgifts hamper hampers greetingcards greetingcard keepsake keepsakes engraved valentine valentines christmasgifts souvenirs souvenir flowershop flowerdelivery succulent succulents houseplants bonsai",
+   "weak": "petal petals bloom blooms ribbon wrap basket plant plants roses rose",
+   "points": 0
+  },
+  "compliance": {
+   "strong": "compliance compliant hipaa gdpr soc2 audit audits auditing auditor governance regtech regulatory regulation regulations kyc aml whistleblower osha workplacesafety safetytraining backgroundcheck backgroundchecks drugtesting drugtest inspection inspections inspector inspectors certification fireprotection firesafety riskmanagement accessibility environmental permit permits licensing",
+   "weak": "risk safety policy control controls standard standards",
+   "points": 0
+  },
+  "funeral": {
+   "strong": "funeral funerals funeralhome funeralhomes cremation cremations crematory urns casket caskets coffin coffins cemetery cemeteries obituary obituaries headstone headstones tombstone gravestone gravestones mortuary mausoleum burial burials petcremation condolence eulogy hearse finalexpense",
+   "weak": "grave memory remember tribute legacy memorial memorials",
+   "points": 0
+  },
+  "faithgiving": {
+   "strong": "church churches ministry ministries bible gospel christian christians catholic faith prayer pray worship chapel sermon sermons mosque synagogue pastor pastors nonprofit nonprofits charity charities donate donation donations donor donors fundraiser fundraisers fundraising philanthropy volunteer volunteers missionary crowdfunding gofund",
+   "weak": "mission grace hope cause give soul temple foundation giving",
+   "points": 0
+  },
+  "dating": {
+   "strong": "dating singles matchmaker matchmakers matchmaking soulmate soulmates speeddating romance romantic datingapp datingsite datenight flirt flirting hookup dater daters onlinedating blinddate coupletherapy marriagecounseling girlfriend boyfriend",
+   "weak": "love match single crush heart kiss date dates relationship relationships couple couples lovers",
+   "points": 0
+  },
+  "spiritual": {
+   "strong": "astrology astrologer horoscope horoscopes zodiac tarot psychic psychics crystals chakra chakras reiki meditation meditate meditations spiritual spirituality numerology mystic mystical clairvoyant witch witches witchcraft enlightenment manifest manifesting manifestation energyhealing soundbath healers shaman yogi",
+   "weak": "moon soul spirit sage ritual sacred oracle crystal healing healer zen karma aura",
+   "points": 0
+  },
+  "sportsbetting": {
+   "strong": "bet bets betting bettor bettors sportsbetting sportsbook sportsbooks wager wagers wagering odds parlay parlays handicapper handicapping fantasysports dailyfantasy tipster tipsters predictionmarket predictionmarkets igaming casino casinos poker slots roulette blackjack jackpot jackpots lottery lotto bingo bookie baccarat",
+   "weak": "bonus win wins winner winners stake stakes lucky picks sweepstakes",
+   "points": 1
+  }
+ },
+ "shapes": {
+  "vertical_software": {
+   "words": "agent agents ai analytics api app automation cloud copilot crm dashboard desk erp flow os platform portal pos saas scheduler software stack suite tech tracker",
+   "points": 1.5
+  },
+  "b2b_buyer": {
+   "words": "b2b backoffice bulk business businesses commercial contract contracts corp corporate distributor distributors enterprise fleet industrial inventory merchant merchants oem operations procurement professional professionals rfp smb sourcing supplier suppliers tender tenders trade vendor vendors wholesale",
+   "points": 1
+  },
+  "recurring": {
+   "words": "annual autoship box boxes club coverage hosting leasing maintenance managed member members membership memberships monitoring monthly pass payroll plan plans premium refill refills renewal renewals rental rentals retainer season storage subscribe subscription subscriptions unlimited",
+   "points": 1
+  },
+  "problem": {
+   "words": "accident acne allergies allergy anxiety arthritis backpain bankruptcy bedbug bedbugs breach breakdown clog clogged clutter crack cracked dandruff debt dent dents divorce drain dui eczema eviction flood foreclosure fraud hairloss headache injury insomnia leak leaks lockout migraine migraines mold noise odor odors pest pests psoriasis ransomware reflux rodent scratch scratches snoring spam stain stains stress termite termites tinnitus wrinkles",
+   "points": 1
+  },
+  "solution": {
+   "words": "away buster busters control cure fix fixed fixer fixers fixit gone guard heal healing help helper helpline prevent prevention proof protect protection relief remedies remedy removal remove remover repair repairs rescue restoration restore restored solution solve solved solver stop stopper treatment",
+   "points": 0
+  },
+  "marketplace": {
+   "words": "auction auctioneer auctions bazaar bidding bids broker brokerage brokers classifieds consignment directory exchange listing listings market marketplace marketplaces markets matching matchmaker outlet resale swap swaps tradein trader traders",
+   "points": 1.5
+  },
+  "small_firm_trades": {
+   "words": "alterations babysitting barber bookkeeping carpentry carwash catering childcare cleaners cleaning coaching consulting courier daycare detailing dogwalking drywall electrical fitness flooring grooming hair handyman hauling janitorial junkremoval landscaping lashes laundry lawncare limo maid massage nails notary painting petsitting photography plumbing realestate realtor realty rideshare roofing salon sewing taxi towing trucking tutoring videography yoga",
+   "points": 1
+  },
+  "cpc_high": {
+   "words": "accident accounting annuities annuity attorney attorneys bankruptcy beauty bootcamp certification creditrepair crm debtrelief degree degrees dental dentist dentists detox divorce dui erp forklift foundation gutters hvac implants injury insurance invisalign lawyer lawyers loan loans mba medicare medspa mortgage mortgages orthodontics payroll pestcontrol plumber plumbing refinance rehab remodeling roofer roofing siding skincare solar taxrelief voip warehouse waterdamage windows",
+   "points": 1.5
+  },
+  "lifetime_value": {
+   "words": "accounting advisor advisors alarm assistedliving backup bank banking bookkeeping broadband childcare cleaning coffee contactlenses crm daycare dental electricity energy erp gym homecare hospice hosting insurance internet janitorial lawncare managedservices membership monitoring mortgage orthodontics payroll pension pestcontrol petfood petinsurance poolservice preschool propane retirement saas security selfstorage seniorcare staffing storage telecom uniforms utilities vitamins voip wastemanagement water wealth wireless",
+   "points": 1
+  },
+  "licensed_trade": {
+   "words": "accountant acupuncture adoption appraisal appraiser architect attorney aviation barber brewery cdl chiropractor contractor contractors cosmetology cpa cremation daycare dental dentist dispensary distillery doctor electrical electrician engineering esthetician firearms funeral homecare hospice hvac insurance lawyer liquor locksmith massage midwife mortgage notary nurse nursing optometry pharmacist pharmacy physician pilot plumber plumbing realtor realty roofing security surveying therapist trucking veterinarian veterinary",
+   "points": 0.5
+  },
+  "free_content": {
+   "words": "cheats chords clipart coloring crossword crosswords dictionary download downloads emoji emojis essay essays fanfic fanfiction fonts freebies gif gifs joke jokes lyrics meme memes printable printables quiz quizzes quotes recipe recipes riddles ringtones screensaver screensavers subtitles sudoku synonyms tabs torrent torrents transcripts trivia unblocked walkthrough wallpaper wallpapers wordsearch",
+   "points": -1.5
+  },
+  "need_save_time": {
+   "words": "automated automatic easy effortless express fast faster hasslefree instant instantly minute minutes ondemand oneclick overnight quick quickly rapid ready sameday simple simply speedy turnkey",
+   "points": 1
+  },
+  "franchise_shape": {
+   "words": "barn boys bros brothers co company crew depot doctor doctors express factory garage genie guys hero heroes house hut king kings lab lady magic man mart masters mates monkey monster nation ninja outlet pros ranger rangers shack squad station warehouse wizard wizards works",
+   "points": 1
+  },
+  "clinic_shape": {
+   "words": "associates care center centers centre clinic clinics doctors group health hospital institute md medical partners physicians practice specialist specialists therapy",
+   "points": 1.5
+  },
+  "supply_house": {
+   "words": "depot direct distribution distributor distributors equipment goods imports materials products source sourcing supplier suppliers supplies supply warehouse wholesale wholesaler wholesalers",
+   "points": 1
+  },
+  "job_board": {
+   "words": "career careers employment gigs hire hires hiring job jobs recruiter recruiters recruiting recruitment staffing talent workforce",
+   "points": 1
+  },
+  "vertical_school": {
+   "words": "academy bootcamp camp camps certification class classes coach coaching college course courses institute lesson lessons masterclass mastery school schools training university workshop workshops",
+   "points": -0.5
+  },
+  "data_word": {
+   "words": "analytics benchmark benchmarks data database forecast forecasting index indexes insight insights intel intelligence metrics pricing rankings ratings report reports research score scorecard scores statistics stats survey surveys tracker",
+   "points": 1
+  },
+  "physical_store": {
+   "words": "bakery bar bazaar boutique cafe cellar closet deli emporium florist gallery kiosk mall market mart outlet pantry pharmacy salon shop shoppe shops showroom store stores studio",
+   "points": 1
+  },
+  "bare_category": {
+   "words": "",
+   "points": 2
+  },
+  "local_on_tech_tld": {
+   "words": "",
+   "points": -2
+  }
+ }
+}

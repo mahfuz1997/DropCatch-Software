@@ -29,6 +29,8 @@ PILLARS = {  # name: (cap in factor points, label)
     "market": (25, "Market signals"),  # added on top, not weighted
     "econ": (1, "Sales & economics"),  # added on top, from imported sales history: mostly penalties (see engine)
     "signals": (10, "Investor signals"),  # added on top, with less room near the top of the scale
+    "fit": (8, "Company & brand fit"),  # would a company choose it? added on top the same way
+    "demand": (6, "Buyer demand"),  # do buyers bid on names like it? added on top the same way
     "risk": (0, "Risks"),
     "info": (0, "Notes"),
 }
@@ -81,6 +83,8 @@ class Factor:
     points: str                      # human summary of the points it gives
     source: str                      # where the idea comes from (see docs/domain-scoring.md)
     fn: Callable[[Ctx], Result] | None = None
+    twin: str = ""                   # parameters that reward the same idea share a name here: only the strongest counts
+    kinds: frozenset | None = None   # the kinds of name it can say something about (fit/ only; None: any)
 
 
 FACTORS: list[Factor] = []
@@ -1454,11 +1458,14 @@ manual("chk_max_bid", "Due diligence", "Your maximum price",
 manual("chk_drop_competition", "Due diligence", "Competition for the drop",
        "Backorders at big drop-catch services mean you'll likely be outbid; catch the names they skip.", "S17")
 
-FACTOR_BY_ID = {f.id: f for f in FACTORS}
-
 
 # The investor parameters register themselves into FACTORS (second catalogue).
 from . import investor  # noqa: E402,F401
 
 # The domain-industry parameters (December 2026 research) register themselves the same way (third catalogue).
 from . import industry  # noqa: E402,F401
+
+# The company, brand and buyer-demand parameters register from data/fit_catalogue.json (fourth catalogue).
+from . import fit  # noqa: E402,F401
+
+FACTOR_BY_ID = {f.id: f for f in FACTORS}

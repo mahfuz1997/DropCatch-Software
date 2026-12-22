@@ -185,6 +185,28 @@ SRC = {
              "https://scalda.mijn.bsl.nl/phonotactic-probability-of-brand-names-i-d-buy-that/521664",
              "https://link.springer.com/article/10.3758/s13421-013-0368-8",
              "https://ideas.repec.org/a/kap/mktlet/v25y2014i1p13-24.html"]),
+    "S42": ("Company names compared with ordinary expiring .coms (own test, December 2026): Y Combinator's company list and "
+            "a 2015 Crunchbase export of funded companies. Used for testing only; neither list is shipped",
+            ["https://raw.githubusercontent.com/yc-oss/api/main/companies/all.json", "https://github.com/notpeter/crunchbase-data"]),
+    "S43": ("Names that say something: benefit-suggesting names are remembered (Keller et al. 1998), real words are recalled "
+            "better than made-up ones (Lerman and Garbarino 2002)",
+            ["https://www.scinapse.io/papers/2137370768",
+             "https://www.bohrium.com/paper-details/recall-and-recognition-of-brand-names-a-comparison-of-word-and-nonword-name-types/812456365703299073-7792"]),
+    "S44": ("Word ratings: Glasgow Norms, Lancaster Sensorimotor Norms, humor norms (Engelthaler and Hills 2018)",
+            ["https://doi.org/10.3758/s13428-018-1099-3", "https://doi.org/10.3758/s13428-019-01316-z",
+             "https://doi.org/10.3758/s13428-017-0930-6"]),
+    "S45": ("Brandable marketplaces and spelling: Atom's acceptance guidelines; respelled brand names are chosen less often "
+            "(Costello et al. 2023)",
+            ["https://helpdesk.atom.com/en/articles/4393395-premium-marketplace-acceptance-guidelines",
+             "https://www.ama.org/2023/04/25/lyft-tumblr-flickr-how-do-consumers-respond-to-unconventionally-spelled-brand-names/"]),
+    "S46": ("Sound of brand names: ten sensory-marketing findings repeated (Motoki and Iseki 2022), name gender and brand "
+            "choice (Pogacar et al. 2021). The effects are small, so the points are too",
+            ["https://www.frontiersin.org/articles/10.3389/fcomm.2022.1048896",
+             "https://journals.sagepub.com/doi/10.1177/0022242921993060"]),
+    "S47": ("What a trade pays for a customer and how many small firms it has: LocaliQ search advertising benchmarks; US Census",
+            ["https://localiq.com/blog/search-advertising-benchmarks/", "https://census.gov/library/stories/2025/07/nes-gig-economy.html"]),
+    "S48": ("Names with and without bids on the GoDaddy expired-auction lists of 17 and 22 December 2026, compared at equal "
+            "score without these parameters", ["https://auctions.godaddy.com/"]),
 }
 KINDS = {"auto": "from the name", "lookup": "free registry lookup", "import": "imported data", "manual": "your own check"}
 DESC = {"extension": ".com first, then .ai/.org/.net/.io/.co; liquidity and renewal cost",
@@ -215,6 +237,8 @@ checklist at the end is part of the catalogue.
         o.append(f"| {PILLARS[k][1]} | {w / sum(PILLAR_WEIGHTS.values()) * 100:.0f}% | {DESC[k]} |\n")
     o.append("""| Market signals | added on top (-10 to +25) | registry age, other extensions taken, backlinks, search volume, auction bids, keyword and extension sales (only when known) |
 | Investor signals | added on top (-10 to +10) | meaning, sound, word-building, languages and end-user demand; gains shrink as the name score nears 100 |
+| Company & brand fit | added on top (-6 to +8) | would a company choose it: imagery, invented names, sound, how funded companies name themselves |
+| Buyer demand | added on top (-5 to +6) | the trade behind the name, and name shapes that draw more or fewer bids than the rest of the score expects |
 | Sales & economics | added on top (-8 to +1) | price, sell-through and holding-cost estimates from your imported sales history; mostly warnings, since a word's sales upside is already in market signals |
 | Risks | subtracted | trademarks, typos, hyphens, digits, negative words, spam history, policy and registry risk |
 
@@ -222,6 +246,7 @@ checklist at the end is part of the catalogue.
 name score = extension share + (length + words + brand shares) x m           0-100, from the name alone
              m = 0.4 + 0.6 x extension/20, so a great word counts for less in a weak extension
 score      = name score + investor signals x min(1, (100 - name score)/50)  (gains; losses count in full)
+             + (company & brand fit + buyer demand) gains x m x min(1, (100 - name score)/50), losses in full
              + market signals + sales & economics + risks
              above 80 the score bends toward 100 (80 + 20 x tanh((s - 80)/20)) instead of being cut off,
              so strong names with extra evidence (bids, sales) still rank above each other
@@ -235,6 +260,25 @@ Authority Score (5+ gives 48, 10+ 62, 15+ 70, 20+ 76, 25+ 82; +3 for a site 5+ y
 name's risk points are taken off it, and adult names get none. When that value beats the score above it is used
 instead, and the verdict and breakdown say the name is an SEO asset. On the 17 Dec 2026 GoDaddy list, dropped names
 with an Authority Score of 10-14 drew bids about as often as names scoring 80-89.
+
+### Company fit and buyer demand are two different questions
+
+The last 333 parameters were tested on names kept back while their points were set. (The ideas themselves came from
+studying company lists, so expect a little less on new companies.) How often a better name outscores a worse one, where
+50% is chance:
+
+| Test | Before | With them | Difference, 95% range |
+|---|---|---|---|
+| Startups (Y Combinator) against expiring .coms | 84.5% | 86.4% | +1.6 to +2.1 |
+| Funded companies against expiring .coms | 78.0% | 80.3% | +2.1 to +2.5 |
+| Names that just drew bids against names that didn't | 89.2% | 89.4% | 0.0 to +0.4 |
+| Expiring .coms with and without bids, a later list | 59.2% | 59.5% | -0.1 to +0.9 |
+| Other extensions, with and without bids | 83.7% | 83.6% | -0.5 to +0.4 |
+
+So they mostly teach the score what companies like. Any gain in telling which names draw auction bids is too small to be sure of, and none of the
+sources ties a parameter to the price an end user paid. Parameters marked *a reasoned guess* start with small points.
+When several of them reward the same idea (an image word, a coined ending, one real word), only the strongest gain
+and the strongest loss count; a second trade counts at half value. A swear word or a grim word gets no gains here.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
@@ -304,6 +348,9 @@ licensed to use.
 * Cities of 100,000+ people: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
 * Word senses and parts of speech: [WordNet 3.0](https://wordnet.princeton.edu/), Princeton University, WordNet licence.
 * Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), BSD licence.
+* Word classes and ratings: WordNet 3.0, the [Glasgow Norms](https://doi.org/10.3758/s13428-018-1099-3),
+  [Lancaster Sensorimotor Norms](https://doi.org/10.3758/s13428-019-01316-z) and
+  [humor norms](https://doi.org/10.3758/s13428-017-0930-6), CC BY 4.0.
 * Word sentiment: [VADER](https://github.com/cjhutto/vaderSentiment) lexicon, MIT licence.
 * German, French, Italian, Portuguese and Dutch word frequencies: wordfreq 3.1.1, CC BY-SA 4.0.
 * Offensive words in other languages: [LDNOOBW](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), CC BY 4.0.

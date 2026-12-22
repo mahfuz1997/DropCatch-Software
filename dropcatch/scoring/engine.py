@@ -6,6 +6,8 @@ name score = extension share + (length + words + brand shares) x m     from the 
       + market signals (-10 to +25)                         only when lookup or imported data exists
       + investor signals (-10 to +10)                       meaning, sound, demand, language; gains shrink
                                                             near the top: x (100 - name score) / 50, at most x1
+      + company & brand fit (-6 to +8)                      meaning, sound, invented names; gains shrink the same way
+      + buyer demand (-5 to +6)                             trades, and where real bids disagree with the score
       + sales & economics (-8 to +1)                        only when sales history is imported; mostly warnings
                                                             (the upside of a word's sales is in market signals)
       + risks (penalties)
@@ -19,6 +21,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from . import fit
 from . import text as T
 from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, Factor, default_weight
 
@@ -32,9 +35,12 @@ SOFT_TOP = 80.0
 # Hyphenated names keep 40% of every point above 50. On the 17 Dec 2026 GoDaddy list, hyphenated .coms scoring 70-89
 # drew bids as rarely as plain names scoring 40-60.
 HYPHEN_KNEE, HYPHEN_SLOPE = 50.0, 0.4     # above this the score bends toward 100 (tanh) rather than clipping at it
-SIGNAL_GAIN = 1.0   # share of the investor-signal points that count (tuned on real auction data)
 SIGNAL_SPAN = 50.0  # positive signals shrink as the name score nears 100: x (100 - score) / SPAN
-SOFT_PILLARS = {"market": -10.0, "econ": -8.0, "signals": -10.0}  # added on top of the name score; may go negative
+# lowest points of the pillars added on top of the name score
+SOFT_PILLARS = {"market": -10.0, "econ": -8.0, "signals": -10.0, "fit": -6.0, "demand": -5.0}
+ON_TOP = ("signals", "fit", "demand")  # their gains shrink as the name score nears 100 (SIGNAL_SPAN)
+SPOILERS = {"risk_profanity", "risk_negative"}
+SECOND_SECTOR = 0.5  # a name in two trades (dental + insurance) counts its second trade at half value
 _LABEL_RE = re.compile(r"^[a-z0-9-]{1,63}$")
 
 
@@ -123,21 +129,42 @@ def valid(domain: str) -> bool:
         and re.fullmatch(r"[a-z]{2,24}(\.[a-z]{2,3})?|xn--[a-z0-9-]+", tld) is not None
 
 
-_PLAN: dict = {}  # (has lookup, has metrics/sales) -> (weights, enabled, plan): reused while the settings don't change
+_PLAN: dict = {}  # (has lookup, has metrics/sales, kind of name) -> (weights, enabled, plan): reused while the settings don't change
 
 
-def _plan(weights: dict, enabled: dict, look: bool, data: bool) -> list[tuple[Factor, float, bool]]:
+def _plan(weights: dict, enabled: dict, look: bool, data: bool, kind: str) -> tuple[list, list]:
     """The factors to run with their weights, worked out once per settings (a bulk run scores millions).
     Registry-lookup and imported-data factors are left out when there is no such data: they could only
     return nothing, and skipping them roughly halves the time a plain drop list takes."""
-    key = (look, data)
+    key = (look, data, kind)
     hit = _PLAN.get(key)
     if hit is None or hit[0] != weights or hit[1] != enabled:
         plan = [(f, float(weights.get(f.id, default_weight(f.id))), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
                 if f.fn is not None and enabled.get(f.id, True)
                 and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)]
-        hit = _PLAN[key] = (dict(weights), dict(enabled), plan)
+        together = fit.plan([(i, f, float(weights.get(f.id, 1.0))) for i, f in enumerate(FACTORS)
+                             if f.id in fit.CATALOGUE and kind in f.kinds and enabled.get(f.id, True)])
+        hit = _PLAN[key] = (dict(weights), dict(enabled), (plan, together))
     return hit[2]
+
+
+def _one_per_idea(hits: list, raw: dict) -> list:
+    """Of the parameters that reward (or punish) the same idea, count only the strongest gain and the strongest loss;
+    the others stay in the breakdown with 0 points. A second trade counts at half value."""
+    groups: dict = {}
+    for i, (f, got, _) in enumerate(hits):
+        if f.twin and got:
+            groups.setdefault((f.twin, got > 0), []).append(i)
+    for (twin, _), rows in groups.items():
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda i: -abs(hits[i][1]))
+        for k, i in enumerate(rows[1:]):
+            f, got, note = hits[i]
+            keep = round(got * SECOND_SECTOR, 2) if twin == "sector" and k == 0 else 0.0
+            raw[f.pillar] += keep - got
+            hits[i] = (f, keep, f"{note} (already counted: {hits[rows[0]][0].name.lower()})")
+    return hits
 
 
 def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: dict | None = None,
@@ -149,7 +176,8 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     raw = {p: 0.0 for p in PILLARS}
     hits = []
     breaker = False
-    for f, w, brk in _plan(weights or {}, enabled or {}, bool(lookup), bool(metrics) or bool(sales)):
+    single, together = _plan(weights or {}, enabled or {}, bool(lookup), bool(metrics) or bool(sales), c.kind)
+    for f, w, brk in single:
         try:
             res = f.fn(c)
         except Exception as e:  # a broken factor must never stop a batch
@@ -162,6 +190,10 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
                                 and (f.id != "pol_tranco_near" or got <= -25)):
             breaker = True
         hits.append((f, got, res[1]))
+    for f, got, note in fit.run(c, together):
+        raw[f.pillar] += got
+        hits.append((f, got, note))
+    hits = _one_per_idea(hits, raw)
     fired = {f.pillar for f, _, _ in hits}
     if lean:  # only the rows the verdict reads
         rows = [{"name": f.name, "pillar": f.pillar, "points": got} for f, got, _ in hits
@@ -187,10 +219,20 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     for p, w in PILLAR_WEIGHTS.items():
         pillars[p]["weight"] = w
     has_market = "market" in fired
-    sig = pillars["signals"]["points"]
-    if "signals" not in fired:
-        pillars.pop("signals")
-    base += SIGNAL_GAIN * (sig * min(1.0, max(0.0, (100 - base) / SIGNAL_SPAN)) if sig > 0 else sig)
+    room = min(1.0, max(0.0, (100 - base) / SIGNAL_SPAN))
+    if any(f.id in SPOILERS and got < 0 for f, got, _ in hits):  # no company picks a swear word or a grim one
+        reach = 0.0
+    else:
+        reach = m  # a fine name is worth less in a weak extension
+    for p in ON_TOP:
+        got = pillars[p]["points"]
+        if p == "signals":
+            base += got * room if got > 0 else got
+        else:  # gains shrink near the top, each loss counts in full
+            loss = max(SOFT_PILLARS[p], sum(g for f, g, _ in hits if f.pillar == p and g < 0))
+            base += max(0.0, got - loss) * room * reach + loss
+        if p not in fired:
+            pillars.pop(p)
     total = base + pillars["market"]["points"] if has_market else base
     if not has_market:
         pillars.pop("market")

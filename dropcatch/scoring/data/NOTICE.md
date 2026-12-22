@@ -79,6 +79,23 @@ and Otherwise Bad Words** (<https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obs
 licensed under Creative Commons Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>). Folded to ASCII,
 spaces removed, words of 4+ letters.
 
+## word_meaning.tsv.gz
+
+Built by `tools/build_word_meaning.py` from WordNet 3.0 (licence above) and three sets of word ratings, reduced to
+classes, yes/no flags and four rounded ratings per word:
+
+* **The Glasgow Norms**: Scott, Keitel, Becirspahic, Yao and Sereno (2019), <https://doi.org/10.3758/s13428-018-1099-3>
+* **The Lancaster Sensorimotor Norms**: Lynott, Connell, Brysbaert, Brand and Carney (2020),
+  <https://doi.org/10.3758/s13428-019-01316-z>
+* **Humor norms for 4,997 English words**: Engelthaler and Hills (2018), <https://doi.org/10.3758/s13428-017-0930-6>
+
+All three under Creative Commons Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>).
+
+## letter_pairs.json, extra_words.txt, fit_lists.json, fit_catalogue.json
+
+Made for DropCatch. `letter_pairs.json` holds only how often each letter follows another in invented names of US-listed
+companies, not the names.
+
 ## No sales data is bundled
 
 Sales statistics (e.g. NameBio's keyword and extension stats) are never shipped with DropCatch. You can import your

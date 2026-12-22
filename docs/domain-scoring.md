@@ -1,4 +1,4 @@
-# Domain scoring: 333 parameters domain investors use
+# Domain scoring: 666 parameters domain investors use
 
 DropCatch scores every name from 0 to 100 the way a domain investor would judge it, so you only catch
 names you can resell. Scoring runs **offline**: no AI, no paid service, no account. It uses the name itself, word
@@ -20,6 +20,8 @@ checklist at the end is part of the catalogue.
 | Brandability | 13% | pronounceability, radio test, rhythm, coined names |
 | Market signals | added on top (-10 to +25) | registry age, other extensions taken, backlinks, search volume, auction bids, keyword and extension sales (only when known) |
 | Investor signals | added on top (-10 to +10) | meaning, sound, word-building, languages and end-user demand; gains shrink as the name score nears 100 |
+| Company & brand fit | added on top (-6 to +8) | would a company choose it: imagery, invented names, sound, how funded companies name themselves |
+| Buyer demand | added on top (-5 to +6) | the trade behind the name, and name shapes that draw more or fewer bids than the rest of the score expects |
 | Sales & economics | added on top (-8 to +1) | price, sell-through and holding-cost estimates from your imported sales history; mostly warnings, since a word's sales upside is already in market signals |
 | Risks | subtracted | trademarks, typos, hyphens, digits, negative words, spam history, policy and registry risk |
 
@@ -27,6 +29,7 @@ checklist at the end is part of the catalogue.
 name score = extension share + (length + words + brand shares) x m           0-100, from the name alone
              m = 0.4 + 0.6 x extension/20, so a great word counts for less in a weak extension
 score      = name score + investor signals x min(1, (100 - name score)/50)  (gains; losses count in full)
+             + (company & brand fit + buyer demand) gains x m x min(1, (100 - name score)/50), losses in full
              + market signals + sales & economics + risks
              above 80 the score bends toward 100 (80 + 20 x tanh((s - 80)/20)) instead of being cut off,
              so strong names with extra evidence (bids, sales) still rank above each other
@@ -40,6 +43,25 @@ Authority Score (5+ gives 48, 10+ 62, 15+ 70, 20+ 76, 25+ 82; +3 for a site 5+ y
 name's risk points are taken off it, and adult names get none. When that value beats the score above it is used
 instead, and the verdict and breakdown say the name is an SEO asset. On the 17 Dec 2026 GoDaddy list, dropped names
 with an Authority Score of 10-14 drew bids about as often as names scoring 80-89.
+
+### Company fit and buyer demand are two different questions
+
+The last 333 parameters were tested on names kept back while their points were set. (The ideas themselves came from
+studying company lists, so expect a little less on new companies.) How often a better name outscores a worse one, where
+50% is chance:
+
+| Test | Before | With them | Difference, 95% range |
+|---|---|---|---|
+| Startups (Y Combinator) against expiring .coms | 84.5% | 86.4% | +1.6 to +2.1 |
+| Funded companies against expiring .coms | 78.0% | 80.3% | +2.1 to +2.5 |
+| Names that just drew bids against names that didn't | 89.2% | 89.4% | 0.0 to +0.4 |
+| Expiring .coms with and without bids, a later list | 59.2% | 59.5% | -0.1 to +0.9 |
+| Other extensions, with and without bids | 83.7% | 83.6% | -0.5 to +0.4 |
+
+So they mostly teach the score what companies like. Any gain in telling which names draw auction bids is too small to be sure of, and none of the
+sources ties a parameter to the price an end user paid. Parameters marked *a reasoned guess* start with small points.
+When several of them reward the same idea (an image word, a coined ending, one real word), only the strongest gain
+and the strongest loss count; a second trade counts at half value. A swear word or a grim word gets no gains here.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
@@ -689,6 +711,369 @@ licensed to use.
 | 332 | **Sacred name misused** (`cul_religious_misuse`) | A sacred name beside an adult, profane, negative, alcohol or pork word: the kind of pairing that forced product recalls. A sacred word alone is fine. | -8 | from the name | [S39](#sources) |
 | 333 | **Place name, not just a brand** (`leg_geo_brand_shield`) | A brand word that is also a real city (Versailles-type cases) with nothing from the brand's trade beside it: panels refuse automatic rights to place names, so part of the brand-word risk falls away. | 0 or +3 | from the name | [S39](#sources) |
 
+### Sound & speech
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 334 | **All front vowels** (`phon_bright_vowels`) | Every vowel is made at the front of the mouth (ee, i, ay, e, a as in cat), which people hear as bright, light and quick. Checked on real names. | 0 to +0.55 | from the name | [S46](#sources) [S42](#sources) |
+| 335 | **Galloping three beats** (`phon_dactyl`) | Strong-weak-weak (Amazon, Oracle, Wikipedia-style endings): an easy chant. A reasoned guess, kept small. | 0 to +0.55 | from the name | [S46](#sources) [S42](#sources) |
+| 336 | **Coined and unlike any word** (`phon_distinct_and_sayable`) | A sayable coined name with no common word one sound or one letter away is clearly its own brand. A reasoned guess, kept small. | 0 to +0.2 | from the name | [S46](#sources) [S42](#sources) |
+| 337 | **Vowel missing near the end** (`phon_dropped_vowel`) | checkr, drapr, roofr: the listener will type the missing vowel. Checked on real names. | -0.25 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 338 | **Two equal beats** (`phon_equal_beats`) | Two one-syllable content words (BrightDeck, FoxTrail, StoneBridge): the most compact compound. A reasoned guess, kept small. | 0 to +1.4 | from the name | [S46](#sources) [S42](#sources) |
+| 339 | **Heavy buzzing consonants** (`phon_harsh_load`) | Three or more voiced hard sounds (b, d, g, v, z, j) and few others: heard as harsh. Exempt for tough trades. Checked on real names. | -0.12 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 340 | **Ends in a consonant pile** (`phon_heavy_ending`) | The last syllable ends in three consonants, or two hard stops (abrupt, contracts), which people drop in speech. Checked on real names. | -0.2 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 341 | **Start English does not allow** (`phon_impossible_start`) | A coined name opens with letters no common English word starts with (vl, mb, rd, zl). A reasoned guess, kept small. | -0.2 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 342 | **Extra vowels in Japanese** (`phon_ja_added_vowels`) | Counts consonants a Japanese speaker must pad with a vowel ("strike" becomes su-to-ra-i-ku). Checked on real names. | -0.57 to +0.57 | from the name | [S46](#sources) [S42](#sources) |
+| 343 | **Dense syllables** (`phon_letters_per_syllable`) | Five or more letters packed into each syllable is slow to read (strengths, breakthroughs). A reasoned guess, kept small. | -0.1 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 344 | **Opens with V or Z** (`phon_lively_start`) | Starts with the v or z sound, which a leading naming agency rates the most alive and the fastest. A reasoned guess, kept small. | 0 to +0.53 | from the name | [S46](#sources) [S42](#sources) |
+| 345 | **Two or more doubled letters** (`phon_many_doubles`) | coffeeballoon, bookkeeper: every double is a chance to miss or add a letter. A reasoned guess, kept small. | -0.8 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 346 | **Odd spelling of a real word** (`phon_respelled_word`) | A coined name that sounds exactly like a common word (quik, slik, krab): people distrust it and type the real one. Checked on real names. | -0.4 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 347 | **Letters read alike in most languages** (`phon_same_everywhere`) | A coined name built only from letters with one value across European languages, in simple syllables. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S46](#sources) [S42](#sources) |
+| 348 | **Tongue twister** (`phon_tongue_twister`) | Switches between near sounds (s and sh, r and l) too often to say fast. A reasoned guess, kept small. | -1 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 349 | **Three-consonant start** (`phon_triple_onset`) | A syllable that starts with str, spr, spl, scr or skw is hard for children, learners and speech tools. A reasoned guess, kept small. | -0.1 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 350 | **Vowel runs into vowel** (`phon_vowel_gap`) | Two vowel sounds meet at the join (radioapp, ecoart): speakers insert a glide or a pause. A reasoned guess, kept small. | -0.1 to 0 | from the name | [S46](#sources) [S42](#sources) |
+| 351 | **Faint first sound** (`phon_weak_first_sound`) | Starts with h, f, th or a weak "uh": the first sound is the quietest and gets cut by phones and voice tools. A reasoned guess, kept small. | -0.1 to 0 | from the name | [S46](#sources) [S42](#sources) |
+
+### Invented & brandable names
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 352 | **Blend with even halves** (`brnd_blend_balanced`) | Neither word is squeezed to a scrap. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 353 | **Blend whose words share letters** (`brnd_blend_overlap`) | The two source words overlap at the join (travel+velocity, net+flicks): nothing is lost. Checked on real names. | 0 to +0.9 | from the name | [S42](#sources) [S45](#sources) |
+| 354 | **Both source words easy to guess** (`brnd_blend_recoverable`) | Each half points to one word only (ver-izon: horizon). Checked on real names. | 0 to +0.9 | from the name | [S42](#sources) [S45](#sources) |
+| 355 | **Blend that keeps its first word whole** (`brnd_blend_whole_front`) | People recognise the start first, so a full first word plus a recognisable end works (snap+chat, spot+ify). Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 356 | **Blend no longer than its longer word** (`brnd_blend_word_length`) | A good blend sounds as long as one of its parts (groupon has two beats, like coupon). Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 357 | **Brand-like at both ends** (`brnd_both_ends_brand`) | A brand-like start and a brand-like finish together: a strong sign someone built the name on purpose. Checked on real names. | -0.68 to +0.45 | from the name | [S42](#sources) [S45](#sources) |
+| 358 | **New first letter on a known word** (`brnd_changed_first`) | Binance (finance), Vanta (Santa/manta), Zenter (center): a rhyme that is easy to recall. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 359 | **New last letter on a known word** (`brnd_changed_last`) | Coveo, nativo, indix: a word with its last letter swapped for a, o, i, y or x. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 360 | **Clear opening of a known word** (`brnd_clipped_root_clear`) | Four to six letters that can only be the start of one common word (verit-, cogni-, algo-): hinted meaning without spelling it out. Checked on real names. | 0 to +0.4 | from the name | [S42](#sources) [S45](#sources) |
+| 361 | **Closing consonant group** (`brnd_closing_cluster`) | A name can close on -nt or -ct; an unseen closing group (-mbgf, -fvt) cannot be said. Checked on real names. | -0.4 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 362 | **Closing two letters** (`brnd_closing_pair`) | Scores the last two letters the same way: -ix, -ly, -ic, -er rise; -ts, -ps, -ai, -aa fall. Checked on real names. | -0.65 to +0.98 | from the name | [S42](#sources) [S45](#sources) |
+| 363 | **Ends on a doubled consonant** (`brnd_double_ending`) | Ends -gg, -tt, -dd, -zz, -rr, -pp (not -ll or -ss). Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 364 | **Starts with a doubled letter** (`brnd_double_opening`) | aatlasio, mmifits, fftyzr: chosen because the plain name was taken. Checked on real names. | -0.3 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 365 | **Double that English avoids** (`brnd_double_rare`) | jj, hh, kk, vv, ww, xx, yy, qq, uu, aa, ii look like a stuck key. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 366 | **Two doubled pairs** (`brnd_double_two_sets`) | Two doubles to remember (yottaa, unffikrr). Checked on real names. | -0.55 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 367 | **Known root at the end** (`brnd_end_classic_root`) | -gen, -nova, -vera, -lux, -lytics, -metrics, -logix close a coined name with meaning. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 368 | **Ends in aa, ii, uu, oa, ae, ao** (`brnd_end_double_vowel`) | A tail nobody can say or spell after hearing it. Checked on real names. | -0.3 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 369 | **-ent, -ant, -ence, -ance ending** (`brnd_end_ent_ant`) | Reads like a real noun or adjective (Joyent, Nexant, Momence). Checked on real names. | 0 to +0.52 | from the name | [S42](#sources) [S45](#sources) |
+| 370 | **-ic, -iq, -ics ending** (`brnd_end_ic`) | An adjective-like close (Automattic, Hologic, Optic). Checked on real names. | 0 to +2.55 | from the name | [S42](#sources) [S45](#sources) |
+| 371 | **-ify on a real word** (`brnd_end_ify_on_word`) | Shopify, Spotify, Expensify: the front must be a word to work. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S45](#sources) |
+| 372 | **-io, -eo ending** (`brnd_end_io_eo`) | Vimeo, Twilio, Rubrio: light and open. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S45](#sources) |
+| 373 | **-ity, -ety ending** (`brnd_end_ity`) | Udacity, Doximity, Cohesity: borrowed trust from words like quality. Checked on real names. | 0 to +0.6 | from the name | [S42](#sources) [S45](#sources) |
+| 374 | **-ium, -ion, -eon ending** (`brnd_end_ium_ion`) | Sounds like an element or a finished thing (Cerebrium, Tealium). Checked on real names. | 0 to +0.38 | from the name | [S42](#sources) [S45](#sources) |
+| 375 | **-ix, -ox ending** (`brnd_end_ix_ox`) | A crisp technical close (Netflix, Xerox, Nutanix). Checked on real names. | 0 to +0.52 | from the name | [S42](#sources) [S45](#sources) |
+| 376 | **-ly on a real word** (`brnd_end_ly_on_word`) | Grammarly, Speechly, Scopely: -ly works when the front is a real word and the whole is not an adverb. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 377 | **Ends in z** (`brnd_end_plural_z`) | -z standing in for a plural -s (stickerz), or an unfamiliar foreign close. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 378 | **Short coined head + image word** (`brnd_end_scene_word`) | A two-to-four-letter head on base, flow, wave, box, forge, sphere... (Supabase, Uiflow). Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 379 | **Name ending repeats the extension** (`brnd_ext_echo`) | stackio.io or kivai.ai says the extension twice and is misheard. A reasoned guess, kept small. | -0.5 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 380 | **Short coined name in a start-up extension** (`brnd_ext_short_coined`) | A sayable coined name of six letters or fewer still sells outside .com when the extension is .ai, .io, .co or .app. A reasoned guess, kept small. | 0 to +0.5 | from the name | [S42](#sources) [S45](#sources) |
+| 381 | **First letter brands favour** (`brnd_first_letter`) | C, V, E and P start far more company names than ordinary domains; J and H fewer. Checked on real names. | -0.8 to +0.8 | from the name | [S42](#sources) [S45](#sources) |
+| 382 | **Light opening syllable** (`brnd_first_syllable_open`) | Starts consonant-vowel-consonant-vowel (ki-vo, za-pi, ro-ku), whatever follows. Checked on real names. | 0 to +0.15 | from the name | [S42](#sources) [S45](#sources) |
+| 383 | **Fresh but not odd** (`brnd_fresh_not_odd`) | The sweet spot: company-like letters, not a near-copy of an everyday word, and not too ordinary. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 384 | **Inner consonant pair** (`brnd_join_unseen`) | Between two vowels, familiar pairs (nt, rd, ll) read smoothly; pairs English never uses there (kb, gv) trip the tongue. Checked on real names. | -0.25 to +0.12 | from the name | [S42](#sources) [S45](#sources) |
+| 385 | **Last letter brands favour** (`brnd_last_letter`) | Names end well in o, y, e, x or r; endings in f, j, w, b, v, g look unfinished. Checked on real names. | -0.3 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 386 | **Length curve for coined names** (`brnd_len_coined`) | Invented names past eight letters lose company buyers quickly; seven letters is still in the good zone. Checked on real names. | -2.55 to +0.85 | from the name | [S42](#sources) [S45](#sources) |
+| 387 | **Letters per syllable** (`brnd_letters_per_syllable`) | How much spelling each spoken beat costs: light syllables (ka-yo-ko) against packed ones (strength). Checked on real names. | -0.2 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 388 | **Flowing consonants** (`brnd_liquid_sound`) | Mostly l, m, n and r (Lumen, Mimir, Armani): the smooth-sounding group. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 389 | **Reads like a listed company name** (`brnd_listed_company_pairs`) | Average letter-pair likelihood under coined names of US-listed companies, not general English. Checked on real names. | -0.68 to +0.68 | from the name | [S42](#sources) [S45](#sources) |
+| 390 | **Sayable with no near neighbour** (`brnd_lone_island`) | No everyday word within two edits: distinctive to say, search and protect. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 391 | **Long and nothing to hold on to** (`brnd_long_no_root`) | Eight or more letters with no word, blend or Romance word in sight. Checked on real names. | -1.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 392 | **One striking letter** (`brnd_one_hook_letter`) | A single z, x, v or q in a short sayable name is a hook (Zillow, Canva); three or more is noise. Checked on real names. | -0.7 to +0.35 | from the name | [S42](#sources) [S45](#sources) |
+| 393 | **Every syllable ends in a vowel** (`brnd_open_syllables`) | No consonant ever closes a syllable (nu-vo-la, to-yo-ta), so the name says the same in most languages. Checked on real names. | 0 to +0.55 | from the name | [S42](#sources) [S45](#sources) |
+| 394 | **Opening consonant group** (`brnd_opening_cluster`) | Sp-, tr-, cl-, pl- and similar open names well; a group English never starts with (mcl-, xs-, dj-) stops people. Checked on real names. | -0.4 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 395 | **Opening two letters** (`brnd_opening_pair`) | Scores the first two letters by how much more often companies use them than ordinary registrants. Checked on real names. | -1.1 to +1.65 | from the name | [S42](#sources) [S45](#sources) |
+| 396 | **Number word in the pair** (`brnd_pair_number_word`) | OneSignal, FiveStars, ZeroCater: a spelled-out number is concrete and memorable. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 397 | **Plural second word** (`brnd_pair_plural_end`) | DataClinics, IdleJobs: plural makes it a list, not a brand. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 398 | **Both words familiar** (`brnd_pair_rare_word`) | Brand pairs use words everyone knows; a rare half breaks the pair. Checked on real names. | -0.1 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 399 | **Word + image word** (`brnd_pair_scene_end`) | Second word is a picture people build brands on: base, flow, wave, forge, bird, bridge, stack. Checked on real names. | 0 to +0.5 | from the name | [S42](#sources) [S45](#sources) |
+| 400 | **Short word first** (`brnd_pair_short_front`) | A three-to-five-letter first word, no longer than the second, gives a quick start. Checked on real names. | 0 to +0.8 | from the name | [S42](#sources) [S45](#sources) |
+| 401 | **Two words in nine letters** (`brnd_pair_total_length`) | Two short words that fit in nine letters are bought as brands; past thirteen it is a phrase. Checked on real names. | -1.2 to +1.2 | from the name | [S42](#sources) [S45](#sources) |
+| 402 | **Two one-beat words** (`brnd_pair_two_beats`) | Hub-Spot, Snap-Chat, Mail-Chimp: two stressed beats and done. Checked on real names. | 0 to +0.25 | from the name | [S42](#sources) [S45](#sources) |
+| 403 | **Romance word with a new last vowel** (`brnd_romance_near`) | One vowel away from a Romance word (vert+o, nov+o): sounds meaningful, legally fresher. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 404 | **Romance-language word** (`brnd_romance_word`) | The name is a real Spanish, Italian, French or Portuguese word, any part of speech (nuvola, avvio, resolver). Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S45](#sources) |
+| 405 | **Business word inside a coined name** (`brnd_root_business`) | A money, health, data, travel or work word at either edge of a coined name tells buyers the trade. Checked on real names. | 0 to +1.2 | from the name | [S42](#sources) [S45](#sources) |
+| 406 | **Five-letter sound shape** (`brnd_shape_5`) | Rates the consonant-vowel shape of a five-letter coined name. Checked on real names. | -1.95 to +1.3 | from the name | [S42](#sources) [S45](#sources) |
+| 407 | **Six-letter sound shape** (`brnd_shape_6`) | Rates the consonant-vowel shape of a six-letter coined name. Checked on real names. | -1.2 to +0.8 | from the name | [S42](#sources) [S45](#sources) |
+| 408 | **Seven-letter sound shape** (`brnd_shape_7`) | Rates the consonant-vowel shape of a seven-letter coined name. Checked on real names. | -1.5 to +1 | from the name | [S42](#sources) [S45](#sources) |
+| 409 | **Eight-letter sound shape** (`brnd_shape_8`) | Rates the consonant-vowel shape of an eight-letter coined name. Checked on real names. | -0.4 to +0.3 | from the name | [S42](#sources) [S45](#sources) |
+| 410 | **Two beats, seven letters or fewer** (`brnd_short_syllable_brief`) | Meets the brandable brief: two syllables in five to seven letters. Checked on real names. | 0 to +1.27 | from the name | [S42](#sources) [S45](#sources) |
+| 411 | **gh, kh, dh, bh, jh, zh, rh** (`brnd_silent_gh`) | Letter pairs English speakers cannot place: silent, hard or breathy? Checked on real names. | -0.3 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 412 | **Known root at the start** (`brnd_start_classic_root`) | nova-, omni-, veri-, neuro-, cogni-, aero- followed by a short coined tail. Checked on real names. | 0 to +0.35 | from the name | [S42](#sources) [S45](#sources) |
+| 413 | **re-, en-, un-, co- on a real word** (`brnd_start_verb_prefix`) | Retool, Unbabel, Encord, Cohere: a prefix that turns a word into an action. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 414 | **Three consonants jammed inside** (`brnd_three_consonants`) | Three consonants between vowels are fine if they split into a real ending and a real start (ns-t), clumsy if not. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 415 | **Set width of the name** (`brnd_vis_compact`) | Drawn width, not letter count: i, l, t are narrow, m and w wide. Checked on real names. | -0.12 to +0.12 | from the name | [S42](#sources) [S45](#sources) |
+| 416 | **Flat, even wordmark** (`brnd_vis_flat_word`) | No letter rises or drops (verizon, xerox, canva): a clean band in a logo. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 417 | **Two or more m/w** (`brnd_vis_wide_letters`) | m and w are the widest letters and blur together in small sizes. Checked on real names. | -0.1 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 418 | **Vowel start with a clean second beat** (`brnd_vowel_opening`) | Opens vowel-consonant(-consonant)-vowel (a-tari, o-lympus, e-vernote). Checked on real names. | 0 to +0.5 | from the name | [S42](#sources) [S45](#sources) |
+| 419 | **Unfamiliar vowel pair** (`brnd_vowel_pair_odd`) | uo, iu, ao, ae, aa, ii, uu, yi, eu, oe and ue inside a name have no agreed sound. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 420 | **Three vowels in a row** (`brnd_vowel_run`) | Nobody knows where the syllables break (gaiia, jeuxkakioui). Checked on real names. | -0.6 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 421 | **Three different vowels** (`brnd_vowel_variety`) | Three vowels, all different (zapier, vimeo, verizon) make a name easy to tell from others. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+| 422 | **Weakest letter pair** (`brnd_weakest_pair`) | One impossible pair spoils a name even if the rest is smooth, so judge the worst pair. Checked on real names. | -0.6 to +0.4 | from the name | [S42](#sources) [S45](#sources) |
+| 423 | **Sayable head + real word** (`brnd_word_back_open_head`) | A light syllable in front of a word (re+tool, jop+well) reads as one name; a clump of consonants reads as initials. Checked on real names. | -0.3 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
+| 424 | **Word buried in the middle** (`brnd_word_buried`) | A real word with stray letters on both sides cannot be seen (lap+art+ycr). A reasoned guess, kept small. | -1 to 0 | from the name | [S42](#sources) [S45](#sources) |
+| 425 | **Real word + proven short tail** (`brnd_word_front_short_tail`) | A whole common word, then a one-to-three-letter tail that companies use (spot+ify, fond+o). Checked on real names. | 0 to +0.35 | from the name | [S42](#sources) [S45](#sources) |
+| 426 | **Real word + a, o, i or y** (`brnd_word_plus_open_vowel`) | Clerky, flinto, craftsy: whole word, open ending. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
+
+### Company fit
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 427 | **Bare name startups cannot get** (`corp_affix_ready_noun`) | A real noun in .com: most startups with such a name run on get-, use-, try-, -hq or another extension and would want the bare one. Checked on real names. | 0 to +0.4 | from the name | [S42](#sources) |
+| 428 | **Good word behind get- or -app** (`corp_affix_stem_quality`) | For get-, use-, try-, with-, -hq and -app names: whether what is left is short enough to be a company. Checked on real names. | -1.2 to +0.6 | from the name | [S42](#sources) |
+| 429 | **Tied to one group of customers** (`corp_audience_limited`) | Names the customer (moms, teens, seniors), which shuts out every other customer. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) |
+| 430 | **Biotech-style invented name** (`corp_biotech_coin`) | Invented name with a life-science start or end (immun-, onco-, -gen, -thera, -bio). Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 431 | **Ending companies avoid** (`corp_coined_ending_down`) | An invented name ending the way expiring names do and company names do not (-ng, -rs, -ns, -es). Checked on real names. | -0.5 to 0 | from the name | [S42](#sources) |
+| 432 | **Company-style invented ending** (`corp_coined_ending_up`) | An easy-to-say invented name with an ending startups over-use (-ora, -ium, -io, -ix, -iq, -ta). Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 433 | **Opening companies avoid** (`corp_coined_opening_down`) | An invented name opening the way expiring names do more than companies. Checked on real names. | -0.1 to 0 | from the name | [S42](#sources) |
+| 434 | **Company-style invented opening** (`corp_coined_opening_up`) | An easy-to-say invented name with an opening startups over-use (syn-, ver-, lum-, vel-, rev-). Checked on real names. | 0 to +0.25 | from the name | [S42](#sources) |
+| 435 | **Ending past its peak** (`corp_fading_ending`) | Ends in hub, verse, genie, ninja, guru and similar endings that have fallen out of new startup names. Checked on real names. | -0.12 to 0 | from the name | [S42](#sources) |
+| 436 | **Shape brand** (`corp_field_shape`) | Built on a shape: an image companies borrow for their name. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 437 | **Tree and plant brand** (`corp_field_tree`) | Built on a tree or plant: an image companies borrow for their name. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 438 | **Weather brand** (`corp_field_weather`) | Built on weather: an image companies borrow for their name. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) |
+| 439 | **First word companies favour** (`corp_first_word_up`) | Starts with a word that opens funded-company names far more often than expiring names. Checked on real names. | 0 to +1.05 | from the name | [S42](#sources) |
+| 440 | **Company-name fluency score** (`corp_fluency_composite`) | Short, real-word, easy-to-say names, scored the way finance studies of company names do. Checked on real names. | -2 to +4 | from the name | [S42](#sources) |
+| 441 | **Word from a well-funded industry** (`corp_funded_sector_word`) | Contains a word from industries where companies raise large rounds (therapeutics, energy, semiconductor, networks, robotics). Checked on real names. | 0 to +2 | from the name | [S42](#sources) |
+| 442 | **Established-company adjective** (`corp_heritage_adjective`) | National, general, united, first, pacific or similar in front of a real word: the listed-company style. Checked on real names. | 0 to +0.25 | from the name | [S42](#sources) |
+| 443 | **Boastful adjective** (`corp_hype_adjective`) | Contains elite, premium, ultimate, trusted and the like: names say it, funded companies do not. Checked on real names. | -0.35 to 0 | from the name | [S42](#sources) |
+| 444 | **Ends in -iq, -db, -fy, -fi** (`corp_iq_db_fy_ending`) | Invented name with a compact product ending. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) |
+| 445 | **Joined by "and"** (`corp_joined_by_and`) | Two things joined with "and" (salt and stone): a shop or restaurant style, rare in funded companies. Checked on real names. | -0.23 to 0 | from the name | [S42](#sources) |
+| 446 | **Labs, not lab** (`corp_labs_not_lab`) | Ends in "labs" after a short real word; the singular "lab" does not carry the same signal. Checked on real names. | -0.12 to +0.25 | from the name | [S42](#sources) |
+| 447 | **Last word companies favour** (`corp_last_word_up`) | Ends in a word that closes funded-company names far more often than expiring names. Checked on real names. | 0 to +0.85 | from the name | [S42](#sources) |
+| 448 | **Word from listed companies** (`corp_listed_company_word`) | Contains a word much more common in stock-listed company names than in expiring names. Checked on real names. | 0 to +1.1 | from the name | [S42](#sources) |
+| 449 | **Image + tech or money word** (`corp_metaphor_plus_tech`) | An unrelated image word joined to a software, data or money word (oakdata, mangopay). Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 450 | **Tied to one narrow product** (`corp_narrow_product`) | Ends in one small product (candles, gutters, wigs): the firm outgrows it. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) |
+| 451 | **Tied to one place** (`corp_place_limited`) | A city of 300,000+ or a country or state at the start or end, with no local service in the name. Checked on real names. | -1.5 to 0 | from the name | [S42](#sources) |
+| 452 | **Plural last word** (`corp_plural_ending`) | Ends in an ordinary plural (startups rarely do), leaving out company endings such as labs, robotics, foods and systems. Checked on real names. | -0.75 to 0 | from the name | [S42](#sources) |
+| 453 | **Startup respelling of a word** (`corp_respelled_word`) | An invented name that is a common word with one regular startup respelling (blendr, stryde, klarity). Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) |
+| 454 | **Ending on the rise** (`corp_rising_ending`) | Ends in a company word whose share of new YC names has grown since 2023: industries, robotics, machines, company, line, wise. Checked on real names. | 0 to +0.45 | from the name | [S42](#sources) |
+| 455 | **Room to grow** (`corp_room_to_grow`) | An image or quality word that ties the firm to no product, place or customer, so it still fits after a change of business. Checked on real names. | 0 to +0.5 | from the name | [S42](#sources) |
+| 456 | **Two-syllable invented name** (`corp_short_two_syllable_coin`) | Invented, easy to say, 4-7 letters, two syllables at most. Checked on real names. | 0 to +1.35 | from the name | [S42](#sources) |
+| 457 | **One-person-business ending** (`corp_solo_trade_ending`) | Ends in a word used by sole traders (photography, coaching, boutique): real businesses, but tiny budgets. Checked on real names. | -1.7 to 0 | from the name | [S42](#sources) |
+| 458 | **Hyper-, omni-, poly- names** (`corp_tech_prefix`) | A strong prefix joined to a short ending (hyperloop, polymarket pattern). Checked on real names. | 0 to +0.4 | from the name | [S42](#sources) |
+| 459 | **"The" in front of a long name** (`corp_the_long`) | "the" followed by two or more words, not the "company" style. Checked on real names. | -1.3 to 0 | from the name | [S42](#sources) |
+| 460 | **The ___ company** (`corp_the_x_company`) | "the" + word + "company" or "co": a deliberate brand style used by recent startups. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 461 | **Biotech name** (`corp_trade_bio`) | A distinct first word plus a biotech and pharma ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.6 to +1.2 | from the name | [S42](#sources) |
+| 462 | **Robotics, space, defence or chip name** (`corp_trade_deeptech`) | A distinct first word plus a robotics, aerospace, defence and chips ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.6 to +1.2 | from the name | [S42](#sources) |
+| 463 | **Software and data product name** (`corp_trade_devtools`) | A distinct first word plus a software and data ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.3 to +0.6 | from the name | [S42](#sources) |
+| 464 | **Energy company name** (`corp_trade_energy`) | A distinct first word plus a energy ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.2 to +0.4 | from the name | [S42](#sources) |
+| 465 | **Payments and finance product name** (`corp_trade_fintech`) | A distinct first word plus a payments, lending and tax ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.2 to +0.4 | from the name | [S42](#sources) |
+| 466 | **Health brand name** (`corp_trade_health`) | A distinct first word plus a health care ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.4 to +0.8 | from the name | [S42](#sources) |
+| 467 | **Industrial company name** (`corp_trade_industrial`) | A distinct first word plus a manufacturing ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.2 to +0.4 | from the name | [S42](#sources) |
+| 468 | **Two-beat name** (`corp_two_beat`) | Two one-syllable words back to back (door-dash, fire-leaf): the classic two-beat company name. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 469 | **Colour word brand** (`corp_two_color`) | Built on a colour: an image companies borrow for their name. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 470 | **Clear and honest adjective brand** (`corp_two_virtue`) | Built on a plain positive quality such as clear, open or true: an image companies borrow for their name. Checked on real names. | 0 to +0.35 | from the name | [S42](#sources) |
+| 471 | **Uncommon real word** (`corp_uncommon_real_word`) | A real word that is known but not everyday (ramp, plaid, gusto type): where startups pick most one-word names. Checked on real names. | 0 to +2.7 | from the name | [S42](#sources) |
+| 472 | **Short verb + noun** (`corp_verb_noun_short`) | A short everyday verb joined to a noun (snapfish, sendbird). Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
+| 473 | **Ends in x** (`corp_x_ending_coin`) | Short invented name ending in x, xa or xo. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) |
+| 474 | **Finance house name** (`corp_trade_capital`) | A distinct first word plus a finance and investment ending (the way funded and listed firms in that field are named), not a generic word plus the ending. Checked on real names. | -0.2 to +0.4 | from the name | [S42](#sources) |
+
+### Meaning & imagery
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 475 | **Adjective + idea word** (`mean_adjective_idea`) | A quality in front of a mind word: FreshIdea, DeepLogic. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S43](#sources) |
+| 476 | **Word with several live meanings** (`mean_balanced_senses`) | No single meaning dominates (match, charge, scale): room to grow the brand. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 477 | **Beginning word** (`mean_beginning`) | Launch, origin, dawn, genesis, first: a fresh start. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 478 | **Word of legs and movement** (`mean_body_movement`) | Words people link to moving the legs: run, trail, dance, climb. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S42](#sources) [S44](#sources) |
+| 479 | **Building word** (`mean_build_verb`) | Build, brick, block, scaffold, tower: solid work. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S42](#sources) [S43](#sources) |
+| 480 | **Clothing item word** (`mean_clothing_item`) | Shirt, socks, boots, hats: ties the name to one product. Checked on real names. | -0.1 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 481 | **Colour word** (`mean_color`) | A plain colour (blue, green, red, white) in front of or behind another word: BlueApron, RedHat. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 482 | **Colour + thing** (`mean_color_thing`) | A colour in front of something you can see: RedHat, BlueApron, GreenLantern. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 483 | **Connecting word** (`mean_connection`) | Link, bridge, mesh, join: words for bringing things together. Checked on real names. | 0 to +0.75 | from the name | [S42](#sources) [S43](#sources) |
+| 484 | **House, home, nest, haven** (`mean_dwelling_cliche`) | Shelter words are the default for small home and family brands. Checked on real names. | -0.28 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 485 | **Edge and point word** (`mean_edge`) | Sharp, edge, point, arrow, blade: precision and being ahead. Checked on real names. | 0 to +0.38 | from the name | [S42](#sources) [S43](#sources) |
+| 486 | **Energy and power word** (`mean_energy`) | Volt, energy, charge, dynamo: words of stored or moving energy. Checked on real names. | 0 to +0.35 | from the name | [S42](#sources) [S43](#sources) |
+| 487 | **Names a feeling** (`mean_feeling_word`) | Passion, desire, anger, delight: said directly instead of suggested. Checked on real names. | -0.1 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 488 | **Flow word** (`mean_flow`) | Flow, stream, tide, drift: smooth movement. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S43](#sources) |
+| 489 | **Core and foundation word** (`mean_foundation`) | Core, base, keystone, pillar: the thing others stand on. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 490 | **Word people find funny** (`mean_funny_word`) | Monkey, turkey, buddy, circus: funny words cost seriousness. Checked on real names. | -0.1 to 0 | from the name | [S42](#sources) [S44](#sources) |
+| 491 | **Future and horizon word** (`mean_future`) | Future, next, horizon, ahead, beyond: the name points forward. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S43](#sources) |
+| 492 | **Strongly feminine or masculine word** (`mean_gendered_word`) | Words rated far to one side (doll, lace, beard, razor) halve the audience. Checked on real names. | -0.6 to 0 | from the name | [S42](#sources) [S44](#sources) |
+| 493 | **Geometry and shape word** (`mean_geometry`) | Vector, axis, prism, cube: exact shapes that signal structure without naming a trade. Checked on real names. | 0 to +0.68 | from the name | [S42](#sources) [S43](#sources) |
+| 494 | **Giving and sending verb** (`mean_give_verb`) | Send, share, give, deliver: the name offers something. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 495 | **Word of doing with the hands** (`mean_hand_action`) | Words linked to hands: grab, build, write, fold. Checked on real names. | 0 to +0.17 | from the name | [S42](#sources) [S44](#sources) |
+| 496 | **Ends in a condition word** (`mean_head_condition`) | The last word is a state of being: disorder, poverty, status, silence. Checked on real names. | -0.1 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 497 | **Ends in a word for a group** (`mean_head_group`) | The last word is a body of people: league, crew, team, union. Checked on real names. | 0 to +0.45 | from the name | [S42](#sources) [S43](#sources) |
+| 498 | **Ends in an idea or method word** (`mean_head_idea`) | The last word names a way of thinking or a field: logic, vision, method, science. Checked on real names. | 0 to +1.8 | from the name | [S42](#sources) [S43](#sources) |
+| 499 | **Ends in a kind of person** (`mean_head_person`) | The last word is a person: SalesDoctor, RoofHunter, CakeBaker. Checked on real names. | -0.35 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 500 | **Idea word + picture word** (`mean_idea_then_picture`) | An abstract word anchored by something visible: FairBridge, QuickHorse, TrueLamp. Checked on real names. | 0 to +0.4 | from the name | [S42](#sources) [S44](#sources) |
+| 501 | **Image word + business word** (`mean_image_business_head`) | A picture word in front of what the company is: HarborCapital, BeaconHealth, OrbitLabs. Checked on real names. | 0 to +1.5 | from the name | [S42](#sources) [S43](#sources) |
+| 502 | **-ing word** (`mean_ing_word`) | Baking, trading, running: describes an activity, not a company. Checked on real names. | -0.45 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 503 | **Family member word** (`mean_kinship`) | Mom, dad, grandma, uncle, sister: narrow and homely. Checked on real names. | -0.2 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 504 | **Word learned later in life** (`mean_learned_word`) | Words learned at school age or after (property, insurance, contract) sound professional. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S44](#sources) |
+| 505 | **Light and glow word** (`mean_light`) | Light, beam, glow, lantern, spark: the most natural image for an idea or for hope. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S43](#sources) |
+| 506 | **Thinking word** (`mean_mind`) | Mind, insight, logic, brain, wise: words about intelligence. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S43](#sources) |
+| 507 | **Calm, unloaded word** (`mean_neutral_tone`) | Neither pleasant nor unpleasant, and not exciting: line, frame, board. Leaves the meaning to the company. Checked on real names. | 0 to +0.15 | from the name | [S42](#sources) [S44](#sources) |
+| 508 | **Works as a noun and a verb** (`mean_noun_and_verb`) | One word that is both a thing and an action: launch, spark, bridge. Checked on real names. | 0 to +0.25 | from the name | [S42](#sources) [S43](#sources) |
+| 509 | **Opening word** (`mean_open`) | Open, door, gate, key, unlock: access and possibility. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 510 | **Luxury claim** (`mean_overused_luxury`) | Luxury, elite, exclusive, premium, VIP: says expensive instead of showing it. Checked on real names. | -0.25 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 511 | **Royal cliche** (`mean_overused_royal`) | King, queen, royal, crown, empire: registered by thousands, chosen by almost no funded company. Checked on real names. | -0.35 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 512 | **Guys, girls and ladies** (`mean_people_type`) | Guy, girl, boys, man, lady, dude as part of the name. Checked on real names. | -0.3 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 513 | **Religious word** (`mean_religious`) | Church, bible, gospel, angel, blessed: a narrow set of buyers. Checked on real names. | -0.5 to 0 | from the name | [S42](#sources) [S43](#sources) |
+| 514 | **Season word** (`mean_season`) | Spring, summer, autumn, winter, solstice. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 515 | **Protection word** (`mean_shield`) | Guard, shield, vault, armor: words for keeping things safe. Checked on real names. | 0 to +0.68 | from the name | [S42](#sources) [S43](#sources) |
+| 516 | **Seeing word** (`mean_sight`) | Vision, lens, scope, view: words about seeing clearly. Checked on real names. | 0 to +0.83 | from the name | [S42](#sources) [S43](#sources) |
+| 517 | **Signal and pulse word** (`mean_signal`) | Signal, pulse, beacon, radar, ping: something sent out and noticed. Checked on real names. | 0 to +0.45 | from the name | [S42](#sources) [S43](#sources) |
+| 518 | **One image word alone** (`mean_single_image_word`) | The whole name is one picture word: Beacon, Compass, Prism. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 519 | **Small and precise size word** (`mean_small`) | Little, mini, micro, bit, dot, drop: modest and friendly. Checked on real names. | 0 to +0.25 | from the name | [S42](#sources) [S43](#sources) |
+| 520 | **Layer and stack word** (`mean_stack`) | Stack, layer, deck, tier: how builders of software and systems describe order. Checked on real names. | 0 to +0.38 | from the name | [S42](#sources) [S43](#sources) |
+| 521 | **Word linked to the head** (`mean_thinking_strength`) | Words people link to thinking and attention: learn, vision, logic. Checked on real names. | 0 to +0.15 | from the name | [S42](#sources) [S44](#sources) |
+| 522 | **Two images side by side** (`mean_two_images`) | Two picture words from different themes make a brand with no trade: RocketLane, StarBridge. Checked on real names. | 0 to +0.75 | from the name | [S42](#sources) [S43](#sources) |
+| 523 | **Verb + adjective** (`mean_verb_adjective`) | An order with a result: ThinkBig, StaySafe, LearnFast. Checked on real names. | 0 to +0.35 | from the name | [S42](#sources) [S43](#sources) |
+| 524 | **Verb + object you can hold** (`mean_verb_thing`) | Do something with a real thing: BuildBox, SendCrate. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S43](#sources) |
+| 525 | **Two verbs** (`mean_verb_verb`) | Two actions together: LearnGrow, SendBring. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S43](#sources) |
+| 526 | **Word everybody uses** (`mean_very_familiar`) | Every word is rated as part of daily life: home, phone, coffee. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S42](#sources) [S44](#sources) |
+| 527 | **Strongly visual word** (`mean_visual_strength`) | A word known mainly by sight: logo-ready. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S44](#sources) |
+| 528 | **Weather word** (`mean_weather`) | Storm, thunder, breeze, frost, cloud: natural force. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S43](#sources) |
+| 529 | **Desk and table word** (`mean_workspace`) | Desk, table, bench, board: the place where work happens. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S43](#sources) |
+| 530 | **Zero, one and first** (`mean_zero_one`) | Zero, one, single, dual, double, triple: a number that is an idea, not a count. Checked on real names. | 0 to +0.3 | from the name | [S42](#sources) [S43](#sources) |
+
+### Industry demand
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 531 | **Addiction and recovery** (`ind_addiction`) | Names rehab, detox or sobriety: few buyers, but very high value per patient. Checked on real names. | 0 to +0.17 | from the name | [S47](#sources) [S48](#sources) |
+| 532 | **AI models and computing power** (`ind_aiinfra`) | Names the machinery behind AI (models, chips, inference) rather than 'ai' itself. Checked on real names. | 0 to +0.88 | from the name | [S47](#sources) [S48](#sources) |
+| 533 | **Wine, beer and spirits** (`ind_alcohol`) | Names alcoholic drinks or the places that make them. Checked on real names. | 0 to +0.2 | from the name | [S47](#sources) [S48](#sources) |
+| 534 | **Clothing and streetwear** (`ind_apparel`) | Names clothes: vast numbers of small shops, modest prices. Checked on real names. | 0 to +0.33 | from the name | [S47](#sources) [S48](#sources) |
+| 535 | **Private aviation and flight** (`ind_aviation`) | Names jets, charters or pilots: few buyers, very high spend. Checked on real names. | 0 to +0.75 | from the name | [S47](#sources) [S48](#sources) |
+| 536 | **Bakery, sweets and snacks** (`ind_bakery`) | Names baked goods, sweets or snacks. Checked on real names. | 0 to +0.53 | from the name | [S47](#sources) [S48](#sources) |
+| 537 | **Biotech and life sciences** (`ind_biotech`) | Names drug discovery, genes, cells or lab science. Checked on real names. | 0 to +5 | from the name | [S47](#sources) [S48](#sources) |
+| 538 | **Camping and the outdoors** (`ind_camping`) | Names camping, hiking or outdoor kit. A reasoned guess, kept small. | 0 to +0.15 | from the name | [S47](#sources) [S48](#sources) |
+| 539 | **Chips, photonics and electronics** (`ind_chips`) | Names semiconductors or electronic parts. Checked on real names. | 0 to +0.3 | from the name | [S47](#sources) [S48](#sources) |
+| 540 | **Carbon, climate and sustainability services** (`ind_climate`) | Names carbon accounting or climate work: interest has cooled since 2023. Checked on real names. | 0 to +0.2 | from the name | [S47](#sources) [S48](#sources) |
+| 541 | **Coffee and tea** (`ind_coffee`) | Names coffee or tea, a steady maker of small brands. Checked on real names. | 0 to +2.7 | from the name | [S47](#sources) [S48](#sources) |
+| 542 | **Collectibles, cards and antiques** (`ind_collecting`) | Names collecting: trading cards, coins, antiques. Checked on real names. | 0 to +0.85 | from the name | [S47](#sources) [S48](#sources) |
+| 543 | **Martial arts and boxing** (`ind_combat`) | Names a fight sport or its school. A reasoned guess, kept small. | 0 to +0.15 | from the name | [S47](#sources) [S48](#sources) |
+| 544 | **Defence and national security** (`ind_defence`) | Names military or security technology, with record venture funding in 2025. A reasoned guess, kept small. | 0 to +0.3 | from the name | [S47](#sources) [S48](#sources) |
+| 545 | **Dental specialties** (`ind_dental`) | Names a dental treatment or practice, a trade with dense local practices and costly ads. Checked on real names. | 0 to +3.7 | from the name | [S47](#sources) [S48](#sources) |
+| 546 | **Developer tools and data** (`ind_devtools`) | Names software for programmers and data teams. Checked on real names. | 0 to +2.2 | from the name | [S47](#sources) [S48](#sources) |
+| 547 | **E-commerce tools and wholesale** (`ind_ecomtools`) | Names selling online or in bulk. Checked on real names. | 0 to +0.45 | from the name | [S47](#sources) [S48](#sources) |
+| 548 | **Running, cycling and triathlon** (`ind_endurance`) | Names running, cycling or endurance sport. A reasoned guess, kept small. | 0 to +0.3 | from the name | [S47](#sources) [S48](#sources) |
+| 549 | **Events, parties and venues** (`ind_events`) | Names planning or hosting an event. Checked on real names. | 0 to +0.1 | from the name | [S47](#sources) [S48](#sources) |
+| 550 | **Roofing, siding and exterior trades** (`ind_exterior`) | Names big-ticket work on the outside of a house, among the dearest trade leads. Checked on real names. | 0 to +3 | from the name | [S47](#sources) [S48](#sources) |
+| 551 | **Eye care and hearing** (`ind_eyeear`) | Names glasses, eye clinics or hearing aids. Checked on real names. | 0 to +0.23 | from the name | [S47](#sources) [S48](#sources) |
+| 552 | **Furniture and home decor** (`ind_furniture`) | Names furniture, lighting or home textiles. Checked on real names. | 0 to +0.9 | from the name | [S47](#sources) [S48](#sources) |
+| 553 | **Golf** (`ind_golf`) | Names golf: older, richer buyers. Checked on real names. | 0 to +4 | from the name | [S47](#sources) [S48](#sources) |
+| 554 | **Healthy, plant-based and special diets** (`ind_healthyfood`) | Names food bought for health or ethics. A reasoned guess, kept small. | 0 to +0.12 | from the name | [S47](#sources) [S48](#sources) |
+| 555 | **Hotels and places to stay** (`ind_hotels`) | Names a place to stay. Checked on real names. | 0 to +5 | from the name | [S47](#sources) [S48](#sources) |
+| 556 | **IT support and managed services** (`ind_itservices`) | Names outsourced IT, sold on monthly contracts. Checked on real names. | 0 to +0.45 | from the name | [S47](#sources) [S48](#sources) |
+| 557 | **Longevity and biohacking** (`ind_longevity`) | Names living longer, hormones or recovery technology. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S47](#sources) [S48](#sources) |
+| 558 | **Manufacturing and machining** (`ind_manufacturing`) | Names making parts and goods: direct industrial buyers, little price haggling. Checked on real names. | 0 to +0.25 | from the name | [S47](#sources) [S48](#sources) |
+| 559 | **Boats, yachts and marine** (`ind_marine`) | Names boats or the services around them. Checked on real names. | 0 to +0.75 | from the name | [S47](#sources) [S48](#sources) |
+| 560 | **Plumbing, heating and electrical** (`ind_mechanical`) | Names urgent mechanical trades with steady local buyers. A reasoned guess, kept small. | 0 to +0.2 | from the name | [S47](#sources) [S48](#sources) |
+| 561 | **Medical devices and supplies** (`ind_meddevice`) | Names medical equipment, scanners or hospital supply. Checked on real names. | 0 to +0.3 | from the name | [S47](#sources) [S48](#sources) |
+| 562 | **Medical specialties** (`ind_medpractice`) | Names a doctor's specialty or a kind of clinic. Checked on real names. | 0 to +3.25 | from the name | [S47](#sources) [S48](#sources) |
+| 563 | **Mental health and counselling** (`ind_mentalhealth`) | Names therapy, counselling or a mental condition. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S47](#sources) [S48](#sources) |
+| 564 | **Mortgages and home buying** (`ind_mortgage`) | Names mortgages, home finance or closing a house purchase. A reasoned guess, kept small. | 0 to +0.2 | from the name | [S47](#sources) [S48](#sources) |
+| 565 | **Tickets, shows and nightlife** (`ind_nightlife`) | Names tickets, clubs or live shows. Checked on real names. | 0 to +1.5 | from the name | [S47](#sources) [S48](#sources) |
+| 566 | **Payments and fintech** (`ind_payments`) | Names moving money: cards, checkout, billing, banking software. Checked on real names. | 0 to +2 | from the name | [S47](#sources) [S48](#sources) |
+| 567 | **RVs, motorcycles and powersports** (`ind_powersports`) | Names motorhomes, motorbikes and off-road machines. A reasoned guess, kept small. | 0 to +0.12 | from the name | [S47](#sources) [S48](#sources) |
+| 568 | **Printing, signs and packaging** (`ind_printsign`) | Names printing, signage or packaging: steady orders from other businesses. A reasoned guess, kept small. | 0 to +0.12 | from the name | [S47](#sources) [S48](#sources) |
+| 569 | **Funds, private equity and ventures** (`ind_privatecapital`) | Reads like an investment firm: these firms pay well for a matching .com. Checked on real names. | 0 to +0.5 | from the name | [S47](#sources) [S48](#sources) |
+| 570 | **Rentals and property management** (`ind_proprental`) | Names renting or managing property: recurring monthly revenue. Checked on real names. | 0 to +1.5 | from the name | [S47](#sources) [S48](#sources) |
+| 571 | **Quantum technology** (`ind_quantum`) | Names quantum computing or physics-led deep tech. A reasoned guess, kept small. | 0 to +0.3 | from the name | [S47](#sources) [S48](#sources) |
+| 572 | **Home sales and realty** (`ind_realtors`) | Names buying, selling or agents of homes: one of the largest pools of small firms. Checked on real names. | 0 to +1.4 | from the name | [S47](#sources) [S48](#sources) |
+| 573 | **Restaurants and cuisines** (`ind_restaurants`) | Names a restaurant or a cuisine: many buyers, small budgets. Checked on real names. | 0 to +2 | from the name | [S47](#sources) [S48](#sources) |
+| 574 | **Damage restoration and pests** (`ind_restoration`) | Names urgent damage work paid by insurers, or pest control. A reasoned guess, kept small. | 0 to +0.35 | from the name | [S47](#sources) [S48](#sources) |
+| 575 | **Robots and physical AI** (`ind_robotics`) | Names robots: record venture money in 2025. Checked on real names. | 0 to +1.25 | from the name | [S47](#sources) [S48](#sources) |
+| 576 | **Senior care and ageing at home** (`ind_seniorcare`) | Names care for older people, a market growing with the population. A reasoned guess, kept small. | 0 to +0.2 | from the name | [S47](#sources) [S48](#sources) |
+| 577 | **Sleep and mattresses** (`ind_sleep`) | Names sleep, beds or a sleep problem. Checked on real names. | 0 to +2.3 | from the name | [S47](#sources) [S48](#sources) |
+| 578 | **Solar, batteries and home energy** (`ind_solarstorage`) | Names solar panels or energy storage. Checked on real names. | 0 to +0.4 | from the name | [S47](#sources) [S48](#sources) |
+| 579 | **Sports betting and fantasy** (`ind_sportsbetting`) | Names betting products: rich buyers, licensed and volatile. Checked on real names. | 0 to +0.25 | from the name | [S47](#sources) [S48](#sources) |
+| 580 | **Tools and hardware** (`ind_tools`) | Names a hand tool, power tool or hardware item. Checked on real names. | 0 to +0.5 | from the name | [S47](#sources) [S48](#sources) |
+| 581 | **Waste, recycling and scrap** (`ind_waste`) | Names collecting or reusing waste: dull, steady business buyers. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S47](#sources) [S48](#sources) |
+| 582 | **Water treatment and supply** (`ind_water`) | Names clean water, filters or wells. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S47](#sources) [S48](#sources) |
+| 583 | **Weddings** (`ind_weddings`) | Names weddings: one-off but high-value orders. Checked on real names. | 0 to +2.1 | from the name | [S47](#sources) [S48](#sources) |
+| 584 | **Weight loss and metabolic health** (`ind_weightloss`) | Names weight loss, appetite or blood sugar, the spending wave started by GLP-1 medicines. Checked on real names. | 0 to +1.15 | from the name | [S47](#sources) [S48](#sources) |
+| 585 | **Fertility, pregnancy and women's health** (`ind_womenshealth`) | Names fertility, pregnancy, birth or menopause care. A reasoned guess, kept small. | 0 to +0.1 | from the name | [S47](#sources) [S48](#sources) |
+| 586 | **Sells to businesses** (`ind_x_b2b_buyer`) | A business-buying word (procurement, wholesale, enterprise, vendor) with a product or trade. Checked on real names. | 0 to +0.45 | from the name | [S47](#sources) [S48](#sources) |
+| 587 | **The whole name is a category** (`ind_x_bare_category`) | One industry word and nothing else (Mortgages, Kayak, Payroll): often the dearest names of all. Checked on real names. | 0 to +0.8 | from the name | [S47](#sources) [S48](#sources) |
+| 588 | **Clinic or practice name** (`ind_x_clinic_shape`) | A health field plus clinic, center, institute, care or specialists: how practices and clinic groups are named. Checked on real names. | 0 to +0.3 | from the name | [S47](#sources) [S48](#sources) |
+| 589 | **Expensive ad clicks** (`ind_x_cpc_high`) | From an industry where a search click costs $7 or more: a name that brings visitors saves that money. Checked on real names. | 0 to +3 | from the name | [S47](#sources) [S48](#sources) |
+| 590 | **Data about one industry** (`ind_x_data_word`) | An industry plus data, insights, index or report: names for paid information products. Checked on real names. | 0 to +0.2 | from the name | [S47](#sources) [S48](#sources) |
+| 591 | **Franchise-style name** (`ind_x_franchise_shape`) | A trade plus a chain-store noun (MattressDepot, JunkKings, TireBarn): a proven shape for multi-location brands. Checked on real names. | 0 to +1.4 | from the name | [S47](#sources) [S48](#sources) |
+| 592 | **Free-content topic** (`ind_x_free_content`) | A topic people expect free (lyrics, wallpapers, jokes, printables): traffic without paying buyers. Checked on real names. | -0.6 to 0 | from the name | [S47](#sources) [S48](#sources) |
+| 593 | **Jobs in one field** (`ind_x_job_board`) | A field plus jobs, careers, staffing or hiring: niche job boards and agencies. A reasoned guess, kept small. | 0 to +0.35 | from the name | [S47](#sources) [S48](#sources) |
+| 594 | **Trade that needs a licence** (`ind_x_licensed_trade`) | The buyer must hold a licence, which keeps rivals out and prices up. Checked on real names. | 0 to +0.53 | from the name | [S47](#sources) [S48](#sources) |
+| 595 | **Customers who stay for years** (`ind_x_lifetime_value`) | A service people keep paying for (insurance, storage, payroll, alarm monitoring, daycare). Checked on real names. | 0 to +1.1 | from the name | [S47](#sources) [S48](#sources) |
+| 596 | **Local trade on a tech extension** (`ind_x_local_on_tech_tld`) | A plumber on .io or a daycare on .xyz: the buyers of such names want .com or a local extension. A reasoned guess, kept small. | -1 to 0 | from the name | [S47](#sources) [S48](#sources) |
+| 597 | **Marketplace or exchange** (`ind_x_marketplace`) | A place to trade one thing (exchange, auctions, listings, resale) with the thing named. Checked on real names. | 0 to +2.92 | from the name | [S47](#sources) [S48](#sources) |
+| 598 | **Built on speed or ease** (`ind_x_need_save_time`) | Promises to save time (instant, quick, same day, easy) on something people buy. Checked on real names. | 0 to +0.35 | from the name | [S47](#sources) [S48](#sources) |
+| 599 | **Shop, studio or cafe for one thing** (`ind_x_physical_store`) | A product plus store, shop, boutique, studio or cafe. Checked on real names. | 0 to +2 | from the name | [S47](#sources) [S48](#sources) |
+| 600 | **Names a painful problem** (`ind_x_problem`) | The name contains a problem people pay to end (mould, snoring, debt, clogs). Checked on real names. | 0 to +0.85 | from the name | [S47](#sources) [S48](#sources) |
+| 601 | **Recurring revenue** (`ind_x_recurring`) | A word for repeat payment (membership, subscription, plan, rental, maintenance) with a product: such buyers earn back a name faster. Checked on real names. | 0 to +0.45 | from the name | [S47](#sources) [S48](#sources) |
+| 602 | **Trade with very many small firms** (`ind_x_small_firm_trades`) | Belongs to a trade with hundreds of thousands of one-person firms: many possible buyers, small budgets. Checked on real names. | 0 to +2 | from the name | [S47](#sources) [S48](#sources) |
+| 603 | **Supplier to a trade** (`ind_x_supply_house`) | A trade or product plus supply, equipment, wholesale or distributors. Checked on real names. | 0 to +0.55 | from the name | [S47](#sources) [S48](#sources) |
+| 604 | **School for one subject** (`ind_x_vertical_school`) | A subject plus academy, school or training: popular to register, weak at resale. Checked on real names. | -0.25 to 0 | from the name | [S47](#sources) [S48](#sources) |
+| 605 | **Software for one industry** (`ind_x_vertical_software`) | An industry plus a software word (DentalCRM, FreightAI): the shape of niche software companies. Checked on real names. | 0 to +0.45 | from the name | [S47](#sources) [S48](#sources) |
+
+### Sold vs unsold
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
+| 606 | **Idea word in front** (`sell_abstract_lead`) | Money, energy, wisdom, time and other idea nouns in front fit more kinds of buyer than object nouns. Checked on real names. | 0 to +0.7 | from the name | [S48](#sources) |
+| 607 | **Long coined name on .ai** (`sell_ai_coined`) | A made-up name of 8+ letters on .ai competes with free registrations and carries a high renewal. A reasoned guess, kept small. | -0.5 to 0 | from the name | [S48](#sources) |
+| 608 | **AI said twice** (`sell_ai_doubled`) | Smartai.ai repeats itself: the extension already says AI. A reasoned guess, kept small. | -1 to 0 | from the name | [S48](#sources) |
+| 609 | **One real word on .ai** (`sell_ai_single_word`) | Single words lead .ai resales: short descriptive English words sell best there. A reasoned guess, kept small. | 0 to +1.5 | from the name | [S48](#sources) |
+| 610 | **Animal ending** (`sell_animal_tail`) | Animal names (hatchfox, codeowl) give a mascot and are easy to remember. Checked on real names. | 0 to +0.15 | from the name | [S48](#sources) |
+| 611 | **Action or tool name on .app or .dev** (`sell_app_dev_tool`) | These extensions are used for products, so a verb or tool word fits. A reasoned guess, kept small. | 0 to +0.5 | from the name | [S48](#sources) |
+| 612 | **Phone area code + word** (`sell_area_code_name`) | 615solar only works in one city, and lists are full of machine-made versions; none of 8,118 drew a bid. Checked on real names. | -6 to 0 | from the name | [S48](#sources) |
+| 613 | **Bank or trust needs approval** (`sell_bank_licence_word`) | Many US states need regulator approval before a company can use bank or trust in its name. A reasoned guess, kept small. | -0.5 to 0 | from the name | [S48](#sources) |
+| 614 | **Book, games, music, story ending** (`sell_book_movie_tail`) | Media-product endings suit games, music and publishing buyers. A reasoned guess, kept small. | 0 to +0.42 | from the name | [S48](#sources) |
+| 615 | **Bold, bright, pure, wild in front** (`sell_brand_adjective_lead`) | Short adjectives with a feeling (brightharbor, boldnatural) are the usual front half of a two-word brand. Checked on real names. | 0 to +0.25 | from the name | [S48](#sources) |
+| 616 | **Church and ministry words** (`sell_church_words`) | One congregation is usually the only user, on a small budget. A reasoned guess, kept small. | -0.1 to 0 | from the name | [S48](#sources) |
+| 617 | **Two common words, 14-20 letters, .com** (`sell_com_long_pair`) | Two clear words in .com stay worth having well past the usual 12-letter rule. Checked on real names. | 0 to +2 | from the name | [S48](#sources) |
+| 618 | **Starts with a comparative** (`sell_comparative_lead`) | Better, smarter, faster, safer in front of a noun make a promise a buyer can use. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 619 | **Three words that read as two** (`sell_compound_inside`) | Viewcreditcard has three dictionary words but two ideas, so it is easier than a true three-word name. A reasoned guess, kept small. | 0 to +0.35 | from the name | [S48](#sources) |
+| 620 | **Coaching, bootcamp, blueprint ending** (`sell_course_tail`) | Online-course names are made for one launch, so few others want them afterwards. Checked on real names. | -0.45 to 0 | from the name | [S48](#sources) |
+| 621 | **Summit, expo, festival ending** (`sell_event_tail`) | An event's name is tied to its organiser. A reasoned guess, kept small. | -0.1 to 0 | from the name | [S48](#sources) |
+| 622 | **Medicare, Medicaid and other programme names** (`sell_federal_program`) | US law bars using these words in a way that suggests a government link, with a penalty for each message. A reasoned guess, kept small. | -6 to 0 | from the name | [S48](#sources) |
+| 623 | **First name in front** (`sell_firstname_lead`) | Joemotor, angelamarketing: a given name with a word points to one small owner. Checked on real names. | -0.2 to 0 | from the name | [S48](#sources) |
+| 624 | **First name at the end** (`sell_firstname_tail`) | Repjoe, chefmaria: the name belongs to a person, so few others can use it. Checked on real names. | -0.3 to 0 | from the name | [S48](#sources) |
+| 625 | **Two or more mild flaws** (`sell_flaw_stack`) | One small fault can be forgiven; two together usually end the sale. A reasoned guess, kept small. | -0.6 to 0 | from the name | [S48](#sources) |
+| 626 | **Foods, coffee, bakery, farm ending** (`sell_food_tail`) | Food endings drew twice the bids predicted: small food brands name themselves this way. Checked on real names. | 0 to +1.85 | from the name | [S48](#sources) |
+| 627 | **Group, company, collective ending** (`sell_group_co_tail`) | Adding group or company to a name usually means the shorter name was taken. A reasoned guess, kept small. | -0.35 to 0 | from the name | [S48](#sources) |
+| 628 | **Super, mega, hyper, max in front** (`sell_intensifier_prefix`) | Super, ultra, mega and the like sound dated, yet buyers still take them. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 629 | **Industry adjective in front** (`sell_latinate_adjective_lead`) | Medical, digital, creative, financial, organic: long adjectives that name a field work well in first place. Checked on real names. | 0 to +0.28 | from the name | [S48](#sources) |
+| 630 | **Life, living, style ending** (`sell_life_style_tail`) | Lifestyle endings suit media and consumer brands. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 631 | **Two-word .net with no tech word** (`sell_net_nontech`) | .net still suits networks, hosting and software; other pairs look like the .com was taken. Checked on real names. | -0.25 to 0 | from the name | [S48](#sources) |
+| 632 | **Two or more words on a new extension** (`sell_newgtld_multi`) | Anyone who would pay for a two-word name wants the .com. A reasoned guess, kept small. | -0.5 to 0 | from the name | [S48](#sources) |
+| 633 | **One real word on a new extension** (`sell_newgtld_single`) | On new extensions nearly all interest goes to single words (art.fun, expansions.agency). Checked on real names. | 0 to +3 | from the name | [S48](#sources) |
+| 634 | **Two words that are only nouns** (`sell_noun_noun_exact`) | When neither word can be read as a verb or adjective, there is one clear meaning (cairostorage, hairvan). Checked on real names. | 0 to +1.95 | from the name | [S48](#sources) |
+| 635 | **Both words work as noun and verb** (`sell_noun_verb_both`) | Words like trade, share, spark, link can be a thing or an action, so more kinds of company can use them. Checked on real names. | 0 to +0.95 | from the name | [S48](#sources) |
+| 636 | **Now, today, daily ending** (`sell_now_today_tail`) | Now, today and daily add urgency and suit services and news. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 637 | **Cause or community word on .org** (`sell_org_cause`) | Foundations, health, education and community names fit .org and draw more bids than their scores. Checked on real names. | 0 to +0.5 | from the name | [S48](#sources) |
+| 638 | **Ends in a past participle** (`sell_participle_tail`) | A name ending in an -ed form (paintfinished) stops on an action already over, with nothing named. Checked on real names. | -0.45 to 0 | from the name | [S48](#sources) |
+| 639 | **Pay, bank, card, cash ending in .com** (`sell_pay_tail_com`) | Money endings in .com suit payment companies; in .xyz they flood the drops. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 640 | **Peptide in the name** (`sell_peptide_word`) | 19 of 200 peptide names on the 17 Dec 2026 list drew bids, far above any other word tested; it is a boom, so review it every few months. Checked on real names. | 0 to +1 | from the name | [S48](#sources) |
+| 641 | **Photography, studio, art ending** (`sell_photo_art_tail`) | Photographers and artists mostly use their own names, so few buy these. Checked on real names. | -0.65 to 0 | from the name | [S48](#sources) |
+| 642 | **Center, spot, room, station ending** (`sell_place_tail`) | A place word makes a topic into somewhere to go (yogacorner, petvillage). Checked on real names. | 0 to +0.55 | from the name | [S48](#sources) |
+| 643 | **Singular modifier + plural product** (`sell_plural_tail_after_singular`) | One noun describing many things (carparts, petdoors) is the normal shape of a shop or category name. Checked on real names. | 0 to +2 | from the name | [S48](#sources) |
+| 644 | **News, times, daily, weekly ending** (`sell_press_tail`) | A media ending gives any topic or place a clear use. Checked on real names. | 0 to +0.6 | from the name | [S48](#sources) |
+| 645 | **Lotto, raffle, sweepstakes, prize** (`sell_prize_draw`) | Prize words drew three times the bids their scores predicted, from a licensed and restricted market. Checked on real names. | 0 to +0.7 | from the name | [S48](#sources) |
+| 646 | **Contains realtor** (`sell_realtor_mark`) | Realtor is a live trademark: its owner lets members use it only with their own name and pursues others. A reasoned guess, kept small. | -4 to 0 | from the name | [S48](#sources) |
+| 647 | **Bio, eco, cyber, nano in front** (`sell_science_prefix`) | A science prefix plus a real word tells the field in three to five letters. Checked on real names. | 0 to +0.55 | from the name | [S48](#sources) |
+| 648 | **Safe, guard, shield, lock ending** (`sell_security_tail`) | Protection endings (toiletsplashguard, beansafe) work for cyber, home and insurance products alike. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 649 | **Short commercial pair nobody says** (`sell_short_money_no_phrase`) | Tokenshed, hairvan: short, real, commercial, yet not a phrase. The word checks alone overrate it. Checked on real names. | -0.2 to 0 | from the name | [S48](#sources) |
+| 650 | **One real word on .net, .org, .co, .io or .tv** (`sell_single_ext`) | A single dictionary word stays wanted when the .com is gone: it drew far more bids than its score predicts. Checked on real names. | 0 to +4.5 | from the name | [S48](#sources) |
+| 651 | **One real word of 9+ letters** (`sell_single_long_any`) | Hourglass, underwater: a long word is still one idea, and draws far more bids than its length score implies. Checked on real names. | 0 to +0.5 | from the name | [S48](#sources) |
+| 652 | **Stack, desk, track, sync ending** (`sell_software_tail`) | Workflow endings read as software at once. Checked on real names. | 0 to +0.3 | from the name | [S48](#sources) |
+| 653 | **Solutions, systems, consulting ending** (`sell_solutions_tail`) | Solutions, services and similar corporate endings are overused and say nothing. Checked on real names. | -0.45 to 0 | from the name | [S48](#sources) |
+| 654 | **Stone, brook, field, bloom ending** (`sell_stone_wood_tail`) | Nature endings give a coined-looking but readable company name (brightbrook, socialhill). Checked on real names. | 0 to +0.25 | from the name | [S48](#sources) |
+| 655 | **Third-person verb inside** (`sell_third_person_verb`) | Words like finds, goes, makes or needs turn a name into half a sentence. A reasoned guess, kept small. | -0.25 to 0 | from the name | [S48](#sources) |
+| 656 | **Daily, sunday, midnight in front** (`sell_time_lead`) | Day and time words in front suit media, booking and habit products. Checked on real names. | 0 to +0.1 | from the name | [S48](#sources) |
+| 657 | **Mr, Dr, Captain, Coach in front** (`sell_title_lead`) | A title makes a character out of a trade (doctorsource, captainroof). Checked on real names. | 0 to +0.2 | from the name | [S48](#sources) |
+| 658 | **One good word, one bad word** (`sell_tone_clash`) | Firepeace, injuryideal: averages to neutral but reads as odd. A reasoned guess, kept small. | -0.2 to 0 | from the name | [S48](#sources) |
+| 659 | **Buy, sell, rent, find, book in front** (`sell_trade_verb_lead`) | A shopping verb plus a noun (rentboats, bookyoga) says what the site does. A reasoned guess, kept small. | 0 to +0.35 | from the name | [S48](#sources) |
+| 660 | **Real words on .tv** (`sell_tv_media`) | Word names on .tv drew ten times the bids their scores predicted, on a small sample. Checked on real names. | 0 to +0.5 | from the name | [S48](#sources) |
+| 661 | **Two long real words in .com** (`sell_two_full_words_com`) | Melbourneattorneys, retirementsingapore: two clear words of 7+ letters are worth more than their length score says. Checked on real names. | 0 to +4 | from the name | [S48](#sources) |
+| 662 | **House, cafe, bar, kitchen ending** (`sell_venue_tail`) | Venue endings fit thousands of local businesses and drew three times the bids their scores predicted. Checked on real names. | 0 to +2 | from the name | [S48](#sources) |
+| 663 | **Verb-only word leading** (`sell_verb_noun_strict`) | A first word that is only ever a verb (navigatecoaching, optlawyer) reads as an instruction, not a name. A reasoned guess, kept small. | -0.1 to 0 | from the name | [S48](#sources) |
+| 664 | **Way, path, point, bridge ending** (`sell_way_path_tail`) | Route words are neutral brand endings that fit any industry. Checked on real names. | 0 to +0.2 | from the name | [S48](#sources) |
+| 665 | **Half real word, half unknown** (`sell_word_plus_coined`) | Notshfoods, welasolar: a known word tied to an unreadable half is neither a keyword nor a clean brand. A reasoned guess, kept small. | -1 to 0 | from the name | [S48](#sources) |
+| 666 | **Multi-word or coined .xyz** (`sell_xyz_multi`) | 206,440 such names in one day's list drew 8 bids where 82 were predicted. Checked on real names. | -2 to 0 | from the name | [S48](#sources) |
+
 ## Sources
 
 * **S1**: Dynadot: What makes a domain valuable. <https://www.dynadot.com/hub/domain-investing/what-makes-domain-valuable>
@@ -732,6 +1117,13 @@ licensed to use.
 * **S39**: Disputes, regulation and culture: personal names, gripe sites, restricted words, child safety, translations. <https://www.arnoldporter.com/en/perspectives/publications/2017/05/a-better-udrp-standard-for-personal-names-part-1> · <https://www.arnoldporter.com/en/perspectives/publications/2017/12/does-sucks-really-suck> · <https://www.legislation.gov.uk/uksi/2014/3140/schedule/1/part/1/made?view=plain> · <https://iwf.org.uk/our-services/domain-alerts> · <https://www.hoganlovells.com/-/media/hogan-lovells/pdf/2017-general-pdfs/versaillesfailstorecoverdomainname.pdf> · <https://blog.hubspot.com/marketing/international-brand-names> · <https://cdn.sedo.com/fileadmin/documents/pressdownload/Domain-Market-Study-Q4-2012.pdf>
 * **S40**: Investor practice: sell-through, outbound selling, who buys which names. <https://www.namesilo.com/blog/en/domain-name-search/domain-portfolio-sell-through-rate-str-explained> · <https://www.namepros.com/threads/outbound-selling-process-and-pricing-for-business-names.1241135/> · <https://domainsherpa.com/andrew-rosener-mediaoptions-inverview/> · <https://www.namepros.com/threads/how-bulk-dropping-expiring-domains-in-the-same-niches-may-indicate-bad-investments.1353459/> · <https://domaininvesting.com/successful-end-user-sale-from-start-to-finish/>
 * **S41**: Brand-name linguistics: inward consonants, phonotactic probability, repetition, reading. <https://frontiersin.org/articles/10.3389/fpsyg.2015.00585/full> · <https://scalda.mijn.bsl.nl/phonotactic-probability-of-brand-names-i-d-buy-that/521664> · <https://link.springer.com/article/10.3758/s13421-013-0368-8> · <https://ideas.repec.org/a/kap/mktlet/v25y2014i1p13-24.html>
+* **S42**: Company names compared with ordinary expiring .coms (own test, December 2026): Y Combinator's company list and a 2015 Crunchbase export of funded companies. Used for testing only; neither list is shipped. <https://raw.githubusercontent.com/yc-oss/api/main/companies/all.json> · <https://github.com/notpeter/crunchbase-data>
+* **S43**: Names that say something: benefit-suggesting names are remembered (Keller et al. 1998), real words are recalled better than made-up ones (Lerman and Garbarino 2002). <https://www.scinapse.io/papers/2137370768> · <https://www.bohrium.com/paper-details/recall-and-recognition-of-brand-names-a-comparison-of-word-and-nonword-name-types/812456365703299073-7792>
+* **S44**: Word ratings: Glasgow Norms, Lancaster Sensorimotor Norms, humor norms (Engelthaler and Hills 2018). <https://doi.org/10.3758/s13428-018-1099-3> · <https://doi.org/10.3758/s13428-019-01316-z> · <https://doi.org/10.3758/s13428-017-0930-6>
+* **S45**: Brandable marketplaces and spelling: Atom's acceptance guidelines; respelled brand names are chosen less often (Costello et al. 2023). <https://helpdesk.atom.com/en/articles/4393395-premium-marketplace-acceptance-guidelines> · <https://www.ama.org/2023/04/25/lyft-tumblr-flickr-how-do-consumers-respond-to-unconventionally-spelled-brand-names/>
+* **S46**: Sound of brand names: ten sensory-marketing findings repeated (Motoki and Iseki 2022), name gender and brand choice (Pogacar et al. 2021). The effects are small, so the points are too. <https://www.frontiersin.org/articles/10.3389/fcomm.2022.1048896> · <https://journals.sagepub.com/doi/10.1177/0022242921993060>
+* **S47**: What a trade pays for a customer and how many small firms it has: LocaliQ search advertising benchmarks; US Census. <https://localiq.com/blog/search-advertising-benchmarks/> · <https://census.gov/library/stories/2025/07/nes-gig-economy.html>
+* **S48**: Names with and without bids on the GoDaddy expired-auction lists of 17 and 22 December 2026, compared at equal score without these parameters. <https://auctions.godaddy.com/>
 
 ## Bundled data
 
@@ -741,6 +1133,9 @@ licensed to use.
 * Cities of 100,000+ people: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
 * Word senses and parts of speech: [WordNet 3.0](https://wordnet.princeton.edu/), Princeton University, WordNet licence.
 * Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), BSD licence.
+* Word classes and ratings: WordNet 3.0, the [Glasgow Norms](https://doi.org/10.3758/s13428-018-1099-3),
+  [Lancaster Sensorimotor Norms](https://doi.org/10.3758/s13428-019-01316-z) and
+  [humor norms](https://doi.org/10.3758/s13428-017-0930-6), CC BY 4.0.
 * Word sentiment: [VADER](https://github.com/cjhutto/vaderSentiment) lexicon, MIT licence.
 * German, French, Italian, Portuguese and Dutch word frequencies: wordfreq 3.1.1, CC BY-SA 4.0.
 * Offensive words in other languages: [LDNOOBW](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words), CC BY 4.0.

@@ -13,6 +13,7 @@ from pathlib import Path
 DATA = Path(__file__).parent / "data"
 MIN_ZIPF = 2.4          # rarer words than this aren't used to split names
 SHORT_MIN_ZIPF = 3.6    # 3-letter pieces must be common words ("car", "pet")
+TRADE_ZIPF = 3.0        # how common a trade word outside the frequency list counts as
 TWO_LETTER = {"go", "my", "me", "we", "us", "up", "in", "on", "at", "to", "do", "be", "by", "it", "is", "of",
               "or", "so", "no", "an", "as", "he", "if", "hi", "ok", "ai", "tv", "uk", "pc", "id", "ex", "oh",
               "am", "pr", "hr", "vr", "ar", "ev", "bi", "dj", "ad"}
@@ -75,7 +76,15 @@ def zipf(word: str) -> float:
     return english().get(word, 0.0)
 
 
+@lru_cache(maxsize=1)
+def trade_words() -> frozenset[str]:
+    """Trade and technology words the frequency list leaves out or rates too rare to split on (roofer, ebike, cpa)."""
+    return frozenset((DATA / "extra_words.txt").read_text(encoding="utf-8").split())
+
+
 def _usable(w: str) -> float | None:
+    if w in trade_words():
+        return max(TRADE_ZIPF, zipf(w))
     z = english().get(w)
     if z is None:
         return None
