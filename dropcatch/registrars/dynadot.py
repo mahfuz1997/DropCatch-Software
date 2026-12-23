@@ -27,6 +27,7 @@ class DynadotRegistrar(Registrar):
     label = "Dynadot"
     protocol = "REST · api3.json or v2"
     rate_note = "regular accounts: 1 request at a time, 60/min; bulk: 5 at a time, 600/min"
+    hangs_up = True
     max_in_flight = 1
     min_gap = 1.0
     fields = [Field("api_key", "API key", secret=True),
@@ -44,6 +45,9 @@ class DynadotRegistrar(Registrar):
         threads = max(1, int(float(self.config["threads"] or 1)))
         if threads > 1:
             self.max_in_flight, self.min_gap = threads, 0.01 if threads >= 35 else 0.1
+
+    def lanes(self, config):
+        return int(float(config.get("threads") or 1))
 
     async def _call(self, params):
         r = await self.client.get(API, params={"key": self.config["api_key"], **params})

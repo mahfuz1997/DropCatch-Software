@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from .. import ready
 from ..proxy import FLAG, why
 
 log = logging.getLogger("dropcatch.registrars")
@@ -247,6 +248,7 @@ class Registrar(ABC):
     min_gap: float = 0.0  # seconds between registration requests that keep a race inside the published limit
     homes: tuple[str, ...] = ()  # where its API is; the second one is its test system
     takes_proxy: bool = True
+    hangs_up: bool = False  # closes the connection after every answer: the next one is opened ahead (ready.py)
     supports_coupon: bool = False  # the API takes a coupon/promo code on registration (add COUPON_FIELDS)
 
     def __init__(self, contact: dict | None = None, client: httpx.AsyncClient | None = None,
@@ -259,7 +261,7 @@ class Registrar(ABC):
                     raise ValueError(f"{self.label}: '{f.label}' is required")
                 config[f.name] = f.default
         self.config = config
-        self.client = client or httpx.AsyncClient(
+        self.client = client or (ready.client(self.via, timeout, self.lanes(config)) if self.hangs_up else None) or httpx.AsyncClient(
             timeout=timeout, proxy=self.via, limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30))
         self._warmed = -1e9
         self._refused_coupons: set[str] = set()
@@ -304,6 +306,10 @@ class Registrar(ABC):
             log.info("%s: no early connection: %s", self.key, type(e).__name__)
             return False
 
+    def lanes(self, config: dict) -> int:
+        """Requests it may have open at once."""
+        return self.max_in_flight or 1
+
     def home(self) -> str:
         test = len(self.homes) > 1 and any(self.config.get(k) for k in ("ote", "test", "sandbox"))
         return self.homes[int(test)] if self.homes else ""
@@ -311,6 +317,11 @@ class Registrar(ABC):
     async def _warm(self, n: int) -> None:
         if not self.home():
             return
+        if self.hangs_up and (ahead := ready.ahead(self.client)):  # a request here would only use the connection up
+            u = httpx.URL(self.home())
+            ahead.keep(u.host, u.port or 443)
+            await ahead.settled()
+            return await self._sign_in()
         root = str(httpx.URL(self.home()).copy_with(raw_path=b"/"))
         await asyncio.gather(*(self.client.head(root) for _ in range(n)))
         await self._sign_in()

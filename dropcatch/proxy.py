@@ -93,6 +93,6 @@ async def test(db: DB, url: str) -> dict:
     keys = [a["registrar"] for a in db.accounts(enabled_only=True) if a["registrar"] in HOSTS]
 
     async def one(k: str) -> dict:
-        here, there = await asyncio.gather(measure(HOSTS[k]), measure(HOSTS[k], proxy=url))
+        here, there = await asyncio.gather(*(measure(HOSTS[k], proxy=p, hangs_up=REGISTRARS[k].hangs_up) for p in (None, url)))
         return {"registrar": k, "label": REGISTRARS[k].label, "here": here["ms"], "proxy": there["ms"]}
     return {"ok": True, "message": "", "ip": ip, "rows": await asyncio.gather(*(one(k) for k in keys))}

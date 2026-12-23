@@ -13,9 +13,11 @@ from datetime import timedelta
 
 import httpx
 
+from . import ready
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
 from .proxy import route
+from .registrars import REGISTRARS
 
 log = logging.getLogger("dropcatch.speed")
 
@@ -35,15 +37,17 @@ ROUNDS = 7
 CLEAR = 15  # ms: a smaller difference changes with every measurement
 
 
-async def measure(url: str, client: httpx.AsyncClient | None = None, proxy: str | None = None) -> dict:
+async def measure(url: str, client: httpx.AsyncClient | None = None, proxy: str | None = None, hangs_up: bool = False) -> dict:
     """{"ms": round trip on an open connection, "open": time to open one}. Any answer counts, a refusal too."""
-    c = client or httpx.AsyncClient(timeout=10, follow_redirects=False, proxy=proxy)
+    c = client or (ready.client(proxy, 10) if hangs_up else None) or httpx.AsyncClient(timeout=10, follow_redirects=False, proxy=proxy)
     took = []
     try:
         for i in range(ROUNDS + 1):
             t = time.perf_counter()
             await c.head(url)
             took.append((time.perf_counter() - t) * 1000)
+            if ahead := ready.ahead(c):
+                await ahead.settled()  # as in a race: the next connection is open by then
             await asyncio.sleep(0.15 if i else 0)
         return {"ms": round(statistics.median(took[1:])), "open": round(took[0])}
     except httpx.HTTPError as e:
@@ -71,7 +75,7 @@ class Speed:
             for a in self.db.accounts(enabled_only=True):
                 if url := HOSTS.get(a["registrar"]):
                     try:
-                        rows[a["registrar"]] = await measure(url, proxy=route(self.db, a["config"]))
+                        rows[a["registrar"]] = await measure(url, proxy=route(self.db, a["config"]), hangs_up=REGISTRARS[a["registrar"]].hangs_up)
                     except ValueError as e:
                         rows[a["registrar"]] = {"ms": None, "error": str(e)}
             self.db.set_setting("speed_state", {"at": now_iso(), "rows": rows})
