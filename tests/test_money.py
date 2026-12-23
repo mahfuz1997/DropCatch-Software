@@ -42,7 +42,15 @@ async def race(db, names, reg, seconds=0.6):
 async def test_a_race_never_buys_more_names_than_the_daily_limit(db):
     limits(db, names_day=3)
     reg = FakeReg(outcomes=(CAUGHT,), delay=0.02)
-    caught = await race(db, [f"n{i}.com" for i in range(12)], reg)
+    told = []
+    racer = Racer(db, "race", 1, [f"n{i}.com" for i in range(12)], [reg], 20, utcnow() + timedelta(seconds=30),
+                  on_result=lambda d, r, res: told.append(d) if res.error_code == BLOCKED else None)
+    going = asyncio.create_task(racer.run())
+    while len(told) < 9 and not going.done():  # a slow disk may need seconds to save the three purchases
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.2)  # some more rounds
+    racer.stop()
+    caught = await going
     assert len(caught) == 3 and reg.calls == 3
     held = db.q("SELECT * FROM attempts WHERE error_code=?", (BLOCKED,))
     assert len(held) == 9 and "3 names a day" in held[0]["message"]  # said once each, not every tick
