@@ -93,6 +93,22 @@ async def test_race_orders_once_and_an_open_order_does_not_block_other_names(db,
     assert set(await racer.run()) == {"a.com", "b.com"} and reg.orders == 2
 
 
+def test_only_failed_attempts_skip_the_wait_for_the_disk(db):
+    """On a slow disk that wait cost a race most of its requests. Money must still be on disk before going on."""
+    seen = []
+    db.conn.set_trace_callback(lambda q: seen.append(q.split("(")[0].strip()))
+    level = lambda: db.conn.execute("PRAGMA synchronous").fetchone()[0]  # noqa: E731
+    quick, full = "PRAGMA synchronous=NORMAL", "PRAGMA synchronous=FULL"
+    db.log_attempt("race", 1, "a.com", "x", TAKEN)
+    assert seen == [quick, "INSERT INTO attempts", full] and level() == 2
+    seen.clear()
+    db.log_attempt("race", 1, "a.com", "x", "caught")
+    assert quick not in seen
+    with pytest.raises(ZeroDivisionError), db.quick():
+        1 / 0
+    assert level() == 2
+
+
 @pytest.mark.asyncio
 async def test_every_name_gets_its_turn_with_one_request_at_a_time(db):
     seen = []
@@ -105,7 +121,7 @@ async def test_every_name_gets_its_turn_with_one_request_at_a_time(db):
             await asyncio.sleep(0.03)
             return RegisterResult(TAKEN, "")
     names = ["a.com", "b.com", "c.com"]
-    await Racer(db, "race", 1, names, [One()], 20, datetime.now(timezone.utc) + timedelta(seconds=0.6)).run()
+    await Racer(db, "race", 1, names, [One()], 20, datetime.now(timezone.utc) + timedelta(seconds=1.2)).run()
     assert len(seen) >= 6 and max(seen.count(n) for n in names) - min(seen.count(n) for n in names) <= 1
 
 

@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -234,6 +235,18 @@ class DB:
             cur = self.conn.execute(sql, args)
             return cur.lastrowid or cur.rowcount
 
+    @contextmanager
+    def quick(self, on: bool = True):
+        """Writes in here don't wait for the disk. A race writes a line per request, and each wait would hold up every
+        other request. Only a power cut can lose the last few lines; nothing about money belongs in here."""
+        with self.lock:
+            if on:
+                self.conn.execute("PRAGMA synchronous=NORMAL")
+            try:
+                yield
+            finally:
+                self.conn.execute("PRAGMA synchronous=FULL")
+
     def update(self, table: str, row_id: int, **fields) -> None:
         if not fields:
             return
@@ -285,9 +298,10 @@ class DB:
     # ---- attempts ----
     def log_attempt(self, kind: str, ref_id: int | None, domain: str, registrar: str, status: str,
                     error_code: str = "", http_status: int | None = None, message: str = "", ms: int | None = None) -> None:
-        self.x("INSERT INTO attempts(kind, ref_id, at, domain, registrar, status, error_code, http_status, message, ms) "
-               "VALUES (?,?,?,?,?,?,?,?,?,?)",
-               (kind, ref_id, now_iso(), domain, registrar, status, error_code, http_status, message[:500], ms))
+        with self.quick(status != "caught"):
+            self.x("INSERT INTO attempts(kind, ref_id, at, domain, registrar, status, error_code, http_status, message, ms) "
+                   "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (kind, ref_id, now_iso(), domain, registrar, status, error_code, http_status, message[:500], ms))
 
     def attempt_stats(self, kind: str, ref_id: int) -> dict:
         rows = self.q("SELECT status, COUNT(*) AS n FROM attempts WHERE kind=? AND ref_id=? GROUP BY status",

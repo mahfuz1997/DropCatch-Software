@@ -148,7 +148,8 @@ class Scheduler:
         book, bad, tried = Choice.of(self.db).book, {}, set()
 
         def on_result(domain, reg, res):
-            self.db.update("schedules", sid, last_response=f"{res.status}: {res.error_code or res.message}"[:200])
+            with self.db.quick(not res.ok):
+                self.db.update("schedules", sid, last_response=f"{res.status}: {res.error_code or res.message}"[:200])
             if res.error_code == BLOCKED or row["registrar"] != AUTO:
                 return
             bad[reg.key] = bad.get(reg.key, 0) + 1 if res.status == ERROR and res.error_code != "PENDING" else 0
