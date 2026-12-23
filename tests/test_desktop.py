@@ -38,7 +38,7 @@ def test_no_browser_flag_is_not_passed_to_the_cli(tmp_path, monkeypatch):
     assert opened == []
     monkeypatch.setattr(sys, "argv", ["DropCatch.exe"])
     desktop.main()
-    assert opened == ["http://127.0.0.1:3000/"]
+    assert opened == [desktop.page("http://127.0.0.1:3000/")]
 
 
 def test_second_start_brings_the_running_window_forward(tmp_path, monkeypatch):
@@ -53,3 +53,9 @@ def test_second_start_brings_the_running_window_forward(tmp_path, monkeypatch):
 
 def test_no_app_window_off_windows():
     assert desktop.os.name == "nt" or desktop.has_app_window() is False
+
+
+def test_a_new_version_opens_at_a_new_address():
+    """Otherwise the window can show the page it kept from the version before."""
+    from dropcatch import __version__, desktop
+    assert desktop.page("http://127.0.0.1:3000/") == f"http://127.0.0.1:3000/?v={__version__}"

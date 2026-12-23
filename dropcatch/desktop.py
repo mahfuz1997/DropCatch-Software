@@ -73,6 +73,12 @@ def ours(port: int) -> bool:
         return False
 
 
+def page(url: str) -> str:
+    """The console's address with the version in it. The window keeps a copy of pages between starts: up to 0.7.2 the
+    console didn't forbid that, so after an update it could go on showing the old one for hours."""
+    return f"{url}?v={__version__}"
+
+
 def free(port: int) -> bool:
     with socket.socket() as s:
         try:
@@ -182,7 +188,7 @@ def main() -> None:
     last = int(text) if text.isdigit() else FIRST_PORT
     if ours(last):
         if not background and not ask_running_copy_to_show():
-            webbrowser.open(f"http://127.0.0.1:{last}/")
+            webbrowser.open(page(f"http://127.0.0.1:{last}/"))
         return
     port = next(p for p in [last, *range(FIRST_PORT, FIRST_PORT + 50)] if free(p))
     port_file.write_text(str(port))
@@ -219,7 +225,7 @@ def main() -> None:
         return finish()
 
     # ---- fallbacks: tray + browser, or a plain console
-    open_console = lambda *_: webbrowser.open(url)  # noqa: E731
+    open_console = lambda *_: webbrowser.open(page(url))  # noqa: E731
     tray = None
     try:
         tray = make_tray(url, open_console, lambda: setattr(server, "should_exit", True), "Open console")
@@ -329,7 +335,7 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
 
     def started():
         if ready():
-            window.load_url(url)
+            window.load_url(page(url))
         else:
             message_box(f"DropCatch could not start.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
             quit_app()
@@ -382,7 +388,7 @@ def make_tray(url: str, open_app, stop, open_label: str):
         pystray.MenuItem("Start when I sign in", toggle_startup, checked=lambda _i: startup_enabled(),
                          visible=os.name == "nt"),
         pystray.MenuItem("Open data folder", open_data),
-        pystray.MenuItem("Open in web browser", lambda *_: webbrowser.open(url)),
+        pystray.MenuItem("Open in web browser", lambda *_: webbrowser.open(page(url))),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(f"Quit DropCatch {__version__}", quit_app),
     )
