@@ -20,9 +20,12 @@ log = logging.getLogger("dropcatch.speed")
 
 HOSTS = {
     "above": "https://www.above.com/", "alibaba": "https://domain-intl.aliyuncs.com/",
+    "centralnic": "https://api.rrpproxy.net/", "cloudflare": "https://api.cloudflare.com/",
     "connectreseller": "https://api.connectreseller.com/", "dynadot": "https://api.dynadot.com/",
     "enom": "https://reseller.enom.com/", "gandi": "https://api.gandi.net/", "gname": "https://api.gname.com/",
     "godaddy": "https://api.godaddy.com/", "joker": "https://dmapi.joker.com/", "namecheap": "https://api.namecheap.com/",
+    "inwx": "https://api.domrobot.com/", "namebright": "https://api.namebright.com/", "netim": "https://rest.netim.com/",
+    "opensrs": "https://rr-n1-tor.opensrs.net:55443/", "realtimeregister": "https://api.yoursrs.com/", "vercel": "https://api.vercel.com/",
     "namecom": "https://api.name.com/", "namesilo": "https://www.namesilo.com/",
     "openprovider": "https://api.openprovider.eu/", "porkbun": "https://api.porkbun.com/",
     "route53": "https://route53domains.us-east-1.amazonaws.com/", "spaceship": "https://spaceship.dev/",

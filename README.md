@@ -66,14 +66,26 @@ Also: an admin login (created on first run), dark and light themes with six colo
 | Alibaba Cloud | RPC (signed) |
 | Amazon Route 53 | JSON 1.1 · SigV4 |
 | Porkbun | REST · v3 |
+| NameBright | REST · OAuth |
+| Cloudflare | REST · v4 |
+| OpenSRS | XML (signed) |
+| CentralNic Reseller (RRPproxy) | HTTPS |
+| Realtime Register | REST · v2 |
+| INWX | JSON-RPC · DomRobot |
+| Netim | REST · 1.0 |
+| Vercel | REST · v1 |
 | Above.com | REST · one request in flight at a time |
 | Dry run | Simulator: try everything without spending money |
 
-Notes on the newest three:
+Notes on some of them:
 
 - **Above.com** has no availability check in its API, so *Test* only confirms your key and reads prices; races simply try to register. Its API allows one request at a time per key, and DropCatch holds to that.
 - **ConnectReseller** needs your server's IP whitelisted in their panel, your customer ID, and two nameservers.
 - **GNAME** needs an APP ID, APP key and a registrant template ID. The API address comes from the open-source *lego* client, because GNAME's own docs don't state it.
+
+- **NameBright**, **OpenSRS** and **Netim** only answer after you allow this computer's IP, or the API itself, in your account there.
+- **Cloudflare**, **OpenSRS**, **INWX**, **Netim** and **Vercel** are asked whether a name is free before each order, so an attempt takes two requests. Premium names are never bought there.
+- **Hostinger** is left out on purpose: it takes the payment first and registers afterwards, so a race could pay for names it doesn't get.
 
 **Not included:** Namecheap Market as a price source. It has no public API, and scraping it is not supported. New adapters are one small file each in `dropcatch/registrars/`.
 

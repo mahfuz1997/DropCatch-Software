@@ -165,7 +165,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "feed_godaddy_bids": {},  # names that had bids in the last file: [bids, first seen] for momentum
 }
 
-SECRET_KEYS = {"password", "pat", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
+SECRET_KEYS = {"secret", "tfa", "reg_password", "password", "pat", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
                "secret_access_key", "access_key_secret", "session_token", "bot_token", "app_key", "client_secret", "link_key"}
 
 

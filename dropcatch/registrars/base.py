@@ -380,7 +380,10 @@ def json_or_text(r: httpx.Response) -> dict:
     try:
         d = r.json()
     except ValueError:
-        return {"_text": r.text[:500]}
+        text = r.text
+        if text.lstrip()[:1] == "<":  # a web page, e.g. "503 Service Unavailable": keep its words
+            text = " ".join(re.sub(r"(?is)<(style|script|title)\b.*?</\1>|<[^>]*>", " ", text).split())
+        return {"_text": text[:500]}
     return d if isinstance(d, dict) else {"_list": d} if isinstance(d, list) else {"_text": str(d)}
 
 
