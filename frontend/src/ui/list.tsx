@@ -73,7 +73,7 @@ export function RunLine({ st, working, done, idle, daily, errors = [] }: { daily
 export function ListPanel({ toolbar, status, children, selection, actions }: { toolbar: ReactNode; status?: ReactNode; children: ReactNode; selection?: ReturnType<typeof useSelection>; actions?: ReactNode }) {
   return (
     <>
-      <Panel className="flex h-0 min-h-[29rem] grow basis-0 flex-col overflow-hidden">
+      <Panel className="flex h-0 min-h-[29rem] grow basis-0 flex-col overflow-hidden max-sm:h-auto max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto">
         {status && <div className="px-6 pt-5">{status}</div>}
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4">{toolbar}</div>
         {children}

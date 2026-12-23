@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ClipboardCopy, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePrefs } from "@/lib/store";
 import { cn, copyText } from "@/lib/util";
@@ -16,7 +16,7 @@ export type Col<R = any> = {
 const wide = (w: string) => w.replace(/(\d+)px/g, (_, n) => `${Math.round(+n * 1.13)}px`);
 const blank = (v: unknown) => v === null || v === undefined || v === "";
 export function useSorted<R>(key: string, cols: Col<R>[], rows: R[]) {
-  const s = usePrefs((p) => p.sorts[key]), priced = s?.col === "suggest", prices = usePrices((p) => (priced ? p.by : null)), at = usePrices((p) => p.at);
+  const s = usePrefs((p) => p.sorts[key]), priced = s?.col === "suggest" || s?.col === "worth", prices = usePrices((p) => (priced ? p.by : null)), at = usePrices((p) => p.at);
   useEffect(() => { if (priced) wantPrices(rows.map((r: any) => r.domain)); }, [priced, rows, at]);
   return useMemo(() => {
     const f = s && cols.find((c) => c.id === s.col)?.sort;
@@ -33,13 +33,25 @@ export function useSelection() {
 }
 type Selection = ReturnType<typeof useSelection>;
 
+/** Drawn again only when its own name, its tick or the columns change, not on every step of a scroll. */
+const Row = memo(function Row({ k, r, on, index, start, grid, rowH, cols, dim, act }: { k: string; r: any; on: boolean; index: number; start: number; grid: string; rowH: number; cols: Col[]; dim: boolean; act?: (i: number, on: boolean, range: boolean) => void }) {
+  const shift = useRef(false);
+  return (
+    <div role="row" style={{ gridTemplateColumns: grid, height: rowH, transform: `translateY(${start}px)` }}
+      className={cn("group/row absolute inset-x-0 top-0 grid items-center border-b border-line px-3 hover:bg-hover", on && "bg-accent/16 hover:bg-accent/22", dim && "opacity-50")}>
+      {act && <div className="px-3"><CheckMark label={`Select ${k}`} checked={on} onClick={(e) => { shift.current = e.shiftKey; }} onChange={(x) => act(index, x, shift.current)} /></div>}
+      {cols.map((c) => <div key={c.id} role="cell" className={cn("min-w-0 truncate px-3", c.id === "act" && "sticky right-0 grid max-sm:justify-self-end max-sm:pl-2 h-[calc(100%-1px)] items-center bg-panel group-hover/row:bg-[image:linear-gradient(var(--hover),var(--hover))]", c.id === "act" && on && "bg-[image:linear-gradient(color-mix(in_oklab,var(--accent)_16%,transparent),color-mix(in_oklab,var(--accent)_16%,transparent))]", c.right && "text-right", c.dim && "text-xs text-ink-3")}>{c.cell(r)}</div>)}
+    </div>
+  );
+});
+
 /** Every row is in the table, only those in view are drawn: thousands of names scroll and filter without a pause. */
 export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading }: {
   id: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; selection?: Selection; empty: ReactNode; rowH?: number; className?: string; dimRow?: (r: R) => boolean; loading?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), s = usePrefs((p) => p.sorts[id]);
   const list = useSorted(id, cols, rows);
-  const v = useVirtualizer({ count: list.length, getScrollElement: () => box.current, estimateSize: () => rowH, overscan: 14 });
+  const v = useVirtualizer({ count: list.length, getScrollElement: () => box.current, estimateSize: () => rowH, overscan: 8 });
   const grid = (selection ? "3rem " : "") + cols.map((c) => wide(c.w)).join(" ");
   const minWidth = (selection ? 72 : 24) + cols.reduce((n, c) => n + parseInt(wide(c.w).replace("minmax(", "")), 0);
   const sortBy = (c: Col<R>) => {
@@ -54,9 +66,11 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
     setSel((o) => { const n = new Set(o); keys.forEach((k) => (on ? n.add(k) : n.delete(k))); return n; });
     last.current = i;
   };
-  const shift = useRef(false), picked = selection ? list.reduce((n, r) => n + Number(selection.sel.has(rowKey(r))), 0) : 0;
+  const pickNow = useRef(pick); pickNow.current = pick;
+  const act = useCallback((i: number, on: boolean, range: boolean) => pickNow.current(i, on, range), []); // one function for good, so rows needn't be drawn again
+  const picked = selection ? list.reduce((n, r) => n + Number(selection.sel.has(rowKey(r))), 0) : 0;
   return (
-    <div ref={box} role="table" aria-rowcount={list.length} className={cn("relative overflow-auto overscroll-contain", className)}>
+    <div ref={box} role="table" aria-rowcount={list.length} className={cn("relative overflow-auto overscroll-contain", className, "max-sm:h-[70vh] max-sm:flex-none")}>
       <div style={{ minWidth }}>
         <div role="row" style={{ gridTemplateColumns: grid }} className="sticky top-0 z-10 grid h-10 items-center border-b border-line bg-panel px-3 text-[0.8125rem] text-ink-3">
           {selection && <div className="px-3"><CheckMark label="Select all shown" checked={picked === 0 ? false : picked === list.length ? true : "indeterminate"} onChange={(on) => selection.setSel(on ? new Set(list.map(rowKey)) : new Set())} /></div>}
@@ -74,13 +88,7 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
           <div className="relative" style={{ height: v.getTotalSize() }}>
             {v.getVirtualItems().map((it) => {
               const r = list[it.index], k = rowKey(r), on = selection?.sel.has(k);
-              return (
-                <div key={k} role="row" style={{ gridTemplateColumns: grid, height: rowH, transform: `translateY(${it.start}px)` }}
-                  className={cn("group/row absolute inset-x-0 top-0 grid items-center border-b border-line px-3 transition-colors duration-100 hover:bg-hover", on && "bg-accent/16 hover:bg-accent/22", dimRow?.(r) && "opacity-50")}>
-                  {selection && <div className="px-3"><CheckMark label={`Select ${k}`} checked={!!on} onClick={(e) => { shift.current = e.shiftKey; }} onChange={(x) => pick(it.index, x, shift.current)} /></div>}
-                  {cols.map((c) => <div key={c.id} role="cell" className={cn("min-w-0 truncate px-3", c.id === "act" && "sticky right-0 grid h-[calc(100%-1px)] items-center bg-panel group-hover/row:bg-[image:linear-gradient(var(--hover),var(--hover))]", c.right && "text-right", c.dim && "text-xs text-ink-3")}>{c.cell(r)}</div>)}
-                </div>
-              );
+              return <Row key={k} k={k} r={r} on={!!on} index={it.index} start={it.start} grid={grid} rowH={rowH} cols={cols} dim={!!dimRow?.(r)} act={selection ? act : undefined} />;
             })}
           </div>
         ) : loading ? <div aria-busy="true" aria-label="Loading">{Array.from({ length: 9 }, (_, i) => <div key={i} style={{ height: rowH, opacity: 1 - i / 9 }} className="flex items-center gap-10 border-b border-line px-5"><Skeleton className="h-3.5 w-52" /><Skeleton className="h-3.5 w-12" /><Skeleton className="h-3.5 flex-1" /></div>)}</div>

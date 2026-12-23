@@ -121,11 +121,11 @@
 
 /* A page's tiles glide into place one after the other. */
 @keyframes tile-in { from { opacity: 0; transform: translateY(1.75rem) scale(0.975); } }
-.page > *:not(.fixed, .sticky), .tiles > * { animation: tile-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
-.page > *:nth-child(2), .tiles > *:nth-child(2) { animation-delay: 0.05s; }
-.page > *:nth-child(3), .tiles > *:nth-child(3) { animation-delay: 0.1s; }
-.page > *:nth-child(4), .tiles > *:nth-child(4) { animation-delay: 0.15s; }
-.page > *:nth-child(n + 5), .tiles > *:nth-child(n + 5) { animation-delay: 0.2s; }
+.page > *:not(.fixed, .sticky), .tiles > * { animation: tile-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+.page > *:nth-child(2), .tiles > *:nth-child(2) { animation-delay: 0.02s; }
+.page > *:nth-child(3), .tiles > *:nth-child(3) { animation-delay: 0.04s; }
+.page > *:nth-child(4), .tiles > *:nth-child(4) { animation-delay: 0.06s; }
+.page > *:nth-child(n + 5), .tiles > *:nth-child(n + 5) { animation-delay: 0.08s; }
 @keyframes digit { from { opacity: 0; transform: translateY(-45%); } }
 .digit { display: inline-block; animation: digit 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
 @keyframes copied { 0%, 45% { background: var(--pop); color: var(--pop-ink); box-shadow: 0 0 0 5px var(--pop); } }
@@ -177,3 +177,6 @@
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::view-transition-new(root) { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* Lists scroll past hundreds of buttons: fades there cost a third of the frame time, and nobody sees them. */
+[role="table"] [role="row"] *:not([data-copied], [data-copied] *) { transition: none; }

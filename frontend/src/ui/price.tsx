@@ -5,8 +5,9 @@ import { api, refresh, useData } from "@/lib/api";
 import { cn, copyText, usd } from "@/lib/util";
 import { Button, Sheet, Skeleton } from "@/ui/controls";
 import type { Col } from "@/ui/table";
+import { BuyersPanel, WorthPanel } from "./buyers";
 
-type Short = [price: number, low: number, high: number, chance: number | null, strength: 1 | 2 | 3] | null;
+type Short = [price: number, low: number, high: number, chance: number | null, strength: 1 | 2 | 3, income: number | null, cost: number | null] | null;
 /** Prices fetched so far. Lists ask for the names on screen, all in one request; sorting by price asks for the whole list. */
 export const usePrices = create<{ by: Record<string, Short>; at: number }>(() => ({ by: {}, at: Date.now() }));
 const FRESH = 10 * 60e3; // new sales figures and offers show within this time
@@ -52,6 +53,16 @@ export function Price({ domain, className, children }: { domain: string; classNa
 }
 export const priceCol: Col = { id: "suggest", head: "Est. price", w: "118px", first: -1, sort: (r) => usePrices.getState().by[r.domain]?.[0] ?? null, cell: (r) => <Price domain={r.domain} /> };
 
+/** What a name is likely to earn after its cost. `paid`: a closeout's price, which comes on top of the registration. */
+export const profitOf = (domain: string, paid = 0) => { const p = usePrices.getState().by[domain]; return p && p[5] !== null && p[6] !== null ? p[5] - p[6] - paid : null; };
+function Worth({ domain, paid }: { domain: string; paid?: number }) {
+  usePrices((s) => s.by[domain]); // drawn again once the price arrives
+  const v = profitOf(domain, paid);
+  return v === null ? <span className="text-ink-3">–</span> : <button type="button" onClick={(e) => { e.stopPropagation(); openPrice(domain); }} className={cn("num -mx-2 rounded-full px-2 leading-7 font-medium hover:bg-hover", v > 0 ? "text-ok" : "text-ink-3")}>{v < 0 ? "−" : "+"}{usd(Math.abs(Math.round(v)))}</button>;
+}
+export const worthCol = (paid?: (r: any) => number): Col => ({ id: "worth", head: "Likely profit", tip: "Average result of a name like this: the price times the chance that it sells, minus what it costs to buy and keep", w: "104px", first: -1,
+  sort: (r) => profitOf(r.domain, paid?.(r)), cell: (r) => <Worth domain={r.domain} paid={paid?.(r)} /> });
+
 /** The suggested price, the usual range and the sales behind it. */
 export function PriceBox({ s, action, className }: { s: any; action?: ReactNode; className?: string }) {
   return (
@@ -78,7 +89,11 @@ export function PricePanel({ domain, className, onUsed }: { domain: string; clas
     ? <Button size="sm" disabled={own.asking === s.price} onClick={use}>{own.asking === s.price ? "In use" : "Use it"}</Button>
     : <Button size="sm" onClick={async () => { await copyText(String(s.price)); toast.success(`Copied ${usd(s.price)}`); }}>Copy price</Button>} />;
 }
+function Worthy({ domain }: { domain: string }) {
+  const { data } = useData(`/api/estimates/${encodeURIComponent(domain)}`);
+  return data?.worth && data.domain === domain && !data.own ? <WorthPanel w={data.worth} /> : null;
+}
 export function PriceSheet() {
   const { domain, open } = useOpen(), close = () => useOpen.setState({ open: false });
-  return <Sheet open={open} onClose={close} title={<span title="Double-click to copy" className="domain-name select-text">{domain}</span>}>{domain && <PricePanel domain={domain} onUsed={close} />}</Sheet>;
+  return <Sheet open={open} onClose={close} title={<span title="Double-click to copy" className="domain-name select-text">{domain}</span>}>{domain && <div className="space-y-4"><PricePanel domain={domain} onUsed={close} /><Worthy domain={domain} /><BuyersPanel key={domain} domain={domain} /></div>}</Sheet>;
 }

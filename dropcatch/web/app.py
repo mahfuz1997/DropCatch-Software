@@ -51,6 +51,9 @@ from ..geo import GeoService
 from .. import words as WORDS
 from ..findnames import find_names
 from ..names import clean, normalize
+from .. import tldcount
+from ..buyers import Buyers
+from ..rehearsal import Rehearsal
 from ..rivals import Rivals, Use
 from ..scoring.service import ScoreService, extract_domains
 from ..scoring import valid
@@ -99,7 +102,15 @@ class Services:
                             busy=lambda: self.drops.running or self.drops.due())
         self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
         self.minimum = Minimum(db)
+        self.buyers = Buyers(db, self.extensions)
+        self.rehearsal = Rehearsal(db, self.plan, self.times, self.speed, self.clock, self.rdap, self.notifier)
         self.tasks: list[asyncio.Task] = []
+
+    async def extensions(self, domain: str) -> list[str]:
+        """The other extensions a name is taken in, counted now."""
+        row = {"domain": domain}
+        await tldcount.count_rows(self.rdap, [row], 1)
+        return row.get("all_list") or row.get("tld_list") or []
 
     async def warm(self) -> None:
         """Read the sales figures before anyone asks for a price: it takes seconds. Again after each new set."""
@@ -137,7 +148,7 @@ class Services:
                                                          self.drops, self.closeouts, self.closeouts.alerts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning)] + [warm]
+                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal)] + [warm]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -542,7 +553,30 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         offer = (svc.advisor.offers.by_name().get(d) or {}).get("offer") if svc.advisor.offers else None
         own = db.one("SELECT id, asking FROM portfolio WHERE domain=? AND status='owned'", (d,))
         return {"domain": d, "suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales()),
-                "own": own and dict(own)}
+                "own": own and dict(own), "worth": svc.advisor.worths([d]).get(d), "buyers": svc.buyers.known(d)}
+
+    @app.post("/api/estimates/{domain}/buyers")
+    async def buyers_look(domain: str):
+        """Opens the websites on the same name in other extensions. Only when you press the button."""
+        d = domain.strip().lower()
+        if not valid(d):
+            raise HTTPException(400, "not a domain name")
+        return await svc.buyers.look(d)
+
+    @app.get("/api/rehearsal")
+    def rehearsal_get():
+        return svc.rehearsal.state()
+
+    @app.post("/api/rehearsal")
+    async def rehearsal_start():
+        try:
+            return svc.rehearsal.plan()
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/rehearsal")
+    async def rehearsal_stop():
+        return svc.rehearsal.cancel()
 
     @app.post("/api/score/metrics")
     def score_metrics(body: dict = Body(...)):

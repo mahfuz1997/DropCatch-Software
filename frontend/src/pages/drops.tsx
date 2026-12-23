@@ -11,7 +11,7 @@ import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox,
 import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP } from "@/ui/domain";
 import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
-import { priceCol, usePriced } from "@/ui/price";
+import { priceCol, usePriced, worthCol } from "@/ui/price";
 import { DateFilter, useDates } from "@/ui/dates";
 import { MinimumGuide } from "@/ui/minimum";
 
@@ -54,19 +54,19 @@ export default function Drops() {
     priceCol,
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "status", head: "Registry", w: "138px", sort: (r) => r.status, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : r.drop_day ? "On the registry's deletion list. Checked again on its own day" : undefined}><Status s={r.status} /></span> },
-    { id: "drop", head: "Drops", w: "96px", sort: (r) => dropOf(r) || null, cell: (r) => dropOf(r) && <span className={cn("num whitespace-nowrap", dropOf(r) <= dayAfter ? "font-medium text-ink" : "text-ink-2")} title={dropOf(r)}>{dropDay(dropOf(r))}</span> },
-    { id: "order", head: "Place", tip: "Position in the registry's deletion run, from NameBio.com", w: "78px", sort: (r) => r.drop_order ?? null, cell: (r) => <span className="num text-ink-3">{r.drop_order ? int(r.drop_order) : ""}</span> },
+    { id: "drop", head: "Drops", w: "96px", sort: (r) => dropOf(r) || null, cell: (r) => dropOf(r) && <span className={cn("num whitespace-nowrap", dropOf(r) <= dayAfter ? "font-medium text-ink" : "text-ink-2")} title={`${dropOf(r)}${r.drop_order ? `, number ${int(r.drop_order)} in that day's run (NameBio.com)` : ""}`}>{dropDay(dropOf(r))}</span> },
+    worthCol(),
     { id: "rivals", head: "Rivals", tip: RIVALS_TIP, w: "80px", sort: (r) => r.rivals ?? null, cell: (r) => <Rivals p={r.rivals} /> },
     { id: "type", head: "Type", w: "136px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "verdict", head: "Why", w: "minmax(150px,1.6fr)", dim: true, cell: (r) => <Why r={r} /> },
     { id: "act", head: "", w: "168px", right: true, cell: (r) => (
       <span className="flex justify-end gap-1.5">
         {r.kind === "expiring" && DROPPING.concat("unknown", "not checked").includes(r.status) && <Button size="sm" onClick={() => watchDrops([r.domain], reg)}>Watch</Button>}
-        <Button size="sm" variant="ghost" className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100" onClick={() => recheck([r.domain])}>Recheck</Button>
+        <Button size="sm" variant="ghost" className="opacity-0 max-sm:hidden group-hover/row:opacity-100 focus-visible:opacity-100" onClick={() => recheck([r.domain])}>Recheck</Button>
         {r.status === "available" && <Button size="sm" variant="primary" onClick={() => registerDrop(r.domain, reg, label(reg))}>Register</Button>}
       </span>) },
   ];
-  const view = now ? cols.filter((x) => !["drop", "order", "rivals"].includes(x.id)) : cols.filter((x) => x.id !== "type"), sorted = useSorted("drops", cols, shown);
+  const view = now ? cols.filter((x) => !["drop", "rivals"].includes(x.id)) : cols.filter((x) => x.id !== "type"), sorted = useSorted("drops", cols, shown);
   const run = async () => { await api("/api/drops/run", { method: "POST" }); toast("Downloading today's drop lists…"); await refresh("/api/drops"); };
   return (
     <>

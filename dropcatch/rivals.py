@@ -43,6 +43,10 @@ class Rivals:
     def chance(self, domain: str, score: float | None, tlds: int | None) -> float | None:
         if tlds is None or domain.rpartition(".")[2] not in ("com", "net"):
             return None
+        return self.wanted(score, tlds)
+
+    def wanted(self, score: float | None, tlds: int) -> float:
+        """The share of such names anyone cared to register at the drop."""
         took, n = self.seen.get(cell(score or 0, tlds), (0, 0))
         return round((start(score or 0, tlds) * WEIGHT + took) / (WEIGHT + n), 3)
 

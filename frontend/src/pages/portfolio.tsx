@@ -11,6 +11,7 @@ import { CsvButton, Found, useDraft, useLabels, useNames } from "@/ui/list";
 import { Selling } from "@/ui/selling";
 import { Meters, stopBuying } from "@/ui/spending";
 import { type Col, DataTable } from "@/ui/table";
+import { BuyersPanel } from "@/ui/buyers";
 import { PriceBox, priceCol } from "@/ui/price";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
@@ -70,6 +71,7 @@ function Edit({ r, close }: { r: any; close: () => void }) {
       </div>
       {r.suggest && d.status === "owned" && <PriceBox s={r.suggest} action={<Button size="sm" onClick={() => set({ asking: String(r.suggest.price) })}>Use it</Button>} />}
       {r.advice && d.status === "owned" && <p className="text-ink-2"><b className={ADVICE[r.advice.do][1]}>{{ keep: "Renew it", think: "Renewing is your call", drop: "Let it go" }[r.advice.do as string]}</b>: {r.advice.why}.</p>}
+      {d.status === "owned" && <BuyersPanel domain={r.domain} />}
       <Field label="Notes"><Textarea className="font-sans" value={d.notes ?? ""} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="flex justify-end gap-2 border-t border-line pt-4"><Button onClick={close}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>
     </div>

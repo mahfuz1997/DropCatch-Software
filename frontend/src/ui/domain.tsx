@@ -12,7 +12,7 @@ const TINT: Record<Tone, string> = {
 export const Tag = ({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) => <span className={cn("inline-flex h-5.5 shrink-0 items-center rounded-full px-2 text-2xs font-medium whitespace-nowrap", TINT[tone], className)}>{children}</span>;
 
 export function Status({ s, label }: { s?: string | null; label?: string }) {
-  const [text, tone] = statusOf(s), live = s === "running" || s === "registering" || s === "available";
+  const [text, tone] = statusOf(s), live = s === "running" || s === "registering";
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <span className={cn("relative size-2 rounded-full bg-current", tone === "neutral" ? "text-ink-3" : toneText(tone))}>

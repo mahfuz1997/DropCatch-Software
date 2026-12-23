@@ -10,6 +10,7 @@ import math
 
 from .clock import utcnow
 from .db import DB, parse_dt
+from .rivals import Rivals, Use
 from .scoring import investor as I
 from .scoring import investor_lists
 from .scoring.engine import context
@@ -22,6 +23,7 @@ FEE = 0.15  # what a marketplace usually keeps
 TRUST = {"exact": 2, "start": 20, "end": 20, "middle": 20}
 STRONG, FAIR = 30, 10  # sales of the least-sold word
 ENOUGH = 200           # words needed to know the usual price of a place
+YEARS = 5    # how long a name is kept waiting for a buyer, if keeping it pays
 LEARN = 20  # sales of your own before they correct the suggestions
 
 
@@ -52,12 +54,41 @@ class Advisor:
                 "why": [*p["why"], f"your own {own['sales']} sales went for {f:.0%} of these averages, so the price is adjusted"]}
 
     def short(self, domains: list[str]) -> dict:
-        """For lists: domain -> [price, low, high, chance a year, strength 1-3], or None with too little to go on."""
+        """For lists: domain -> [price, low, high, chance a year, strength 1-3, likely income, cost], or None with too little to go on."""
+        worth = self.worths(domains)
         offers = self.offers.by_name() if self.offers else {}
         out = {}
         for d in domains:
             p = self.with_offer(self.price(d), (offers.get(d) or {}).get("offer"))
-            out[d] = [p["price"], p["low"], p["high"], p["chance"], p["strength"]] if p else None
+            w = worth.get(d)
+            out[d] = [p["price"], p["low"], p["high"], p["chance"], p["strength"], w and w["income"], w and w["cost"]] if p else None
+        return out
+
+    def worths(self, domains: list[str]) -> dict[str, dict]:
+        """What a name is likely to bring in on average, before what you pay for it.
+
+        About 2% of the names investors hold sell in a year. That is no figure for any free name: most of them nobody wants
+        to hold. So the chance counts for the share of such names that someone cared to register when they dropped."""
+        from .jobs import known_scores
+        rivals, use, scores, usual = Rivals(self.db), Use(self.db), known_scores(self.db, domains), float(self.db.setting("spending")["usual_price"])
+        out = {}
+        for d in domains:
+            p = self.price(d)
+            if not p or not p["chance"]:
+                continue
+            score = scores.get(d)
+            if score is None:
+                score = self.scores.score(d, save=False).score
+            taken = use.taken(d)
+            wanted = rivals.wanted(score, len(taken or []))
+            sells = p["chance"] * wanted
+            renew = I._renewal(context(d))
+            year = sells * p["price"] * (1 - FEE)
+            years, left, income = YEARS if year > renew else 1, 1.0, 0.0
+            for y in range(years):
+                income += left * (year - (renew if y else 0))
+                left *= 1 - sells
+            out[d] = {"income": round(income), "cost": round(usual, 2), "wanted": wanted, "sells": round(sells, 5), "years": years, "counted": taken is not None}
         return out
 
     def learned(self) -> dict:

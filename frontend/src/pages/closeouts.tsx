@@ -10,7 +10,7 @@ import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick } from "@/ui/contro
 import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
 import { ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
-import { priceCol, usePriced } from "@/ui/price";
+import { priceCol, usePriced, worthCol } from "@/ui/price";
 import { AlertButton, AlertList, AlertSheet, useCloseoutAlerts } from "@/ui/closealert";
 import { DateFilter, EndedTick, NextPrice, type Shop, useDates, useLive } from "@/ui/dates";
 
@@ -27,12 +27,12 @@ export default function Closeouts() {
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "price", head: "Price", w: "138px", sort: (r) => num(r.price), cell: (r) => <span className="num font-medium">{cash(r.price)}{r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}<NextPrice next={r.next} /></span> },
+    worthCol((r) => num(r.price) ?? 0),
     { id: "alert", head: "Alert", tip: "Be told before the price drops to what you want to pay", w: "78px", first: -1, sort: (r) => (alertOf(r.domain)?.status === "waiting" ? 1 : 0), cell: (r) => <AlertButton alert={alertOf(r.domain)} name={r.domain} onClick={() => setAsk(r)} /> },
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "value", head: gd ? "GoDaddy value" : "Estibot value", tip: "The appraisal the list comes with", w: "122px", sort: (r) => num(r.value), first: -1, cell: (r) => <span className="num text-ink-2">{r.value ? cash(r.value) : ""}</span> },
     { id: "age", head: "Age", w: "70px", sort: (r) => num(r.age), first: -1, cell: (r) => <span className="num text-ink-2">{r.age ? `${r.age}y` : ""}</span> },
     { id: "ends", head: "Ends (UTC)", tip: "Date and time the offer ends, in UTC. Point at it for your own time", w: "176px", sort: (r) => r.ends || null, cell: (r) => <Ends at={r.ends} /> },
-    { id: "type", head: "Type", w: "112px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "verdict", head: "Why", w: "minmax(180px,1.6fr)", dim: true, cell: (r) => <Why r={r} /> },
   ];
   const sorted = useSorted("closeouts", cols, shown), missing = !gd && data && !data.dynadot_account;

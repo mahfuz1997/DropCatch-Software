@@ -63,12 +63,13 @@ async def test_the_reminder_says_what_the_advice_is(db, adv):
 def test_short_prices_for_lists(adv):
     got = adv.short(["solarhome.com", "xqzvk.com"])
     full = adv.price("solarhome.com")
-    assert got == {"solarhome.com": [full["price"], full["low"], full["high"], full["chance"], full["strength"]], "xqzvk.com": None}
+    assert got == {"solarhome.com": [full["price"], full["low"], full["high"], full["chance"], full["strength"], *got["solarhome.com"][5:]], "xqzvk.com": None}
+    assert len(got["solarhome.com"]) == 7 and got["solarhome.com"][6] == 12  # likely income and cost
 
 
 def test_prices_for_any_name(client):  # noqa: F811
     login(client)
-    assert client.get("/api/estimates/solarhome.com").json() == {"domain": "solarhome.com", "suggest": None, "sales": False, "own": None}
+    assert client.get("/api/estimates/solarhome.com").json() == {"domain": "solarhome.com", "suggest": None, "sales": False, "own": None, "worth": None, "buyers": None}
     client.app.state.svc.scores.import_sales(HEAD + "solar,5,9000,30000,8000,900,3000,90000,4000,400,2500,60000,3000\n"
                                              "home,5,9000,30000,8000,900,2600,50000,3000,900,2800,80000,4000\n")
     r = client.get("/api/estimates/SolarHome.com").json()

@@ -1,7 +1,7 @@
 import NumberFlow from "@number-flow/react";
 import { Check, ChevronDown, Info, LoaderCircle, Search, X } from "lucide-react";
 import { motion } from "motion/react";
-import { Checkbox as RCheck, Collapsible, Dialog, Popover as RPop, Select as RSelect, Switch as RSwitch, Tooltip as RTip } from "radix-ui";
+import { Collapsible, Dialog, Popover as RPop, Select as RSelect, Slot, Switch as RSwitch } from "radix-ui";
 import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
@@ -112,10 +112,11 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 }
 export function CheckMark({ checked, onChange, label, onClick }: { checked: boolean | "indeterminate"; onChange?: (v: boolean) => unknown; label: string; onClick?: (e: React.MouseEvent) => void }) {
   return (
-    <RCheck.Root checked={checked} onCheckedChange={(v) => act(async () => onChange?.(v === true))()} onClick={onClick} aria-label={label}
+    <button type="button" role="checkbox" aria-checked={checked === "indeterminate" ? "mixed" : checked} data-state={checked === "indeterminate" ? "indeterminate" : checked ? "checked" : "unchecked"} aria-label={label}
+      onClick={(e) => { onClick?.(e); void act(async () => onChange?.(checked !== true))(); }}
       className="grid size-4.5 shrink-0 place-items-center rounded-[6px] border border-line-strong bg-field transition-colors duration-150 hover:border-ink-3 data-[state=checked]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:border-accent data-[state=indeterminate]:bg-accent">
-      <RCheck.Indicator className="text-accent-ink">{checked === "indeterminate" ? <span className="block h-0.5 w-2 rounded bg-current" /> : <Check className="size-3" strokeWidth={3.5} />}</RCheck.Indicator>
-    </RCheck.Root>
+      {checked && <span className="text-accent-ink">{checked === "indeterminate" ? <span className="block h-0.5 w-2 rounded bg-current" /> : <Check className="size-3" strokeWidth={3.5} />}</span>}
+    </button>
   );
 }
 export function Tick({ checked, onChange, children, tip }: { checked: boolean; onChange: (v: boolean) => unknown; children: ReactNode; tip?: string }) {
@@ -213,12 +214,21 @@ export const Skeleton = ({ className }: { className?: string }) => <div classNam
 export const Working = () => <div className="h-1.5 overflow-hidden rounded-full bg-line" role="progressbar"><div className="h-full w-1/3 animate-[slide-bar_1.3s_ease-in-out_infinite] rounded-full bg-[image:var(--grad)]" /></div>;
 
 // ------------------------------------------------------------------ floating
+let tipSeen = 0; // moving from one hint to the next shows it at once
+/** A hint on hover or keyboard focus. Costs nothing until it opens: lists have hundreds of them. */
 export function Tip({ text, children, side = "top" }: { text: ReactNode; children: ReactNode; side?: "top" | "right" | "bottom" | "left" }) {
+  const el = useRef<HTMLElement>(null), timer = useRef(0), id = useId(), [open, setOpen] = useState(false);
+  const show = (ms: number) => { clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(true), Date.now() - tipSeen < 300 ? 0 : ms); };
+  const hide = () => { clearTimeout(timer.current); if (open) { tipSeen = Date.now(); setOpen(false); } };
+  useEffect(() => () => clearTimeout(timer.current), []);
   return (
-    <RTip.Root>
-      <RTip.Trigger asChild>{children}</RTip.Trigger>
-      <RTip.Portal><RTip.Content side={side} sideOffset={6} collisionPadding={10} className="a-pop z-[80] max-w-80 rounded-xl border border-line-strong bg-raised px-2.5 py-1.5 text-xs text-ink shadow-pop">{text}</RTip.Content></RTip.Portal>
-    </RTip.Root>
+    <>
+      <Slot.Root ref={el} aria-describedby={open ? id : undefined} onPointerEnter={(e) => e.pointerType !== "touch" && show(250)} onPointerLeave={hide} onPointerDown={hide} onBlur={hide}
+        onFocus={(e) => (e.target as Element).matches(":focus-visible") && show(0)}>{children}</Slot.Root>
+      {open && <RPop.Root open onOpenChange={hide}><RPop.Anchor virtualRef={el as React.RefObject<HTMLElement>} /><RPop.Portal>
+        <RPop.Content id={id} role="tooltip" side={side} sideOffset={6} collisionPadding={10} onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}
+          className="a-pop pointer-events-none z-[80] max-w-80 rounded-xl border border-line-strong bg-raised px-2.5 py-1.5 text-xs text-ink shadow-pop outline-none">{text}</RPop.Content></RPop.Portal></RPop.Root>}
+    </>
   );
 }
 export const Hint = ({ children }: { children: ReactNode }) => <Tip text={children}><button type="button" aria-label="More information" className="mt-0.5 text-ink-3 hover:text-ink"><Info className="size-3.5" /></button></Tip>;
