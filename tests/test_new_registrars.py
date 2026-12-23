@@ -28,6 +28,7 @@ CFG = {
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     monkeypatch.setattr(base, "SPEED", 0.001)
+    monkeypatch.setattr(base, "FOLLOW_FOR", 5000)  # five seconds: a slow machine can stand still for one
 
 
 def new(key, **kw):

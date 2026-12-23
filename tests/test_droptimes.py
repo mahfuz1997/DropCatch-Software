@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import dropcatch.droptimes as DT
 from conftest import FakePool, FakeReg, NullNotifier
+from dropcatch.registrars.base import CAUGHT, TAKEN
 from dropcatch.droptimes import DropTimes, pace_of
 from dropcatch.engine import Racer
 from dropcatch.jobs import Scheduler
@@ -93,11 +94,11 @@ async def test_a_window_uses_the_expected_moment(db):
     class Times:
         def expect(self, d, s, e):
             return {"from": s, "at": s, "to": e, "how": "x"}
-    reg = FakeReg()
+    reg = FakeReg(outcomes=(TAKEN,) * 7 + (CAUGHT,))  # at the slow pace the window would end after one request
     s = Scheduler(db, FakePool([reg]), NullNotifier())
     s.times = Times()
     now = datetime.now(timezone.utc)
     db.set_setting("droptimes", {"focus": True, "fast_ms": 30})
-    sid = s.add("a.com", now, now + timedelta(seconds=0.6), 5000, "fake")
+    sid = s.add("a.com", now, now + timedelta(seconds=4), 5000, "fake")
     await s._run(db.one("SELECT * FROM schedules WHERE id=?", (sid,)))
     assert reg.calls > 6

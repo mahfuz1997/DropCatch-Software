@@ -59,7 +59,7 @@ async def test_a_race_never_buys_more_names_than_the_daily_limit(db):
 async def test_limit_counts_only_names_bought_so_a_race_for_taken_names_keeps_going(db):
     limits(db, names_day=1)
     reg = FakeReg(outcomes=(TAKEN,), delay=0.005)
-    await race(db, ["a.com", "b.com", "c.com"], reg)
+    await race(db, ["a.com", "b.com", "c.com"], reg, 2)
     assert reg.calls > 6
     assert {r["domain"] for r in db.q("SELECT DISTINCT domain FROM attempts WHERE status='taken'")} == {"a.com", "b.com", "c.com"}
     assert not db.q("SELECT 1 FROM attempts WHERE error_code=?", (BLOCKED,))

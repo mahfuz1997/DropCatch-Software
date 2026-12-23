@@ -1,7 +1,26 @@
+import gc
+
 import pytest
 
 from dropcatch.db import DB
 from dropcatch.registrars.base import CAUGHT, TAKEN, CheckResult, Registrar, RegisterResult
+
+
+def pytest_collection_finish():
+    gc.collect()
+    gc.freeze()  # the word lists stay for good: looking through them again takes up to a second on a slow machine
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call():
+    """Python's memory clean-up stops everything while it runs. Between tests it can't upset one that measures time."""
+    gc.disable()
+    try:
+        return (yield)
+    finally:
+        gc.enable()
+        if gc.get_count()[0] > 50_000:
+            gc.collect()
 
 
 @pytest.fixture

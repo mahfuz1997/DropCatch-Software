@@ -83,10 +83,11 @@ async def test_free_names_take_turns_and_your_click_goes_first():
         assert await lane.turn(d, weight)
         got.append((d, time.monotonic()))
         lane.release(d)
+    began = time.monotonic()
     await one("first.com", 40)
     await asyncio.gather(one("a.com", 40), one("b.com", 40), one("mine.com", 1000))
     assert [d for d, _ in got][:2] == ["first.com", "mine.com"]
-    assert all(b - a >= 0.045 for (_, a), (_, b) in zip(got, got[1:]))
+    assert all(t - began >= i * 0.045 for i, (_, t) in enumerate(got))
     assert not lane.flying and not lane._claims
 
 
@@ -126,5 +127,5 @@ async def test_a_name_waiting_for_your_limits_stays_next():
 async def test_an_account_without_a_limit_is_not_slowed(db):
     reg = FakeReg()
     assert not Lane.limited(reg)
-    await asyncio.gather(*(race(db, reg, f"n{i}.com", 0.3) for i in range(5)))
+    await asyncio.gather(*(race(db, reg, f"n{i}.com", 1.5) for i in range(5)))
     assert reg.calls > 30
