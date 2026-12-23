@@ -14,6 +14,7 @@ from ..findnames import find_names
 from . import lexicon as L
 from .engine import Score, score_domain, split_domain, valid
 from .factors import FACTORS, PILLARS, default_weight
+from .learn import merge
 from .sales import SalesStats
 
 # Header names other tools use for the same number. Keys are what the factors read.
@@ -158,16 +159,27 @@ class ScoreService:
 
     # ---- the parameter database ----
     def weights(self) -> tuple[dict[str, float], dict[str, bool]]:
+        """What names are scored with: your own weights, and the learned ones where you set none."""
+        w, en = self.own_weights()
+        m = self.learned()
+        return (merge(w, m, default_weight) if m else w), en
+
+    def learned(self) -> dict[str, float]:
+        return self.db.setting("learned")["weights"] if self.db.setting("learning")["enabled"] else {}
+
+    def own_weights(self) -> tuple[dict[str, float], dict[str, bool]]:
         rows = self.db.q("SELECT id, weight, enabled FROM score_factors")
         return {r["id"]: r["weight"] for r in rows}, {r["id"]: bool(r["enabled"]) for r in rows}
 
     def catalog(self) -> dict:
-        w, en = self.weights()
+        w, en = self.own_weights()
+        m = self.learned()
         items = []
         for f in FACTORS:
             items.append({"id": f.id, "category": f.category, "pillar": f.pillar, "name": f.name,
                           "description": f.description, "kind": f.kind, "points": f.points, "source": f.source,
-                          "weight": w.get(f.id, default_weight(f.id)), "default": default_weight(f.id), "enabled": en.get(f.id, True), "scored": f.kind != "manual"})
+                          "weight": w.get(f.id, default_weight(f.id)), "default": default_weight(f.id), "enabled": en.get(f.id, True),
+                          "learned": m.get(f.id) if f.id not in w else None, "scored": f.kind != "manual"})
         return {"factors": items, "pillars": {k: {"label": v[1], "max": v[0]} for k, v in PILLARS.items()},
                 "settings": self.settings()}
 

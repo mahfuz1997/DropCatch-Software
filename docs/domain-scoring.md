@@ -684,7 +684,7 @@ licensed to use.
 | 315 | **Two letters swapped** (`orth_transposition_neighbour`) | One swap of neighbouring letters away from a famous brand or a common word ('amzaon'): readers see the original. Edit-distance checks count a swap as two changes and miss it. | -3 or -1 | from the name | [S41](#sources) |
 | 316 | **Abstract-noun ending** (`morph_abstract_suffix`) | -ness, -ity, -tion, -ment, -ism endings make abstract nouns: hard to picture, hard to build a brand on. Worse when the plain word exists (kindness vs kind). | -1 or -2 | from the name | [S41](#sources) |
 | 317 | **A living thing** (`lex_animacy`) | The main word names an animal or plant (fox, falcon, oak): living things are remembered better than objects, even when matched on everything else. Weak in bids, so small. | 0 or +0.5 | from the name | [S41](#sources) |
-| 318 | **The two words belong together** (`sem_pair_relatedness`) | Two words from the same field (WordNet category: people, places, things, messages, money) make sense together even when the pair is new to the web, which phrase counts can't judge. Weak in bids, so small. | 0 or +0.5 | from the name | [S41](#sources) |
+| 318 | **Keyword synergy** (`sem_pair_relatedness`) | Words that make sense together score more (petinsurance, dogtraining), even when nobody has written the pair before: a small offline model built from 86,000 real phrases judges how close the words are in meaning and whether the second is the kind of word that usually follows the first. A bonus only: a pair without synergy loses nothing. Three words count half, by their weakest join. | 0 to +5 | from the name | [S1](#sources) [S10](#sources) [S41](#sources) |
 | 319 | **Plural in front** (`hr_plural_modifier`) | A plural noun in front of another noun (dogswalker, shoesstore): English puts the singular there. | 0 or -2 | from the name | [S40](#sources) |
 | 320 | **British spelling in .com** (`lang_regional_spelling`) | Colour, centre, tyre: in .com the American spelling is the market. Fine in .uk, .au, .ca. | 0 or -1 | from the name | [S40](#sources) |
 
@@ -1077,6 +1077,41 @@ licensed to use.
 ## Check against real drops (22 December 2026)
 
 All 105,085 .com and .net names deleted that day were scored, and 6,972 of them (every name at 60 or more, a random sample below) were looked up at the registry the next night: 951 had been registered again. The same rules were checked against bids on 24,000 GoDaddy auctions. Only rules where the two agreed, or where neither was hurt, were changed: commercial keywords count for less, five and six random letters in .com lose less, and cities whose name is an everyday word (Malé, Pest, Oral, Hub) no longer count as cities. On the half of the names kept out of the tuning, names scoring 70 or more were caught 40% of the time instead of 36%; GoDaddy names at 70 or more drew bids 30% of the time instead of 24%. A larger bonus for five-letter names was tried and dropped: it helped on the drops and hurt on the auctions.
+
+## Keyword synergy
+
+Measured on the same benchmark names as the section above (December 2026), the synergy bonus leaves the ranking about
+where it was: slightly better on GoDaddy bids and on two sets of names investors bought, slightly worse on deleted names
+(0.001) and on start-up names, all within 0.002. It is there to lift names that mean something, and it does: more
+meaningful pairs pass 70. It is kept at 5 points, and never subtracts, so that it can't push good names of another kind down.
+
+## Daily learning
+
+With **Daily learning** on (Scoring rules page, on by default), the app corrects its own weights a little every day by
+counting on your computer. No AI service is involved.
+
+1. It follows about 1,200 .com and .net names from each day's deletion run: the 400 best of a random 5,000, and 800 of the others.
+2. A day later it asks the registry which of them somebody registered within 24 hours.
+3. It notes 1,500 GoDaddy auctions that end within 36 hours, a third of them with bids. This downloads GoDaddy's public list once more a day.
+4. After 5 days of each, it works out once a day which of 461 parameters were trusted too much or too little.
+
+A change must pass all of these:
+
+* It is worked out on older days and proved on the newest third of the days, which it has not seen.
+* It must rank both the drops and the auctions no worse, and be better overall in at least 80% of random re-draws.
+* One day moves a weight by at most 0.1×, and learning never leaves the range 0.5× to 1.5×.
+* The best names may not rise by more than one point on average, so your auto-buy limit keeps its meaning.
+
+Weights you set yourself always win. Trademark, adult and other risk rules, the extension score and sales figures are never
+changed by learning. The history shows every change; **Undo last change** takes one back and pauses learning for a week,
+**Start over** returns to the original weights, and switching it off scores with the original weights.
+
+Tested on 6,972 deleted names of 22 December 2026 and that day's auctions, with four random splits: in three it found
+improvements, small ones (names that drew bids ranked right 0.6 to 0.8 points in 100 more often, caught names 0.4 to 0.6).
+In the fourth no change passed both checks and nothing was changed. On names from other sources it had never seen, four
+kinds got better and one was mixed. Learning from the drops alone was rejected: it made auction ranking worse each time.
+
+It learns what buyers catch and bid on. That is not the same as what sells at a profit.
 
 ## Sources
 

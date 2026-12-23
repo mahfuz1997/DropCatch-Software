@@ -12,9 +12,9 @@ PREMIUM = ["lawyer.com", "loans.com", "insurance.com", "hotels.com", "cars.com",
 GOOD = ["carinsurance.com", "homeloans.com", "coffeeshop.com", "dogtraining.com", "petcare.com",
         "chicagolawyer.com", "dallasroofing.com", "phoenixplumber.com", "8848.com", "kivo.com",
         "mortgage.ai"]  # one high-value word on .ai: these sell in five figures
-FAIR = ["trybloom.com", "getnova.com", "bluebird.com", "cloud-hosting.com",
+FAIR = ["pinkelephant.com", "trybloom.com", "getnova.com", "bluebird.com", "cloud-hosting.com",
         "solarpanels.net", "xqzt.com", "48291.com", "voice.io"]
-POOR = ["zorvex.com", "pinkelephant.com", "clothswait.com", "yankedcomputing.com", "8848.net", "tinyfox.net",
+POOR = ["zorvex.com", "clothswait.com", "yankedcomputing.com", "8848.net", "tinyfox.net",
         "dogwalker.org", "yogamat.co", "amazonshop.com", "their.xyz"]
 AVOID = ["best-cheap-loans-online.info", "thebestwebsiteintheworld.com", "2day4u.biz", "fjkqwz.com", "mybestonlinestore2024.com", "kwikfotoz.net",
          "gooogle.com", "bestbuy.org", "buy-cheap-viagra-online.com", "insurace.com", "nftworld.xyz",

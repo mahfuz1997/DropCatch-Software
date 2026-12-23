@@ -104,6 +104,15 @@ CREATE TABLE IF NOT EXISTS lookups (
 -- Domain scoring: your weights for each parameter, scored names, and numbers imported from other tools.
 CREATE TABLE IF NOT EXISTS score_factors (
     id TEXT PRIMARY KEY, weight REAL NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1);
+-- Daily learning (learning.py): names followed and what became of them, and every change it made.
+CREATE TABLE IF NOT EXISTS learn_names (
+    domain TEXT NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL,   -- drops|bids
+    score INTEGER, state TEXT NOT NULL DEFAULT 'waiting',            -- waiting|caught|free|kept
+    PRIMARY KEY (domain, day, source));
+CREATE INDEX IF NOT EXISTS learn_names_day ON learn_names(source, day);
+CREATE TABLE IF NOT EXISTS learn_log (
+    id INTEGER PRIMARY KEY, day TEXT NOT NULL, at TEXT NOT NULL, what TEXT NOT NULL,   -- changed|same|undone|reset
+    moved TEXT NOT NULL, before TEXT NOT NULL, result TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS domain_scores (
     domain TEXT PRIMARY KEY, score INTEGER NOT NULL, grade TEXT, type TEXT, words TEXT, verdict TEXT,
     breakdown TEXT, lookup TEXT, scored_at TEXT);
@@ -156,6 +165,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "updates": {"check": True, "auto": False},
     "update_state": {},
     "scoring": {"gate": True, "min_score": 95},  # auto-buy only the very best; review the rest
+    "learning": {"enabled": True},  # the scoring corrects its own weights a little each day
+    "learned": {"weights": {}},     # parameter -> multiplier learned so far
     "droplists": {},
     "droplists_state": {},
     "sales_files": {},

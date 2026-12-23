@@ -96,11 +96,10 @@ class DropTimes:
             "AND domain NOT IN (SELECT domain FROM drop_places WHERE day >= ?)", (today,))
         return {r["domain"] for r in rows}
 
-    async def place(self) -> int:
-        """Find the places of the names you want. Reads the file only when either has changed."""
-        want = self.wanted()
-        if not want or not self.file:
-            return 0
+    async def fetch(self) -> None:
+        """Download the drop file again if it is a day old and no other part of the app is about to."""
+        if not self.file:
+            return
         old = not self.file.exists() or time.time() - self.file.stat().st_mtime > 20 * 3600
         if old and not self.busy() and (not self._tried or time.monotonic() - self._tried > 3600):
             self._tried = time.monotonic()
@@ -112,6 +111,13 @@ class DropTimes:
                 log.warning("the drop order couldn't be downloaded: %s", e)
             finally:
                 tmp.unlink(missing_ok=True)
+
+    async def place(self) -> int:
+        """Find the places of the names you want. Reads the file only when either has changed."""
+        want = self.wanted()
+        if not want or not self.file:
+            return 0
+        await self.fetch()
         if not self.file.exists():
             return 0
         state = (self.file.stat().st_mtime, frozenset(want))

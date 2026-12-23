@@ -15,7 +15,7 @@ from . import investor_lists as I
 from . import lexdata as X
 from . import lexicon as L
 from . import text as T
-from .factors import _city, _find_brand, _metric, factor, profane
+from .factors import _city, _find_brand, _metric, _synergy, factor, profane
 from .investor import _price
 
 
@@ -787,19 +787,19 @@ def _(c):
     return 0.5, f"'{w}' is a living thing"
 
 
-@factor("sem_pair_relatedness", "Sound & spelling", "words", "The two words belong together",
-        "Two words from the same field (WordNet category: people, places, things, messages, money) make sense "
-        "together even when the pair is new to the web, which phrase counts can't judge. Weak in bids, so small.",
-        "0 or +0.5", "S41", kind="auto")
+@factor("sem_pair_relatedness", "Words & meaning", "words", "Keyword synergy",
+        "Words that make sense together score more (petinsurance, dogtraining), even when nobody has written the pair "
+        "before: a small offline model built from 86,000 real phrases judges how close the words are in meaning and "
+        "whether the second is the kind of word that usually follows the first. A bonus only: a pair without synergy "
+        "loses nothing. Three words count half, by their weakest join.",
+        "0 to +5", "S1 S10 S41", kind="auto")
 def _(c):
-    if len(c.words) != 2 or T.phrase(*c.words) > 0 or _tainted(c):
+    fit = _synergy(c)
+    if fit is None or fit <= 1:
         return None
-    a, b = X.wn(c.words[0]), X.wn(c.words[1])
-    if not a or not b or not a[2] or not b[2] or a[2] in ("Tops", "") or "n" not in a[0] or "n" not in b[0]:
-        return None
-    if a[2] == b[2] and a[2] in ("person", "location", "artifact", "communication", "possession"):
-        return 0.5, f"both are {a[2]} words"
-    return None
+    pts = min(5.0, 5 * (fit - 1) / 3) * (0.5 if len(c.words) == 3 else 1)
+    how = "belong together" if fit >= 3 else "go well together" if fit >= 2 else "fit a little"
+    return round(pts, 1), f"{' + '.join(c.words)} {how}"
 
 
 @factor("hr_plural_modifier", "Sound & spelling", "words", "Plural in front",

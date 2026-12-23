@@ -91,6 +91,16 @@ classes, yes/no flags and four rounded ratings per word:
 
 All three under Creative Commons Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>).
 
+## synergy.bin.gz
+
+Built by `tools/build_synergy.py`: the meaning of 25,911 words as 48 small numbers each, and which kind of word usually
+follows which. Made from three sources:
+
+* **GloVe word vectors** (Pennington, Socher and Manning, 2014, <https://nlp.stanford.edu/projects/glove/>), public domain
+  (PDDL 1.0), as packaged in `wink-embeddings-sg-100d` (MIT licence)
+* the two-word phrases already bundled here
+* WordNet 3.0 (licence above)
+
 ## letter_pairs.json, extra_words.txt, fit_lists.json, fit_catalogue.json
 
 Made for DropCatch. `letter_pairs.json` holds only how often each letter follows another in invented names of US-listed

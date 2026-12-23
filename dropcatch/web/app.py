@@ -33,6 +33,7 @@ from ..namebio import NameBioService
 from ..advice import Advisor
 from ..clock import Clock
 from ..droptimes import DropTimes
+from ..learning import Learning
 from ..telegram_bot import TelegramBot
 from ..lanes import Lane
 from ..money import Portfolio, Spending
@@ -54,7 +55,7 @@ log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
-PRIVATE = ("backup_state", "plan_state", "speed_state", "server", "link_key")  # settings with their own routes
+PRIVATE = ("backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
 
 
 class Services:
@@ -89,6 +90,7 @@ class Services:
         self.offers = self.advisor.offers = Offers(db)
         racing = lambda: bool(self.races.racers or self.scheduler.racers)  # noqa: E731
         self.speed = Speed(db, busy=racing)
+        self.learning = Learning(db, self.scores, self.rdap, self.times, busy=racing)
         self.plan = Planner(db, self.scores, self.notifier, self.advisor, self.times, self.trademarks,
                             busy=lambda: self.drops.running or self.drops.due())
         self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
@@ -104,7 +106,7 @@ class Services:
                                                          self.drops, self.closeouts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan)]
+                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning)]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -517,6 +519,26 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/score/factors/reset")
     def score_reset():
         svc.scores.reset()
+        return {"ok": True}
+
+    @app.get("/api/learning")
+    def learning_state():
+        return svc.learning.state()
+
+    @app.put("/api/learning")
+    def learning_switch(body: dict = Body(...)):
+        svc.learning.enable(bool(body.get("enabled")))
+        return {"ok": True}
+
+    @app.post("/api/learning/undo")
+    def learning_undo():
+        if not svc.learning.undo():
+            raise HTTPException(409, "there is no change to undo")
+        return {"ok": True}
+
+    @app.post("/api/learning/reset")
+    def learning_reset():
+        svc.learning.forget()
         return {"ok": True}
 
     @app.get("/api/score/settings")

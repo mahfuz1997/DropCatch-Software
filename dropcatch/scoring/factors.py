@@ -16,7 +16,9 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from . import lexicon as L
+from . import synergy
 from . import text as T
+from .lexdata import wn
 
 # Share of the 0-100 name score each pillar carries. Meaning matters most to investors.
 PILLAR_WEIGHTS = {"extension": 20, "length": 10, "words": 35, "brand": 10}
@@ -516,6 +518,26 @@ def _(c):
     if c.kind == "word":
         return -8, f"'{hits[0][0]}' is a {hits[0][1]}"
     return -min(6, 3 * len(hits)), ", ".join(f"'{w}' ({k})" for w, k in hits)
+
+
+def _same_kind(a: str, b: str) -> bool:
+    """Two forms of one word (dental, dentist), or two places or first names: close in meaning, but no phrase."""
+    if a[:4] == b[:4]:
+        return True
+    places = T.cities(), T.places()
+    return all(any(w in p for p in places) and w not in L.NOT_A_CITY for w in (a, b)) or not (wn(a) or wn(b))
+
+
+def _synergy(c) -> float | None:
+    """How well the words of a two- or three-word name hold together (synergy.pair, the weakest join), or None."""
+    if "synergy" not in c.cache:
+        got = None
+        if c.kind == "words" and len(c.words) in (2, 3) and "-" not in c.sld and not profane(c) \
+                and not any(w in L.ADULT or w in L.NEGATIVE for w in c.words):
+            joins = [None if _same_kind(a, b) else synergy.pair(a, b) for a, b in zip(c.words, c.words[1:])]
+            got = None if None in joins else min(joins)
+        c.cache["synergy"] = got
+    return c.cache["synergy"]
 
 
 _BUYER_WORDS = None
