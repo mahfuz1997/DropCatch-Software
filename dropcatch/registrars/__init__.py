@@ -13,6 +13,7 @@ from .epp import EppRegistrar
 from .gandi import GandiRegistrar
 from .gname import GnameRegistrar
 from .godaddy import GoDaddyRegistrar
+from .internetbs import InternetBsRegistrar
 from .inwx import InwxRegistrar
 from .joker import JokerRegistrar
 from .namebright import NameBrightRegistrar
@@ -35,7 +36,8 @@ REGISTRARS: dict[str, type[Registrar]] = {
         NameComRegistrar, GnameRegistrar, EnomRegistrar, GandiRegistrar, OpenProviderRegistrar,
         ConnectResellerRegistrar, JokerRegistrar, EppRegistrar, AboveRegistrar, AlibabaRegistrar,
         Route53Registrar, PorkbunRegistrar, NameBrightRegistrar, CloudflareRegistrar, OpenSrsRegistrar,
-        CentralNicRegistrar, RealtimeRegisterRegistrar, InwxRegistrar, NetimRegistrar, VercelRegistrar, DryRunRegistrar,
+        CentralNicRegistrar, RealtimeRegisterRegistrar, InwxRegistrar, NetimRegistrar, VercelRegistrar,
+        InternetBsRegistrar, DryRunRegistrar,
     )
 }
 

@@ -425,7 +425,7 @@ async def test_gname_check_unavailable_vs_bad_key():
 # ---------------------------------------------------------------- coupons
 def test_coupon_support_is_declared_only_where_the_api_takes_one():
     assert sorted(k for k, c in REGISTRARS.items() if c.supports_coupon) == [
-        "alibaba", "dynadot", "namecheap", "namecom", "namesilo", "openprovider"]
+        "alibaba", "dynadot", "internetbs", "namecheap", "namecom", "namesilo", "openprovider"]
     for k, c in REGISTRARS.items():
         assert c.supports_coupon == any(f.name == "coupon" for f in c.fields), k
 

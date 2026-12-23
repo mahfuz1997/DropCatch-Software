@@ -1,4 +1,4 @@
-"""The eight registrars added in 0.11, against answers in the form their documentation shows. Nothing reaches a real API."""
+"""The nine registrars added in 0.11, against answers in the form their documentation shows. Nothing reaches a real API."""
 
 import json
 from urllib.parse import parse_qs
@@ -21,7 +21,7 @@ CFG = {
     "opensrs": dict(username="u", api_key="k", reg_username="user1", reg_password="pw12345678"),
     "centralnic": dict(login="l", password="p", contact_id="P-A", ns1="ns1.x.net", ns2="ns2.x.net"),
     "realtimeregister": dict(api_key="k", customer="me", contact_id="c1"),
-    "inwx": dict(username="u", password="p", contact_id=7), "netim": dict(login="l", secret="s", owner="O1", contact_id="C1"),
+    "inwx": dict(username="u", password="p", contact_id=7), "internetbs": dict(api_key="k", password="p"), "netim": dict(login="l", secret="s", owner="O1", contact_id="C1"),
 }
 
 
@@ -312,6 +312,41 @@ async def test_netim():
         look.mock(return_value=J(200, json=[{"domain": "a.com", "result": result, "reason": reason}]))
         assert (await reg.register("a.com")).status == want, result
     assert buy.call_count == n
+
+
+# Internet.bs: the answers are the ones its test server gave
+B = "https://api.internet.bs/"
+
+
+def ibs(status, **kw):
+    return J(200, json={"transactid": "1", "status": status, **kw})
+
+
+@respx.mock
+async def test_internetbs():
+    look = respx.post(B + "Domain/Check").mock(return_value=ibs("AVAILABLE", domain="a.com", price={"ispremium": "NO"}))
+    done = {"currency": "USD", "price": 11.3, "product": [{"price": 11.3, "status": "SUCCESS", "domain": "a.com"}]}
+    buy = respx.post(B + "Domain/Create").mock(return_value=J(200, json=done))
+    r = await new("internetbs").register("a.com")
+    q = {k: v[0] for k, v in parse_qs(buy.calls[0].request.content.decode()).items()}
+    assert (r.status, r.price) == ("caught", 11.3)
+    assert q["Billing_PhoneNumber"] == "+1.5555550100" and q["Period"] == "1Y" and q["AutoRenew"] == "NO" and "Ns_list" not in q
+    buy.mock(side_effect=[ibs("FAILURE", message="Discount is not available!", code=108001), J(200, json=done)])
+    r = await new("internetbs").register("a.com", coupon="NOPE")
+    assert r.status == "caught" and "NOPE refused" in r.message
+    buy.mock(side_effect=[J(200, json={"product": [{"status": "PENDING"}]})])
+    info = respx.post(B + "Domain/Info").mock(side_effect=[
+        ibs("FAILURE", code=100005, message="Permission denied!"), ibs("SUCCESS", domainstatus="PENDING"),
+        ibs("SUCCESS", domainstatus="REGISTERED")])
+    assert (await new("internetbs").register("a.com")).status == "caught" and info.call_count == 3
+    n = buy.call_count
+    look.mock(return_value=ibs("AVAILABLE", price={"ispremium": "YES", "currency": "USD", "registration": {"1": "3000.00"}}))
+    assert (await new("internetbs").register("a.com")).status == "error"
+    assert (await new("internetbs").check("a.com")).price == 3000
+    look.mock(return_value=ibs("UNAVAILABLE"))
+    assert (await new("internetbs").register("a.com")).status == "taken"
+    look.mock(return_value=ibs("FAILURE", message="Invalid API key and/or Password", code=107002))
+    assert (await new("internetbs").register("a.com")).status == "error" and buy.call_count == n
 
 
 # All of them
