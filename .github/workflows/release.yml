@@ -86,6 +86,7 @@ jobs:
           Get-Process DropCatch -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\*" } | Stop-Process -Force
           if (-not $ok) { Write-Error "the in-app update did not work"; exit 1 }
       - name: Daily list against GoDaddy's live file (informational)
+        if: github.event_name != 'release'  # about 10 minutes, and only for information: test builds have it
         continue-on-error: true
         shell: pwsh
         run: |
