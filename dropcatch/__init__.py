@@ -1,3 +1,3 @@
 """DropCatch Software: track expiring domains and register them the moment they drop."""
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
