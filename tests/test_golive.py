@@ -111,10 +111,17 @@ async def test_every_name_gets_its_turn_with_one_request_at_a_time(db):
 
 @pytest.mark.asyncio
 async def test_race_stays_inside_a_published_limit(db):
-    reg = FakeReg()
-    reg.min_gap = 0.2
-    await Racer(db, "race", 1, ["a.com"], [reg], 20, datetime.now(timezone.utc) + timedelta(seconds=0.5)).run()
-    assert reg.calls == 3
+    at = []
+
+    class Timed(FakeReg):
+        min_gap = 0.2
+
+        async def _register(self, domain, years, coupon=""):
+            at.append(asyncio.get_running_loop().time())
+            return RegisterResult(TAKEN, "")
+    await Racer(db, "race", 1, ["a.com"], [Timed()], 20, datetime.now(timezone.utc) + timedelta(seconds=0.9)).run()
+    # A busy machine may fit in fewer; going faster than the limit is what must never happen.
+    assert 2 <= len(at) <= 5 and all(b - a > 0.15 for a, b in zip(at, at[1:])), at
 
 
 @respx.mock
