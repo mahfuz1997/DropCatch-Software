@@ -23,6 +23,7 @@ import httpx
 
 from . import history
 from .db import DB, now_iso
+from .proxy import route
 from .feeds import AuctionMetrics, download, other_tlds, read_metrics, read_records
 from .notify import Notifier
 from .pricedrops import CloseoutAlerts
@@ -230,7 +231,7 @@ class CloseoutService:
         on 18 Dec a 13:06 pull skipped 52 names in a row when the list shifted under it. A second pass fills such
         gaps (a skip rarely lands in the same place twice) and picks up names listed in between."""
         own = client is None
-        client = client or httpx.AsyncClient(timeout=90)
+        client = client or httpx.AsyncClient(timeout=90, proxy=route(self.db, (self.db.account("dynadot") or {}).get("config") or {}))
         out: dict[str, dict] = {}
         try:
             for _ in range(DYNADOT_PASSES):

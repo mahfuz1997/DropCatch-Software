@@ -17,7 +17,7 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, auth, backup, link, selling
+from .. import __version__, auth, backup, link, proxy, selling
 from ..aside import Answering
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
@@ -370,7 +370,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             raise HTTPException(404, "unknown registrar")
         old = (db.account(key) or {}).get("config", {})
         cfg = unmask(body.get("config", {}), old)
-        for f in cls.fields:
+        for f in cls.all_fields():
             if f.kind == "bool":
                 # Accounts saved before an option existed get its default, not "off".
                 cfg[f.name] = bool(cfg[f.name]) if f.name in cfg else bool(f.default)
@@ -413,7 +413,45 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         except (KeyError, ValueError) as e:
             notes = [Note("fail", str(e.args[0] if e.args else e))]
         level = next((x for x in ("fail", "warn") if any(n.level == x for n in notes)), "ok")
-        return {"level": level, "notes": [{"level": n.level, "text": n.text} for n in notes]}
+        silent = [n for n in notes if n.level == "fail"]
+        return {"level": level, "unsure": bool(silent) and all(n.unsure for n in silent),
+                "notes": [{"level": n.level, "text": n.text, "link": n.link} for n in notes]}
+
+    @app.get("/api/proxy")
+    def proxy_get():
+        p = db.setting("proxy") or {}
+        return {"place": proxy.place(p.get("proxy_url")), "ip": p.get("ip") or "", "login": "@" in (p.get("proxy_url") or ""),
+                "used_by": [a["registrar"] for a in db.accounts() if a["config"].get(proxy.FLAG)]}
+
+    def _proxy_url(body: dict) -> str:
+        try:
+            return proxy.clean(body.get("url")) or proxy.saved(db)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/proxy/test")
+    async def proxy_test(body: dict = Body(...)):
+        if not (url := _proxy_url(body)):
+            raise HTTPException(400, "enter the proxy first")
+        return await proxy.test(db, url)
+
+    @app.put("/api/proxy")
+    async def proxy_put(body: dict = Body(...)):
+        if not (url := _proxy_url(body)):
+            raise HTTPException(400, "enter the proxy first")
+        ip = str(body.get("ip") or "")[:45]
+        db.set_setting("proxy", {"proxy_url": url, "ip": ip})
+        return proxy_get()
+
+    @app.delete("/api/proxy")
+    async def proxy_delete():
+        """Accounts that used it go back to the normal connection."""
+        for a in db.accounts():
+            if a["config"].get(proxy.FLAG):
+                db.save_account(a["registrar"], {**a["config"], proxy.FLAG: False}, bool(a["enabled"]))
+                svc.pool.invalidate(a["registrar"])
+        db.set_setting("proxy", {})
+        return proxy_get()
 
     @app.post("/api/accounts/{key}/trial")
     async def account_trial(key: str, body: dict = Body(...)):

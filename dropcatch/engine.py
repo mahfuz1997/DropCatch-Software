@@ -10,6 +10,7 @@ from functools import partial
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable
 
+from . import proxy
 from .clock import utcnow
 from .db import DB
 from .lanes import DROP, SENT, SKIP, WAIT, Lane
@@ -43,11 +44,12 @@ class RegistrarPool:
             else:
                 raise KeyError(f"no account set up for {REGISTRARS[key].label}")
         contact = self.db.setting("contact")
-        fp = json.dumps([acct["config"], contact], sort_keys=True)
+        via = proxy.route(self.db, acct["config"])
+        fp = json.dumps([acct["config"], contact, via], sort_keys=True)
         cached = self._cache.get(key)
         if cached and cached[0] == fp:
             return cached[1]
-        reg = REGISTRARS[key](contact=contact, **dict(acct["config"]))
+        reg = REGISTRARS[key](contact=contact, proxy=via, **dict(acct["config"]))
         if cached:
             asyncio.ensure_future(cached[1].aclose())
         if self.pace:

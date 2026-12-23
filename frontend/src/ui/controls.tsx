@@ -2,7 +2,7 @@ import NumberFlow from "@number-flow/react";
 import { Check, ChevronDown, Info, LoaderCircle, Search, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Collapsible, Dialog, Popover as RPop, Select as RSelect, Slot, Switch as RSwitch } from "radix-ui";
-import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { cn, type Tone } from "@/lib/util";
@@ -52,6 +52,12 @@ export const act = <A extends unknown[]>(fn: (...a: A) => unknown) => async (...
 const FIELD = "w-full rounded-[0.875rem] border border-line-strong bg-field text-ink transition-[border,box-shadow,background] placeholder:text-ink-3 hover:border-ink-3/50 focus:border-accent-text focus:bg-panel focus:outline-none focus:ring-3 focus:ring-accent/20";
 export const Input = ({ className, ...p }: ComponentProps<"input">) => <input {...p} className={cn(FIELD, "h-10 px-3.5", className)} />;
 export const Textarea = ({ className, ...p }: ComponentProps<"textarea">) => <textarea spellCheck={false} {...p} className={cn(FIELD, "min-h-28 resize-y px-3.5 py-2.5 font-mono text-[0.8125rem] leading-relaxed", className)} />;
+/** Enter presses the button below a box of names, Shift + Enter starts a new line. Names still being counted are waited for. */
+export function useEnter(counted: boolean, any: boolean) {
+  const button = useRef<HTMLButtonElement>(null), [want, setWant] = useState(false);
+  useEffect(() => { if (want && counted) { setWant(false); if (any) button.current?.click(); } }, [want, counted, any]);
+  return { button, onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); setWant(true); } } };
+}
 export function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={cn("flex min-w-0 flex-col gap-1.5", className)}>

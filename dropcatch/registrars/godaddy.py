@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
+from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, contact_problems, json_or_text, number
 
 PROD = "https://api.godaddy.com"
 OTE = "https://api.ote-godaddy.com"
@@ -231,6 +231,9 @@ class GoDaddyRegistrar(Registrar):
                 return [Note("fail", json_or_text(r).get("message") or f"HTTP {r.status_code}"), on]
             return [Note("ok", "The API key works"), on, Note("warn", "GoDaddy charges the account's payment method "
                     "or Good As Gold balance: make sure one is set up")]
+        if contact_problems(self.contact):  # said already: see whether the token works at least
+            chk = await self._check_v3(self.spare_name())
+            return [Note("fail", f"GoDaddy: {chk.message}") if chk.available is None else Note("ok", "The token works"), on]
         # A quote is free, reserves nothing and checks the contact the way a real order would.
         name, person = self.spare_name(), v3_contact(self.contact)
         q = await self.client.post(f"{self.base}/v3/domains/registration-quotes", headers=self.headers, json={

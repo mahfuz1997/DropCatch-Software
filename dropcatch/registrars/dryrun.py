@@ -11,6 +11,7 @@ from .base import CAUGHT, RATE_LIMITED, TAKEN, CheckResult, Field, Note, Registr
 
 class DryRunRegistrar(Registrar):
     key = "dryrun"
+    takes_proxy = False
     label = "Dry run (simulated)"
     protocol = "local simulation"
     rate_note = "no limit"

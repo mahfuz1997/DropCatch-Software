@@ -15,6 +15,7 @@ import httpx
 
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
+from .proxy import route
 
 log = logging.getLogger("dropcatch.speed")
 
@@ -34,9 +35,9 @@ ROUNDS = 7
 CLEAR = 15  # ms: a smaller difference changes with every measurement
 
 
-async def measure(url: str, client: httpx.AsyncClient | None = None) -> dict:
+async def measure(url: str, client: httpx.AsyncClient | None = None, proxy: str | None = None) -> dict:
     """{"ms": round trip on an open connection, "open": time to open one}. Any answer counts, a refusal too."""
-    c = client or httpx.AsyncClient(timeout=10, follow_redirects=False)
+    c = client or httpx.AsyncClient(timeout=10, follow_redirects=False, proxy=proxy)
     took = []
     try:
         for i in range(ROUNDS + 1):
@@ -69,7 +70,10 @@ class Speed:
             rows = {}
             for a in self.db.accounts(enabled_only=True):
                 if url := HOSTS.get(a["registrar"]):
-                    rows[a["registrar"]] = await measure(url)
+                    try:
+                        rows[a["registrar"]] = await measure(url, proxy=route(self.db, a["config"]))
+                    except ValueError as e:
+                        rows[a["registrar"]] = {"ms": None, "error": str(e)}
             self.db.set_setting("speed_state", {"at": now_iso(), "rows": rows})
         finally:
             self.running = False

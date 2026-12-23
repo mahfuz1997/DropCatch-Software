@@ -29,6 +29,7 @@ def result_code(xml: str) -> tuple[str, str]:
 
 class EppRegistrar(Registrar):
     key = "epp"
+    takes_proxy = False  # its own connection, not HTTP
     label = "Real Time Registrar (EPP)"
     protocol = "EPP · :700 · session"
     rate_note = "set by the server; commands on one session run in order"

@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 
 import httpx
 
+from ..proxy import FLAG, why
+
 log = logging.getLogger("dropcatch.registrars")
 
 CAUGHT = "caught"
@@ -222,9 +224,16 @@ class Note:
     """One line of the go-live check."""
     level: str  # ok | warn | fail
     text: str
+    link: str = ""        # the page that fixes it
+    unsure: bool = False  # no answer came, which says nothing about the account itself
 
 
 Poll = Callable[[], Awaitable["RegisterResult | None"]]
+
+
+PROXY_FIELD = Field(FLAG, "Use my proxy", kind="bool", required=False, default=False,
+                    help="Sends this account's requests through the proxy set up on the accounts page. For a registrar that "
+                    "doesn't answer on your normal connection, or that only accepts a fixed address.")
 
 
 class Registrar(ABC):
@@ -237,11 +246,13 @@ class Registrar(ABC):
     max_in_flight: int | None = None  # registrar-imposed cap on concurrent requests
     min_gap: float = 0.0  # seconds between registration requests that keep a race inside the published limit
     homes: tuple[str, ...] = ()  # where its API is; the second one is its test system
+    takes_proxy: bool = True
     supports_coupon: bool = False  # the API takes a coupon/promo code on registration (add COUPON_FIELDS)
 
     def __init__(self, contact: dict | None = None, client: httpx.AsyncClient | None = None,
-                 timeout: float = 15.0, **config):
+                 timeout: float = 15.0, proxy: str | None = None, **config):
         self.contact = contact or {}
+        self.via = proxy if self.takes_proxy else None
         for f in self.fields:
             if f.name not in config or config[f.name] in (None, ""):
                 if f.required and f.default is None:
@@ -249,7 +260,7 @@ class Registrar(ABC):
                 config[f.name] = f.default
         self.config = config
         self.client = client or httpx.AsyncClient(
-            timeout=timeout, limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30))
+            timeout=timeout, proxy=self.via, limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30))
         self._warmed = -1e9
         self._refused_coupons: set[str] = set()
         self.contact = {k: v.strip() if isinstance(v, str) else v for k, v in self.contact.items()}
@@ -265,8 +276,12 @@ class Registrar(ABC):
             "rate_note": cls.rate_note, "needs_contact": cls.needs_contact,
             "supports_coupon": cls.supports_coupon, "sets_ns": cls.sets_ns, "lists_sale": cls.lists_sale,
             "lists_names": cls._names is not Registrar._names,
-            "fields": [asdict(f) for f in cls.fields],
+            "fields": [asdict(f) for f in cls.all_fields()],
         }
+
+    @classmethod
+    def all_fields(cls) -> list[Field]:
+        return [*cls.fields, *([PROXY_FIELD] if cls.takes_proxy else [])]
 
     def c(self, name: str, default: str = "") -> str:
         """A contact value."""
@@ -369,11 +384,24 @@ class Registrar(ABC):
             notes.append(Note("warn", "This account uses the test environment: names aren't really registered"))
         if self.needs_contact:
             bad = contact_problems(self.contact)
-            notes += [Note("fail", f"Settings contact: {b}") for b in bad] or [Note("ok", "Contact details are complete")]
+            empty = [b.split(" is empty")[0] for b in bad if " is empty" in b]
+            if len(empty) >= 8:
+                notes.append(Note("fail", "Your contact details are empty. Fill in Registrant contact in Settings", "/settings"))
+            elif empty:
+                notes.append(Note("fail", f"Fill in under Registrant contact in Settings: {', '.join(empty)}", "/settings"))
+            notes += [Note("fail", f"Settings contact: {b}", "/settings") for b in bad if " is empty" not in b]
+            if not bad:
+                notes.append(Note("ok", "Contact details are complete"))
         try:
-            notes += await asyncio.wait_for(self._ready(), 45)
-        except (httpx.TimeoutException, asyncio.TimeoutError):
-            notes.append(Note("fail", f"{self.label} didn't answer in time"))
+            try:
+                notes += await asyncio.wait_for(self._ready(), 45)
+            except (httpx.TimeoutException, httpx.TransportError, asyncio.TimeoutError):
+                await asyncio.sleep(2 * SPEED)  # one lost answer proves nothing: ask once more
+                notes += await asyncio.wait_for(self._ready(), 45)
+        except (httpx.TimeoutException, httpx.TransportError, asyncio.TimeoutError) as e:
+            notes.append(Note("fail", f"{why(e, self.label, self.via)}. Tried twice", unsure=True))
+            if self.takes_proxy and not self.via:
+                notes.append(Note("warn", "If it stays like this, your connection may not reach it: your own proxy can help (set it up under Registrar accounts)"))
         except Exception as e:  # noqa: BLE001
             notes.append(Note("fail", f"{e}" if isinstance(e, (RuntimeError, ValueError)) else f"{type(e).__name__}: {e}"))
         for n in notes:
@@ -444,8 +472,8 @@ class Registrar(ABC):
     async def check(self, domain: str) -> CheckResult:
         try:
             return await self._check(domain)
-        except httpx.TimeoutException:
-            return CheckResult(None, message="timeout")
+        except httpx.TransportError as e:  # timeouts too
+            return CheckResult(None, message=why(e, self.label, self.via))
         except Exception as e:  # noqa: BLE001 - a broken check must never look like "available"
             return CheckResult(None, message=f"{type(e).__name__}: {e}")
 
