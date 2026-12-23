@@ -487,7 +487,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if not valid(d):
             raise HTTPException(400, "not a domain name")
         offer = (svc.advisor.offers.by_name().get(d) or {}).get("offer") if svc.advisor.offers else None
-        return {"suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales())}
+        own = db.one("SELECT id, asking FROM portfolio WHERE domain=? AND status='owned'", (d,))
+        return {"domain": d, "suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales()),
+                "own": own and dict(own)}
 
     @app.post("/api/score/metrics")
     def score_metrics(body: dict = Body(...)):

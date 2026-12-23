@@ -10,6 +10,7 @@ import { Button, Empty, Field, Input, Panel, Section, Select, Sheet, Stats, Tabs
 import { DomainName, Status } from "@/ui/domain";
 import { Found, useNames } from "@/ui/list";
 import { type Col, DataTable } from "@/ui/table";
+import { priceCol } from "@/ui/price";
 import { ServiceSwitch } from "./schedule";
 
 const fmt = (v: any, cur = "") => (v === null || v === undefined ? "–" : `${Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 })} ${cur ?? ""}`.trim());
@@ -26,6 +27,7 @@ export default function Prices() {
   const { data: hist } = useData<any[]>(chart ? `/api/prices/${chart.id}/history` : null), c = (k: string) => rows.filter((r) => r.status === k).length, found = useNames(names), n = found.total;
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
+    priceCol,
     { id: "source", head: "Source", w: "168px", sort: (r) => r.source, cell: (r) => src?.find((x) => x.key === r.source)?.label ?? r.source },
     { id: "status", head: "Status", w: "112px", sort: (r) => r.status, cell: (r) => <span title={r.error}><Status s={r.status} /></span> },
     { id: "price", head: "Price", w: "130px", first: -1, sort: (r) => r.price, cell: (r) => <span className="num font-medium">{fmt(r.price, r.currency)}</span> },

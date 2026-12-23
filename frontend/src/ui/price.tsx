@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
+import { toast } from "sonner";
 import { create } from "zustand";
-import { api, useData } from "@/lib/api";
-import { cn, usd } from "@/lib/util";
-import { Tip } from "@/ui/controls";
+import { api, refresh, useData } from "@/lib/api";
+import { cn, copyText, usd } from "@/lib/util";
+import { Button, Sheet, Skeleton } from "@/ui/controls";
 import type { Col } from "@/ui/table";
 
 type Short = [price: number, low: number, high: number, chance: number | null] | null;
@@ -25,26 +26,47 @@ export function wantPrices(names: string[]) {
     }
   }, 30);
 }
-const chance = (c: number | null) => (c ? `About ${(c * 100).toFixed(1)}% of such names sell in a year. ` : "");
-export function Price({ domain, className }: { domain: string; className?: string }) {
+const useOpen = create<{ domain: string; open: boolean }>(() => ({ domain: "", open: false }));
+/** Opens the side screen with the suggested price of a name and the sales behind it. */
+export const openPrice = (domain: string) => useOpen.setState({ domain, open: true });
+
+/** An estimate, wherever a name is shown. Clicking it opens the whole reasoning. */
+export function Price({ domain, className, children }: { domain: string; className?: string; children?: (price: string) => ReactNode }) {
   const p = usePrices((s) => s.by[domain]), at = usePrices((s) => s.at);
   useEffect(() => wantPrices([domain]), [domain, at]);
-  if (!p) return <span className="text-ink-3" title={p === null ? "Too few sales with these words to suggest a price" : "Loading"}>{p === null ? "–" : "…"}</span>;
-  return <Tip text={<><b className="block font-semibold">Usually {usd(p[1])} to {usd(p[2])}, if it sells</b><span className="block">{chance(p[3])}An average for its words, not a valuation of this name.</span><span className="block opacity-70">Sales data from NameBio.com</span></>}><span className={cn("num cursor-help text-ink-2", className)}>~{usd(p[0])}</span></Tip>;
+  if (children && !p) return null;
+  return <button type="button" aria-label={p ? `Suggested price for ${domain}: ${usd(p[0])}` : `Suggested price for ${domain}`} onClick={(e) => { e.stopPropagation(); openPrice(domain); }}
+    className={cn(children ? "underline decoration-current/40 underline-offset-4 hover:decoration-current" : "num -mx-2 rounded-full px-2 leading-7 transition-colors hover:bg-hover hover:text-ink", !children && (p ? "font-medium text-ink-2" : "text-ink-3"), className)}>
+    {children ? children(`~${usd(p![0])}`) : p ? `~${usd(p[0])}` : p === null ? "–" : "…"}</button>;
 }
-export const priceCol: Col = { id: "suggest", head: "Est. price", tip: "What names with these words usually sold for, if they sold. It is not part of the score.", w: "96px", first: -1, sort: (r) => usePrices.getState().by[r.domain]?.[0] ?? null, cell: (r) => <Price domain={r.domain} /> };
+export const priceCol: Col = { id: "suggest", head: "Est. price", w: "96px", first: -1, sort: (r) => usePrices.getState().by[r.domain]?.[0] ?? null, cell: (r) => <Price domain={r.domain} /> };
 
-/** The whole reasoning behind a suggested price. */
-export function PriceWhy({ s }: { s: any }) {
-  return <>
-    <p className="mt-1 text-ink-3">Names with these words usually sell for {usd(s.low)} to {usd(s.high)}. {chance(s.chance)}This is an average for the words, not a valuation of this name, so treat it as a starting point.</p>
-    <ul className="mt-2.5 space-y-1 text-ink-2">{s.why.map((w: string) => <li key={w}>{w}</li>)}</ul>
-    <p className="mt-2 text-ink-3">Sales figures from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>, averaged over all sales with each word</p></>;
+/** The suggested price, the usual range and the sales behind it. */
+export function PriceBox({ s, action, className }: { s: any; action?: ReactNode; className?: string }) {
+  return (
+    <div className={cn("rounded-xl border border-line bg-hover p-4", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-ink-2">Suggested asking price <b className="num ml-1 text-lg font-semibold text-ink">{usd(s.price)}</b></span>{action}</div>
+      <p className="mt-1 text-ink-3">Names with these words usually sell for {usd(s.low)} to {usd(s.high)}. This doesn't know how well the words go together, so treat it as a starting point.</p>
+      <ul className="mt-2.5 space-y-1 text-ink-2">{s.why.map((w: string) => <li key={w}>{w}</li>)}{s.chance ? <li>About {(s.chance * 100).toFixed(1)}% of such names sell in a year</li> : null}</ul>
+      <p className="mt-2 text-ink-3">Sales figures from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>, averaged over all sales with each word</p>
+    </div>
+  );
 }
-export function PricePanel({ domain }: { domain: string }) {
-  const { data } = useData(`/api/estimates/${encodeURIComponent(domain)}`);
-  if (!data) return null;
-  return <div className="mt-6 rounded-xl border border-line bg-hover p-4">{data.suggest
-    ? <><span className="text-ink-2">Suggested asking price <b className="num ml-1 text-lg font-semibold text-ink">{usd(data.suggest.price)}</b></span><PriceWhy s={data.suggest} /></>
-    : <span className="text-ink-3">{data.sales ? "Too few sales with these words to suggest a price." : "No sales figures yet, so there is no price to suggest. DropCatch downloads them daily from NameBio.com."}</span>}</div>;
+export function PricePanel({ domain, className, onUsed }: { domain: string; className?: string; onUsed?: () => void }) {
+  const path = `/api/estimates/${encodeURIComponent(domain)}`, { data, error } = useData(path);
+  if (error && !data) return <p className={cn("text-warn", className)}>{(error as Error).message}</p>;
+  if (!data || data.domain !== domain) return <Skeleton className={cn("h-44", className)} />; // never another name's price
+  const s = data.suggest, own = data.own;
+  if (!s) return <div className={cn("rounded-xl border border-line bg-hover p-4 text-ink-3", className)}>{data.sales ? "There are not enough sales of names like this one to suggest a price." : "No sales figures yet, so there is no price to suggest. DropCatch downloads them daily from NameBio.com."}</div>;
+  const use = async () => {
+    await api(`/api/portfolio/${own.id}`, { method: "PATCH", body: { asking: s.price } });
+    await refresh("/api/portfolio", "/api/summary", path); toast.success(`Asking price for ${domain} set to ${usd(s.price)}`); onUsed?.();
+  };
+  return <PriceBox s={s} className={className} action={own
+    ? <Button size="sm" disabled={own.asking === s.price} onClick={use}>{own.asking === s.price ? "In use" : "Use it"}</Button>
+    : <Button size="sm" onClick={async () => { await copyText(String(s.price)); toast.success(`Copied ${usd(s.price)}`); }}>Copy price</Button>} />;
+}
+export function PriceSheet() {
+  const { domain, open } = useOpen(), close = () => useOpen.setState({ open: false });
+  return <Sheet open={open} onClose={close} title={<span title="Double-click to copy" className="domain-name select-text">{domain}</span>}>{domain && <PricePanel domain={domain} onUsed={close} />}</Sheet>;
 }

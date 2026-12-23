@@ -9,6 +9,7 @@ import { DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { Found, useLabels, useNames } from "@/ui/list";
 import { SpeedPanel } from "@/ui/speed";
 import { type Col, DataTable } from "@/ui/table";
+import { priceCol } from "@/ui/price";
 
 const again = () => refresh("/api/server", "/api/summary");
 /** Hands names to the server. It watches them from then on, and this PC stops. */
@@ -44,6 +45,7 @@ function Linked({ d }: { d: any }) {
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.5fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
     { id: "score", head: "Score", w: "80px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
+    priceCol,
     { id: "status", head: "Status", w: "146px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Estimated drop", w: "142px", sort: (r) => r.estimated_drop, cell: (r) => <span className="num text-ink-2">{dt(r.estimated_drop)}</span> },
     { id: "mode", head: "Mode", w: "116px", sort: (r) => r.mode, cell: (r) => (r.mode === "auto" ? "Auto-register" : "Alert only") },

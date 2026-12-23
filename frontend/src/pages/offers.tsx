@@ -8,6 +8,7 @@ import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Select, Sheet, 
 import { DomainName, Status } from "@/ui/domain";
 import { useDraft } from "@/ui/list";
 import { type Col, DataTable } from "@/ui/table";
+import { priceCol } from "@/ui/price";
 
 const again = () => refresh("/api/offers", "/api/portfolio", "/api/summary"), usd = (v?: number | null) => (v == null ? "–" : `$${int(v)}`);
 const STATES: [string, string][] = [["open", "Needs an answer"], ["answered", "You answered"], ["accepted", "Accepted"], ["declined", "Declined"], ["gone", "Went quiet"]];
@@ -16,6 +17,7 @@ export default function Offers() {
   const shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || `${r.domain} ${r.who ?? ""}`.toLowerCase().includes(f.q.toLowerCase())));
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,1.4fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
+    priceCol,
     { id: "who", head: "From", w: "minmax(130px,1fr)", sort: (r) => r.who, cell: (r) => <span className="truncate text-ink-2" title={r.contact ?? undefined}>{r.who || r.contact || "–"}</span> },
     { id: "amount", head: "Offered", w: "100px", first: -1, sort: (r) => r.amount, cell: (r) => <span className="num font-semibold">{usd(r.amount)}</span> },
     { id: "reply", head: "You asked", w: "100px", first: -1, sort: (r) => r.reply, cell: (r) => <span className="num text-ink-2">{usd(r.reply)}</span> },

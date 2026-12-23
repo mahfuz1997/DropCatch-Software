@@ -68,11 +68,17 @@ def test_short_prices_for_lists(adv):
 
 def test_prices_for_any_name(client):  # noqa: F811
     login(client)
-    assert client.get("/api/estimates/solarhome.com").json() == {"suggest": None, "sales": False}
+    assert client.get("/api/estimates/solarhome.com").json() == {"domain": "solarhome.com", "suggest": None, "sales": False, "own": None}
     client.app.state.svc.scores.import_sales(HEAD + "solar,5,9000,30000,8000,900,3000,90000,4000,400,2500,60000,3000\n"
                                              "home,5,9000,30000,8000,900,2600,50000,3000,900,2800,80000,4000\n")
     r = client.get("/api/estimates/SolarHome.com").json()
     assert r["sales"] and r["suggest"]["low"] < r["suggest"]["price"] < r["suggest"]["high"]
+    db = client.app.state.svc.db
+    db.x("INSERT INTO portfolio (domain, status) VALUES ('solarhome.com', 'owned')")
+    own = client.get("/api/estimates/solarhome.com").json()["own"]
+    assert own["asking"] is None
+    assert client.patch(f"/api/portfolio/{own['id']}", json={"asking": r["suggest"]["price"]}, headers=H).status_code == 200  # Use it
+    assert client.get("/api/estimates/solarhome.com").json()["own"]["asking"] == r["suggest"]["price"]
     many = client.post("/api/estimates", json={"domains": ["solarhome.com", "not a name", 5]}, headers=H).json()
     assert list(many) == ["solarhome.com"] and many["solarhome.com"][0] == r["suggest"]["price"]
     assert client.get("/api/estimates/nonsense").status_code == 400

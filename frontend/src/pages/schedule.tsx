@@ -12,6 +12,7 @@ import { AccountSelect, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { AttemptLog, Mix } from "@/ui/log";
 import { DayRail, useNow } from "@/ui/rail";
 import { type Col, DataTable } from "@/ui/table";
+import { Price, priceCol } from "@/ui/price";
 
 export function ServiceSwitch({ k, on, label }: { k: "schedule_enabled" | "watch_enabled" | "price_enabled"; on?: boolean; label: string }) {
   return (
@@ -39,6 +40,7 @@ export default function Schedule() {
     <Tip text="Delete"><span><Button size="icon" variant="ghost" aria-label="Delete" onClick={async () => { if (await confirm({ title: `Delete the window for ${r.domain}?`, action: "Delete window", danger: true })) { await api(`/api/schedules/${r.id}`, { method: "DELETE" }); await refresh("/api/schedules"); } }}><Trash2 className="size-3.5" /></Button></span></Tip></span>;
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(226px,1.5fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.source === "watch" && <Tag tone="accent" className="ml-1">auto</Tag>}<Coupon code={r.coupon} /></DomainName> },
+    priceCol,
     { id: "status", head: "Status", w: "116px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "window", head: "Window (UTC)", w: "240px", sort: (r) => r.start_at, cell: (r) => <span className="num text-ink-2" title={`A request every ${r.interval_ms} ms`}><span className="text-ink">{day(r.start_at)}</span>, {clock(r.start_at)} to {clock(r.end_at)}</span> },
     { id: "expect", head: "Should drop", tip: "Requests go out fastest around this moment", w: "112px", sort: (r) => r.expect?.at, cell: (r) => r.expect ? <Tip text={`Between ${r.expect.from.slice(11, 19)} and ${r.expect.to.slice(11, 19)} UTC: ${r.expect.how}`}><span className="num font-semibold">{r.expect.at.slice(11, 19)}</span></Tip> : <span className="text-ink-3">–</span> },
@@ -70,7 +72,7 @@ export default function Schedule() {
           <motion.div key={r.id} layout initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.98 }}><Panel className="p-6">
             <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-4 text-3xl font-semibold tracking-[-0.045em]"><DomainName name={r.domain} /><span className="text-base font-normal tracking-normal"><Status s={r.status} /></span></div>{buttons(r)}</div>
             <div className="mt-4 h-4 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-[image:var(--grad)] transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, ((now - from) / Math.max(1, end - from)) * 100)}%` }} /></div>
-            <div className="num mt-3 flex flex-wrap gap-x-6 gap-y-1 text-ink-3"><span><b className="text-ink">{r.attempts.toLocaleString("en-US")}</b> attempts</span><span><b className="text-ink">{(r.attempts / el).toFixed(1)}</b> a second</span><span><b className="text-ink">{hms((end - now) / 1000)}</b> left</span>{r.sharing > 1 && <span title="Names racing at the same registrar share its request limit. The ones due now get most of the requests."><b className="text-ink">{r.sharing}</b> names share its limit</span>}{r.expect && <span>should drop about <b className="text-ink">{r.expect.at.slice(11, 19)}</b></span>}<span className="truncate">{r.accounts?.length > 1 ? r.accounts.map(label).join(", ") : label(r.registrar)}{r.last_response ? `: ${r.last_response}` : ""}</span></div>
+            <div className="num mt-3 flex flex-wrap gap-x-6 gap-y-1 text-ink-3"><Price domain={r.domain}>{(v) => <>est. price {v}</>}</Price><span><b className="text-ink">{r.attempts.toLocaleString("en-US")}</b> attempts</span><span><b className="text-ink">{(r.attempts / el).toFixed(1)}</b> a second</span><span><b className="text-ink">{hms((end - now) / 1000)}</b> left</span>{r.sharing > 1 && <span title="Names racing at the same registrar share its request limit. The ones due now get most of the requests."><b className="text-ink">{r.sharing}</b> names share its limit</span>}{r.expect && <span>should drop about <b className="text-ink">{r.expect.at.slice(11, 19)}</b></span>}<span className="truncate">{r.accounts?.length > 1 ? r.accounts.map(label).join(", ") : label(r.registrar)}{r.last_response ? `: ${r.last_response}` : ""}</span></div>
           </Panel></motion.div>); })}
       </AnimatePresence>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">

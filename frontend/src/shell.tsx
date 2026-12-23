@@ -1,3 +1,4 @@
+import { PriceSheet } from "@/ui/price";
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, ClipboardList, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
@@ -224,6 +225,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div key={at} className="page mx-auto flex min-h-full max-w-[110rem] flex-col gap-4 px-4 pt-2 pb-6 sm:px-6 xl:px-10">{children}</div>
       </main>
       <ScoreSheet />
+      <PriceSheet />
       <UpdateHost />
       <CaughtHost />
       <Palette />

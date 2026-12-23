@@ -11,6 +11,7 @@ import { act, Button, confirm, Empty, Fold, Input, Panel, Skeleton, Stats, toneT
 import { DomainName, Status, Tag } from "@/ui/domain";
 import { useAccount } from "@/ui/list";
 import { type Col, DataTable } from "@/ui/table";
+import { PricePanel, priceCol } from "@/ui/price";
 import { RACE } from "./race";
 
 const STAGES: Record<string, string> = {
@@ -33,6 +34,7 @@ export default function Check() {
   const tone = r && (r.stage === "error" ? "bad" : statusOf(r.stage)[1]);
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (x) => x.domain, cell: (x) => <DomainName name={x.domain} /> },
+    priceCol,
     { id: "stage", head: "Result", w: "160px", sort: (x) => x.stage, cell: (x) => <Status s={x.stage} label={VERDICT[x.stage]} /> },
     { id: "expires", head: "Expires", w: "146px", sort: (x) => x.expires, cell: (x) => <span className="num text-ink-2">{dt(x.expires)}</span> },
     { id: "drop", head: "Estimated drop", w: "146px", sort: (x) => x.estimated_drop, cell: (x) => <span className="num text-ink-2">{dt(x.estimated_drop)}</span> },
@@ -53,6 +55,7 @@ export default function Check() {
           <Panel className="p-7">
             <div className="flex flex-wrap items-start justify-between gap-6"><div><DomainName name={r.domain} /><div className={cn("text-6xl leading-[1.15] font-[650] tracking-[-0.055em]", tone === "neutral" ? "text-ink" : toneText(tone))}>{VERDICT[r.stage] || r.stage}</div><p className="mt-1 max-w-[60ch] text-ink-2">{r.note || STAGES[r.stage]}</p></div>
               {r.estimated_drop && <div className="sm:text-right"><div className="text-xs text-ink-3">Estimated drop, {ago(r.estimated_drop)}</div><div className="num text-xl font-semibold">{dt(r.estimated_drop)} UTC</div>{r.confidence && <div className="text-xs text-ink-3">Confidence: {String(r.confidence).toLowerCase()}</div>}</div>}</div>
+            <PricePanel domain={r.domain} className="mt-6" />
             {r.timeline?.length > 0 && <div className="mt-6 flex overflow-x-auto pb-1">{r.timeline.map((t: any, i: number) => <div key={t.stage} title={STAGES[t.stage]} className="relative min-w-32 flex-1 pr-3">
               <div className="flex items-center"><motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.1 + i * 0.07 }} className={cn("size-3 shrink-0 rounded-full", t.current ? "bg-accent ring-4 ring-accent/25" : "bg-line-strong")} />{i < r.timeline.length - 1 && <span className="ml-2 h-px flex-1 bg-line-strong" />}</div>
               <div className={cn("mt-2.5 font-medium", !t.current && "text-ink-2")}>{VERDICT[t.stage] || t.stage}</div><div className="num text-xs text-ink-3">{t.start ? dt(t.start) : ""}</div></div>)}</div>}

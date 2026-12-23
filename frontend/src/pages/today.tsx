@@ -1,15 +1,15 @@
 import { ArrowRight, BellRing, CalendarClock, CircleCheck, Clock, Download, Hourglass, KeyRound, OctagonX, ShieldCheck, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { openScore, useUi } from "@/lib/store";
 import { useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
-import { ago, hms, longDay, until, usd } from "@/lib/util";
+import { ago, hms, longDay, until } from "@/lib/util";
 import { Button, Figure, Panel, Skeleton } from "@/ui/controls";
 import { DomainName, ScoreBadge } from "@/ui/domain";
-import { Price, usePrices, wantPrices } from "@/ui/price";
+import { Price } from "@/ui/price";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
 import { atLimit, stopBuying } from "@/ui/spending";
@@ -30,11 +30,6 @@ function Countdown({ windows, jobs }: { windows: Win[]; jobs: Job[] }) {
   );
 }
 
-function HeroPrice({ domain }: { domain: string }) {
-  const p = usePrices((s) => s.by[domain]);
-  useEffect(() => wantPrices([domain]), [domain]);
-  return p ? <span title="An average for its words, from NameBio.com's sales figures">Est. price <b className="num font-semibold">~{usd(p[0])}</b></span> : null;
-}
 type Pick = { domain: string; score: number; verdict: string; drop?: string; free: boolean };
 /** The best name of the day on the big tile; the squares step through the next ones. */
 function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBuy: (d: string) => unknown }) {
@@ -52,7 +47,7 @@ function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBu
         <div className="flex flex-wrap gap-2.5">
           <Button size="lg" variant="white" onClick={() => { if (p.free) return onBuy(p.domain); useUi.getState().set({ watchNames: p.domain }); go("/watch"); }}>{p.free ? "Register it" : "Catch it"}</Button>
           <Button size="lg" variant="shade" onClick={(e) => openScore(p.domain, e.currentTarget)}>Why it scores {Math.round(p.score)}</Button>
-          <span className="flex h-12 items-center gap-2 px-2 text-lg empty:hidden"><HeroPrice domain={p.domain} /></span>
+          <span className="flex h-12 items-center gap-2 px-2 text-lg empty:hidden"><Price domain={p.domain}>{(v) => <>Est. price <b className="num font-semibold">{v}</b></>}</Price></span>
         </div></>
         : <><div className="mt-auto text-[min(4.5rem,11vw)] leading-none font-[650] tracking-[-0.055em]">{loading ? "Loading names" : "No names yet"}</div>
           {!loading && <><p className="mt-3 text-lg">DropCatch downloads the day's drop lists, scores every name and shows the best here.</p><div className="mt-6"><Button size="lg" variant="white" onClick={async () => { await api("/api/drops/run", { method: "POST" }); toast("Downloading today's drop lists…"); await refresh("/api/drops"); }}>Run Daily drops</Button></div></>}</>}
