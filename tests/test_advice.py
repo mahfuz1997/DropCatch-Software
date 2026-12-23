@@ -63,7 +63,7 @@ async def test_the_reminder_says_what_the_advice_is(db, adv):
 def test_short_prices_for_lists(adv):
     got = adv.short(["solarhome.com", "xqzvk.com"])
     full = adv.price("solarhome.com")
-    assert got == {"solarhome.com": [full["price"], full["low"], full["high"], full["chance"]], "xqzvk.com": None}
+    assert got == {"solarhome.com": [full["price"], full["low"], full["high"], full["chance"], full["strength"]], "xqzvk.com": None}
 
 
 def test_prices_for_any_name(client):  # noqa: F811

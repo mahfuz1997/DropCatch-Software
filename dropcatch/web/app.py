@@ -31,12 +31,14 @@ from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..namebio import NameBioService
 from ..advice import Advisor
+from ..avoid import TOPICS, clean_settings as avoid_ok
 from ..clock import Clock
 from ..droptimes import DropTimes
 from ..learning import Learning
 from ..telegram_bot import TelegramBot
 from ..lanes import Lane
 from ..money import Portfolio, Spending
+from ..minimum import Minimum
 from ..offers import Offers
 from ..plan import Planner
 from ..results import Results
@@ -95,7 +97,33 @@ class Services:
         self.plan = Planner(db, self.scores, self.notifier, self.advisor, self.times, self.trademarks,
                             busy=lambda: self.drops.running or self.drops.due())
         self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
+        self.minimum = Minimum(db)
         self.tasks: list[asyncio.Task] = []
+
+    async def warm(self) -> None:
+        """Read the sales figures before anyone asks for a price: it takes seconds. Again after each new set."""
+        await asyncio.sleep(2)  # the window first
+        while True:
+            try:
+                if getattr(self.db, "_sales_stats", None) is None and not self.races.racers and not self.scheduler.racers:
+                    await asyncio.to_thread(self.advisor.price, "example.com")
+            except Exception:  # noqa: BLE001 - the first price is then as slow as it was
+                log.exception("could not read the sales figures ahead of time")
+            await asyncio.sleep(30)
+
+    # ---------------------------------------------------------------- every daily list at once
+    def daily(self) -> dict:
+        """The lists that can refresh by themselves, and whether they do."""
+        lists = [("drops", "Daily drops", self.drops), ("closeouts", "Expired closeouts", self.closeouts), ("feed", "GoDaddy auctions", self.feed),
+                 ("geo", "City + service", self.geo), ("words", "Dictionary words", self.words)]
+        rows = [{"key": k, "label": n, "on": bool(s.config()["enabled"]), "hour": s.config()["hour_utc"]} for k, n, s in lists]
+        return {"lists": rows, "all": all(r["on"] for r in rows)}
+
+    def set_daily(self, on: bool) -> dict:
+        for s in (self.drops, self.closeouts, self.feed, self.geo, self.words):
+            if bool(s.config()["enabled"]) != on:
+                s.save_config({"enabled": on})
+        return self.daily()
 
     def start(self):
         # Scoring runs in threads. With Python's usual 5 ms turns, a request or a race waits that long for each of its
@@ -103,11 +131,12 @@ class Services:
         sys.setswitchinterval(0.0005)
         self.races.recover()
         self.spending.backfill()
+        warm = asyncio.create_task(self.warm())
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
                                                          self.drops, self.closeouts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning)]
+                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning)] + [warm]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -563,6 +592,23 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         from ..scoring import FACTORS
         return {**svc.scores.settings(), "factors": len(FACTORS), "sales": svc.scores.sales_summary(),
                 "namebio": svc.namebio.state()}
+
+    @app.get("/api/score/minimum")
+    def score_minimum():
+        """How many names reached each score lately: what an auto-buy minimum would have let through."""
+        return _fast_json({**svc.minimum.report(), "minimum": svc.scores.settings()["min_score"]})
+
+    @app.get("/api/avoid")
+    def avoid_topics():
+        return {**db.setting("avoid"), "all": [{"key": k, "label": t[0], "covers": t[1]} for k, t in TOPICS.items()]}
+
+    @app.get("/api/daily")
+    def daily_get():
+        return svc.daily()
+
+    @app.put("/api/daily")
+    def daily_put(body: dict = Body(...)):
+        return svc.set_daily(bool(body.get("on")))
 
     @app.put("/api/score/settings")
     def score_settings(body: dict = Body(...)):
@@ -1030,6 +1076,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                          "folder": svc.backups.check_folder(v.get("folder")) if v.get("folder") != old["folder"]
                          else old["folder"]}
                 except (TypeError, ValueError) as e:
+                    raise HTTPException(400, str(e)) from e
+            if k == "avoid":
+                try:
+                    v = avoid_ok(v)
+                except (AttributeError, TypeError, ValueError) as e:
                     raise HTTPException(400, str(e)) from e
             if k == "trademarks" and v != old:
                 svc.trademarks.reset()

@@ -95,6 +95,8 @@ CREATE TABLE IF NOT EXISTS offers (
     status TEXT NOT NULL DEFAULT 'open',          -- open|answered|accepted|declined|gone
     notes TEXT);
 CREATE INDEX IF NOT EXISTS offers_domain ON offers(domain);
+CREATE TABLE IF NOT EXISTS score_days (day TEXT NOT NULL, kind TEXT NOT NULL, low REAL, scores TEXT NOT NULL, top TEXT NOT NULL,
+    at TEXT, PRIMARY KEY(day, kind));  -- how many names had each score (minimum.py)
 CREATE TABLE IF NOT EXISTS trademarks (domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, level TEXT NOT NULL, marks TEXT);
 
 CREATE TABLE IF NOT EXISTS lookups (
@@ -159,6 +161,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "backup": {"enabled": True, "keep": 14, "folder": ""},
     "backup_state": {},
     "trademarks": {"client_id": "", "client_secret": "", "block": True},
+    "avoid": {"topics": ["adult", "swear"], "words": []},  # what the app never buys by itself (avoid.py)
     "server": {"url": "", "link_key": ""},  # the DropCatch on your server that this one runs
     "link_key": {},                         # on the server: hash of the key that lets another copy run it
     "selling": {"email": ""},

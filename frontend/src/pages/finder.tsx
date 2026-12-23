@@ -14,7 +14,7 @@ export const PASTE_STATUS: [string, string][] = [["", "All"], ["available", "Fre
 export const scan = (kind: "geo" | "words") => async () => { await api(`/api/${kind}/find`, { method: "POST" }); toast("Scanning today's lists…"); await refresh(`/api/${kind}?`); };
 export const ScanButton = ({ kind, running }: { kind: "geo" | "words"; running?: boolean }) => <Button variant="primary" busy={running} onClick={scan(kind)}>{!running && <Play className="size-3.5 fill-current" />}{running ? "Scanning" : "Scan now"}</Button>;
 export const scanLine = (f: any, what: string) => (
-  <RunLine st={f} working={f.progress || "Reading today's lists."} idle="Not scanned yet." errors={(f.sources ?? []).filter((s: any) => !s.ok)}
+  <RunLine daily st={f} working={f.progress || "Reading today's lists."} idle="Not scanned yet." errors={(f.sources ?? []).filter((s: any) => !s.ok)}
     done={<span title={(f.sources ?? []).filter((s: any) => s.ok).map((s: any) => `${s.name}: ${(s.found ?? 0).toLocaleString()} of ${(s.names ?? 0).toLocaleString()}`).join("\n")}><b className="num font-medium text-ink">{(f.total ?? 0).toLocaleString()}</b> names read, <b className="num font-medium text-ink">{(f.found ?? 0).toLocaleString()}</b> {what} found.</span>} />
 );
 

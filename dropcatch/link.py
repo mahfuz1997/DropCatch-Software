@@ -16,6 +16,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from .avoid import Avoid
 from .db import DB, now_iso
 from .money import Spending
 
@@ -161,13 +162,15 @@ class Server:
 
         A name watched here keeps its own settings, and this copy's minimum score, unless `opts` says otherwise."""
         groups: dict[tuple, list[str]] = {}
+        held = Avoid(self.db).flags(names)  # the server has its own list, so names you never want bought go there as alerts
         for d in names:
             w = self.db.one("SELECT mode, max_price, min_score, auto_window FROM watches WHERE domain=?", (d,)) or {}
             o = {**w, **opts}
             low = o.get("min_score")
             if self.scores:
                 low = self.scores.threshold(float(low) if low not in (None, "") else None) or 0
-            groups.setdefault((o.get("mode") or "auto", o.get("max_price"), low, bool(o.get("auto_window", True))), []).append(d)
+            mode = "notify" if d in held else o.get("mode") or "auto"
+            groups.setdefault((mode, o.get("max_price"), low, bool(o.get("auto_window", True))), []).append(d)
         res: dict = {"added": 0, "names": []}
         try:
             for (mode, price, low, window), part in groups.items():
@@ -177,7 +180,7 @@ class Server:
         finally:  # whatever the server took is no longer watched here, even if a later part failed
             self._let_go(res["names"])
         await self.refresh()
-        return res
+        return {**res, "held": sorted(held)}
 
     def _let_go(self, names: list[str]) -> None:
         for d in names:

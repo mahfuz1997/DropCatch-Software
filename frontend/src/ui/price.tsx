@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { api, refresh, useData } from "@/lib/api";
@@ -6,7 +6,7 @@ import { cn, copyText, usd } from "@/lib/util";
 import { Button, Sheet, Skeleton } from "@/ui/controls";
 import type { Col } from "@/ui/table";
 
-type Short = [price: number, low: number, high: number, chance: number | null] | null;
+type Short = [price: number, low: number, high: number, chance: number | null, strength: 1 | 2 | 3] | null;
 /** Prices fetched so far. Lists ask for the names on screen, all in one request; sorting by price asks for the whole list. */
 export const usePrices = create<{ by: Record<string, Short>; at: number }>(() => ({ by: {}, at: Date.now() }));
 const FRESH = 10 * 60e3; // new sales figures and offers show within this time
@@ -30,6 +30,17 @@ const useOpen = create<{ domain: string; open: boolean }>(() => ({ domain: "", o
 /** Opens the side screen with the suggested price of a name and the sales behind it. */
 export const openPrice = (domain: string) => useOpen.setState({ domain, open: true });
 
+/** The "Est. price from" filter: asks for every price in the list, and holds a name back until its price is known. */
+export function usePriced(min: number, rows: any[]) {
+  const by = usePrices((s) => (min ? s.by : null)), at = usePrices((s) => s.at);
+  useEffect(() => { if (min) wantPrices(rows.map((r) => r.domain)); }, [!!min, rows, at]); // eslint-disable-line
+  return useMemo(() => (r: any) => !min || (by?.[r.domain]?.[0] ?? 0) >= min, [min, by]);
+}
+const STRENGTH = ["", "Weak", "Fair", "Strong"];
+/** Three bars: how many sales an estimate rests on. */
+export const Strength = ({ n }: { n: number }) => (
+  <span role="img" aria-label={`${STRENGTH[n]} estimate`} className="inline-flex h-3 items-end gap-0.5">{[1, 2, 3].map((i) => <i key={i} style={{ height: `${i * 33}%` }} className={cn("w-[3px] rounded-full", i <= n ? (n === 1 ? "bg-warn" : "bg-ok") : "bg-ink-3/30")} />)}</span>);
+
 /** An estimate, wherever a name is shown. Clicking it opens the whole reasoning. */
 export function Price({ domain, className, children }: { domain: string; className?: string; children?: (price: string) => ReactNode }) {
   const p = usePrices((s) => s.by[domain]), at = usePrices((s) => s.at);
@@ -37,9 +48,9 @@ export function Price({ domain, className, children }: { domain: string; classNa
   if (children && !p) return null;
   return <button type="button" aria-label={p ? `Suggested price for ${domain}: ${usd(p[0])}` : `Suggested price for ${domain}`} onClick={(e) => { e.stopPropagation(); openPrice(domain); }}
     className={cn(children ? "underline decoration-current/40 underline-offset-4 hover:decoration-current" : "num -mx-2 rounded-full px-2 leading-7 transition-colors hover:bg-hover hover:text-ink", !children && (p ? "font-medium text-ink-2" : "text-ink-3"), className)}>
-    {children ? children(`~${usd(p![0])}`) : p ? `~${usd(p[0])}` : p === null ? "–" : "…"}</button>;
+    {children ? children(`~${usd(p![0])}`) : p ? <span className="inline-flex items-center gap-2">~{usd(p[0])}<Strength n={p[4]} /></span> : p === null ? "–" : "…"}</button>;
 }
-export const priceCol: Col = { id: "suggest", head: "Est. price", w: "96px", first: -1, sort: (r) => usePrices.getState().by[r.domain]?.[0] ?? null, cell: (r) => <Price domain={r.domain} /> };
+export const priceCol: Col = { id: "suggest", head: "Est. price", w: "118px", first: -1, sort: (r) => usePrices.getState().by[r.domain]?.[0] ?? null, cell: (r) => <Price domain={r.domain} /> };
 
 /** The suggested price, the usual range and the sales behind it. */
 export function PriceBox({ s, action, className }: { s: any; action?: ReactNode; className?: string }) {
@@ -47,6 +58,7 @@ export function PriceBox({ s, action, className }: { s: any; action?: ReactNode;
     <div className={cn("rounded-xl border border-line bg-hover p-4", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-ink-2">Suggested asking price <b className="num ml-1 text-lg font-semibold text-ink">{usd(s.price)}</b></span>{action}</div>
       <p className="mt-1 text-ink-3">Names with these words usually sell for {usd(s.low)} to {usd(s.high)}. This doesn't know how well the words go together, so treat it as a starting point.</p>
+      {s.strength && <p className="mt-2.5 flex items-start gap-2"><span className="mt-1.5"><Strength n={s.strength} /></span><span className="text-ink-2"><b className="font-semibold text-ink">{STRENGTH[s.strength]} estimate.</b> {s.basis}.</span></p>}
       <ul className="mt-2.5 space-y-1 text-ink-2">{s.why.map((w: string) => <li key={w}>{w}</li>)}{s.chance ? <li>About {(s.chance * 100).toFixed(1)}% of such names sell in a year</li> : null}</ul>
       <p className="mt-2 text-ink-3">Sales figures from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>, averaged over all sales with each word</p>
     </div>

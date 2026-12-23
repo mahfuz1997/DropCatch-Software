@@ -17,6 +17,7 @@ export async function sendToServer(domains: string[] | string, n: number, opts: 
   if (!(await confirm({ title: `Move ${n === 1 ? "this name" : `${n} names`} to your server?`, body: "Your server watches and buys them with its own accounts and limits. This PC stops watching them, so nothing is bought twice.", action: "Move to server" }))) return false;
   const r = await api("/api/server/watches", { method: "POST", body: { domains, ...opts } });
   await refresh("/api/server", "/api/watches", "/api/schedules", "/api/summary");
+  if (r.held?.length) toast(`${r.held.length === 1 ? r.held[0] : `${r.held.length} names`} will only alert you`, { description: "On your never-buy list, so your server won't buy it by itself." });
   toast.success(`Your server now watches ${r.added} ${r.added === 1 ? "name" : "names"}`);
   return true;
 }

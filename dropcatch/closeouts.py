@@ -2,7 +2,7 @@
 fixed low price, first come, first served. Two separate lists:
 
 * GoDaddy: the public closeout_listings.json.zip inventory file (about 270,000 names, Buy Now from $5, no account
-  needed), with GoDaddy's own value, traffic, age and "same name taken in N other extensions" for every name.
+  needed. Its auctionEndTime is when the price drops next: $50, $40, $30, $11, $5; only a $5 name ends then), with GoDaddy's own value, traffic, age and "same name taken in N other extensions" for every name.
 * Dynadot: the get_expired_closeout_domains command of Dynadot's API, using the API key of your Dynadot account
   in Registrar accounts (read through Dynadot's REST API, the key sent in a header). The price drops day by day ($30, $15, $5).
 
@@ -290,7 +290,7 @@ class CloseoutService:
             t = "" if r.get("tlds") is None else f"{r['tlds']} TLDs"
             ends = str(r.get("ends") or "")[:16].replace("T", " ")
             lines.append(f"{r['score']:>3} {r['grade']:<2}  {r['domain']:<34} {str(r.get('price') or ''):>7}  {t:<8}"
-                         + (f"  ends {ends} UTC" if ends else ""))
+                         + (f"  {'next price' if source == 'godaddy' and str(r.get('price')) != '$5' else 'ends'} {ends} UTC" if ends else ""))
         if len(rows) > 150:
             lines.append(f"... and {len(rows) - 150} more in the app.")
         lines += ["", "Closeouts are first come, first served at a fixed price: buy the ones you want at the registrar."]

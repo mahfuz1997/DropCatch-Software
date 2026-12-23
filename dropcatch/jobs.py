@@ -9,6 +9,7 @@ import time
 import zlib
 from datetime import datetime, timedelta
 
+from .avoid import Avoid
 from .choice import AUTO, Book, Choice, pick, pick_all
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
@@ -144,6 +145,9 @@ class Scheduler:
 
     async def _run(self, row: dict) -> None:
         sid = row["id"]
+        if row["source"] == "watch" and (why := Avoid(self.db).why_not(row["domain"])):  # you added the topic after it was planned
+            self.db.update("schedules", sid, status="missed", last_response=f"not auto-registered: {why}"[:200])
+            return
 
         book, bad, tried = Choice.of(self.db).book, {}, set()
 
@@ -252,6 +256,7 @@ class Watcher:
                  scheduler: Scheduler):
         self.db, self.pool, self.notifier, self.rdap, self.scheduler = db, pool, notifier, rdap, scheduler
         self.scorer = ScoreService(db)
+        self.avoid = Avoid(db)
         self.trademarks = None  # set by the app: keeps auto-register away from registered brand names
         self._busy: set[int] = set()
 
@@ -325,6 +330,8 @@ class Watcher:
 
         auto = w["mode"] == "auto"
         gate = self.below_gate(w) if auto and status in ("pending_delete", "available") else None
+        if auto and not gate and not manual and status in ("pending_delete", "available") and (why := self.avoid.why_not(w["domain"])):
+            gate = f"not auto-registered: {why}"
         if auto and not gate and self.trademarks and status in ("pending_delete", "available"):
             gate = await self.trademarks.why_not(w["domain"])
         if gate:

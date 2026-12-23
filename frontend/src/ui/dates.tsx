@@ -1,9 +1,35 @@
 import { CalendarDays, ChevronDown } from "lucide-react";
 import { useMemo } from "react";
-import { cn, day, dropDay, int } from "@/lib/util";
-import { Button, Input, PopClose, Popover } from "./controls";
+import { cn, day, dropDay, int, num, utcMs } from "@/lib/util";
+import { Button, Input, PopClose, Popover, Tick } from "./controls";
 
 const D = 864e5, plus = (n: number) => new Date(Date.now() + n * D).toISOString().slice(0, 10);
+/** GoDaddy's closeout file gives the time of the next price drop, not the end: each day at that time an unsold name goes one
+ *  step down, and only a $5 name ends (2,274 of 2,274 names on two lists in Dec 2026). Works out the price now and the real end. */
+const STEPS = [50, 40, 30, 11, 5];
+function stepped(r: any, now: number) {
+  const i = STEPS.indexOf(num(r.price) ?? 0), t = utcMs(r.ends);
+  if (i < 0 || isNaN(t)) return r;
+  const gone = now < t ? 0 : Math.floor((now - t) / D) + 1, k = Math.min(i + gone, STEPS.length - 1), more = k < STEPS.length - 1;
+  return { ...r, price: `$${STEPS[k]}`, ends: new Date(t + (STEPS.length - 1 - i) * D).toISOString(), next: more ? { price: STEPS[k + 1], at: t + gone * D } : null };
+}
+const byGoDaddy = (r: any) => r.kind === "closeout" && r.source === "godaddy_closeouts";
+/** Leaves out offers that have ended, unless you ask for them. `steps`: which rows are GoDaddy closeouts. */
+export function useLive<R extends { ends?: string | null }>(list: R[], ended: boolean, steps: (r: R) => boolean = byGoDaddy): [live: R[], over: number] {
+  const minute = Math.floor(Date.now() / 6e4);
+  return useMemo(() => {
+    const now = Date.now(), rows: R[] = list.map((r) => (r.ends && steps(r) ? stepped(r, now) : r)), live = rows.filter((r) => { const t = r.ends ? utcMs(r.ends) : NaN; return !(t <= now); });
+    return [ended ? rows : live, rows.length - live.length];
+  }, [list, ended, minute]); // eslint-disable-line
+}
+/** "$30, then $11 in 5h" */
+export function NextPrice({ next }: { next?: { price: number; at: number } | null }) {
+  if (!next) return null;
+  const h = (next.at - Date.now()) / 36e5;
+  return <span className="ml-2 text-xs font-normal text-ink-3">${next.price} in {h < 1 ? `${Math.max(1, Math.round(h * 60))}m` : `${Math.round(h)}h`}</span>;
+}
+export const EndedTick = ({ n, on, set }: { n: number; on: boolean; set: (v: boolean) => void }) => n > 0 ? <Tick checked={on} onChange={set}>{`Ended offers (${int(n)})`}</Tick> : null;
+
 /** Kept as text so a page can remember it: "", "today", "tomorrow", "week", "none", a day, or "from..to" with either side empty.
  *  "today" and the like move along with the calendar. All days are UTC, as in the lists. */
 function span(v: string): [from: string, to: string] {

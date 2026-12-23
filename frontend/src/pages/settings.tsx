@@ -2,18 +2,19 @@ import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
-import { Button, Field, Input, Section, Skeleton, spring, Tick } from "@/ui/controls";
+import { Button, Field, Input, Section, Skeleton, spring, SwitchRow, Tick } from "@/ui/controls";
 import { cn } from "@/lib/util";
-import { useDraft } from "@/ui/list";
+import { setDaily, useDraft } from "@/ui/list";
 import { queryClient } from "@/lib/api";
 import { useState } from "react";
 import { BackupFields } from "@/ui/backup";
 import { SpendingFields } from "@/ui/spending";
 import { UpdateStatus } from "@/ui/update";
+import { AvoidFields } from "@/ui/avoid";
 
 const CONTACT = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone", "+1.5555550100"], ["address1", "Address"], ["address2", "Address, second line"], ["city", "City"], ["state", "State or province"], ["postal_code", "Postal code"], ["country", "Country", "2 letters, such as US"]];
 const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["backorder", "A backordered name dropped"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["plan", "The best names dropping today, each morning"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"]];
-const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "droptimes", "boost", "backup", "trademarks"];
+const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "droptimes", "boost", "backup", "trademarks", "avoid"];
 export default function SettingsPage() {
   const { data } = useData("/api/settings"), [gen, setGen] = useState(0);
   if (!data) return <><PageHead title="Settings" /><Skeleton className="h-64" /><Skeleton className="h-64" /></>;
@@ -38,6 +39,8 @@ function Form({ data, again }: { data: any; again: () => void }) {
       <Section title="Updates" sub="New versions come from this project's GitHub releases. Your data, accounts and settings are kept."><UpdateStatus />
         <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3"><Tick checked={!!d.updates.check} onChange={(check) => g("updates", { check })}>Look for new versions every few hours</Tick><Tick checked={!!d.updates.auto} onChange={(auto) => g("updates", { auto })} tip="Only when no race or window is running or due within the hour. DropCatch closes for a few seconds and starts again in the tray.">Install them by itself when nothing is about to drop</Tick></div></Section>
       <Section title="Spending limits" sub="Hold back what DropCatch buys by itself: auto-register, scheduled windows and races. A name you register with the Register button is still bought. Days and months are UTC."><SpendingFields d={d.spending} set={(p) => g("spending", p)} /></Section>
+      <Section title="Never buy by itself" sub="Names about these are left to you, whatever they score. You can still register one with the Register button. Scores don't change."><AvoidFields d={d.avoid} set={(p) => g("avoid", p)} /></Section>
+      <DailyLists />
       <Section title="Backups" sub="A copy of everything DropCatch knows: accounts, watches, portfolio and history."><BackupFields d={d.backup} set={(p) => g("backup", p)} /></Section>
       <Section title="Trademark check" sub={<>Keeps auto-register away from made-up words that are someone's EU trademark. Ordinary words are only noted. It needs a free key: sign up at <a className="text-ink underline" href="https://dev.euipo.europa.eu/" target="_blank" rel="noopener noreferrer">dev.euipo.europa.eu</a>, create an app and subscribe it to Trademark Search. EUIPO asks for proof of identity first. The US register isn't covered: it has no free search by word.</>}>
         <div className={grid}>{inp("trademarks", "client_id", "EUIPO client ID")}{inp("trademarks", "client_secret", "EUIPO client secret", { type: "password" })}</div><div className="mt-4"><Tick checked={!!d.trademarks.block} onChange={(block) => g("trademarks", { block })} tip="If the register doesn't answer, the name is bought as usual. Your own Register button always works.">Don't auto-register a trademarked made-up word</Tick></div></Section>
@@ -63,4 +66,12 @@ function Form({ data, again }: { data: any; again: () => void }) {
       <AnimatePresence>{dirty && <motion.div initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 60, opacity: 0 }} transition={spring} className="sticky bottom-0 z-20 flex items-center justify-between gap-4 rounded-full border border-line-strong bg-raised py-2.5 pr-2.5 pl-6 shadow-pop"><span className="text-ink-2">You have unsaved changes</span><div className="flex gap-2"><Button variant="ghost" onClick={again}>Discard</Button><Button variant="primary" onClick={async () => { await save(); await done(); toast.success("Settings saved"); }}>Save settings</Button></div></motion.div>}</AnimatePresence>
     </>
   );
+}
+
+/** Saved at once, unlike the form around it. */
+function DailyLists() {
+  const { data } = useData("/api/daily");
+  if (!data) return null;
+  const off = data.lists.filter((l: any) => !l.on);
+  return <Section title="Daily lists"><SwitchRow title="Refresh every list daily" checked={data.all} onChange={(on) => setDaily(on, data.lists)}>{data.all ? "On for all of them. Change the hours in each page's list settings." : `Off for ${off.map((l: any) => l.label).join(", ")}`}</SwitchRow></Section>;
 }

@@ -11,6 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from . import history
+from .avoid import Avoid
 from .choice import AUTO, Book, Choice
 from .clock import utcnow
 from .db import DB, parse_dt
@@ -32,6 +33,7 @@ DAYS = 90
 class Planner:
     def __init__(self, db: DB, scores, notifier, advisor=None, times=None, trademarks=None, busy=lambda: False):
         self.db, self.scores, self.notifier = db, scores, notifier
+        self.avoid = Avoid(db)
         self.advisor, self.times, self.trademarks, self.busy = advisor, times, trademarks, busy
 
     def record(self) -> dict[str, tuple[int, int]]:
@@ -75,6 +77,8 @@ class Planner:
         tm = self.trademarks.known(r["domain"]) if self.trademarks else None
         if tm and tm["level"] == "conflict":
             return "skip", "a registered trademark: a complaint could take it away"
+        if held := self.avoid.why_not(r["domain"]):
+            return "skip", held
         if (r["score"] or 0) < minimum and r.get("watched") != "auto":
             return "skip", f"under your minimum of {minimum:g}"
         tld = r["domain"].partition(".")[2]

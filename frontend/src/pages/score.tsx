@@ -10,16 +10,18 @@ import { Button, confirm, Empty, Field, FileButton, Input, SearchBox, Section, S
 import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
 import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, RunLine, useAccount, useDraft } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
-import { priceCol } from "@/ui/price";
+import { priceCol, usePriced } from "@/ui/price";
+import { EndedTick, useLive } from "@/ui/dates";
+import { MinimumGuide } from "@/ui/minimum";
 import { RACE } from "./race";
 
 const wordsOf = (r: any): string[] => (Array.isArray(r.words) ? r.words : String(r.words || "").split(" ").filter(Boolean));
 export default function ScorePage() {
   const { data: cfg } = useData("/api/score/settings"), { scored, set: ui } = useUi(), [, go] = useLocation(), sel = useSelection();
-  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "" }), [text, setText] = useState(""), found = useNames(text);
-  const rows = scored.rows, grades = useMemo(() => scored.grades ?? rows.reduce<Record<string, number>>((o, r) => { const g = r.grade || gradeOf(r.score); o[g] = (o[g] || 0) + 1; return o; }, {}), [scored]); // eslint-disable-line
+  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "", minest: 0, ended: false }), [text, setText] = useState(""), found = useNames(text);
+  const [rows, over] = useLive<any>(scored.rows, f.ended), priced = usePriced(f.minest, rows), grades = useMemo(() => scored.grades ?? rows.reduce<Record<string, number>>((o, r) => { const g = r.grade || gradeOf(r.score); o[g] = (o[g] || 0) + 1; return o; }, {}), [scored]); // eslint-disable-line
   const show = (r: any) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null } }); sel.clear(); };
-  const shown = useMemo(() => rows.filter((r) => r.score >= f.min && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [rows, f]); // eslint-disable-line
+  const shown = useMemo(() => rows.filter((r) => priced(r) && r.score >= f.min && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [rows, f, priced]); // eslint-disable-line
   const auction = rows.some((r) => r.bids !== undefined), tlds = rows.some((r) => r.tlds !== undefined && r.tlds !== null), names = () => [...sel.sel];
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(230px,1.8fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
@@ -57,15 +59,16 @@ export default function ScorePage() {
           <Button size="sm" onClick={() => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, race: { ...RACE, ...p.filters.race, domains: names().join("\n") } } }); go("/race"); }}>Race</Button>
           <Button size="sm" title="Free registry lookups: age, registrar, nameservers and which other extensions are taken (first 50 names)" onClick={async () => {
             const out = await api<any[]>("/api/score/deep", { method: "POST", body: { domains: names().slice(0, 50) } }), by = Object.fromEntries(out.map((r) => [r.domain, r]));
-            ui({ scored: { ...scored, rows: rows.map((r) => (by[r.domain] ? { ...r, ...by[r.domain] } : r)).sort((a, b) => b.score - a.score) } }); toast.success(`Deep-checked ${out.length} ${out.length === 1 ? "name" : "names"}`);
+            ui({ scored: { ...scored, rows: scored.rows.map((r) => (by[r.domain] ? { ...r, ...by[r.domain] } : r)).sort((a, b) => b.score - a.score) } }); toast.success(`Deep-checked ${out.length} ${out.length === 1 ? "name" : "names"}`);
           }}>Deep check</Button></>}
           toolbar={<>
-            <SearchBox value={f.q} onChange={(q) => set({ q })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
+            <SearchBox value={f.q} onChange={(q) => set({ q })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><NumFilter label="Est. price from $" value={f.minest} onChange={(minest) => set({ minest })} max={1e6} placeholder="any" />
             <Select size="sm" prefix="Type" value={f.type} onChange={(type) => set({ type })} options={[["", "All"], ...uniq(rows.map((r) => r.type)).map((t) => [t, t] as Opt)]} />
             <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as Opt)]} />
-            <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown{scored.total > rows.length ? `, best ${int(rows.length)} listed` : ""}</span>
+            <EndedTick n={over} on={f.ended} set={(ended) => set({ ended })} />
+            <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown{scored.total > scored.rows.length ? `, best ${int(scored.rows.length)} listed` : ""}</span>
               <CsvButton onClick={() => saveCsv("scored-domains.csv", ["domain", "score", "grade", "type", "words", "verdict", "auction", "price", "bids", "ends", "value", "link"], sorted.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, wordsOf(r).join(" "), r.verdict, r.auction, r.price, r.bids, r.ends, r.value, r.link]))} /></div></>}>
-          <DataTable id="score" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Gauge} title={rows.length ? "No names at this score" : "No names scored yet"} action={rows.length > 0 && <Button onClick={() => set({ min: 0, type: "", tld: "", q: "" })}>Clear filters</Button>}>{rows.length ? "" : "Score a list, or show today's GoDaddy auctions."}</Empty>} />
+          <DataTable id="score" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Gauge} title={rows.length ? "No names at this score" : "No names scored yet"} action={rows.length > 0 && <Button onClick={() => set({ min: 0, minest: 0, type: "", tld: "", q: "" })}>Clear filters</Button>}>{rows.length ? "" : "Score a list, or show today's GoDaddy auctions."}</Empty>} />
         </ListPanel></>}
     </>
   );
@@ -79,7 +82,7 @@ function Feed({ onShow }: { onShow: () => Promise<void> }) {
     <Section title="GoDaddy expired auctions" sub="Downloads GoDaddy's public list of about 1.1 million auctions, scores it and keeps the best. No account needed."
       action={<div className="flex gap-2"><Button disabled={!st.kept} onClick={onShow}>Show today's list</Button><Button variant="primary" busy={st.running} onClick={async () => { await save(); await api("/api/feed/run", { method: "POST" }); toast("Downloading today's list…"); await refresh("/api/feed"); }}>{!st.running && <Play className="size-3.5 fill-current" />}{st.running ? "Running" : "Run now"}</Button></div>}>
       <div className="space-y-5">
-        <RunLine st={st} working="Downloading about 70 MB and scoring a million names. This takes a minute or two." idle="Not run yet." done={<>Scored {int(st.total)} names, {int(st.kept)} at {c.min_score}+{st.watched ? `, ${st.watched} added to Auto-register` : ""}.</>} />
+        <RunLine daily st={st} working="Downloading about 70 MB and scoring a million names. This takes a minute or two." idle="Not run yet." done={<>Scored {int(st.total)} names, {int(st.kept)} at {c.min_score}+{st.watched ? `, ${st.watched} added to Auto-register` : ""}.</>} />
         <SwitchRow title="Run every day" checked={d.enabled} onChange={async (enabled) => { await save({ enabled }); set({ enabled }); }}>{d.enabled ? `Runs at ${String(d.hour_utc).padStart(2, "0")}:00 UTC` : "Off"}</SwitchRow>
         <div className="grid gap-4 md:grid-cols-2"><NumFields d={d} set={set} rows={[{ k: "hour_utc", label: "Run at (UTC hour)", max: 23 }, { k: "min_score", label: "Keep names scoring from" }, { k: "top", label: "Keep at most", min: 1, max: 5000 }]} />
           <div className="flex flex-col gap-3 md:pt-6"><Tick checked={d.email} onChange={(email) => set({ email })}>Email me the list</Tick><Tick checked={d.auto_watch} onChange={(auto_watch) => set({ auto_watch })}>Add them to Auto-register, in case they go unsold and drop</Tick>
@@ -97,6 +100,7 @@ function DataTab({ cfg }: { cfg: any }) {
       <Section title="Auto-buy limit">
         <SwitchRow title="Only register good names" checked={cfg.gate} onChange={async (gate) => { await api("/api/score/settings", { method: "PUT", body: { gate } }); await again(); }}>Automatic registration skips names under the minimum. Each watch can set its own.</SwitchRow>
         <div className="mt-5 flex items-end gap-2"><Field label="Minimum score to buy without you" className="flex-1"><Input type="number" min={0} max={100} value={min} onChange={(e) => setMin(e.target.value === "" ? "" : +e.target.value)} /></Field><Button disabled={min === "" || min === cfg.min_score} onClick={async () => { await api("/api/score/settings", { method: "PUT", body: { min_score: min } }); await again(); toast.success(`Auto-buy minimum is now ${min}`); }}>Save</Button></div>
+        <MinimumGuide className="mt-5" value={min} onPick={setMin} />
       </Section>
       <Section title="Real sales statistics" sub="Every word in a name is scored on what names with that word sold for.">
         <div className="space-y-4">

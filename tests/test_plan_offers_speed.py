@@ -18,6 +18,8 @@ DAY, NEXT = (f"{NOW + timedelta(days=i):%Y-%m-%d}" for i in (0, 1))
 
 
 class Prices:
+    keywords: dict = {}
+
     def settings(self):
         return {"min_score": 95}
 

@@ -16,14 +16,17 @@ import csv
 import io
 import logging
 import zipfile
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from .avoid import Avoid
 from .db import DB, now_iso
 from .tldcount import count_rows
 from .names import clean
 from .lifecycle import TLD_POLICIES
+from .minimum import Minimum
 from .namebio import DROP_ORDER_URL
 from .notify import Notifier
 
@@ -213,20 +216,23 @@ class DropListService:
     def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple[str, int]]) -> dict:
         """The best `top` names of each deletion day, and as many from the lists that carry no day."""
         res = self.scores.score_bulk(list(names), keep=None if order else cfg["top"], min_score=cfg["min_score"])
-        rows, kept, days = [], {}, {}
+        rows, kept, days, scores = [], {}, {}, {}
         for day, _ in order.values():
             days[day] = days.get(day, 0) + 1
         for r in res["rows"]:  # best first
             kind, source = names[r["domain"]]
             day, place = order.get(r["domain"], (None, None)) if kind == "expiring" else (None, None)
             kept[day] = kept.get(day, 0) + 1
+            if day:
+                scores.setdefault(day, Counter())[r["score"]] += 1
             if kept[day] > cfg["top"]:
                 continue
             row = {**r, "kind": kind, "source": source, "status": "not checked"}
             if day:  # the registry's own deletion list, so the stage is known before we ask
                 row.update(drop_day=day, drop_order=place, status="pending_delete")
             rows.append(row)
-        return {"total": res["total"], "grades": res["grades"], "rows": rows, "days": dict(sorted(days.items()))}
+        return {"total": res["total"], "grades": res["grades"], "rows": rows, "days": dict(sorted(days.items())),
+                "scores": scores}
 
     @staticmethod
     def _soonest(rows: list[dict]) -> list[dict]:
@@ -287,6 +293,9 @@ class DropListService:
             limit = self.auto_min()
             for r in rows:
                 if r["kind"] == "dropped" and r["status"] == "available" and r["score"] >= limit:
+                    if why := Avoid(self.db).why_not(r["domain"]):
+                        r["note"] = f"not bought: {why}"
+                        continue
                     res = await self.register(r["domain"], reg, min_score=limit, manual=False)
                     r["status"] = res.get("status", r["status"])
                     bought += r["status"] == "secured"
@@ -386,6 +395,8 @@ class DropListService:
             await count_rows(self.rdap, [r for r in soonest if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
             bought, watched = await self._act(rows, cfg)
             followed = await self.follow_up()
+            if not imported:
+                Minimum(self.db).record(today, rows, cfg["min_score"], res["scores"])
             if self.results and not imported:
                 self.results.note_skipped(rows)
             free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]

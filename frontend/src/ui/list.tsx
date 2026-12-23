@@ -1,8 +1,9 @@
 import { Download, Settings2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ago, cn, dt } from "@/lib/util";
-import { Button, Field, Input, Panel, Select, Sheet, SwitchRow, Working, type Opt } from "./controls";
-import { api, useData } from "@/lib/api";
+import { toast } from "sonner";
+import { ago, cn, dt, utcMs } from "@/lib/util";
+import { Button, confirm, Field, Input, Panel, Select, Sheet, SwitchRow, Working, type Opt } from "./controls";
+import { api, refresh, useData } from "@/lib/api";
 import { SelectionBar, type useSelection } from "./table";
 
 export function NumFilter({ label, value, onChange, max = 100, placeholder = "0", tip }: { label: string; value: number; onChange: (n: number) => void; max?: number; placeholder?: string; tip?: string }) {
@@ -40,13 +41,30 @@ export function Found({ of: { total, names, none } }: { of: ReturnType<typeof us
   );
 }
 
+/** The one switch for every daily list. Says what it switches on first. */
+export async function setDaily(on: boolean, lists: any[]) {
+  if (!(await confirm({ title: on ? "Refresh every list daily?" : "Stop every daily refresh?", action: on ? "Refresh daily" : "Stop refreshing",
+    body: on ? `These run by themselves each day (UTC): ${lists.map((l) => `${l.label} from ${String(l.hour).padStart(2, "0")}:00`).join(", ")}. A list whose hour has passed starts now. Together they download about 300 MB a day, and each keeps its own alert settings.`
+      : "The lists then only change when you run them yourself." }))) return;
+  await api("/api/daily", { method: "PUT", body: { on } });
+  await refresh("/api/daily", "/api/drops", "/api/closeouts", "/api/feed", "/api/geo", "/api/words");
+  toast.success(on ? "Every list refreshes daily" : "Daily refresh is off");
+}
+/** Warns when a list is more than a day old, and offers the switch that prevents it. */
+function Stale({ at }: { at: string }) {
+  const { data } = useData("/api/daily"), days = (Date.now() - utcMs(at)) / 864e5;
+  if (!(days > 1.1)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-warn"><span>This list is {days < 2 ? "more than a day" : `${Math.floor(days)} days`} old. Offers may have ended and free names may be gone.</span>
+      {data && !data.all && <Button size="sm" onClick={() => setDaily(true, data.lists)}>Refresh every list daily</Button>}</div>);
+}
 /** Where a background job stands: working, last result, or what went wrong. */
-export function RunLine({ st, working, done, idle, errors = [] }: { st: any; working: ReactNode; done: ReactNode; idle: ReactNode; errors?: any[] }) {
+export function RunLine({ st, working, done, idle, daily, errors = [] }: { daily?: boolean; st: any; working: ReactNode; done: ReactNode; idle: ReactNode; errors?: any[] }) {
   return (
     <div className="space-y-1.5">
       <div className="text-ink-2">{st?.running ? working : st?.finished ? (st.ok ? <><span title={`${dt(st.finished)} UTC`}>Last run {ago(st.finished)}</span>. {done}</> : <span className="text-bad">Last run {ago(st.finished)} failed: {st.message}</span>) : idle}</div>
       {errors.map((x) => <div key={x.name} className="text-xs text-bad">{x.name}: {x.message}</div>)}
-      {st?.running && <Working />}
+      {st?.running ? <Working /> : daily && st?.finished && <Stale at={st.finished} />}
     </div>
   );
 }

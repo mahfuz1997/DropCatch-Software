@@ -97,3 +97,11 @@ async def test_the_key_is_never_sent_in_the_clear_and_a_failed_link_is_not_saved
     with pytest.raises(PermissionError):
         await near.save("https://s.example", "wrong")
     assert not near.linked() and link.check_url("http://127.0.0.1:3000/") == "http://127.0.0.1:3000"
+
+
+async def test_a_name_on_the_never_buy_list_goes_to_the_server_as_an_alert(pair, db):
+    near, far, key = pair
+    await near.save("s.example", key)
+    r = await near.send(["pornserver.com", "solarhome.com"], {"mode": "auto", "min_score": 0})
+    assert r["held"] == ["pornserver.com"] and r["added"] == 2
+    assert {w["domain"]: w["mode"] for w in far.db.q("SELECT * FROM watches")} == {"pornserver.com": "notify", "solarhome.com": "auto"}
