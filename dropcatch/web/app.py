@@ -32,6 +32,7 @@ from ..droplists import DropListService
 from ..namebio import NameBioService
 from ..advice import Advisor
 from ..avoid import TOPICS, clean_settings as avoid_ok
+from ..calm import Calm
 from ..clock import Clock
 from ..droptimes import DropTimes
 from ..learning import Learning
@@ -106,6 +107,7 @@ class Services:
         self.offers = self.advisor.offers = Offers(db)
         racing = lambda: bool(self.races.racers or self.scheduler.racers)  # noqa: E731
         self.speed = Speed(db, busy=racing)
+        self.calm = Calm(db, racing)
         self.learning = Learning(db, self.scores, self.rdap, self.times, busy=racing)
         self.plan = Planner(db, self.scores, self.notifier, self.advisor, self.times, self.trademarks,
                             busy=lambda: self.drops.running or self.drops.due())
@@ -177,7 +179,7 @@ class Services:
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
-                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier)] + [
+                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm)] + [
             warm, asyncio.create_task(self.offers.loop(self.notifier))]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:

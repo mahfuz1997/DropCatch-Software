@@ -228,6 +228,7 @@ dropcatch/
   offers.py       who asked about your names, reply drafts and reminders
   precheck.py     the check before the drop
   pace.py         the request pace learned for each account
+  calm.py         frees memory at quiet moments only, never in a race
   catchers.py     who catches the day's names
   shortlist.py    starred names, and what they have in common
   blocklist.py pastuse.py comps.py  phishing list, Wayback Machine, closest sales
