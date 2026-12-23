@@ -66,7 +66,7 @@ function List({ title, rows, to, loading, empty, action }: { title: string; rows
       {loading ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="mb-3 h-8" />) : !rows.length ? <p className="border-t border-line py-6 text-ink-2">{empty}</p> :
         <AnimatePresence initial={false} mode="popLayout">{rows.slice(0, 8).map((r) => (
           <motion.div key={r.domain} data-tile layout="position" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="flex h-12 items-center gap-4 border-t border-line">
-            <span className="w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="w-28 shrink-0 text-ink-3 max-lg:hidden">{r.type}</span>{action(r)}
+            <span className="w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
           </motion.div>))}</AnimatePresence>}
     </Panel>
   );
