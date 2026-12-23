@@ -21,6 +21,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install ".[dev,desktop]" pyinstaller
+      - name: Use the real window with the mouse
+        run: python packaging/windows/check_window.py window.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: window*.png
+          if-no-files-found: ignore
       - name: Test
         run: pytest -q
       - name: Build DropCatch.exe and the portable zip

@@ -64,7 +64,18 @@ export function applyTheme() {
   el.classList.toggle("dark", isDark(theme));
   const [, a, b, c, pop] = COLOURS[accent] ?? COLOURS.sunset;
   Object.entries({ "--accent": a, "--g2": b, "--g3": c, "--pop": pop }).forEach(([k, v]) => el.style.setProperty(k, v));
+  paintTitleBar();
 }
+export const useFrame = create<{ own: boolean; max: boolean }>(() => ({ own: false, max: false }));
+/** In the desktop app the page takes the place of Windows' title bar. Where that isn't possible, the bar gets its colour. */
+async function paintTitleBar() {
+  const bridge = (window as any).pywebview?.api?.titlebar, el = document.documentElement;
+  if (!bridge) return;
+  const own = !!(await bridge(getComputedStyle(el).getPropertyValue("--bg").trim()));
+  el.classList.toggle("frameless", own); el.classList.toggle("in-app", !own);
+  useFrame.setState({ own });
+}
+window.addEventListener("pywebviewready", paintTitleBar);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
 export function toggleTheme(at?: { x: number; y: number }) {

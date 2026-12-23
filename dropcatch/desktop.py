@@ -28,7 +28,7 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import __version__
+from . import __version__, frame
 
 APP = "DropCatch"
 FIRST_PORT = 3000
@@ -290,7 +290,10 @@ def has_app_window() -> bool:
 
 
 LOADING = """<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;
-place-items:center;background:#0a0c10;font:15px system-ui,sans-serif;color:#8b93a3">Starting DropCatch…</body>"""
+place-items:center;background:#0b0a12;font:15px system-ui,sans-serif;color:#8b93a3">Starting DropCatch…</body>"""
+
+
+BASE = "#0b0a12"  # --bg of the dark theme in frontend/src
 
 
 def run_window(url: str, background: bool, ready, server, updater) -> None:
@@ -300,7 +303,29 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     state = {"quitting": False, "tray": None}
     window = webview.create_window(f"DropCatch {__version__}", html=LOADING, width=1320, height=860,
-                                   min_size=(960, 640), hidden=background, background_color="#0a0c10")
+                                   min_size=(960, 640), hidden=background, background_color=BASE)
+
+    def titlebar(color, own=True):
+        """The page calls this when it opens and when you switch between light and dark. True: Windows' title bar is
+        gone, so the page has to show its own buttons. False: it is still there, in the page's colour if possible."""
+        try:
+            hwnd = window.native.Handle.ToInt64()
+            painted = frame.paint(hwnd, str(color))
+            gone = bool(own) and frame.remove_title_bar(hwnd)
+            log.info("title bar %s: %s", color, "part of the page" if gone else "coloured" if painted else "as Windows draws it")
+            return gone
+        except Exception as e:  # noqa: BLE001 - only looks
+            log.info("title bar left as it is: %s: %s", type(e).__name__, e)
+            return False
+
+    def frame_command(what):
+        try:
+            return frame.command(window.native.Handle.ToInt64(), str(what))
+        except Exception as e:  # noqa: BLE001
+            log.info("window %s: %s: %s", what, type(e).__name__, e)
+            return False
+
+    window.expose(titlebar, frame_command)
 
     def show(*_):
         window.show()
@@ -334,6 +359,7 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
     listen_for_show(show)
 
     def started():
+        titlebar(BASE, own=False)  # until the page is there with its own buttons
         if ready():
             window.load_url(page(url))
         else:

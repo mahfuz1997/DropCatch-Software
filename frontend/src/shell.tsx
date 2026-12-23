@@ -203,7 +203,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Dialog.Title className="flex h-18 items-center gap-2.5 px-5 text-lg font-semibold tracking-tight"><Mark />DropCatch</Dialog.Title><SideNav onGo={() => ui.set({ nav: false })} />
           </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
-      <header className="grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10">
+      <header className="grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10 frameless:pr-38 frameless:sm:pr-40 frameless:xl:pr-44 frameless:select-none frameless:lg:grid-cols-[auto_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-center gap-2.5">
           <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Menu" onClick={() => ui.set({ nav: true })}><Menu className="size-5" /></Button>
           <Link href="/" className="flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="text-xl font-semibold tracking-[-0.03em] max-sm:hidden max-xl:lg:hidden">DropCatch</span></Link>

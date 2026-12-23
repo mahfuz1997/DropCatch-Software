@@ -3,6 +3,7 @@
 @import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant frameless (&:where(.frameless, .frameless *));
 
 :root {
   --accent: #7a3cff; --g2: #ff4d8d; --g3: #ff9a5a; --pop: #c8ff4d; --pop-ink: #141a02;
@@ -106,8 +107,11 @@
 /* The two loud tiles. White or dark ink is part of the tile. */
 @utility tile-grad { background: var(--grad); color: #fff; border-color: transparent; }
 @utility tile-pop { background: var(--pop); color: var(--pop-ink); border-color: transparent; }
+/* Where Windows still draws the title bar, the page starts in the plain colour the title bar has, so the two run into each other. */
+.in-app { --top: var(--bg); }
 @utility glow {
   background:
+    linear-gradient(var(--top, transparent), transparent 8rem),
     radial-gradient(60rem 34rem at 6% -8%, color-mix(in srgb, var(--accent) var(--glow), transparent), transparent 70%),
     radial-gradient(56rem 32rem at 98% -8%, color-mix(in srgb, var(--g2) calc(var(--glow) * 0.75), transparent), transparent 70%),
     var(--bg);

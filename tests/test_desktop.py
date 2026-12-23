@@ -1,6 +1,6 @@
 import sys
 
-from dropcatch import desktop
+from dropcatch import desktop, frame
 
 
 def test_portable_marker_keeps_data_beside_program(tmp_path, monkeypatch):
@@ -59,3 +59,18 @@ def test_a_new_version_opens_at_a_new_address():
     """Otherwise the window can show the page it kept from the version before."""
     from dropcatch import __version__, desktop
     assert desktop.page("http://127.0.0.1:3000/") == f"http://127.0.0.1:3000/?v={__version__}"
+
+
+def test_title_bar_takes_the_page_colour(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(frame.os, "name", "nt")
+    monkeypatch.setattr(frame, "_dwm", lambda hwnd, a, v: calls.update({a: v}) is None)
+    assert frame.paint(7, "#0b0a12")
+    assert calls[20] == 1 and calls[35] == calls[34] == 0x120A0B  # Windows wants blue first
+    assert frame.paint(7, "#f6f4fb") and calls[20] == 0
+    assert not frame.paint(7, "red; x") and not frame.paint(7, None)
+
+
+def test_title_bar_is_left_alone_outside_windows(monkeypatch):
+    monkeypatch.setattr(frame.os, "name", "posix")
+    assert not frame.paint(7, "#0b0a12") and not frame.remove_title_bar(7) and not frame.command(7, "close")

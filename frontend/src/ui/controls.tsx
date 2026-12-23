@@ -236,7 +236,7 @@ export function Sheet({ open, onClose, title, sub, children, footer, wide }: { o
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="a-overlay fixed inset-0 z-40 bg-black/45" />
-        <Dialog.Content aria-describedby={undefined} className={cn("a-sheet fixed inset-y-2 right-2 z-50 flex w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-[1.75rem] border border-line-strong bg-panel shadow-pop outline-none", wide ? "max-w-[46rem]" : "max-w-[30rem]")}>
+        <Dialog.Content aria-describedby={undefined} className={cn("a-sheet fixed inset-y-2 frameless:top-17 right-2 z-50 flex w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-[1.75rem] border border-line-strong bg-panel shadow-pop outline-none", wide ? "max-w-[46rem]" : "max-w-[30rem]")}>
           <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
             <div className="min-w-0"><Dialog.Title className="truncate text-2xl font-semibold tracking-[-0.04em]">{title}</Dialog.Title>{sub && <div className="mt-0.5 text-ink-3">{sub}</div>}</div>
             <Dialog.Close asChild><Button variant="ghost" size="icon" aria-label="Close"><X className="size-4" /></Button></Dialog.Close>
