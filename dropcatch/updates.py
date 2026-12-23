@@ -35,6 +35,7 @@ from .db import DB, now_iso, parse_dt
 log = logging.getLogger("dropcatch.updates")
 
 LATEST = "https://api.github.com/repos/mahfuz1997/DropCatch-Software/releases/latest"
+PAGE = "https://github.com/mahfuz1997/DropCatch-Software/releases/latest"  # leads to the newest release's own page
 DOWNLOADS = "https://github.com/mahfuz1997/DropCatch-Software/releases/download/"
 WORK = "dropcatch-update"  # a folder beside your data, used while updating and removed afterwards
 EVERY = timedelta(hours=6)
@@ -83,8 +84,11 @@ class Updater:
         try:
             async with httpx.AsyncClient(timeout=20, follow_redirects=True) as c:
                 r = await c.get(LATEST, headers={"Accept": "application/vnd.github+json", "User-Agent": "DropCatch"})
-                r.raise_for_status()
-                d = r.json()
+                if r.status_code in (403, 429):  # 60 questions an hour for everyone behind the same internet address
+                    d = await self._from_the_page(c)
+                else:
+                    r.raise_for_status()
+                    d = r.json()
             v = str(d.get("tag_name") or "").lstrip("v")
             if not version_of(v):
                 raise ValueError("the newest release has no version number")
@@ -95,7 +99,8 @@ class Updater:
             st.update(ok=True, message="", latest=v, asset=asset, notes=str(d.get("body") or "")[:20_000],
                       page=str(d.get("html_url") or ""), published=d.get("published_at"), checked=now_iso())
         except Exception as e:  # noqa: BLE001 - shown in the app, tried again later
-            st.update(ok=False, message=f"{type(e).__name__}: {e}"[:200], checked=now_iso())
+            log.info("update check: %s: %s", type(e).__name__, e)
+            st.update(ok=False, message=self._why(e), checked=now_iso())
         self.db.set_setting("update_state", st)
         now = self.state()
         if now["ready"] and st.get("told") != st["latest"]:
@@ -103,6 +108,34 @@ class Updater:
             await self.notifier.send("update", f"DropCatch {st['latest']} is available",
                                      f"You have {__version__}. Open DropCatch and press Update to install it.\n\n{st['notes']}")
         return self.state()
+
+    @staticmethod
+    async def _from_the_page(c: httpx.AsyncClient) -> dict:
+        """The same facts from GitHub's website, which has no such limit: the newest version from where the "latest"
+        link leads, the size and checksum from a small file the build puts beside the download."""
+        r = await c.head(PAGE, headers={"User-Agent": "DropCatch"}, follow_redirects=False)
+        tag = re.search(r"/releases/tag/(v?[\d.]+)$", r.headers.get("location", ""))
+        if not tag:
+            raise ValueError("GitHub is too busy to answer")
+        v, d = tag[1].lstrip("v"), {"tag_name": tag[1], "html_url": r.headers["location"], "assets": []}
+        if version_of(v) > version_of(__version__):
+            zipped = f"DropCatch-{v}-windows-portable.zip"
+            r = await c.get(f"{DOWNLOADS}{tag[1]}/{zipped}.json", headers={"User-Agent": "DropCatch"})
+            if r.status_code != 404:  # 404: its build isn't finished yet
+                r.raise_for_status()
+                f = r.json()
+                d["body"] = f.get("notes")
+                d["assets"] = [{"name": zipped, "size": int(f["size"]), "digest": f"sha256:{f['sha256']}",
+                                "browser_download_url": f"{DOWNLOADS}{tag[1]}/{zipped}"}]
+        return d
+
+    @staticmethod
+    def _why(e: Exception) -> str:
+        if isinstance(e, httpx.HTTPStatusError):
+            return f"it answered with error {e.response.status_code}. DropCatch tries again by itself."
+        if isinstance(e, httpx.TransportError):
+            return "no connection. DropCatch tries again by itself."
+        return str(e)[:200]
 
     # ---------------------------------------------------------------- may it be installed now?
     def cannot(self) -> str:

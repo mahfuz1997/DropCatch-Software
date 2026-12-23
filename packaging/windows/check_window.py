@@ -64,7 +64,7 @@ def main() -> int:
     try:
         for _ in range(180):
             text = Path(log.name).read_text(encoding="utf-8")
-            if text.count("title bar") >= 2:  # once by the app, once by the page
+            if "part of the page" in text:
                 break
             time.sleep(0.5)
         time.sleep(4)

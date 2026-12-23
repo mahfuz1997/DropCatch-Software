@@ -70,6 +70,25 @@ async def test_not_offered_while_its_build_is_still_running_or_when_not_newer(up
 
 
 @respx.mock
+@pytest.mark.parametrize("status", [403, 429])
+async def test_github_limit_reached_asks_the_website(up, status):
+    respx.get(updates.LATEST).respond(status)
+    page = respx.head(updates.PAGE).respond(302, headers={"Location": f"https://github.com/x/releases/tag/v{__version__}"})
+    st = await up.check()
+    assert st["ok"] and not st["available"] and st["message"] == ""
+    page.respond(302, headers={"Location": "https://github.com/x/releases/tag/v99.1"})
+    facts = respx.get(updates.DOWNLOADS + "v99.1/DropCatch-99.1-windows-portable.zip.json").respond(404)
+    st = await up.check()
+    assert st["available"] and not st["ready"]  # still being built
+    facts.respond(json={"size": 3, "sha256": "ab" * 32})
+    st = await up.check()
+    assert st["ready"] and st["asset"] == {"url": updates.DOWNLOADS + "v99.1/DropCatch-99.1-windows-portable.zip", "size": 3, "sha256": "ab" * 32}
+    page.respond(200)
+    st = await up.check()
+    assert not st["ok"] and "http" not in st["message"].lower()
+
+
+@respx.mock
 async def test_github_unreachable(up):
     respx.get(updates.LATEST).mock(side_effect=httpx.ConnectError("no"))
     st = await up.check()

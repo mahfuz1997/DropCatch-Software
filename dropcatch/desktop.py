@@ -347,6 +347,7 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
         return False
 
     window.events.closing += on_closing
+    window.events.shown += lambda: titlebar(BASE, own=False)  # until the page is there with its own buttons
     window.events.loaded += lambda: log.info("window loaded (%s)", webview.renderer)
 
     try:
@@ -359,7 +360,6 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
     listen_for_show(show)
 
     def started():
-        titlebar(BASE, own=False)  # until the page is there with its own buttons
         if ready():
             window.load_url(page(url))
         else:

@@ -14,6 +14,7 @@ import re
 log = logging.getLogger("dropcatch.frame")
 
 WM_NCCALCSIZE, WM_NCDESTROY, WM_SYSCOMMAND, WM_CLOSE, WM_NCLBUTTONDOWN = 0x83, 0x82, 0x112, 0x10, 0xA1
+WM_WINDOWPOSCHANGING, WM_WINDOWPOSCHANGED = 0x46, 0x47
 WM_GRAB = 0x8000 + 0x3D7                       # our own message (WM_APP range): start moving or resizing
 GWLP_WNDPROC = -4
 SC = {"minimize": 0xF020, "maximize": 0xF030, "restore": 0xF120}
@@ -49,7 +50,7 @@ def _user32():
                             ("CallWindowProcW", ptr, (ptr, w.HWND, w.UINT, w.WPARAM, w.LPARAM)),
                             ("PostMessageW", w.BOOL, (w.HWND, w.UINT, w.WPARAM, w.LPARAM)),
                             ("SetWindowPos", w.BOOL, (w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT)),
-                            ("IsZoomed", w.BOOL, (w.HWND,)), ("GetDpiForWindow", w.UINT, (w.HWND,)),
+                            ("IsZoomed", w.BOOL, (w.HWND,)), ("IsIconic", w.BOOL, (w.HWND,)), ("GetDpiForWindow", w.UINT, (w.HWND,)),
                             ("GetSystemMetricsForDpi", ctypes.c_int, (ctypes.c_int, w.UINT)),
                             ("GetAsyncKeyState", w.SHORT, (ctypes.c_int,)), ("ReleaseCapture", w.BOOL, ()),
                             ("GetCursorPos", w.BOOL, (ctypes.POINTER(w.POINT),))):
@@ -67,9 +68,24 @@ def remove_title_bar(hwnd: int) -> bool:
     from ctypes import wintypes as w
     u = _user32()
     proc_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
-    before = [0]
+    before, was_normal, hold = [0], [True], [False]
+
+    class WindowPos(ctypes.Structure):
+        _fields_ = [("hwnd", w.HWND), ("after", w.HWND), ("x", ctypes.c_int), ("y", ctypes.c_int), ("cx", ctypes.c_int),
+                    ("cy", ctypes.c_int), ("flags", w.UINT)]
 
     def proc(h, msg, wp, lp):
+        # Coming back from maximised or minimised, Windows gives the old size back; the window library (WinForms) then
+        # "corrects" it by the height of a title bar that isn't there. That second change is refused.
+        if msg == WM_WINDOWPOSCHANGED:
+            normal = not (u.IsZoomed(h) or u.IsIconic(h))
+            hold[0], was_normal[0] = normal and not was_normal[0], normal
+            try:
+                return u.CallWindowProcW(before[0], h, msg, wp, lp)
+            finally:
+                hold[0] = False
+        if msg == WM_WINDOWPOSCHANGING and hold[0]:
+            ctypes.cast(lp, ctypes.POINTER(WindowPos)).contents.flags |= 0x3  # SWP_NOSIZE | SWP_NOMOVE
         if msg == WM_NCCALCSIZE and wp:
             rect = ctypes.cast(lp, ctypes.POINTER(w.RECT)).contents  # the first of three: the window's own
             top = rect.top

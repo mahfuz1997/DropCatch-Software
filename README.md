@@ -115,7 +115,7 @@ From version 0.9.0 the app updates itself. It looks for a new release on GitHub 
 
 For the command line, use `dropcatch-cli.exe` from the same folder (same data), e.g. `dropcatch-cli reset-admin --username admin`.
 
-New releases are built by GitHub Actions (`.github/workflows/release.yml`) whenever a `v*` tag is pushed or a release is published. To build by hand on Windows: `pip install .[desktop] pyinstaller`, `python packaging/windows/build.py`, then compile `packaging/windows/DropCatch.iss` with Inno Setup 6.
+New releases are built by GitHub Actions (`.github/workflows/release.yml`) whenever a release is published. To build by hand on Windows: `pip install .[desktop] pyinstaller`, `python packaging/windows/build.py`, then compile `packaging/windows/DropCatch.iss` with Inno Setup 6.
 
 ## Install from source (Windows, Mac, Linux)
 
