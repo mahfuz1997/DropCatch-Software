@@ -50,6 +50,7 @@ from .. import words as WORDS
 from ..findnames import find_names
 from ..names import clean
 from ..scoring.service import ScoreService, extract_domains
+from ..scoring import valid
 
 log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
@@ -473,6 +474,20 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if not r:
             raise HTTPException(404, "not scored")
         return r
+
+    @app.post("/api/estimates")
+    def estimates(body: dict = Body(...)):
+        """What names with these words sold for, for the lists: no lookups, only the sales figures in the database."""
+        names = [d.strip().lower() for d in body.get("domains") or [] if isinstance(d, str) and valid(d)][:1000]
+        return svc.advisor.short(names)
+
+    @app.get("/api/estimates/{domain}")
+    def estimate(domain: str):
+        d = domain.strip().lower()
+        if not valid(d):
+            raise HTTPException(400, "not a domain name")
+        offer = (svc.advisor.offers.by_name().get(d) or {}).get("offer") if svc.advisor.offers else None
+        return {"suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales())}
 
     @app.post("/api/score/metrics")
     def score_metrics(body: dict = Body(...)):

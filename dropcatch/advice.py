@@ -44,6 +44,15 @@ class Advisor:
         return {**p, "price": nice(p["price"] * f), "low": nice(p["low"] * f), "high": nice(p["high"] * f),
                 "why": [*p["why"], f"your own {own['sales']} sales went for {f:.0%} of these averages, so the price is adjusted"]}
 
+    def short(self, domains: list[str]) -> dict:
+        """For lists: domain -> [price, low, high, chance a year], or None with too little to go on."""
+        offers = self.offers.by_name() if self.offers else {}
+        out = {}
+        for d in domains:
+            p = self.with_offer(self.price(d), (offers.get(d) or {}).get("offer"))
+            out[d] = [p["price"], p["low"], p["high"], p["chance"]] if p else None
+        return out
+
     def learned(self) -> dict:
         """What your own sales say about the suggestions. They count from LEARN sales on, and more with each one."""
         sold = self.db.q("SELECT domain, sold_price FROM portfolio WHERE status='sold' AND sold_price > 0 ORDER BY domain")
@@ -62,7 +71,7 @@ class Advisor:
         if self._of is not sales:
             self._cache, self._of = {}, sales
         if domain not in self._cache:
-            if len(self._cache) > 20_000:
+            if len(self._cache) > 50_000:
                 self._cache.clear()
             self._cache[domain] = self._price(domain, sales)
         return self._cache[domain]
@@ -74,6 +83,8 @@ class Advisor:
             return None
         why, spread = [], 1.0
         pattern = I._pattern(c)
+        if not pattern and "".join(c.words) != c.sld.replace("-", ""):
+            return None  # ai69420.com is not a sale of "ai": the figures are for the words alone
         if pattern:
             why.append(f"{pattern} .com names: investors pay from about ${investor_lists.COM_FLOORS[pattern]:,}, buyers for use about three times that")
         else:

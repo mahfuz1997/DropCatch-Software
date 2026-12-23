@@ -7,6 +7,7 @@ from dropcatch.advice import Advisor, nice
 from dropcatch.clock import utcnow
 from dropcatch.money import Portfolio
 from dropcatch.scoring.service import ScoreService
+from test_web import H, client, login  # noqa: F401 - fixture
 
 HEAD = ("keyword,exact_sale_count,exact_price_avg,exact_price_max,exact_price_stddev,start_sale_count,start_price_avg,start_price_max,"
         "start_price_stddev,end_sale_count,end_price_avg,end_price_max,end_price_stddev\n")
@@ -57,3 +58,26 @@ async def test_the_reminder_says_what_the_advice_is(db, adv):
     p.add(["zebralamp.com"], "Porkbun", 11)
     db.x("UPDATE portfolio SET expires=?, score=40", ((utcnow() + timedelta(days=5)).isoformat(),))
     assert await p.remind() == 1 and "(Porkbun): probably not worth renewing" in body[0]
+
+
+def test_short_prices_for_lists(adv):
+    got = adv.short(["solarhome.com", "xqzvk.com"])
+    full = adv.price("solarhome.com")
+    assert got == {"solarhome.com": [full["price"], full["low"], full["high"], full["chance"]], "xqzvk.com": None}
+
+
+def test_prices_for_any_name(client):  # noqa: F811
+    login(client)
+    assert client.get("/api/estimates/solarhome.com").json() == {"suggest": None, "sales": False}
+    client.app.state.svc.scores.import_sales(HEAD + "solar,5,9000,30000,8000,900,3000,90000,4000,400,2500,60000,3000\n"
+                                             "home,5,9000,30000,8000,900,2600,50000,3000,900,2800,80000,4000\n")
+    r = client.get("/api/estimates/SolarHome.com").json()
+    assert r["sales"] and r["suggest"]["low"] < r["suggest"]["price"] < r["suggest"]["high"]
+    many = client.post("/api/estimates", json={"domains": ["solarhome.com", "not a name", 5]}, headers=H).json()
+    assert list(many) == ["solarhome.com"] and many["solarhome.com"][0] == r["suggest"]["price"]
+    assert client.get("/api/estimates/nonsense").status_code == 400
+
+
+def test_no_price_from_the_words_alone_when_there_are_other_characters(adv):
+    assert adv.price("solar.com") and adv.price("solar-home.com")
+    assert adv.price("solar69420.com") is None and adv.price("24solarhome.com") is None

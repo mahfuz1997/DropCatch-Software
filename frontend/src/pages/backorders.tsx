@@ -9,6 +9,7 @@ import { Button, confirm, Empty, Field, Input, Panel, Popover, SearchBox, Select
 import { DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { Found, NumFilter, useNames } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
+import { priceCol } from "@/ui/price";
 
 export type Service = { key: string; label: string; link: string };
 const again = () => refresh("/api/backorders", "/api/plan", "/api/summary");
@@ -42,11 +43,11 @@ export default function Backorders() {
   const mark = async (r: any, status: string) => { await api(`/api/backorders/${r.id}`, { method: "PATCH", body: { status } }); await again(); };
   const domain: Col = { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> };
   const score: Col = { id: "score", head: "Score", w: "80px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> };
-  const pickCols: Col[] = [domain, score,
+  const pickCols: Col[] = [domain, score, priceCol,
     { id: "drop", head: "Drops", w: "170px", sort: (r) => r.drop, cell: (r) => <span className="num text-ink-2">{!r.drop ? "–" : r.drop.length > 10 ? dtm(r.drop) : dropDay(r.drop)}</span> },
     { id: "from", head: "From", w: "120px", sort: (r) => r.from, cell: (r) => <span className="text-ink-2">{r.from === "watched" ? "Your watches" : "Daily drops"}</span> },
     { id: "act", head: "", w: "130px", right: true, cell: (r) => <Order name={r.domain} services={services} api={!!data?.api} /> }];
-  const rowCols: Col[] = [domain, score,
+  const rowCols: Col[] = [domain, score, priceCol,
     { id: "service", head: "Service", w: "132px", sort: (r) => name(r.service), cell: (r) => name(r.service) },
     { id: "status", head: "Status", w: "150px", sort: (r) => r.status, cell: (r) => <Status s={`bo_${r.status}`} /> },
     { id: "drop", head: "Drops", w: "136px", sort: (r) => r.drop_at, cell: (r) => <span className="num text-ink-2">{r.drop_at ? dtm(r.drop_at) : "–"}</span> },

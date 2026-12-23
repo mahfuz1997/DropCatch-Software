@@ -10,6 +10,8 @@ import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox,
 import { DomainName, ScoreBadge, Status, TldCount, Why } from "@/ui/domain";
 import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
+import { priceCol } from "@/ui/price";
+import { DateFilter, useDates } from "@/ui/dates";
 
 const PATH = "/api/drops?rows=true";
 const kindOf = (s: string): [string, string][] => [["dropped", `${s}dropped names`], ["expiring", `${s}expiring names`]];
@@ -33,9 +35,9 @@ export default function Drops() {
   const free = rows.filter((r) => r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status)), soon = rows.filter((r) => r.kind === "expiring");
   const dayAfter = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
   const base = f.view === "free" ? free : f.view === "expiring" ? soon : rows, dropOf = (r: any) => day(r.drop_day || r.drop);
-  const today = new Date().toISOString().slice(0, 10), days = f.view === "free" ? [] : uniq(base.map(dropOf)).filter((d) => d >= today), onDay = days.includes(f.day) ? f.day : "";
-  const dayOpts: [string, string, number][] = [["", "All days", base.length], ...days.map((d) => [d, dropDay(d), base.filter((r) => dropOf(r) === d).length] as [string, string, number])];
-  const shown = useMemo(() => base.filter((r) => (!onDay || dropOf(r) === onDay) && r.score >= f.min && (!f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f]); // eslint-disable-line
+  const today = new Date().toISOString().slice(0, 10), dates = useDates(f.view === "free" ? "" : f.day, base, dropOf), days = f.view === "free" ? [] : dates.days.filter(([d]) => d >= today); // free names have dropped already
+  const dayOpts: [string, string, number][] = [["", "All days", base.length], ...days.map(([d, n]) => [d, dropDay(d), n] as [string, string, number])];
+  const shown = useMemo(() => base.filter((r) => dates.test(r) && r.score >= f.min && (!f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f, dates]); // eslint-disable-line
   const reg = useAccount()(f.reg || c?.registrar);
   const recheck = async (domains: string[]) => {
     const out = await api<any[]>("/api/drops/recheck", { method: "POST", body: { domains: domains.slice(0, 300) } });
@@ -46,6 +48,7 @@ export default function Drops() {
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(230px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    priceCol,
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "status", head: "Registry", w: "154px", sort: (r) => r.status, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : r.drop_day ? "On the registry's deletion list. Checked again on its own day" : undefined}><Status s={r.status} /></span> },
     { id: "drop", head: "Drops", w: "112px", sort: (r) => dropOf(r) || null, cell: (r) => dropOf(r) && <span className={cn("num whitespace-nowrap", dropOf(r) <= dayAfter ? "font-medium text-ink" : "text-ink-2")} title={dropOf(r)}>{dropDay(dropOf(r))}</span> },
@@ -75,6 +78,7 @@ export default function Drops() {
         toolbar={<>
           <Tabs value={f.view} onChange={(view) => { set({ view }); sel.clear(); }} options={[["free", "Free now", free.length], ["expiring", "Expiring soon", soon.length], ["all", "Everything kept", rows.length]]} />
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
+          {f.view !== "free" && <DateFilter label="Drops" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />}
           <NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
           <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} />
           <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as [string, string])]} />
@@ -82,7 +86,7 @@ export default function Drops() {
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span>
             <Button size="sm" variant="ghost" className="h-8" disabled={!shown.length} onClick={() => recheck(sorted.map((r) => r.domain))}>Recheck shown</Button>
             <CsvButton onClick={() => saveCsv("daily-drops.csv", ["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "place_in_run", "list", "verdict"], sorted.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop_day || r.drop, r.drop_order, r.source, r.verdict]))} /></div></>}>
-        {days.length > 1 && <div className="flex flex-wrap items-center gap-2.5 px-6 pt-4 pb-2"><span className="text-ink-3">Drops on</span><Tabs value={onDay} onChange={(day) => { set({ day }); sel.clear(); }} options={dayOpts} /></div>}
+        {days.length > 1 && <div className="flex flex-wrap items-center gap-2.5 px-6 pt-4 pb-2"><span className="text-ink-3">Drops on</span><Tabs value={dates.value ? dates.one || "-" : ""} onChange={(day) => { set({ day }); sel.clear(); }} options={dayOpts} /></div>}
         <DataTable loading={!data} id="drops" className="flex-1" cols={view} rows={shown} rowKey={(r) => r.domain} selection={sel}
           empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, tld: "" })}>Clear filters</Button>) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
       </ListPanel>

@@ -98,3 +98,4 @@ export const dropDay = (d: string) => { const n = Math.round((Date.parse(d) - Da
 /** An ISO time in UTC, whatever way the list wrote it. */
 export const utcMs = (iso?: string | null) => (iso ? Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso.replace(" ", "T") + "Z") : NaN);
 export const longDay = (at: string) => { const D = 864e5, days = Math.floor(Date.parse(at) / D) - Math.floor(Date.now() / D); return days <= 0 ? "today" : days === 1 ? "tomorrow" : `on ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`; };
+export const usd = (v?: number | null) => (v == null ? "–" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`);

@@ -9,6 +9,7 @@ import { DomainName, ScoreBadge, Status, Tag } from "@/ui/domain";
 import { useLabels } from "@/ui/list";
 import { SpeedPanel } from "@/ui/speed";
 import { type Col, DataTable } from "@/ui/table";
+import { priceCol } from "@/ui/price";
 
 const secs = (g: number) => { const a = Math.abs(g); return a < 10 ? `${a.toFixed(1)} s` : a < 120 ? `${Math.round(a)} s` : a < 7200 ? `${Math.round(a / 60)} min` : `${Math.round(a / 3600)} h`; };
 const off = (r: any) => (Date.parse(r.registered_at) - Date.parse(r.expected_at)) / 1000;
@@ -28,6 +29,7 @@ export default function Results() {
   const lc: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{!!r.for_sale && <Tag tone="info">For sale</Tag>}</DomainName> },
     { id: "score", head: "Score", w: "76px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
+    priceCol,
     { id: "result", head: "What happened", w: "150px", sort: (r) => r.result, cell: (r) => <Status s={r.result ?? "checking"} /> },
     { id: "registrar", head: "Went to", tip: "The registrar it was registered through", w: "minmax(130px,1fr)", sort: (r) => r.registrar, cell: (r) => <span className="truncate text-ink-2">{r.registrar || "–"}</span> },
     { id: "why", head: "Why you missed it", w: "184px", sort: (r) => r.why ?? (r.gap > 0 ? "late" : null), cell: (r) => { const late = r.gap > 1, k = late ? "late" : r.why; return !k ? <span className="text-ink-3">{r.gap === null ? "–" : `Asked ${secs(r.gap)} before`}</span> : <Tip text={WHY[k][1] + "." + (r.next_ask != null && !late ? ` Your next request went out ${secs(r.next_ask)} after it.` : "") + (r.gap < 0 ? ` You had been asking since ${secs(r.gap)} before.` : "")}><span className={late ? "num text-bad" : "text-ink-2"}>{late ? `Asked ${secs(r.gap)} too late` : WHY[k][0]}</span></Tip>; } },

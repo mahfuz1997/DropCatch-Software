@@ -9,6 +9,8 @@ import { act, Button, CheckMark, Empty, Field, FileButton, Input, Panel, SearchB
 import { DomainName, Ends, ScoreBadge, Status, Tag, TldCount, ValueBadge } from "@/ui/domain";
 import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
+import { priceCol } from "@/ui/price";
+import { DateFilter, useDates } from "@/ui/dates";
 import { watchDrops } from "./drops";
 import { FIND_STATUS, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
 
@@ -17,21 +19,23 @@ const sure = (x: any) => !x.common && !x.doubtful;
 
 export default function Geo() {
   const { data } = useData("/api/geo?rows=true", (d) => (d && (d.state.find.running || d.state.paste?.running) ? 2500 : 60_000));
-  const [f, set] = useFilters("geo", { view: "find", st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "", weak: false, all: false, pst: "", pq: "" });
+  const [f, set] = useFilters("geo", { view: "find", st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "", weak: false, all: false, pst: "", pq: "", day: "", pday: "" });
   const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()("");
   const find = data?.state.find ?? {}, paste = data?.state.paste ?? {}, rows: any[] = find.rows ?? [], prow: any[] = paste.rows ?? [];
-  const shown = useMemo(() => rows.filter((x) => (f.weak || sure(x)) && x.score >= f.min && (x.geo ?? 0) >= f.mingeo && (!f.cat || x.category === f.cat) && (!f.kind || x.place_kind === f.kind) && (!f.cc || x.cc === f.cc) && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [data, f]); // eslint-disable-line
-  const pshown = useMemo(() => prow.filter((x) => (f.all || x.place) && (f.weak || sure(x)) && (!f.pst || x.status === f.pst) && (!f.pq || x.domain.includes(f.pq))), [data, f]); // eslint-disable-line
+  const at = (r: any) => r.drop || r.ends, dates = useDates(f.day, rows, at), pdates = useDates(f.pday, prow, at);
+  const shown = useMemo(() => rows.filter((x) => dates.test(x) && (f.weak || sure(x)) && x.score >= f.min && (x.geo ?? 0) >= f.mingeo && (!f.cat || x.category === f.cat) && (!f.kind || x.place_kind === f.kind) && (!f.cc || x.cc === f.cc) && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [data, f, dates]); // eslint-disable-line
+  const pshown = useMemo(() => prow.filter((x) => pdates.test(x) && (f.all || x.place) && (f.weak || sure(x)) && (!f.pst || x.status === f.pst) && (!f.pq || x.domain.includes(f.pq))), [data, f, pdates]); // eslint-disable-line
   const base: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "geo", head: "Geo value", tip: "Place size, service, extension and length", w: "116px", sort: (r) => r.geo ?? null, first: -1, cell: (r) => <ValueBadge v={r.place ? r.geo : null} /> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    priceCol,
     { id: "place", head: "Place", w: "minmax(140px,1.1fr)", sort: (r) => r.pop ?? null, first: -1, cell: place },
     { id: "service", head: "Service", w: "minmax(140px,1.1fr)", sort: (r) => r.service, cell: (r) => <span title={r.category}>{r.service} <span className="text-xs text-ink-3">{r.category}</span></span> },
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => r.drop || r.ends || null, cell: (r) => <Ends at={r.drop || r.ends} /> },
   ];
-  const cols: Col[] = [...base.slice(0, 5), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...base.slice(5), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
+  const cols: Col[] = [...base.slice(0, 6), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...base.slice(6), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
   const sorted = useSorted("geo", cols, shown), psorted = useSorted("geo-paste", base, pshown);
   const actions = <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>;
   return (
@@ -45,6 +49,7 @@ export default function Geo() {
         <ListPanel selection={sel} actions={actions} status={data && scanLine(find, "city + service names")} toolbar={<>
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
           <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={FIND_STATUS} />
+          <DateFilter label="Drops or ends" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />
           <Select size="sm" prefix="Service" value={f.cat} onChange={(cat) => set({ cat })} options={[["", "All"], ...uniq(rows.map((x) => x.category)).map((c) => [c, c] as Opt)]} />
           <Select size="sm" prefix="Place" value={f.kind} onChange={(kind) => set({ kind })} options={[["", "All"], ...(data?.kinds ?? []).map((c: string) => [c, c] as Opt)]} />
           <Select size="sm" prefix="Country" value={f.cc} onChange={(cc) => set({ cc })} options={[["", "All"], ...uniq(rows.map((x) => x.cc)).map((c) => [c, c] as Opt)]} />
@@ -52,13 +57,13 @@ export default function Geo() {
           <NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
           <Tick checked={f.weak} onChange={(weak) => set({ weak })} tip="Places that are also everyday words (Nice, Mobile), villages, and short town names that are mostly word fragments">Doubtful places</Tick>
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span><CsvButton onClick={() => csvOf("city-service-names.csv", ["domain", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "kind", "source", "price", "status", "drop", "ends", "link"], sorted)} /></div></>}>
-          <DataTable loading={!data} id="geo" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={MapPin} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="geo" running={find.running} /> : <Button onClick={() => set({ st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "" })}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for place and service names."}</Empty>} />
+          <DataTable loading={!data} id="geo" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={MapPin} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="geo" running={find.running} /> : <Button onClick={() => set({ st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "", day: "" })}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for place and service names."}</Empty>} />
         </ListPanel></>}
       {f.view === "paste" && data && <>
         <PasteBox key={paste.finished ?? "new"} kind="geo" p={paste} found="city + service" checkTop={data.config.check_top} placeholder={"KuwaitDiving.com\ncaymancarrental.com\nMallorca photographer.com"} hint="One name a line, or the first column of a CSV. A name without an extension is read as .com." />
         {prow.length > 0 && <ListPanel selection={sel} actions={actions} toolbar={<>
           <SearchBox value={f.pq} onChange={(pq) => set({ pq })} />
-          <Select size="sm" prefix="Status" value={f.pst} onChange={(pst) => set({ pst })} options={PASTE_STATUS} />
+          <Select size="sm" prefix="Status" value={f.pst} onChange={(pst) => set({ pst })} options={PASTE_STATUS} /><DateFilter label="Drops" dates={pdates} onChange={(pday) => { set({ pday }); sel.clear(); }} />
           <Tick checked={f.all} onChange={(all) => set({ all })}>Names with no city + service too</Tick>
           <Tick checked={f.weak} onChange={(weak) => set({ weak })}>Doubtful places</Tick>
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(pshown.length)} shown</span><CsvButton onClick={() => csvOf("pasted-list.csv", ["domain", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "status", "drop"], psorted)} /></div></>}>

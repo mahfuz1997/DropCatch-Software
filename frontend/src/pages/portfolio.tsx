@@ -11,6 +11,7 @@ import { CsvButton, Found, useDraft, useLabels, useNames } from "@/ui/list";
 import { Selling } from "@/ui/selling";
 import { Meters, stopBuying } from "@/ui/spending";
 import { type Col, DataTable } from "@/ui/table";
+import { PriceWhy } from "@/ui/price";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 const ADVICE: Record<string, [string, string, number]> = { drop: ["Let go", "text-bad", 0], think: ["Unsure", "text-warn", 1], keep: ["Renew", "text-ok", 2] };
@@ -71,8 +72,7 @@ function Edit({ r, close }: { r: any; close: () => void }) {
         {inp("asking", "Asking price ($)")}{inp("floor", "Lowest price you'd take ($)", "number", "For marketplaces that ask for a floor or minimum")}{inp("cost", "Paid at registration ($)")}{inp("renewals", "Paid for renewals ($)")}{inp("renewal", "Renewal price a year ($)", "number", "Added to renewals when the registry shows a renewal")}{inp("registered_at", "Registered on", "date")}{inp("expires", "Expires on", "date")}{inp("registrar", "Registrar", "text")}
       </div>
       {r.suggest && d.status === "owned" && <div className="rounded-xl border border-line bg-hover p-4"><div className="flex flex-wrap items-center justify-between gap-3"><span className="text-ink-2">Suggested asking price <b className="num ml-1 text-lg font-semibold text-ink">{usd(r.suggest.price)}</b></span><Button size="sm" onClick={() => set({ asking: String(r.suggest.price) })}>Use it</Button></div>
-        <p className="mt-1 text-ink-3">Names with these words usually sell for {usd(r.suggest.low)} to {usd(r.suggest.high)}. This doesn't know how well the words go together, so treat it as a starting point.</p>
-        <ul className="mt-2.5 space-y-1 text-ink-2">{r.suggest.why.map((w: string) => <li key={w}>{w}</li>)}</ul><p className="mt-2 text-ink-3">Sales figures from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>, averaged over all sales with each word</p></div>}
+        <PriceWhy s={r.suggest} /></div>}
       {r.advice && d.status === "owned" && <p className="text-ink-2"><b className={ADVICE[r.advice.do][1]}>{{ keep: "Renew it", think: "Renewing is your call", drop: "Let it go" }[r.advice.do as string]}</b>: {r.advice.why}.</p>}
       <Field label="Notes"><Textarea className="font-sans" value={d.notes ?? ""} onChange={(e) => set({ notes: e.target.value })} /></Field>
       <div className="flex justify-end gap-2 border-t border-line pt-4"><Button onClick={close}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>

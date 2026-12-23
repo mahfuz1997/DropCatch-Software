@@ -8,27 +8,31 @@ import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick, type Opt } from "@
 import { DomainName, Ends, ScoreBadge, Status, TldCount, ValueBadge } from "@/ui/domain";
 import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
+import { priceCol } from "@/ui/price";
+import { DateFilter, useDates } from "@/ui/dates";
 import { watchDrops } from "./drops";
 import { FIND_STATUS, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
 
 export default function Words() {
   const { data } = useData("/api/words?rows=true", (d) => (d && (d.state.find.running || d.state.paste?.running) ? 2500 : 60_000));
-  const [f, set] = useFilters("words", { view: "find", st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", infl: false, all: false, pst: "", pq: "" });
+  const [f, set] = useFilters("words", { view: "find", st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", infl: false, all: false, pst: "", pq: "", day: "", pday: "" });
   const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()(""), langs = data?.langs ?? {};
   const find = data?.state.find ?? {}, paste = data?.state.paste ?? {}, rows: any[] = find.rows ?? [], prow: any[] = paste.rows ?? [], base = rows.filter((x) => f.infl || !x.inflected);
   const ok = (x: any) => (f.infl || !x.inflected) && (!f.lang || x.lang === f.lang) && (!f.wk || x.wkind === f.wk);
-  const shown = useMemo(() => rows.filter((x) => ok(x) && x.score >= f.min && (x.wv ?? 0) >= f.minwv && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [data, f]); // eslint-disable-line
-  const pshown = useMemo(() => prow.filter((x) => (x.word ? ok(x) : f.all) && (!f.pst || x.status === f.pst) && (!f.pq || x.domain.includes(f.pq))), [data, f]); // eslint-disable-line
+  const at = (r: any) => r.drop || r.ends, dates = useDates(f.day, rows, at), pdates = useDates(f.pday, prow, at);
+  const shown = useMemo(() => rows.filter((x) => dates.test(x) && ok(x) && x.score >= f.min && (x.wv ?? 0) >= f.minwv && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [data, f, dates]); // eslint-disable-line
+  const pshown = useMemo(() => prow.filter((x) => pdates.test(x) && (x.word ? ok(x) : f.all) && (!f.pst || x.status === f.pst) && (!f.pq || x.domain.includes(f.pq))), [data, f, pdates]); // eslint-disable-line
   const cols0: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "wv", head: "Word value", tip: "One word over two, English, how common the words are, length and extension", w: "116px", sort: (r) => r.wv ?? null, first: -1, cell: (r) => <ValueBadge v={r.word ? r.wv : null} /> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    priceCol,
     { id: "word", head: "Word", w: "minmax(200px,1.6fr)", sort: (r) => r.word || null, cell: (r) => r.word ? <span>{r.word} <span className="text-xs text-ink-3">{langs[r.lang] || r.lang}, {r.wkind}{r.inflected ? ", word form" : ""}</span></span> : <span className="text-ink-3">Not a dictionary word</span> },
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => r.drop || r.ends || null, cell: (r) => <Ends at={r.drop || r.ends} /> },
     { id: "length", head: "Length", w: "78px", sort: (r) => r.domain.split(".")[0].length, cell: (r) => <span className="num text-ink-2">{r.domain.split(".")[0].length}</span> },
   ];
-  const cols: Col[] = [...cols0.slice(0, 4), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...cols0.slice(4), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
+  const cols: Col[] = [...cols0.slice(0, 5), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...cols0.slice(5), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
   const sorted = useSorted("words", cols, shown), psorted = useSorted("words-paste", cols0, pshown);
   const actions = <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>;
   const common = (list: any[]) => <>
@@ -46,15 +50,16 @@ export default function Words() {
         <ListPanel selection={sel} actions={actions} status={data && scanLine(find, "dictionary words")} toolbar={<>
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
           <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={FIND_STATUS} />
+          <DateFilter label="Drops or ends" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />
           <NumFilter label="Word value from" value={f.minwv} onChange={(minwv) => set({ minwv })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
           {common(rows)}
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span><CsvButton onClick={() => csvOf("dictionary-word-names.csv", ["domain", "wv", "score", "word", "lang", "wkind", "inflected", "kind", "source", "price", "status", "drop", "ends", "link"], sorted)} /></div></>}>
-          <DataTable loading={!data} id="words" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="words" running={find.running} /> : <Button onClick={() => set({ st: "", lang: "", wk: "", minwv: 0, min: 0, q: "" })}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for dictionary words."}</Empty>} />
+          <DataTable loading={!data} id="words" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="words" running={find.running} /> : <Button onClick={() => set({ st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", day: "" })}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for dictionary words."}</Empty>} />
         </ListPanel></>}
       {f.view === "paste" && data && <>
         <PasteBox key={paste.finished ?? "new"} kind="words" p={paste} found="dictionary words" checkTop={data.config.check_top} placeholder={"harbor.com\nbluefox.com\ncasabonita.com"} hint="One name a line, or the first column of a CSV. A name without an extension is read as .com." />
         {prow.length > 0 && <ListPanel selection={sel} actions={actions} toolbar={<>
-          <SearchBox value={f.pq} onChange={(pq) => set({ pq })} /><Select size="sm" prefix="Status" value={f.pst} onChange={(pst) => set({ pst })} options={PASTE_STATUS} />{common(prow.filter((x) => x.word))}
+          <SearchBox value={f.pq} onChange={(pq) => set({ pq })} /><Select size="sm" prefix="Status" value={f.pst} onChange={(pst) => set({ pst })} options={PASTE_STATUS} /><DateFilter label="Drops" dates={pdates} onChange={(pday) => { set({ pday }); sel.clear(); }} />{common(prow.filter((x) => x.word))}
           <Tick checked={f.all} onChange={(all) => set({ all })}>Other names too</Tick>
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(pshown.length)} shown</span><CsvButton onClick={() => csvOf("pasted-words.csv", ["domain", "wv", "score", "word", "lang", "wkind", "inflected", "status", "drop"], psorted)} /></div></>}>
           <DataTable id="words-paste" className="flex-1" cols={cols0} rows={pshown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title="No names match">Loosen the filters, or show other names too.</Empty>} />

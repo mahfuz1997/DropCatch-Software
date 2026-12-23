@@ -226,7 +226,7 @@ export function Popover({ trigger, children, className, align = "start" }: { tri
   return (
     <RPop.Root>
       <RPop.Trigger asChild>{trigger}</RPop.Trigger>
-      <RPop.Portal><RPop.Content align={align} sideOffset={8} collisionPadding={12} className={cn("a-pop z-[60] rounded-[1.5rem] border border-line-strong bg-raised p-5 shadow-pop outline-none", className)}>{children}</RPop.Content></RPop.Portal>
+      <RPop.Portal><RPop.Content align={align} sideOffset={8} collisionPadding={12} className={cn("a-pop z-[60] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-[1.5rem] border border-line-strong bg-raised p-5 shadow-pop outline-none", className)}>{children}</RPop.Content></RPop.Portal>
     </RPop.Root>
   );
 }

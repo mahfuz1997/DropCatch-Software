@@ -10,15 +10,19 @@ import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick } from "@/ui/contro
 import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
 import { ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
+import { priceCol } from "@/ui/price";
+import { DateFilter, useDates } from "@/ui/dates";
 
 export default function Closeouts() {
   const { data } = useData("/api/closeouts?rows=true", (d) => (d && Object.values<any>(d.state).some((x) => x.running) ? 3000 : 60_000));
-  const [f, set] = useFilters("closeouts", { src: "godaddy", min: 0, tld: "", mintld: 0, maxp: 0, q: "" }), [open, setOpen] = useState(false), sel = useSelection();
+  const [f, set] = useFilters("closeouts", { src: "godaddy", min: 0, tld: "", mintld: 0, maxp: 0, q: "", day: "" }), [open, setOpen] = useState(false), sel = useSelection();
   const c = data?.config, st = data?.state[f.src] ?? {}, rows: any[] = st.rows ?? [], gd = f.src === "godaddy";
-  const shown = useMemo(() => rows.filter((x) => x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [data, f]); // eslint-disable-line
+  const dates = useDates(f.day, rows, (r) => r.ends);
+  const shown = useMemo(() => rows.filter((x) => dates.test(x) && x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [data, f, dates]); // eslint-disable-line
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    priceCol,
     { id: "price", head: "Price", w: "92px", sort: (r) => num(r.price), cell: (r) => <span className="num font-medium">{cash(r.price)}{r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}</span> },
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "value", head: gd ? "GoDaddy value" : "Estibot value", tip: "The appraisal the list comes with", w: "122px", sort: (r) => num(r.value), first: -1, cell: (r) => <span className="num text-ink-2">{r.value ? cash(r.value) : ""}</span> },
@@ -41,13 +45,14 @@ export default function Closeouts() {
         toolbar={<>
           <Tabs value={f.src} onChange={(src) => { set({ src }); sel.clear(); }} options={Object.entries<string>(data?.sources ?? { godaddy: "GoDaddy", dynadot: "Dynadot" }).map(([k, l]) => [k, l, data?.state[k]?.rows?.length])} />
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
+          <DateFilter label="Ends" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />
           <NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
           <NumFilter label="Price up to $" value={f.maxp} onChange={(maxp) => set({ maxp })} max={1e6} placeholder="any" />
           <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} />
           <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as [string, string])]} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span><CsvButton onClick={() => csvOf(`${f.src}-closeouts.csv`, ["domain", "score", "grade", "price", "tlds", "value", "age", "ends", "type", "link", "verdict"], sorted)} /></div></>}>
         <DataTable loading={!data} id="closeouts" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel}
-          empty={<Empty icon={TagIcon} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? <Button onClick={() => set({ q: "", min: 0, mintld: 0, maxp: 0, tld: "" })}>Clear filters</Button> : !missing && <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters to see more." : "Load the list to score it and keep the best."}</Empty>} />
+          empty={<Empty icon={TagIcon} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, maxp: 0, tld: "" })}>Clear filters</Button> : !missing && <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters to see more." : "Load the list to score it and keep the best."}</Empty>} />
       </ListPanel>
       <ConfigSheet open={open} onClose={() => setOpen(false)} title="Closeout settings" cfg={c} daily="Run every day"
         onSave={async (d) => { await api("/api/closeouts", { method: "PUT", body: d }); await refresh("/api/closeouts"); toast.success("Settings saved"); }}>

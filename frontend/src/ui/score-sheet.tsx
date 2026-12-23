@@ -1,3 +1,4 @@
+import { PricePanel } from "@/ui/price";
 import { X } from "lucide-react";
 import { animate, AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -78,6 +79,7 @@ function Page({ domain }: { domain: string }) {
                 <span className={cn("num text-right font-semibold", p.points < 0 && "text-bad")}>{p.points}{p.max ? <span className="font-normal text-ink-3"> / {p.max}</span> : ""}</span></div>))}</div>
             {b.offline_only && <p className="mt-5 text-ink-3">Scored from the name alone. A deep check adds free registry facts such as age and other extensions taken.</p>}
             {facts.length > 0 && <div className="mt-5 flex flex-wrap gap-1.5">{facts.map(([k, v]) => <Tag key={k} className="h-7 max-w-full px-3 text-xs"><span className="mr-1 text-ink-3">{k.replace(/_/g, " ")}</span><span className="truncate text-ink">{Array.isArray(v) ? v.join(", ") || "–" : String(v)}</span></Tag>)}</div>}
+            <PricePanel domain={domain} />
             <Trademark domain={domain} />
           </Panel></motion.div>
           <motion.div {...rise(2)}><Panel className="grid h-full place-items-center p-6"><Fingerprint key={domain} size={290} score={r.score} factors={factors.filter((f) => f.pillar !== "info")} /></Panel></motion.div>

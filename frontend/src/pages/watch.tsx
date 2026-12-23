@@ -12,6 +12,7 @@ import { Button, confirm, Empty, Field, Fold, Input, Panel, SearchBox, Section, 
 import { Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { AccountSelect, Found, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
+import { priceCol } from "@/ui/price";
 import { sendToServer } from "./server";
 import { ServiceSwitch } from "./schedule";
 
@@ -35,6 +36,7 @@ export default function Watch() {
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}><Coupon code={r.coupon} /></DomainName> },
     { id: "score", head: "Score", w: "108px", first: -1, sort: (r) => r.score, cell: (r) => <span title={r.min_score != null ? `This watch buys from ${r.min_score}` : undefined}><ScoreBadge score={r.score} domain={r.domain} />{r.min_score != null && <span className="num ml-1.5 text-xs text-ink-3">min {r.min_score}</span>}</span> },
+    priceCol,
     { id: "status", head: "Status", w: "146px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Estimated drop", w: "142px", sort: (r) => r.estimated_drop, cell: (r) => <span className="num text-ink-2" title={r.confidence ? `Confidence: ${String(r.confidence).toLowerCase()}` : undefined}>{dt(r.estimated_drop)}</span> },
     { id: "next", head: "Next check", w: "100px", sort: (r) => (CLOSED.includes(r.status) ? null : r.next_check), cell: (r) => <span className="num text-ink-2" title={`Every ${r.every_min} min. ${r.checks} checks, last ${ago(r.last_checked)}`}>{CLOSED.includes(r.status) ? "–" : ago(r.next_check)}</span> },

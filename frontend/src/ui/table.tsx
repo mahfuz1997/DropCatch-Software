@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePrefs } from "@/lib/store";
 import { cn, copyText } from "@/lib/util";
+import { usePrices, wantPrices } from "./price";
 import { Button, CheckMark, Skeleton, spring, Tip } from "./controls";
 
 export type Col<R = any> = {
@@ -15,7 +16,8 @@ export type Col<R = any> = {
 const wide = (w: string) => w.replace(/(\d+)px/g, (_, n) => `${Math.round(+n * 1.13)}px`);
 const blank = (v: unknown) => v === null || v === undefined || v === "";
 export function useSorted<R>(key: string, cols: Col<R>[], rows: R[]) {
-  const s = usePrefs((p) => p.sorts[key]);
+  const s = usePrefs((p) => p.sorts[key]), priced = s?.col === "suggest", prices = usePrices((p) => (priced ? p.by : null)), at = usePrices((p) => p.at);
+  useEffect(() => { if (priced) wantPrices(rows.map((r: any) => r.domain)); }, [priced, rows, at]);
   return useMemo(() => {
     const f = s && cols.find((c) => c.id === s.col)?.sort;
     if (!f) return rows;
@@ -23,7 +25,7 @@ export function useSorted<R>(key: string, cols: Col<R>[], rows: R[]) {
       if (blank(x) || blank(y)) return Number(blank(x)) - Number(blank(y)); // blanks last either way
       return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * s!.dir;
     }).map(([, r]) => r);
-  }, [rows, s]); // eslint-disable-line
+  }, [rows, s, prices]); // eslint-disable-line
 }
 export function useSelection() {
   const [sel, setSel] = useState<Set<string>>(new Set()), last = useRef<number | null>(null);
