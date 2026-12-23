@@ -583,22 +583,24 @@ def _(c):
 
 
 @factor("word_commercial", "Words & meaning", "words", "Commercial keyword",
-        "Words from industries with strong advertising value (finance, insurance, legal, health, real estate, AI...).",
-        "+2 to +6", "S1 S2 S4 S10")
+        "Words from industries with strong advertising value (finance, insurance, legal, health, real estate, AI...). "
+        "In 6,972 names deleted on 22 Dec 2026, those with such a word were caught a quarter less often than their "
+        "scores said, and GoDaddy bids agreed, so it counts for less than it used to.",
+        "+1 to +4", "S1 S2 S4 S10")
 def _(c):
     found = c.industries()
     if not found:
         return None
     name, tier, w = max(found, key=lambda x: x[1])
-    return {3: 6, 2: 4, 1: 2}[tier], f"'{w}' ({name})"
+    return {3: 4, 2: 3, 1: 1}[tier], f"'{w}' ({name})"
 
 
 @factor("word_two_commercial", "Words & meaning", "words", "Two commercial keywords",
         "Keyword + keyword in money industries (e.g. car + insurance).",
-        "0 or +2", "S10")
+        "0 or +1", "S10")
 def _(c):
     hits = {w for _, _, w in c.industries()}
-    return (2, " + ".join(sorted(hits))) if len(hits) >= 2 else None
+    return (1, " + ".join(sorted(hits))) if len(hits) >= 2 else None
 
 
 @factor("word_trending", "Words & meaning", "words", "Trending term",
@@ -651,7 +653,7 @@ def _city(c):
 def _find_city(c):
     best = None
     for w in c.words + ["".join(c.words)]:
-        if w in T.cities() and (best is None or T.cities()[w][0] > best[1][0]):
+        if w in T.cities() and w not in L.NOT_A_CITY and (best is None or T.cities()[w][0] > best[1][0]):
             best = (w, T.cities()[w])
     for i in range(len(c.words) - 1):  # two-word cities: newyork, losangeles
         w = c.words[i] + c.words[i + 1]
@@ -1080,13 +1082,17 @@ def _(c):
 
 
 @factor("risk_gibberish", "Risks", "risk", "Unpronounceable random letters",
-        "Five or more letters that don't say like a word (fjkqwz): no end user wants them.",
-        "0 or -15", "S8 S11")
+        "Five or more letters that don't say like a word (fjkqwz): no end user wants them. Five and six letters in .com "
+        "lose less: about a third of those checked from 22 Dec 2026 were caught within a day, mostly as Chinese initials.",
+        "-6 (5-letter .com), -10 (6-letter .com), else -15", "S8 S11")
 def _(c):
     if c.kind != "brandable" or len(c.letters) < 5:
         return None
     p = T.pronounceability(c.letters)
-    return (-15, f"only {p:.0%} English-like") if p < 0.25 else None
+    if p >= 0.25:
+        return None
+    short = c.tld == "com" and "-" not in c.sld and {5: -6, 6: -10}.get(len(c.letters))
+    return short or -15, f"only {p:.0%} English-like"
 
 
 @factor("risk_too_long", "Risks", "risk", "Too long to be practical",

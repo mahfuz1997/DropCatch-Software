@@ -226,8 +226,8 @@ licensed to use.
 | 32 | **No obvious buyer** (`word_no_buyer`) | Two or more words with no industry keyword, city or brand convention: who would buy it? (e.g. clothswait, tulipstrip). | 0 or -4 | from the name | [S5](#sources) [S10](#sources) |
 | 33 | **Words don't form a phrase** (`word_not_phrase`) | A keyword plus an unrelated word (solarwandering, windcompliant) isn't something anyone searches for. Exempt: city + service, brand prefixes/suffixes (getbloom, bloomhq), two brand words (bluestar), and pairs whose words both sell in those positions (when sales statistics are imported). | 0 or -4 | from the name | [S10](#sources) |
 | 34 | **Obscure word** (`word_rarest`) | One rare word drags a combination down. | 0 or -3 | from the name | [S10](#sources) |
-| 35 | **Commercial keyword** (`word_commercial`) | Words from industries with strong advertising value (finance, insurance, legal, health, real estate, AI...). | +2 to +6 | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S10](#sources) |
-| 36 | **Two commercial keywords** (`word_two_commercial`) | Keyword + keyword in money industries (e.g. car + insurance). | 0 or +2 | from the name | [S10](#sources) |
+| 35 | **Commercial keyword** (`word_commercial`) | Words from industries with strong advertising value (finance, insurance, legal, health, real estate, AI...). In 6,972 names deleted on 22 Dec 2026, those with such a word were caught a quarter less often than their scores said, and GoDaddy bids agreed, so it counts for less than it used to. | +1 to +4 | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S10](#sources) |
+| 36 | **Two commercial keywords** (`word_two_commercial`) | Keyword + keyword in money industries (e.g. car + insurance). | 0 or +1 | from the name | [S10](#sources) |
 | 37 | **Trending term** (`word_trending`) | Terms in rising sectors (AI, agents, robotics, energy, biotech...). | 0 or +3 | from the name | [S6](#sources) [S14](#sources) |
 | 38 | **Stutter** (`word_stutter`) | A word that repeats the end of the one before (downloadload, homelessless, leisuresure) reads as a typo. None of 80 such names in GoDaddy's 17 Dec expiring list drew a bid. | 0 or -10 | from the name | [S1](#sources) |
 | 39 | **Crowded trend** (`word_crowded`) | Names built on today's buzzwords (...ai, ...hub, ...labs, smart..., solar...) flood the drop lists. In GoDaddy's expiring auctions, 'ai' compounds drew about a sixth of the bids of names with the same score, and other buzzword or startup-suffix compounds under half; plain two-word names drew as expected. | 0, -6 or -14 | from the name | [S6](#sources) [S14](#sources) |
@@ -278,7 +278,7 @@ licensed to use.
 | 74 | **Regulated industry** (`risk_regulated`) | Gambling, cannabis and pharmacy buyers need licences and face ad bans. Retail prices are strong (casino, poker), so this is a small deduction for the narrower buyer pool. | 0 or -1 | from the name | [S11](#sources) [S18](#sources) |
 | 75 | **Prescription drug** (`risk_rx_drug`) | Valium, Xanax, tramadol: the words of spam pharmacies. Brand names are trademarks, and every such name faces ad bans and pharmacy licensing, so no legitimate buyer pays for one. | 0 or -15 | from the name | [S11](#sources) [S18](#sources) |
 | 76 | **Unintended reading** (`risk_hidden_word`) | Words can run together into something else (penisland, expertsexchange). | 0 or -8 | from the name | [S12](#sources) |
-| 77 | **Unpronounceable random letters** (`risk_gibberish`) | Five or more letters that don't say like a word (fjkqwz): no end user wants them. | 0 or -15 | from the name | [S8](#sources) [S11](#sources) |
+| 77 | **Unpronounceable random letters** (`risk_gibberish`) | Five or more letters that don't say like a word (fjkqwz): no end user wants them. Five and six letters in .com lose less: about a third of those checked from 22 Dec 2026 were caught within a day, mostly as Chinese initials. | -6 (5-letter .com), -10 (6-letter .com), else -15 | from the name | [S8](#sources) [S11](#sources) |
 | 78 | **Too long to be practical** (`risk_too_long`) | Over 20 characters: almost no buyers. | 0 or -8 | from the name | [S4](#sources) |
 | 79 | **Internationalised (non-Latin) name** (`risk_idn`) | IDNs are a separate, thinner market. | 0 or -10 | from the name | [S6](#sources) |
 | 80 | **Junk pattern** (`risk_junk`) | www, http, or an extension inside the name (mysitecom). | 0 or -10 | from the name | [S11](#sources) |
@@ -1073,6 +1073,10 @@ licensed to use.
 | 664 | **Way, path, point, bridge ending** (`sell_way_path_tail`) | Route words are neutral brand endings that fit any industry. Checked on real names. | 0 to +0.2 | from the name | [S48](#sources) |
 | 665 | **Half real word, half unknown** (`sell_word_plus_coined`) | Notshfoods, welasolar: a known word tied to an unreadable half is neither a keyword nor a clean brand. A reasoned guess, kept small. | -1 to 0 | from the name | [S48](#sources) |
 | 666 | **Multi-word or coined .xyz** (`sell_xyz_multi`) | 206,440 such names in one day's list drew 8 bids where 82 were predicted. Checked on real names. | -2 to 0 | from the name | [S48](#sources) |
+
+## Check against real drops (22 December 2026)
+
+All 105,085 .com and .net names deleted that day were scored, and 6,972 of them (every name at 60 or more, a random sample below) were looked up at the registry the next night: 951 had been registered again. The same rules were checked against bids on 24,000 GoDaddy auctions. Only rules where the two agreed, or where neither was hurt, were changed: commercial keywords count for less, five and six random letters in .com lose less, and cities whose name is an everyday word (Malé, Pest, Oral, Hub) no longer count as cities. On the half of the names kept out of the tuning, names scoring 70 or more were caught 40% of the time instead of 36%; GoDaddy names at 70 or more drew bids 30% of the time instead of 24%. A larger bonus for five-letter names was tried and dropped: it helped on the drops and hurt on the auctions.
 
 ## Sources
 

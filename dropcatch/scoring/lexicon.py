@@ -175,6 +175,18 @@ FUNCTION_WORDS = {"the", "a", "an", "and", "or", "but", "if", "of", "to", "in", 
                   "without", "across", "among", "between", "through", "during", "before", "after", "around"}
 
 # Service words that pair well with a city (geo + service).
+# Real cities whose name a buyer reads as an everyday word or a first name: Malé, Pest, Ha'il, Oral (Kazakhstan), Hub
+# (Pakistan), Salé. "legalmale" and "pestlook" are not local-business names. Cities known by the word itself (phoenix,
+# buffalo, orlando, jackson) stay cities.
+NOT_A_CITY = frozenset("""
+aba alain alexandra americana angeles ann aba bama banda barking bath batman bello bender brits bush centennial
+centurion chas chia chu commonwealth concordia constantine coo corona cypress enterprise erode elizabeth fuji gao gent
+george hagen hail hassan hitachi hub hue independence international jos kara kennedy kira latina leon mage male man
+mango marino mary mascara mau metro mobile muse nada nancy natal nice nigel norman oral orange paradise perm pest pueblo
+queens reading rodriguez rosetta ruse saga sakura sale samba samson san santana santos sari sector shaping split springs
+surprise tours toyota universal van virginia vista vladimir
+""".split())
+
 GEO_SERVICES = INDUSTRIES["home_services"][1] | INDUSTRIES["legal"][1] | {
     "dentist", "dental", "realty", "homes", "movers", "storage", "towing", "limo", "taxi", "cab", "tours",
     "hotels", "restaurants", "pizza", "florist", "flowers", "insurance", "doctor", "clinic", "rehab",

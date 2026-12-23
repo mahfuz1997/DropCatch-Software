@@ -68,3 +68,25 @@ def test_market_checked_orderings():
     assert s("helax.com") >= 50 and s("foundhishealth.com") < s("healthfound.com") + 5  # coined brand no longer sunk
     assert s("consultingandtax.com") < s("taxconsulting.com")
     assert s("smartmexicoinsurance.com") < s("mexicoinsurance.com")
+
+
+def _ids(domain):
+    return {f["id"]: f["points"] for f in score_domain(domain).factors}
+
+
+@pytest.mark.parametrize("d", ["legalmale.com", "pestlook.com", "oralshop.com", "rentalhub.com", "vansale.com"])
+def test_an_everyday_word_is_not_a_city(d):
+    """Malé, Pest, Oral, Hub and Van are cities, but nobody reads these names as city + service."""
+    got = _ids(d)
+    assert "geo_city" not in got and "geo_service" not in got
+
+
+def test_real_cities_still_count():
+    assert _ids("phoenixplumber.com")["geo_service"] == 5
+    assert _ids("seattlecooling.com")["geo_city"] > 0
+
+
+def test_short_random_letters_in_com_lose_less():
+    assert _ids("jhtgz.com")["risk_gibberish"] == -6
+    assert _ids("sxxmjs.com")["risk_gibberish"] == -10
+    assert _ids("jhtgz.net")["risk_gibberish"] == -15 and _ids("wgqeqokc.com")["risk_gibberish"] == -15
