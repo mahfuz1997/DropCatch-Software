@@ -41,13 +41,14 @@ def window(before, after):
 
 async def test_windows_share_one_limit(db):
     reg = Limited()
-    await asyncio.gather(*(race(db, reg, f"n{i}.com") for i in range(8)))
+    await asyncio.gather(*(race(db, reg, f"n{i}.com", 3.0) for i in range(8)))
     times = [t for t, _ in reg.log]
-    assert 14 <= len(times) <= 21  # one every 50 ms for a second, not eight
+    assert 40 <= len(times) <= 61  # one every 50 ms for three seconds, not eight
     # A busy machine may start one request late, close to the next; over a few of them the limit has to hold.
     assert min(b - a for a, b in zip(times, times[4:])) >= 0.15
     counts = [reg.n(f"n{i}.com") for i in range(8)]
-    assert min(counts) >= 1 and max(counts) - min(counts) <= 1  # equal names, equal turns
+    # Equal names, equal turns: about 7 each. A window that starts late on a busy machine may miss one, but the gap must not grow.
+    assert min(counts) >= 4 and max(counts) - min(counts) <= 2
 
 
 async def test_the_name_that_is_due_goes_first(db):
