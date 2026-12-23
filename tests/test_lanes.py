@@ -67,8 +67,10 @@ async def test_a_better_name_gets_more(db):
 
 async def test_one_request_at_a_time_holds_across_windows(db):
     reg = Limited(gap=0, cap=1, took=0.03)
-    await asyncio.gather(*(race(db, reg, f"n{i}.com", 0.5) for i in range(4)))
-    assert reg.most == 1 and min(reg.n(f"n{i}.com") for i in range(4)) >= 2
+    await asyncio.gather(*(race(db, reg, f"n{i}.com", 2.0) for i in range(4)))
+    counts = [reg.n(f"n{i}.com") for i in range(4)]
+    # Never two at once, and equal turns. Two seconds, so a slow machine still has several turns for each name.
+    assert reg.most == 1 and min(counts) >= 3 and max(counts) - min(counts) <= 2
 
 
 async def test_free_names_take_turns_and_your_click_goes_first():
