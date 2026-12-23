@@ -16,6 +16,7 @@ from .scoring.engine import context
 
 PLACE = {"exact": "as the whole name", "start": "at the start", "end": "at the end", "middle": "in the middle"}
 FEE = 0.15  # what a marketplace usually keeps
+LEARN = 20  # sales of your own before they correct the suggestions
 
 
 def nice(v: float) -> int:
@@ -31,9 +32,32 @@ class Advisor:
         self.db, self.scores = db, scores
         self._cache: dict[str, dict | None] = {}
         self._of = None
+        self._own: tuple = ()  # (what was sold, {"sales", "need", "factor"})
+        self.offers = None  # set by the app (offers.py)
 
     def price(self, domain: str) -> dict | None:
         """{"price", "low", "high", "chance" (a year), "why"} or None with too little to go on."""
+        p, own = self._raw(domain), self.learned()
+        if not p or not own["factor"]:
+            return p
+        f = own["factor"]
+        return {**p, "price": nice(p["price"] * f), "low": nice(p["low"] * f), "high": nice(p["high"] * f),
+                "why": [*p["why"], f"your own {own['sales']} sales went for {f:.0%} of these averages, so the price is adjusted"]}
+
+    def learned(self) -> dict:
+        """What your own sales say about the suggestions. They count from LEARN sales on, and more with each one."""
+        sold = self.db.q("SELECT domain, sold_price FROM portfolio WHERE status='sold' AND sold_price > 0 ORDER BY domain")
+        key = (self.scores.sales(), tuple((r["domain"], r["sold_price"]) for r in sold))
+        if not self._own or self._own[0] != key:
+            logs = sorted(math.log(r["sold_price"] / (p["price"] * (1 - FEE))) for r in sold if (p := self._raw(r["domain"])))
+            n, factor = len(logs), None
+            if n >= LEARN:
+                mid = (logs[(n - 1) // 2] + logs[n // 2]) / 2
+                factor = round(min(4.0, max(0.25, math.exp(mid * n / (n + 10)))), 3)
+            self._own = (key, {"sales": n, "need": LEARN, "factor": factor})
+        return self._own[1]
+
+    def _raw(self, domain: str) -> dict | None:
         sales = self.scores.sales()
         if self._of is not sales:
             self._cache, self._of = {}, sales
@@ -65,6 +89,17 @@ class Advisor:
         room = math.exp(0.67 * min(spread, 1.6))  # about half of such sales fall between low and high
         return {"price": nice(p), "low": nice(p / room), "high": nice(p * room), "chance": round(I._str(c) or 0, 4), "why": why}
 
+    @staticmethod
+    def with_offer(p: dict | None, offer: float | None) -> dict | None:
+        """A real offer is a floor: the first one is rarely the most someone would pay."""
+        if not offer:
+            return p
+        why = [f"someone offered ${offer:,.0f}, and a first offer usually leaves room"]
+        low, mid, high = nice(offer), nice(offer * 1.5), nice(offer * 2.5)
+        if not p:
+            return {"price": mid, "low": low, "high": high, "chance": None, "why": why}
+        return {**p, "price": max(p["price"], mid), "low": max(p["low"], low), "high": max(p["high"], high), "why": why + p["why"]}
+
     def renew(self, r: dict, price: dict | None) -> dict | None:
         """Is another year worth its cost? {"do": keep|think|drop, "why"}."""
         if r.get("status") != "owned":
@@ -75,7 +110,8 @@ class Advisor:
             return {"do": "keep", "why": f"someone offered ${offer:,.0f}: that pays for {offer / cost:,.0f} years"}
         since = parse_dt(r.get("registered_at"))
         years = (utcnow() - since).days / 365 if since else 0
-        if price:
+        asked = r.get("asked") or 0
+        if price and price["chance"] is not None:
             worth = price["price"] * (1 - FEE) * price["chance"]
             why = (f"about a {price['chance']:.1%} chance a year to sell near ${price['price']:,}: worth ${worth:,.0f} a year "
                    f"after fees, against ${cost:,.0f} to renew")
@@ -86,20 +122,25 @@ class Advisor:
             do = "keep" if score >= 85 else "think" if score >= 50 else "drop"
         else:
             return None
-        if do == "drop" and score >= 85:
+        if do == "drop" and asked:
+            do, why = "think", why + f". But {asked} {'person' if asked == 1 else 'people'} asked about it"
+        elif do == "drop" and score >= 85:
             do, why = "think", why + f". But it scores {score}"
-        elif do == "keep" and years >= 4 and not offer:
+        elif do == "keep" and years >= 4 and not asked and not offer:
             do, why = "think", why + f". But you have had it {years:.0f} years without an offer"
         return {"do": do, "why": why, "cost": round(cost, 2)}
 
     def add(self, rows: list[dict]) -> list[dict]:
+        asked = self.offers.by_name() if self.offers else {}
         for r in rows:
             own = r["status"] == "owned"
-            r["suggest"] = self.price(r["domain"]) if own else None
+            r.update(asked.get(r["domain"]) or {"offer": None, "asked": 0})
+            r["suggest"] = self.with_offer(self.price(r["domain"]), r["offer"]) if own else None
             r["advice"] = self.renew(r, r["suggest"]) if own else None
         return rows
 
     def line(self, r: dict) -> str:
         """A few words for the reminder message."""
-        a = self.renew(r, self.price(r["domain"]))
+        r = {**r, **((self.offers.by_name() if self.offers else {}).get(r["domain"]) or {})}
+        a = self.renew(r, self.with_offer(self.price(r["domain"]), r.get("offer")))
         return {"keep": ": worth renewing", "think": ": your call", "drop": ": probably not worth renewing"}[a["do"]] if a else ""

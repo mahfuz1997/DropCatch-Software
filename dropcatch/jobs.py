@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from .choice import pick, pick_all
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
+from .lanes import FREE, YOURS, Lane
 from .lifecycle import Stage
 from .money import BLOCKED, Spending
 from .names import clean, normalize
@@ -22,6 +23,19 @@ from .registrars.base import RATE_LIMITED, TAKEN, TIMEOUT
 from .scoring.service import ScoreService
 
 log = logging.getLogger("dropcatch.jobs")
+
+
+def known_scores(db: DB, domains: list[str]) -> dict[str, float]:
+    """Scores already in the database: they decide who goes first when names share an account's limit."""
+    out: dict[str, float] = {}
+    for i in range(0, len(domains), 400):
+        part = domains[i:i + 400]
+        marks = ",".join("?" * len(part))
+        for r in db.q(f"SELECT domain, score FROM domain_scores WHERE domain IN ({marks}) UNION ALL "
+                      f"SELECT domain, score FROM watches WHERE domain IN ({marks})", (*part, *part)):
+            if r["score"] is not None:
+                out[r["domain"]] = r["score"]
+    return out
 
 
 # --------------------------------------------------------------------------- manual race
@@ -47,7 +61,7 @@ class RaceService:
                         "VALUES (?,?,?,?, 'running', ?, ?)",
                         (json.dumps(domains), json.dumps(registrars), int(interval_ms), max_seconds, now_iso(), coupon))
         racer = Racer(self.db, "race", rid, domains, regs, int(interval_ms),
-                      utcnow() + timedelta(seconds=max_seconds), coupon=coupon)
+                      utcnow() + timedelta(seconds=max_seconds), coupon=coupon, scores=known_scores(self.db, domains))
         self.racers[rid] = racer
         asyncio.create_task(self._run(rid, racer))
         return rid
@@ -137,12 +151,15 @@ class Scheduler:
             score = self.score_of(row["domain"]) if self.db.setting("boost")["enabled"] else None
             regs = pick_all(self.db, self.pool, row["registrar"], row["domain"], score)
             racer = Racer(self.db, "schedule", sid, [row["domain"]], regs, row["interval_ms"], parse_dt(row["end_at"]),
-                          on_result=on_result, coupon=row.get("coupon"), expect=self.expect(row),
+                          on_result=on_result, coupon=row.get("coupon"), expect=(expect := self.expect(row)),
+                          scores=known_scores(self.db, [row["domain"]]),
                           fast_ms=int(self.db.setting("droptimes")["fast_ms"] or 200))
         except KeyError as e:
             self.db.update("schedules", sid, status="missed", last_response=str(e))
             return
         self.racers[sid] = racer
+        if expect:  # kept to compare with what really happened (results.py)
+            self.db.update("schedules", sid, expected_at=expect["at"].isoformat())
         try:
             caught = await racer.run()
         finally:
@@ -369,8 +386,16 @@ class Watcher:
                 self.db.update("watches", wid, status="available", note=msg)
                 return {"ok": False, "message": msg, "next": True}
         self.db.update("watches", wid, status="registering")
+        lane = Lane.of(reg)  # windows use the same account: wait for a turn inside its limit
+        if not await lane.turn(w["domain"], YOURS if manual else FREE):
+            msg = f"{reg.label} is busy with other names; trying again"
+            self.db.update("watches", wid, status="available", note=msg)
+            return {"ok": False, "message": msg, "next": True}
         t = time.monotonic()
-        res = await spending.buy(w["domain"], reg, w.get("coupon"), manual, "watch")
+        try:
+            res = await spending.buy(w["domain"], reg, w.get("coupon"), manual, "watch")
+        finally:
+            lane.release(w["domain"])
         if res.error_code == BLOCKED:
             return await self._held(w, res.message)
         self.db.log_attempt("watch", wid, w["domain"], reg.key, res.status, res.error_code, res.http_status,

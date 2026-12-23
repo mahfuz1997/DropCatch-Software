@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS backorders (
 -- Where .com and .net names stand in their day's deletion run, and how fast each run went (droptimes.py).
 CREATE TABLE IF NOT EXISTS drop_places (domain TEXT PRIMARY KEY, day TEXT NOT NULL, place INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS drop_pace (day TEXT PRIMARY KEY, pace REAL, names INTEGER, at TEXT);
+-- People who asked about names you own (offers.py).
+CREATE TABLE IF NOT EXISTS offers (
+    id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, who TEXT, contact TEXT, amount REAL, reply REAL,
+    status TEXT NOT NULL DEFAULT 'open',          -- open|answered|accepted|declined|gone
+    notes TEXT);
+CREATE INDEX IF NOT EXISTS offers_domain ON offers(domain);
 CREATE TABLE IF NOT EXISTS trademarks (domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, level TEXT NOT NULL, marks TEXT);
 
 CREATE TABLE IF NOT EXISTS lookups (
@@ -129,7 +135,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
-               "update": True, "backorder": True},
+               "update": True, "backorder": True, "plan": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "droptimes": {"focus": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
     "boost": {"enabled": False, "min_score": 95, "accounts": 3},  # the best names through several accounts at once
@@ -137,6 +143,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_month": 1000,
                  "usual_price": 12, "backorders": True, "backorder_price": 20},
     "portfolio_started": False,
+    "plan_state": {},
+    "speed_state": {},
     "backup": {"enabled": True, "keep": 14, "folder": ""},
     "backup_state": {},
     "trademarks": {"client_id": "", "client_secret": "", "block": True},
@@ -191,7 +199,9 @@ class DB:
     ADDED_COLUMNS = [("races", "coupon", "TEXT"), ("schedules", "coupon", "TEXT"), ("watches", "coupon", "TEXT"),
                      ("watches", "min_score", "REAL"), ("watches", "score", "INTEGER"),
                      ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT"),
-                     ("attempts", "ms", "INTEGER"), ("portfolio", "floor", "REAL")]
+                     ("attempts", "ms", "INTEGER"), ("portfolio", "floor", "REAL"),
+                     ("schedules", "expected_at", "TEXT"), ("outcomes", "expected_at", "TEXT"), ("outcomes", "next_ask", "REAL"),
+                     ("outcomes", "why", "TEXT")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:

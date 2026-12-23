@@ -34,8 +34,12 @@ from ..advice import Advisor
 from ..clock import Clock
 from ..droptimes import DropTimes
 from ..telegram_bot import TelegramBot
+from ..lanes import Lane
 from ..money import Portfolio, Spending
+from ..offers import Offers
+from ..plan import Planner
 from ..results import Results
+from ..speed import Speed
 from ..trademark import Trademarks
 from ..updates import Updater
 from ..feeds import FeedService
@@ -50,7 +54,7 @@ log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
-PRIVATE = ("backup_state", "server", "link_key")  # settings with their own routes
+PRIVATE = ("backup_state", "plan_state", "speed_state", "server", "link_key")  # settings with their own routes
 
 
 class Services:
@@ -82,6 +86,11 @@ class Services:
         self.times = self.scheduler.times = self.drops.times = DropTimes(db, self.rdap)
         self.times.busy = lambda: self.drops.running or self.drops.due()
         self.advisor = self.portfolio.advisor = Advisor(db, self.scores)
+        self.offers = self.advisor.offers = Offers(db)
+        racing = lambda: bool(self.races.racers or self.scheduler.racers)  # noqa: E731
+        self.speed = Speed(db, busy=racing)
+        self.plan = Planner(db, self.scores, self.notifier, self.advisor, self.times, self.trademarks,
+                            busy=lambda: self.drops.running or self.drops.due())
         self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
         self.tasks: list[asyncio.Task] = []
 
@@ -95,7 +104,7 @@ class Services:
                                                          self.drops, self.closeouts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server, self.times, self.bot)]
+                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan)]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -226,6 +235,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             "clock": svc.clock.status(),
             "telegram": svc.bot.state(),
             "spending": {**svc.spending.config(), **{k: v for k, v in svc.spending.totals().items() if k != "orders"}},
+            "offers": c("SELECT COUNT(*) n FROM offers WHERE status='open'"),
             "renewals": c("SELECT COUNT(*) n FROM portfolio WHERE status='owned' AND expires <= ?",
                           ((utcnow() + timedelta(days=30)).isoformat(),)),
             "backorders": c("SELECT COUNT(*) n FROM backorders WHERE status='caught'"),
@@ -364,6 +374,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             r["expect"] = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in x.items()} \
                 if r["status"] not in ("caught", "missed") and (x := svc.scheduler.expect(r)) else None
             r["accounts"] = [g.key for g in racer.registrars] if racer else []
+            r["sharing"] = max((Lane.of(g).names() for g in racer.registrars if Lane.limited(g)), default=0) if racer else 0
         return rows
 
     @app.post("/api/schedules")
@@ -630,7 +641,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/portfolio")
     def portfolio_get():
         rows = svc.advisor.add(svc.portfolio.rows())
-        return _fast_json({"rows": rows, "summary": svc.portfolio.summary(rows)})
+        return _fast_json({"rows": rows, "summary": svc.portfolio.summary(rows), "learned": svc.advisor.learned()})
 
     @app.post("/api/portfolio")
     def portfolio_add(body: dict = Body(...)):
@@ -669,6 +680,59 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/results")
     def results_get(days: int = 90):
         return {**svc.results.report(max(1, min(days, 3650))), "drop_times": svc.times.state()}
+
+    # ------------------------------------------------------------------ day plan, offers, speed
+    @app.get("/api/plan")
+    def plan_get():
+        return _fast_json(svc.plan.report())
+
+    @app.get("/api/offers")
+    def offers_get():
+        return {"rows": svc.offers.rows(), "summary": svc.offers.summary()}
+
+    @app.post("/api/offers")
+    def offers_add(body: dict = Body(...)):
+        try:
+            return {"id": svc.offers.add(body)}
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+
+    @app.patch("/api/offers/{oid}")
+    def offers_edit(oid: int, body: dict = Body(...)):
+        try:
+            svc.offers.edit(oid, body)
+        except KeyError as e:
+            raise HTTPException(404, "no such offer") from e
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+        return {"ok": True}
+
+    @app.delete("/api/offers/{oid}")
+    def offers_del(oid: int):
+        db.x("DELETE FROM offers WHERE id=?", (oid,))
+        return {"ok": True}
+
+    @app.get("/api/speed")
+    def speed_get():
+        return {**svc.speed.compare((svc.server.last or {}).get("speed") if svc.server.linked() else None),
+                "linked": svc.server.linked()}
+
+    @app.post("/api/speed")
+    async def speed_run():
+        async def there():
+            if svc.server.linked():
+                try:
+                    await svc.server.call("POST", "speed")
+                    await svc.server.refresh()
+                except (ConnectionError, PermissionError, ValueError) as e:
+                    return str(e)
+            return ""
+        _, problem = await asyncio.gather(svc.speed.run(), there())
+        return {**speed_get(), "problem": problem}
+
+    @app.post("/api/link/speed")
+    async def link_speed():
+        return await svc.speed.run()
 
     @app.post("/api/clock")
     async def clock_check():

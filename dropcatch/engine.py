@@ -6,11 +6,13 @@ import asyncio
 import json
 import logging
 import time
+from functools import partial
 from datetime import datetime
 from typing import Awaitable, Callable
 
 from .clock import utcnow
 from .db import DB
+from .lanes import DROP, SENT, SKIP, WAIT, Lane
 from .money import BLOCKED, Spending
 from .registrars import REGISTRARS, Registrar, RegisterResult
 from .registrars.base import ERROR
@@ -67,7 +69,7 @@ class Racer:
     the pool. A domain stops being raced the moment any registrar catches it. Requests to a
     registrar that already has `max_in_flight` requests outstanding are skipped for that tick,
     so a slow API can't pile up thousands of open requests. A registrar with a published limit
-    (`min_gap`) isn't asked faster than that: a refused request would only use up the allowance.
+    shares it between every window and race (lanes.py): a refused request would only use up the allowance.
 
     With several registrars, a name one of them has an accepted order for isn't sent to the others until that order
     is settled, so two accounts can't both be charged for it. `expect` (droptimes.py) says when the name should drop:
@@ -76,7 +78,7 @@ class Racer:
     def __init__(self, db: DB, kind: str, ref_id: int | None, domains: list[str],
                  registrars: list[Registrar], interval_ms: int, until: datetime,
                  max_in_flight: int = 4, on_result: ResultHook | None = None, coupon: str | None = None,
-                 expect: dict | None = None, fast_ms: int = 200):
+                 expect: dict | None = None, fast_ms: int = 200, scores: dict[str, float] | None = None):
         self.db, self.kind, self.ref_id = db, kind, ref_id
         self.pending = list(dict.fromkeys(d.lower().strip() for d in domains if d.strip()))
         self.registrars = registrars
@@ -84,6 +86,7 @@ class Racer:
         self.until = until
         self.expect, self.fast = expect, min(self.interval, max(fast_ms, 20) / 1000)
         self.max_in_flight = max_in_flight
+        self.scores = scores or {}
         self.on_result = on_result
         self.coupon = coupon or None  # None: each account's default coupon
         self.spending = Spending.of(db)
@@ -93,7 +96,6 @@ class Racer:
         self._in_flight = {r.key: 0 for r in registrars}
         self._cap = {r.key: min(max_in_flight, r.max_in_flight or max_in_flight) for r in registrars}
         self._next = {r.key: 0 for r in registrars}       # whose turn it is, so no name starves
-        self._last = {r.key: 0.0 for r in registrars}
         self._tasks: set[asyncio.Task] = set()
 
     def stop(self) -> None:
@@ -120,6 +122,44 @@ class Racer:
         finally:
             self.spending.release(domain, reg)
             self._in_flight[reg.key] -= 1
+            if Lane.limited(reg):
+                Lane.of(reg).release(domain)
+
+    def weight(self, domain: str, now: datetime | None = None) -> float:
+        """How much this name needs the account's next request, against the names of other windows."""
+        w = ((self.scores.get(domain) or 70) / 70) ** 2
+        if not self.expect:
+            return 2 * w
+        now, x = now or utcnow(), self.expect
+        if now < x["from"]:
+            return 0.2 * w  # it can't be free yet
+        if now > x["to"]:
+            return 2 * w
+        room = max((x["to"] - x["at"]).total_seconds(), 1)
+        return 8 * w * (2 - min(1, abs((now - x["at"]).total_seconds()) / room))
+
+    def _turn(self, domain: str, reg: Registrar) -> str:
+        """The lane offers this name a request."""
+        following = getattr(reg, "following", {})
+        if self.stopped or domain not in self.pending or utcnow() >= self.until \
+                or any(domain in getattr(r, "following", {}) for r in self.registrars):
+            return DROP
+        if self._in_flight[reg.key] - sum(d in following for d in self.pending) >= self._cap[reg.key]:
+            return SKIP
+        if self.spending.why_not(domain, reg):
+            if self.spending.why_not(domain, reg, waiting=False):
+                self._hold(domain, reg)
+                return DROP
+            return WAIT
+        self._send(domain, reg)
+        return SENT
+
+    def _send(self, domain: str, reg: Registrar) -> None:
+        self.spending.hold(domain, reg)
+        self._in_flight[reg.key] += 1
+        t = asyncio.create_task(self._fire(domain, reg))
+        self._tasks.add(t)
+        t.add_done_callback(self._tasks.discard)
 
     def _hold(self, domain: str, reg: Registrar) -> None:
         """Held back by your limits or the stop button: say so once, and go on as soon as they allow it."""
@@ -133,8 +173,12 @@ class Racer:
     def _tick(self, reg: Registrar) -> None:
         """Send this registrar the names whose turn it is, inside its limits. Orders it has accepted and
         is still processing don't hold a slot and aren't sent again."""
-        names, now = list(self.pending), time.monotonic()
-        gap = getattr(reg, "min_gap", 0.0)
+        names = list(self.pending)
+        if Lane.limited(reg):
+            lane, now = Lane.of(reg), utcnow()
+            for d in names:
+                lane.claim(self, d, self.weight(d, now), partial(self._turn, d, reg))
+            return lane.pump()
         following = getattr(reg, "following", {})
         waiting = sum(d in following for d in names)
         start = self._next[reg.key] % len(names) if names else 0
@@ -142,7 +186,7 @@ class Racer:
             domain = names[(start + i) % len(names)]
             if domain in following or any(domain in getattr(r, "following", {}) for r in self.registrars):
                 continue
-            if self._in_flight[reg.key] - waiting >= self._cap[reg.key] or now - self._last[reg.key] < gap:
+            if self._in_flight[reg.key] - waiting >= self._cap[reg.key]:
                 self._next[reg.key] = (start + i) % len(names)
                 return
             if self.spending.why_not(domain, reg):
@@ -151,12 +195,7 @@ class Racer:
                     continue
                 self._next[reg.key] = (start + i) % len(names)  # only waiting for a place in your limits: it's next,
                 return                                          # so names already being asked for can't keep it out
-            self.spending.hold(domain, reg)
-            self._last[reg.key] = now
-            self._in_flight[reg.key] += 1
-            t = asyncio.create_task(self._fire(domain, reg))
-            self._tasks.add(t)
-            t.add_done_callback(self._tasks.discard)
+            self._send(domain, reg)
 
     def pause(self, now: datetime | None = None) -> float:
         """Seconds until the next round: shortest around the expected drop, longest before it."""
@@ -172,6 +211,8 @@ class Racer:
             for reg in self.registrars:
                 self._tick(reg)
             await asyncio.sleep(self.pause())
+        for reg in self.registrars:
+            Lane.of(reg).forget(self)
         if self._tasks:
             await asyncio.wait(set(self._tasks), timeout=100)  # long enough for an open order to finish
         return self.caught

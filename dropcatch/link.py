@@ -55,7 +55,7 @@ def server_state(svc, version: str) -> dict:
                         "domain LIMIT 2000"),
         "schedules": db.q("SELECT id, domain, start_at, end_at, status, registrar, last_response FROM schedules "
                           "WHERE status NOT IN ('missed') ORDER BY start_at DESC LIMIT 200"),
-        "races": races,
+        "races": races, "speed": svc.speed.state(),
         "purchases": db.q("SELECT id, domain, at, registrar, cost, estimated FROM purchases ORDER BY id DESC LIMIT 200"),
     }
 

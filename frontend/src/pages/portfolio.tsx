@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, HandCoins, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { BriefcaseBusiness, HandCoins, MessageSquareText, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
@@ -16,14 +16,14 @@ const usd = (v: number | null | undefined) => (v === null || v === undefined ? "
 const ADVICE: Record<string, [string, string, number]> = { drop: ["Let go", "text-bad", 0], think: ["Unsure", "text-warn", 1], keep: ["Renew", "text-ok", 2] };
 /** The figures a suggested price rests on. */
 function Why({ s }: { s: any }) {
-  return <span className="block space-y-1"><b className="block font-semibold">Suggested: {usd(s.price)}, usually {usd(s.low)} to {usd(s.high)}</b>{s.why.map((w: string) => <span key={w} className="block">{w}</span>)}<span className="block opacity-70">Averages of all reported sales with these words, from NameBio.com</span></span>;
+  return <span className="block space-y-1"><b className="block font-semibold">Suggested: {usd(s.price)}, usually {usd(s.low)} to {usd(s.high)}</b>{s.why.map((w: string) => <span key={w} className="block">{w}</span>)}<span className="block opacity-70">Averages of all reported sales, from NameBio.com</span></span>;
 }
 export default function Portfolio() {
   const { data } = useData("/api/portfolio", 10_000), { data: sum } = useSummary(), rows: any[] = data?.rows ?? [], s = data?.summary, label = useLabels();
   const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false);
   const c = (k: string) => rows.filter((r) => r.status === k).length, shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
   const hide = f.st === "owned" ? ["status", "profit"] : f.st ? ["status", "advice"] : [], cols: Col[] = ([
-    { id: "domain", head: "Domain", w: "minmax(210px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}</DomainName> },
+    { id: "domain", head: "Domain", w: "minmax(210px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.asked > 0 && <Tip text={`${r.asked} ${r.asked === 1 ? "person" : "people"} asked about it${r.offer ? `, best offer ${usd(r.offer)}` : ""}`}><span className="ml-2 inline-flex align-middle text-info" aria-label={r.offer ? `Offer ${usd(r.offer)}` : "Someone asked"}><MessageSquareText className="size-4" /></span></Tip>}{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}</DomainName> },
     { id: "score", head: "Score", w: "76px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
     { id: "status", head: "Status", w: "104px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "registrar", head: "Registrar", w: "132px", sort: (r) => r.registrar, cell: (r) => <span className="truncate text-ink-2">{r.registrar ? label(r.registrar) : "–"}</span> },
@@ -43,6 +43,7 @@ export default function Portfolio() {
       <PageHead title="Portfolio" sub="Every name DropCatch registers is added here. You're reminded 30, 7 and 1 day before each one expires."><Button onClick={() => setSelling(true)}><HandCoins className="size-4" />Sell names</Button><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button>{sum && !sum.spending.stopped && <Button variant="danger" onClick={() => stopBuying(true)}>Stop all buying</Button>}</PageHead>
       <Stats loading={!data} loud="Profit so far" items={[{ label: "Owned", value: s?.owned ?? 0 }, { label: "Paid for them", value: usd(s?.invested) }, { label: "Asking in total", value: usd(s?.asking) }, { label: "Sold", value: s?.sold ?? 0 }, { label: "Profit so far", value: usd(s?.profit), tip: "Sales, less what sold and let-go names cost" }, { label: "Due in 30 days", value: s?.due ?? 0, tone: "warn", tip: s?.due_cost ? `About ${usd(s.due_cost)} to renew them all` : "" }]} />
       <Section title="Spending"><Meters /></Section>
+      {data?.learned.sales > 0 && <p className="px-1 text-ink-3">{data.learned.factor ? `Suggested prices are adjusted to ${Math.round(data.learned.factor * 100)}% from your own ${data.learned.sales} sales.` : `${data.learned.sales} of ${data.learned.need} sales recorded. From ${data.learned.need} on, your own prices correct the suggestions.`}</p>}
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["owned", "Owned", c("owned")], ["sold", "Sold", c("sold")], ["gone", "Let go", c("gone")], ["", "All", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} /><span className="ml-auto"><CsvButton onClick={() => csvOf("portfolio.csv", ["domain", "status", "registrar", "registered_at", "expires", "cost", "renewals", "renewal", "asking", "sold_price", "sold_at", "profit", "score", "notes"], shown)} /></span></div>
         <DataTable loading={!data} id="portfolio" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={BriefcaseBusiness} title={rows.length ? "No names match" : "No names yet"} action={!rows.length && <Button onClick={() => setAdding(true)}>Add names you own</Button>}>{rows.length ? "" : "Names appear here when DropCatch registers them. You can also add the ones you already have."}</Empty>} />

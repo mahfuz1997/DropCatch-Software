@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, ClipboardList, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -26,6 +26,7 @@ const NAV: [string, Item[]][] = [
     { to: "/geo", label: "City + service", icon: MapPin },
     { to: "/words", label: "Dictionary words", icon: BookOpenText }]],
   ["Catch them", [
+    { to: "/plan", label: "Day plan", icon: ClipboardList },
     { to: "/watch", label: "Auto-register", icon: ShieldCheck, badge: (s) => s.watches.available + s.watches.registering },
     { to: "/schedule", label: "Scheduled windows", icon: CalendarClock, badge: (s) => s.schedules.running + s.schedules.armed + s.schedules.queued, live: (s) => s.schedules.running > 0 },
     { to: "/race", label: "Manual race", icon: Zap, live: (s) => s.races_running > 0 },
@@ -37,6 +38,7 @@ const NAV: [string, Item[]][] = [
     { to: "/prices", label: "Price alerts", icon: BellRing, badge: (s) => s.alerts_24h }]],
   ["Your names", [
     { to: "/portfolio", label: "Portfolio", icon: BriefcaseBusiness, badge: (s) => s.renewals },
+    { to: "/offers", label: "Offers", icon: MessageSquareText, badge: (s) => s.offers },
     { to: "/results", label: "Results", icon: Trophy }]],
   ["Setup", [
     { to: "/accounts", label: "Registrar accounts", icon: KeyRound },

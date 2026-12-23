@@ -10,8 +10,8 @@ import { DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { Found, NumFilter, useNames } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 
-type Service = { key: string; label: string; link: string };
-const again = () => refresh("/api/backorders", "/api/summary");
+export type Service = { key: string; label: string; link: string };
+const again = () => refresh("/api/backorders", "/api/plan", "/api/summary");
 const track = async (names: string[], s: Service) => { await api("/api/backorders", { method: "POST", body: { domains: names, service: s.key } }); await again(); toast.success(`${names.length === 1 ? names[0] : `${names.length} names`} tracked at ${s.label}`, { description: "After the drop, DropCatch looks up who got it." }); };
 /** Orders for real, through your Dynadot account. */
 const place = async (names: string[]) => {
@@ -22,9 +22,9 @@ const place = async (names: string[]) => {
   if (bad.length < placed.length) toast.success(`Dynadot accepted ${placed.length - bad.length} of ${placed.length}`);
   if (bad.length) toast.error(`${bad[0].domain} was not accepted`, { description: bad[0].message + (bad.length > 1 ? ` (and ${bad.length - 1} more)` : "") });
 };
-function Order({ name, services, api: ready }: { name: string; services: Service[]; api: boolean }) {
+export function Order({ name, services, api: ready, variant = "primary" }: { name: string; services: Service[]; api: boolean; variant?: "primary" | "plain" }) {
   return (
-    <Popover align="end" className="w-92" trigger={<Button size="sm" variant="primary">Backorder</Button>}>
+    <Popover align="end" className="w-92" trigger={<Button size="sm" variant={variant}>Backorder</Button>}>
       <p className="text-ink-2">Open a service, order the name there, then press Ordered. Ordering at several raises your chances. Check there what each one charges, and when.</p>
       <div className="mt-3 divide-y divide-line">{services.map((s) => (
         <div key={s.key} className="flex items-center gap-2 py-2.5"><b className="min-w-0 flex-1 truncate font-medium">{s.label}</b>

@@ -73,6 +73,7 @@ export const STATUS: Record<string, [string, Tone]> = {
   alert: ["Alert", "bad"], falling: ["Falling", "bad"], lost: ["Lost", "bad"], missed: ["Missed", "bad"], error: ["Error", "bad"], timeout: ["Timeout", "bad"],
   bo_placed: ["Waiting", "info"], bo_caught: ["Caught by service", "warn"], bo_won: ["Won", "ok"], bo_lost: ["Lost", "bad"], bo_free: ["Still free", "info"], bo_cancelled: ["Cancelled", "neutral"],
   owned: ["Owned", "ok"], sold: ["Sold", "accent"], gone: ["Let go", "neutral"], free: ["Still free", "info"], kept: ["Renewed by owner", "neutral"], ours: ["Yours", "ok"], checking: ["Checking", "neutral"],
+  offer_open: ["Needs an answer", "warn"], offer_answered: ["You answered", "info"], offer_accepted: ["Accepted", "ok"], offer_declined: ["Declined", "neutral"], offer_gone: ["Went quiet", "neutral"],
   active: ["Taken", "neutral"], taken: ["Taken", "neutral"], queued: ["Queued", "neutral"], paused: ["Paused", "neutral"], "not checked": ["Not checked", "neutral"],
 };
 export const statusOf = (s?: string | null): [string, Tone] => {

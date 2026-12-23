@@ -12,7 +12,7 @@ import { SpendingFields } from "@/ui/spending";
 import { UpdateStatus } from "@/ui/update";
 
 const CONTACT = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone", "+1.5555550100"], ["address1", "Address"], ["address2", "Address, second line"], ["city", "City"], ["state", "State or province"], ["postal_code", "Postal code"], ["country", "Country", "2 letters, such as US"]];
-const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["backorder", "A backordered name dropped"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"]];
+const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["backorder", "A backordered name dropped"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["plan", "The best names dropping today, each morning"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"]];
 const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "droptimes", "boost", "backup", "trademarks"];
 export default function SettingsPage() {
   const { data } = useData("/api/settings"), [gen, setGen] = useState(0);

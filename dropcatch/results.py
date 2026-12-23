@@ -19,6 +19,9 @@ from .scoring import lexicon as L
 
 log = logging.getLogger("dropcatch.results")
 
+LATE, REFUSED, SLOW, BEATEN = "late", "refused", "slow", "beaten"
+SLOW_AFTER = 2.0       # seconds; the registry's own times are whole seconds
+
 BANDS = ((95, 101), (90, 95), (85, 90), (80, 85), (0, 80))
 PER_BAND = 30          # names a day recorded from each score band
 SOON = timedelta(hours=1)
@@ -89,6 +92,23 @@ class Results:
             "AND COALESCE(error_code, '') != 'LIMIT' ORDER BY id LIMIT 1", (domain,))]
         return round((sent[0] - created).total_seconds(), 2) if sent else None
 
+    def _why(self, domain: str, created: datetime, gap: float | None) -> tuple[str | None, float | None]:
+        """Why a name got away, and how many seconds after the drop our next request was sent."""
+        if gap is None:
+            return None, None
+        if gap > 1:  # within the second counts as in time: the registry doesn't say more
+            return LATE, gap
+        near = self.db.q("SELECT at, ms, status FROM attempts WHERE domain=? AND at BETWEEN ? AND ? AND registrar NOT IN "
+                         "('dryrun', '-') AND COALESCE(error_code, '') != 'LIMIT' ORDER BY id",
+                         (domain, (created - timedelta(seconds=3)).isoformat(), (created + timedelta(minutes=2)).isoformat()))
+        sent = [((parse_dt(r["at"]) - timedelta(milliseconds=r["ms"] or 0) - created).total_seconds(), r["status"]) for r in near]
+        after = [s for s, _ in sent if s >= 0]
+        first = round(min(after), 2) if after else None
+        close = [st for s, st in sent if -1 <= s <= 5]
+        if close and sum(st in ("rate_limited", "error", "timeout") for st in close) * 2 > len(close):
+            return REFUSED, first
+        return (SLOW if first is None or first > SLOW_AFTER else BEATEN), first
+
     async def look(self, row: dict) -> None:
         now, checks = utcnow(), row["checks"] + 1
         new: dict = {"checked_at": now_iso(), "checks": checks, "check_at": None}
@@ -109,6 +129,11 @@ class Results:
                        for_sale=int(any(p in ns for p in FOR_SALE_NS)))
             if row["reason"] == "lost":
                 new["gap"] = self._gap(row["domain"], st.registered)
+                new["why"], new["next_ask"] = self._why(row["domain"], st.registered, new["gap"])
+                plan = self.db.one("SELECT expected_at FROM schedules WHERE domain=? AND expected_at IS NOT NULL "
+                                   "ORDER BY id DESC LIMIT 1", (row["domain"],))
+                if plan and (st.registered.hour, st.registered.minute, st.registered.second) != (0, 0, 0):
+                    new["expected_at"] = plan["expected_at"]
         elif st.registered:
             new["result"] = "kept"  # the owner renewed it after all
         if row["reason"] == "lost" and checks == 1:  # once more in three weeks: is it for sale?
@@ -194,8 +219,38 @@ class Results:
                 else f"Your minimum of {minimum:g} is at the bottom of what has been checked."}
 
     def losses(self, limit: int = 200) -> list[dict]:
-        return self.db.q("SELECT domain, score, tries, result, registered_at, registrar, for_sale, gap, added_at, checked_at "
+        return self.db.q("SELECT domain, score, tries, result, registered_at, registrar, for_sale, gap, why, next_ask, expected_at, "
+                         "added_at, checked_at "
                          "FROM outcomes WHERE reason='lost' ORDER BY added_at DESC LIMIT ?", (limit,))
+
+    def accuracy(self, days: int = 90) -> dict:
+        """How far the expected drop times were from the real ones, on names you lost and names you caught."""
+        since = (utcnow() - timedelta(days=days)).isoformat()
+        pairs = [(r["e"], r["r"]) for r in self.db.q(
+            "SELECT expected_at e, registered_at r FROM outcomes WHERE expected_at IS NOT NULL AND result='taken' AND "
+            "registered_at > ? UNION ALL SELECT s.expected_at, a.at FROM schedules s JOIN attempts a ON a.kind='schedule' AND "
+            "a.ref_id=s.id AND a.status='caught' AND a.registrar != 'dryrun' WHERE s.expected_at IS NOT NULL AND a.at > ?",
+            (since, since))]
+        off = [(parse_dt(r) - parse_dt(e)).total_seconds() for e, r in pairs]
+        off = [o for o in off if abs(o) < 7200]  # hours apart: someone registered it long after it dropped
+        far = sorted(abs(o) for o in off)
+        return {"names": len(far), "median": round(far[len(far) // 2], 1) if far else None,
+                "worst": round(far[-1], 1) if far else None, "lean": round(sorted(off)[len(off) // 2], 1) if off else None}
+
+    def causes(self, lost: list[dict]) -> dict:
+        """How many names were lost for each reason, and what would help most."""
+        n = {k: sum(r["why"] == k for r in lost) for k in (LATE, REFUSED, SLOW, BEATEN)}
+        total = sum(n.values())
+        if total < 5:
+            return {"counts": n, "text": ""}
+        top = max(n, key=lambda k: n[k])
+        text = {
+            LATE: "Most got away before your first request. Start windows earlier, or watch names sooner.",
+            REFUSED: "Most were lost while the registrar refused your requests. Check the account under Registrar accounts.",
+            SLOW: "Most got away between two of your requests. Race fewer names per account, or use several accounts at once.",
+            BEATEN: "Your requests were on time and someone faster won. A closer server or a backorder helps here; asking more often doesn't.",
+        }[top]
+        return {"counts": n, "top": top, "text": text}
 
     def report(self, days: int = 90) -> dict:
         bands = self.bands()
@@ -203,6 +258,6 @@ class Results:
         lost = self.losses()
         gaps = [r["gap"] for r in lost if r["gap"] is not None]
         return {"days": days, "registrars": self.registrars(days), "best": Choice.of(self.db).table(), "losses": lost, "bands": bands, "minimum": minimum,
-                "advice": self.advice(bands, minimum),
+                "advice": self.advice(bands, minimum), "accuracy": self.accuracy(days), "causes": self.causes(lost),
                 "late": sum(g > 0 for g in gaps), "in_time": sum(g <= 0 for g in gaps),
                 "median_gap": sorted(gaps)[len(gaps) // 2] if gaps else None}
