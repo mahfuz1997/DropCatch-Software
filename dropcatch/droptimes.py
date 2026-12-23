@@ -131,6 +131,22 @@ class DropTimes:
         self.db.x("DELETE FROM drop_places WHERE day < ?", ((utcnow() - timedelta(days=30)).date().isoformat(),))
         return len(found)
 
+    # ---------------------------------------------------------------- exact moments from the drop lists
+    def note(self, at: dict[str, str], keep: set[str]) -> int:
+        """Remember when names of other extensions drop: those on your list and those you race for."""
+        mine = {r["domain"] for r in self.db.q("SELECT domain FROM watches UNION SELECT domain FROM schedules WHERE status IN "
+                                               "('queued','armed','running','paused')")}
+        rows = [(d, t) for d, t in at.items() if d in keep or d in mine]
+        with self.db.lock:
+            self.db.conn.executemany("INSERT INTO drop_moments(domain, at) VALUES (?,?) ON CONFLICT(domain) DO UPDATE SET at=excluded.at", rows)
+        self.db.x("DELETE FROM drop_moments WHERE at < ?", ((utcnow() - timedelta(days=30)).isoformat(),))
+        return len(rows)
+
+    def exact(self, domain: str) -> datetime | None:
+        r = self.db.one("SELECT at FROM drop_moments WHERE domain=?", (domain,))
+        at = parse_dt(r["at"]) if r else None
+        return at if at and at > utcnow() - timedelta(hours=12) else None
+
     # ---------------------------------------------------------------- learning
     def pace(self) -> tuple[float, int]:
         """(seconds a name, on how many runs that rests)."""
@@ -204,6 +220,10 @@ class DropTimes:
             at = datetime.fromisoformat(r["day"]).replace(hour=RUN_HOUR, tzinfo=timezone.utc) + timedelta(seconds=after)
             room = timedelta(seconds=25 + 0.06 * after)
             how = f"number {r['place']:,} in that day's run" + (f", pace measured on {runs} run{'s' * (runs > 1)}" if runs else "")
+        elif (exact := self.exact(domain)) and start <= exact <= end:
+            # the list gives the minute
+            return {"from": exact - timedelta(seconds=30), "at": exact + timedelta(seconds=30), "to": exact + timedelta(seconds=180),
+                    "how": "by PendingDelete.net's list, to the minute"}
         else:
             times = self._times(tld)
             if len(times) < OTHER_ENOUGH:

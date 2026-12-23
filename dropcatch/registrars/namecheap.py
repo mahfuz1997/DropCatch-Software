@@ -86,6 +86,15 @@ class NamecheapRegistrar(Registrar):
         node = root.find(".//nc:DomainGetInfoResult", NS) if root is not None else None
         return None if node is None else node.get("IsOwner") == "true"
 
+    sets_ns = True
+
+    async def _nameservers(self, domain, hosts):
+        sld, tld = self.split(domain)
+        r, root = await self._call("namecheap.domains.dns.setCustom", {"SLD": sld, "TLD": tld, "Nameservers": ",".join(hosts)})
+        node = root.find(".//nc:DomainDNSSetCustomResult", NS) if root is not None else None
+        done = node is not None and str(node.get("Updated") or node.get("Update")).lower() == "true"
+        return "" if done else self._errors(r, root)[0] or "refused"
+
     async def _ready(self):
         r, root = await self._call("namecheap.users.getBalances", {})
         node = root.find(".//nc:UserGetBalancesResult", NS) if root is not None else None

@@ -130,6 +130,13 @@ CREATE TABLE IF NOT EXISTS sales_keywords (
     PRIMARY KEY(keyword, position));
 CREATE TABLE IF NOT EXISTS sales_tlds (
     tld TEXT PRIMARY KEY, n_1y REAL, avg_1y REAL, n_all REAL, retail_avg REAL, wholesale_avg REAL, data TEXT);
+CREATE TABLE IF NOT EXISTS drop_moments (domain TEXT PRIMARY KEY, at TEXT NOT NULL);  -- exact drop times from lists (droptimes.py)
+CREATE TABLE IF NOT EXISTS shortlist (domain TEXT PRIMARY KEY, added_at TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS past_use (domain TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);  -- Wayback Machine (pastuse.py)
+CREATE TABLE IF NOT EXISTS comps (                       -- sales you imported (comps.py)
+    domain TEXT NOT NULL, price REAL NOT NULL, sold_at TEXT, venue TEXT, words TEXT NOT NULL, PRIMARY KEY(domain, price));
+CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS held_alerts (id INTEGER PRIMARY KEY, at TEXT NOT NULL, event TEXT, subject TEXT, body TEXT);  -- quiet hours
 -- Place + service finder: places and service words (built-in ones are added on first use; yours are custom=1).
 CREATE TABLE IF NOT EXISTS geo_places (
     name TEXT PRIMARY KEY, kind TEXT NOT NULL, cc TEXT NOT NULL DEFAULT '', pop INTEGER NOT NULL DEFAULT 0,
@@ -151,7 +158,12 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
-               "update": True, "backorder": True, "plan": True},
+               "update": True, "backorder": True, "plan": True, "precheck": True, "weekly": True, "offer": True},
+    "quiet": {"enabled": False, "from": 23, "to": 7},  # this PC's own time; urgent alerts still come through
+    "precheck": {"enabled": True},  # half an hour before the drop (precheck.py)
+    "pace": {"learn": True},        # each account's fastest accepted pace (pace.py)
+    "blocklist": {"enabled": True, "block": True},
+    "taste": {"enabled": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "droptimes": {"focus": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
     "boost": {"enabled": False, "min_score": 95, "accounts": 3,  # the best names through several accounts at once
@@ -221,7 +233,9 @@ class DB:
                      ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT"),
                      ("attempts", "ms", "INTEGER"), ("portfolio", "floor", "REAL"),
                      ("schedules", "expected_at", "TEXT"), ("outcomes", "expected_at", "TEXT"), ("outcomes", "next_ask", "REAL"),
-                     ("outcomes", "why", "TEXT"), ("outcomes", "tlds", "INTEGER"), ("outcomes", "final_at", "TEXT")]
+                     ("outcomes", "why", "TEXT"), ("outcomes", "tlds", "INTEGER"), ("outcomes", "final_at", "TEXT"),
+                     ("portfolio", "asking_since", "TEXT"), ("portfolio", "cuts", "INTEGER"), ("portfolio", "sale_page", "TEXT"),
+                     ("portfolio", "listed", "TEXT"), ("offers", "remind_at", "TEXT"), ("offers", "answered_at", "TEXT"), ("offers", "reminded", "TEXT")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:

@@ -60,6 +60,12 @@ class NameComRegistrar(Registrar):
         r, _ = await self._send("GET", f"/domains/{domain}")
         return {200: True, 404: False}.get(r.status_code)
 
+    sets_ns = True
+
+    async def _nameservers(self, domain, hosts):
+        r, d = await self._send("POST", f"/domains/{domain}:setNameservers", json={"nameservers": hosts})
+        return "" if r.status_code == 200 else str(d.get("message") or d.get("_text") or f"HTTP {r.status_code}")
+
     async def _ready(self):
         ban = Note("warn", "Name.com's API terms prohibit drop-catching tools. Racing here risks the account; "
                    "keep it for ordinary registrations")

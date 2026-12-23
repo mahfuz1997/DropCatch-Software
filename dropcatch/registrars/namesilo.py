@@ -80,6 +80,12 @@ class NameSiloRegistrar(Registrar):
             return RegisterResult(TIMEOUT, detail, code, r.status_code)
         return self.fail(detail, code, r.status_code)
 
+    sets_ns = True
+
+    async def _nameservers(self, domain, hosts):
+        _, reply = await self._call("changeNameServers", {"domain": domain, **{f"ns{i}": h for i, h in enumerate(hosts[:13], 1)}})
+        return "" if str(reply.get("code")) in OK_CODES else str(reply.get("detail") or "refused")
+
     async def _owned(self, domain):
         _, reply = await self._call("getDomainInfo", {"domain": domain})
         return {"300": True, "200": False}.get(str(reply.get("code")))

@@ -8,7 +8,7 @@ import { api, refresh, setData, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
 import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
-import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP } from "@/ui/domain";
+import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP, rank } from "@/ui/domain";
 import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced, worthCol } from "@/ui/price";
@@ -50,7 +50,7 @@ export default function Drops() {
   };
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(186px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.note?.startsWith("Auto-register") && <Tag tone="ok">Catching</Tag>}</DomainName> },
-    { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "score", head: "Score", w: "112px", sort: rank, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "status", head: "Registry", w: "138px", sort: (r) => r.status, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : r.drop_day ? "On the registry's deletion list. Checked again on its own day" : undefined}><Status s={r.status} /></span> },

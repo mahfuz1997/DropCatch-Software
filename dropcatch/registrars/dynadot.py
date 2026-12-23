@@ -127,6 +127,17 @@ class DynadotRegistrar(Registrar):
         from ..backorders import dynadot_orders
         return dynadot_orders(d)
 
+    sets_ns, lists_sale = True, "Dynadot marketplace"
+
+    async def _nameservers(self, domain, hosts):
+        _, resp = await self._call({"command": "set_ns", "domain": domain, **{f"ns{i}": h for i, h in enumerate(hosts[:13])}})
+        return "" if self._ok(resp) else self._why(resp)
+
+    async def _list_sale(self, domain, price, floor):
+        _, resp = await self._call({"command": "set_for_sale", "domains": domain, "for_sale_type": "marketplace", "listing_type": "buy_now",
+                                    "price": f"{price:.2f}"})
+        return "" if self._ok(resp) else self._why(resp)
+
     async def _owned(self, domain):
         _, resp = await self._call({"command": "domain_info", "domain": domain})
         return True if self._ok(resp) else None

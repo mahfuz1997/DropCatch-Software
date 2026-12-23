@@ -338,7 +338,14 @@ class GeoService:
         self._index = None
 
     # ---------------------------------------------------------------- the word lists
+    _counts = None  # what lists_summary() says, until a list changes
+
     def lists_summary(self) -> dict:
+        if self._counts is None:
+            self._counts = self._summary()
+        return self._counts
+
+    def _summary(self) -> dict:
         seed(self.db)
         kinds = {r["kind"]: r["n"] for r in self.db.q(
             "SELECT kind, COUNT(*) n FROM geo_places WHERE enabled=1 GROUP BY kind")}
@@ -383,6 +390,7 @@ class GeoService:
 
     def add_places(self, text: str, kind: str = "destination", cc: str = "") -> dict:
         """One place a line: "name", or "name, kind, country code, population"."""
+        self._counts = None
         added, updated, bad = 0, 0, []
         for line in str(text).splitlines():
             parts = [p.strip() for p in line.replace("\t", ",").split(",")]
@@ -407,6 +415,7 @@ class GeoService:
         return {"added": added, "updated": updated, "bad": bad}
 
     def set_place(self, name: str, enabled: bool | None = None, common: bool | None = None) -> None:
+        self._counts = None
         if not self.db.one("SELECT name FROM geo_places WHERE name=?", (name,)):
             raise KeyError(name)
         if enabled is not None:
@@ -417,6 +426,7 @@ class GeoService:
 
     def delete_place(self, name: str) -> str:
         """Your own entries are deleted; built-in ones are switched off (an update would bring them back)."""
+        self._counts = None
         row = self.db.one("SELECT custom FROM geo_places WHERE name=?", (name,))
         if not row:
             raise KeyError(name)
@@ -439,6 +449,7 @@ class GeoService:
 
     def add_services(self, text: str, category: str = "Business & local") -> dict:
         """One service a line: "word or phrase" or "phrase, category". Phrases are stored without spaces."""
+        self._counts = None
         added, bad = 0, []
         cats = set(G.SERVICES) | {r["category"] for r in self.db.q("SELECT DISTINCT category FROM geo_services")}
         for line in str(text).replace(";", "\n").splitlines():
@@ -457,12 +468,14 @@ class GeoService:
         return {"added": added, "bad": bad}
 
     def set_service(self, word: str, enabled: bool) -> None:
+        self._counts = None
         if not self.db.one("SELECT word FROM geo_services WHERE word=?", (word,)):
             raise KeyError(word)
         self.db.x("UPDATE geo_services SET enabled=? WHERE word=?", (int(enabled), word))
         self.changed()
 
     def delete_service(self, word: str) -> str:
+        self._counts = None
         row = self.db.one("SELECT custom FROM geo_services WHERE word=?", (word,))
         if not row:
             raise KeyError(word)
@@ -475,6 +488,7 @@ class GeoService:
 
     def restore(self) -> dict:
         """Add back built-in entries you deleted and switch every built-in entry on again; your own stay."""
+        self._counts = None
         got = seed(self.db, force=True)
         self.db.x("UPDATE geo_places SET enabled=1 WHERE custom=0")
         self.db.x("UPDATE geo_services SET enabled=1 WHERE custom=0")

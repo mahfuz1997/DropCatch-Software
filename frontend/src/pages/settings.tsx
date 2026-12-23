@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
-import { Button, Field, Input, Section, Skeleton, spring, SwitchRow, Tick } from "@/ui/controls";
+import { Button, Field, Input, Section, Select, Skeleton, spring, SwitchRow, Tick } from "@/ui/controls";
 import { cn } from "@/lib/util";
 import { setDaily, useDraft } from "@/ui/list";
 import { queryClient } from "@/lib/api";
@@ -13,8 +13,8 @@ import { UpdateStatus } from "@/ui/update";
 import { AvoidFields } from "@/ui/avoid";
 
 const CONTACT = [["first_name", "First name"], ["last_name", "Last name"], ["organization", "Organization"], ["email", "Email"], ["phone", "Phone", "+1.5555550100"], ["address1", "Address"], ["address2", "Address, second line"], ["city", "City"], ["state", "State or province"], ["postal_code", "Postal code"], ["country", "Country", "2 letters, such as US"]];
-const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["backorder", "A backordered name dropped"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["plan", "The best names dropping today, each morning"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"]];
-const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "droptimes", "boost", "backup", "trademarks", "avoid"];
+const EVENTS = [["caught", "A name is caught"], ["available", "A watched name is free"], ["lost", "A name is lost"], ["backorder", "A backordered name dropped"], ["price_change", "A price moves"], ["daily_list", "A daily list is ready"], ["plan", "The best names dropping today, each morning"], ["renewal", "A name you own is about to expire"], ["update", "A new version is out"], ["precheck", "Something would stop a purchase today"], ["offer", "An offer waits for you"], ["weekly", "A summary every Monday"]];
+const GROUPS = ["spending", "updates", "contact", "smtp", "notify", "telegram", "sedo", "godaddy_auctions", "window", "droptimes", "boost", "backup", "trademarks", "avoid", "quiet", "blocklist", "taste"];
 export default function SettingsPage() {
   const { data } = useData("/api/settings"), [gen, setGen] = useState(0);
   if (!data) return <><PageHead title="Settings" /><Skeleton className="h-64" /><Skeleton className="h-64" /></>;
@@ -39,13 +39,16 @@ function Form({ data, again }: { data: any; again: () => void }) {
       <Section title="Updates" sub="New versions come from this project's GitHub releases. Your data, accounts and settings are kept."><UpdateStatus />
         <div className="mt-4 flex flex-wrap gap-x-8 gap-y-3"><Tick checked={!!d.updates.check} onChange={(check) => g("updates", { check })}>Look for new versions every few hours</Tick><Tick checked={!!d.updates.auto} onChange={(auto) => g("updates", { auto })} tip="Only when no race or window is running or due within the hour. DropCatch closes for a few seconds and starts again in the tray.">Install them by itself when nothing is about to drop</Tick></div></Section>
       <Section title="Spending limits" sub="Hold back what DropCatch buys by itself: auto-register, scheduled windows and races. A name you register with the Register button is still bought. Days and months are UTC."><SpendingFields d={d.spending} set={(p) => g("spending", p)} /></Section>
-      <Section title="Never buy by itself" sub="Names about these are left to you, whatever they score. You can still register one with the Register button. Scores don't change."><AvoidFields d={d.avoid} set={(p) => g("avoid", p)} /></Section>
+      <Section title="Never buy by itself" sub="Names about these are left to you, whatever they score. You can still register one with the Register button. Scores don't change."><AvoidFields d={d.avoid} set={(p) => g("avoid", p)} />
+        <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3 border-t border-line pt-5"><Tick checked={!!d.blocklist.enabled} onChange={(enabled) => g("blocklist", { enabled })}>Download the list of phishing sites every day and mark names on it</Tick>{!!d.blocklist.enabled && <Tick checked={!!d.blocklist.block} onChange={(block) => g("blocklist", { block })}>Don't buy a name on it by itself</Tick>}</div></Section>
       <DailyLists />
       <Section title="Backups" sub="A copy of everything DropCatch knows: accounts, watches, portfolio and history."><BackupFields d={d.backup} set={(p) => g("backup", p)} /></Section>
       <Section title="Trademark check" sub={<>Keeps auto-register away from made-up words that are someone's EU trademark. Ordinary words are only noted. It needs a free key: sign up at <a className="text-ink underline" href="https://dev.euipo.europa.eu/" target="_blank" rel="noopener noreferrer">dev.euipo.europa.eu</a>, create an app and subscribe it to Trademark Search. EUIPO asks for proof of identity first. The US register isn't covered: it has no free search by word.</>}>
         <div className={grid}>{inp("trademarks", "client_id", "EUIPO client ID")}{inp("trademarks", "client_secret", "EUIPO client secret", { type: "password" })}</div><div className="mt-4"><Tick checked={!!d.trademarks.block} onChange={(block) => g("trademarks", { block })} tip="If the register doesn't answer, the name is bought as usual. Your own Register button always works.">Don't auto-register a trademarked made-up word</Tick></div></Section>
       <Section title="Registrant contact" sub="Sent with each registration by registrars that ask for it: Namecheap, GoDaddy, Gandi, Route 53, OpenSRS, Vercel and Internet.bs."><div className={grid}>{CONTACT.map(([k, l, hint]) => inp("contact", k, l, { ph: hint }))}</div></Section>
-      <Section title="Alerts" sub="Sent by email and Telegram."><div className="flex flex-wrap gap-x-8 gap-y-3">{EVENTS.map(([k, l]) => <Tick key={k} checked={!!d.notify[k]} onChange={(v) => g("notify", { [k]: v })}>{l}</Tick>)}</div></Section>
+      <Section title="Alerts" sub="Sent by email and Telegram."><div className="flex flex-wrap gap-x-8 gap-y-3">{EVENTS.map(([k, l]) => <Tick key={k} checked={!!d.notify[k]} onChange={(v) => g("notify", { [k]: v })}>{l}</Tick>)}</div>
+        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line pt-5"><Tick checked={!!d.quiet.enabled} onChange={(enabled) => g("quiet", { enabled })}>Quiet hours</Tick>{!!d.quiet.enabled && <><Select plain prefix="From" value={String(d.quiet.from)} onChange={(v) => g("quiet", { from: +v })} options={HOURS} /><Select plain prefix="To" value={String(d.quiet.to)} onChange={(v) => g("quiet", { to: +v })} options={HOURS} /></>}<span className="text-ink-3">{d.quiet.enabled ? "This PC's time. Catches, free names and purchase problems still come through; the rest waits and comes as one message." : "Holds minor alerts overnight."}</span></div>
+        <Weekly /></Section>
       <Section title="Email" sub="Any SMTP server. For Gmail use smtp.gmail.com, port 587 and an app password." action={<Button onClick={async () => { await save(); await api("/api/settings/test-email", { method: "POST" }); await done(); toast.success("Test email sent"); }}>Send a test</Button>}>
         <div className={grid}>{inp("smtp", "host", "Server")}{inp("smtp", "port", "Port", { type: "number" })}{inp("smtp", "username", "Username")}{inp("smtp", "password", "Password", { type: "password" })}{inp("smtp", "from", "From")}{inp("smtp", "to", "Send alerts to")}</div>
         <div className="mt-4"><Tick checked={!!d.smtp.starttls} onChange={(starttls) => g("smtp", { starttls })}>Use STARTTLS</Tick></div></Section>
@@ -63,11 +66,18 @@ function Form({ data, again }: { data: any; again: () => void }) {
             <Tick checked={!!d.boost.enabled} onChange={(enabled) => g("boost", { enabled })}>Send the best names through several accounts at once</Tick><p className="mt-1.5 mb-4 max-w-[62ch] text-ink-3">A registry gives a name to one registrar only. While one account has an open order for it, the others wait. A registrar that charges before it knows may still take the money first and refund it.</p>
             <div className="grid gap-4 sm:grid-cols-2">{inp("boost", "min_score", "For names scoring at least", { type: "number", min: 0, max: 100, disabled: !d.boost.enabled })}{inp("boost", "accounts", "Accounts at once, at most", { type: "number", min: 2, max: 10, disabled: !d.boost.enabled })}</div></div>
         </div></Section>
+      <Section title="Lists and hints"><div className="flex flex-wrap items-center gap-x-8 gap-y-3"><Tick checked={!!d.taste.enabled} onChange={(enabled) => g("taste", { enabled })}>Mark names like the ones I starred or bought</Tick><Button size="sm" onClick={async () => { await api("/api/guide", { method: "PUT", body: { hidden: false } }); await refresh("/api/guide"); toast.success("The setup guide is back on Today, unless every step is done"); }}>Show the setup guide again</Button></div></Section>
       <AnimatePresence>{dirty && <motion.div initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 60, opacity: 0 }} transition={spring} className="sticky bottom-0 z-20 flex items-center justify-between gap-4 rounded-full border border-line-strong bg-raised py-2.5 pr-2.5 pl-6 shadow-pop"><span className="text-ink-2">You have unsaved changes</span><div className="flex gap-2"><Button variant="ghost" onClick={again}>Discard</Button><Button variant="primary" onClick={async () => { await save(); await done(); toast.success("Settings saved"); }}>Save settings</Button></div></motion.div>}</AnimatePresence>
     </>
   );
 }
 
+const HOURS = Array.from({ length: 24 }, (_, h) => [String(h), `${String(h).padStart(2, "0")}:00`] as [string, string]);
+/** The weekly summary as it would be sent now. */
+function Weekly() {
+  const [open, setOpen] = useState(false), { data } = useData(open ? "/api/weekly" : null);
+  return <div className="mt-4"><Button size="sm" onClick={() => setOpen(!open)}>{open ? "Hide this week" : "See this week's summary"}</Button>{open && data && <div className="mt-3 max-w-[70ch] rounded-xl border border-line p-4"><b className="font-medium">{data.subject}</b><pre className="mt-2 font-sans whitespace-pre-wrap text-ink-2">{data.text}</pre><Button size="sm" className="mt-3" onClick={async () => { const r = await api("/api/weekly/send", { method: "POST" }); if (r.error) throw new Error(r.error); toast.success("Sent"); }}>Send it now</Button></div>}</div>;
+}
 /** Saved at once, unlike the form around it. */
 function DailyLists() {
   const { data } = useData("/api/daily");

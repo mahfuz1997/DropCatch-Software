@@ -15,10 +15,14 @@ from email.message import EmailMessage
 
 import httpx
 
-from .db import DB
+from datetime import datetime
+
+from .db import DB, now_iso
 
 log = logging.getLogger("dropcatch.notify")
 
+# these come through quiet hours: money moved, or something needs you before it is too late
+URGENT = ("caught", "available", "precheck")
 TELEGRAM_API = "https://api.telegram.org"
 UPDATES = ["message", "channel_post", "my_chat_member", "callback_query"]
 TELEGRAM_MAX = 4096  # longest message Telegram accepts
@@ -158,10 +162,44 @@ class Notifier:
             log.warning("telegram failed: %s", err)
             return f"telegram: {err}"
 
+    # ---------------------------------------------------------------- quiet hours
+    def quiet(self, hour: int | None = None) -> bool:
+        cfg = self.db.setting("quiet")
+        if not cfg["enabled"]:
+            return False
+        h, a, b = datetime.now().hour if hour is None else hour, int(cfg["from"]), int(cfg["to"])  # this PC's own time
+        return a <= h < b if a < b else h >= a or h < b
+
+    def held(self) -> int:
+        return self.db.one("SELECT COUNT(*) n FROM held_alerts")["n"]
+
+    async def flush(self) -> int:
+        """The night's alerts as one message, once the quiet hours are over."""
+        rows = self.db.q("SELECT * FROM held_alerts ORDER BY id")
+        if not rows or self.quiet():
+            return 0
+        self.db.x("DELETE FROM held_alerts WHERE id <= ?", (rows[-1]["id"],))
+        if len(rows) == 1:
+            await self.send(rows[0]["event"], rows[0]["subject"], rows[0]["body"], force=True)
+        else:
+            await self.send("held", f"{len(rows)} alerts from the quiet hours", "\n\n".join(f"{r['subject']}\n{r['body'][:900]}" for r in rows), force=True)
+        return len(rows)
+
+    async def loop(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self.flush()
+            except Exception:  # noqa: BLE001
+                log.exception("held alerts could not be sent")
+
     async def send(self, event: str, subject: str, body: str, force: bool = False,
                    channels: tuple[str, ...] = ("email", "telegram"), buttons: list | None = None) -> str | None:
         """Send to every channel that is set up, if this event type is switched on. Returns the errors or None."""
         if not force and not self.db.setting("notify").get(event, True):
+            return None
+        if not force and event not in URGENT and "needs attention" not in subject and self.configured() and self.quiet():
+            self.db.x("INSERT INTO held_alerts(at, event, subject, body) VALUES (?,?,?,?)", (now_iso(), event, subject, body))
             return None
         jobs = []
         if "email" in channels and self.email_ready():

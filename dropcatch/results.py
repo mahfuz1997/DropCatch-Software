@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from .clock import utcnow
+from .catchers import who
 from .choice import Choice
 from .db import DB, now_iso, parse_dt
 from .scoring import lexicon as L
@@ -260,9 +261,81 @@ class Results:
                 else f"Your minimum of {minimum:g} is at the bottom of what has been checked."}
 
     def losses(self, limit: int = 200) -> list[dict]:
-        return self.db.q("SELECT domain, score, tries, result, registered_at, registrar, for_sale, gap, why, next_ask, expected_at, "
+        rows = self.db.q("SELECT domain, score, tries, result, registered_at, registrar, for_sale, gap, why, next_ask, expected_at, "
                          "added_at, checked_at "
                          "FROM outcomes WHERE reason='lost' ORDER BY added_at DESC LIMIT ?", (limit,))
+        for r in rows:
+            r["who"] = who(r["registrar"]) if r["result"] == "taken" else None
+        return rows
+
+    def winners(self, lost: list[dict]) -> list[dict]:
+        """Who got the names you raced for, most first."""
+        got: dict[str, dict] = {}
+        for r in lost:
+            if w := r.get("who"):
+                got.setdefault(w["name"], {**w, "names": 0})["names"] += 1
+        return sorted(got.values(), key=lambda w: -w["names"])[:8]
+
+    def explain(self, domain: str) -> dict | None:
+        """One lost name in plain words: what happened, second by second, and what would help next time."""
+        r = self.db.one("SELECT * FROM outcomes WHERE domain=? AND reason='lost'", (domain,))
+        if not r:
+            return None
+        sent = self.db.q("SELECT at, ms, registrar, status, message FROM attempts WHERE domain=? AND registrar NOT IN ('dryrun', '-') AND "
+                         "COALESCE(error_code, '') != 'LIMIT' ORDER BY id", (domain,))
+        by: dict[str, dict] = {}
+        for a in sent:
+            x = by.setdefault(a["registrar"], {"registrar": a["registrar"], "sent": 0, "refused": 0, "ms": [], "message": ""})
+            x["sent"] += 1
+            x["refused"] += a["status"] in ("rate_limited", "error", "timeout")
+            if a["ms"] is not None:
+                x["ms"].append(a["ms"])
+            if a["status"] in ("rate_limited", "error", "timeout"):
+                x["message"] = a["message"] or ""
+        accounts = [{**x, "ms": sorted(x["ms"])[len(x["ms"]) // 2] if x["ms"] else None} for x in by.values()]
+        w = who(r["registrar"]) if r["result"] == "taken" else None
+        text, steps = self._told(r, w, accounts)
+        return {"domain": domain, "score": r["score"], "result": r["result"], "why": r["why"], "who": w, "registrar": r["registrar"],
+                "registered_at": r["registered_at"], "for_sale": r["for_sale"], "tries": r["tries"], "gap": r["gap"], "next_ask": r["next_ask"],
+                "first": sent[0]["at"] if sent else None, "last": sent[-1]["at"] if sent else None, "accounts": accounts, "text": text, "steps": steps}
+
+    @staticmethod
+    def _told(r: dict, w: dict | None, accounts: list[dict]) -> tuple[str, list[str]]:
+        if r["result"] is None:
+            return "The registry hasn't been asked yet. It is looked up about an hour after your last request.", []
+        if r["result"] == "free":
+            return "Nobody has it: it is still free, so you can register it now at the normal price.", ["Open Availability checker and register it."]
+        if r["result"] == "kept":
+            return "It never dropped: the owner renewed or restored it at the last moment.", []
+        if r["result"] == "ours":
+            return "It is yours after all.", []
+        by, why, gap = f" by {w['name']}" if w else "", r["why"], r["gap"]
+        steps: list[str] = []
+        if why == LATE:
+            text = f"It was registered{by} {gap:,.0f} seconds before your first request."
+            steps.append("Start the window earlier, or put names on Auto-register while they are still in pending delete, so the window is planned for you.")
+        elif why == REFUSED:
+            bad = max(accounts, key=lambda a: a["refused"], default=None)
+            text = f"It was registered{by} while your registrar was refusing your requests" + (f": \"{bad['message'][:160]}\"." if bad and bad["message"] else ".")
+            steps.append("Open Registrar accounts and run the go-live check on that account.")
+        elif why == SLOW:
+            text = f"It was registered{by} between two of your requests" + (f". The next one went out {r['next_ask']:g} seconds after the drop." if r["next_ask"] is not None else ".")
+            steps += ["Race fewer names on the same account at the same minute.", "Switch on racing the best names through several accounts (Settings, Automatic drop windows)."]
+        elif why == BEATEN:
+            text = f"Your requests were on time, and {w['name'] if w else 'someone else'} was faster by a fraction of a second."
+            steps.append("Asking more often doesn't help here. What helps is a computer closer to the registrar, or a backorder.")
+            slow = [a for a in accounts if (a["ms"] or 0) > 400]
+            if slow:
+                steps.append(f"{slow[0]['registrar']} took {slow[0]['ms']} ms to answer. Distance to your registrars, on this page, shows which account is nearest.")
+        else:
+            text = f"It was registered{by}. The registry only gives the date, so it can't be told how close it was."
+        if w and w["kind"] == "service":
+            steps.append(w["note"].replace("It ", f"{w['name']} ", 1) + ".")
+        elif w and w["note"]:
+            text += f" {w['note']}."
+        if r["for_sale"]:
+            text += " It is offered for sale now."
+        return text, steps
 
     def accuracy(self, days: int = 90) -> dict:
         """How far the expected drop times were from the real ones, on names you lost and names you caught."""
@@ -299,6 +372,6 @@ class Results:
         lost = self.losses()
         gaps = [r["gap"] for r in lost if r["gap"] is not None]
         return {"days": days, "registrars": self.registrars(days), "best": Choice.of(self.db).table(), "losses": lost, "bands": bands, "followed": self.followed(), "use": self.use(), "minimum": minimum,
-                "advice": self.advice(bands, minimum), "accuracy": self.accuracy(days), "causes": self.causes(lost),
+                "advice": self.advice(bands, minimum), "accuracy": self.accuracy(days), "causes": self.causes(lost), "winners": self.winners(lost),
                 "late": sum(g > 0 for g in gaps), "in_time": sum(g <= 0 for g in gaps),
                 "median_gap": sorted(gaps)[len(gaps) // 2] if gaps else None}

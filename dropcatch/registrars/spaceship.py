@@ -74,6 +74,18 @@ class SpaceshipRegistrar(Registrar):
             return None
         return await self.follow(domain, poll, "registration", every=3.0)  # 60 looks per 5 minutes allowed
 
+    sets_ns, lists_sale = True, "Spaceship SellerHub"
+
+    async def _nameservers(self, domain, hosts):
+        r = await self.client.put(f"{API}/domains/{domain}/nameservers", json={"provider": "custom", "hosts": hosts}, headers=self.headers)
+        return "" if r.status_code in (200, 202, 204) else self._err(r, json_or_text(r))[0] + (" (the key needs domains:write)" if r.status_code == 403 else "")
+
+    async def _list_sale(self, domain, price, floor):
+        body = {"name": domain, "displayName": domain, "binPriceEnabled": True, "binPrice": {"amount": f"{price:.2f}", "currency": "USD"},
+                "minPriceEnabled": bool(floor), **({"minPrice": {"amount": f"{floor:.2f}", "currency": "USD"}} if floor else {})}
+        r = await self.client.post(f"{API}/sellerhub/domains", json=body, headers=self.headers)
+        return "" if r.status_code in (200, 201, 202) else self._err(r, json_or_text(r))[0] + (" (the key needs sellerhub:write)" if r.status_code == 403 else "")
+
     async def _owned(self, domain):
         r = await self.client.get(f"{API}/domains/{domain}", headers=self.headers)
         if r.status_code == 200:

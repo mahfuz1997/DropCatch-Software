@@ -6,7 +6,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { cn, csvOf, DROPPING, int, num, people, uniq } from "@/lib/util";
 import { act, Button, CheckMark, Empty, Field, FileButton, Input, Panel, SearchBox, Section, Select, Stats, Tabs, Textarea, Tick, type Opt } from "@/ui/controls";
-import { DomainName, Ends, ScoreBadge, Status, Tag, TldCount, ValueBadge } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, Status, Tag, TldCount, ValueBadge, rank } from "@/ui/domain";
 import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced } from "@/ui/price";
@@ -29,7 +29,7 @@ export default function Geo() {
   const base: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "geo", head: "Geo value", tip: "Place size, service, extension and length", w: "116px", sort: (r) => r.geo ?? null, first: -1, cell: (r) => <ValueBadge v={r.place ? r.geo : null} /> },
-    { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "score", head: "Score", w: "112px", sort: rank, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "place", head: "Place", w: "minmax(140px,1.1fr)", sort: (r) => r.pop ?? null, first: -1, cell: place },
     { id: "service", head: "Service", w: "minmax(140px,1.1fr)", sort: (r) => r.service, cell: (r) => <span title={r.category}>{r.service} <span className="text-xs text-ink-3">{r.category}</span></span> },

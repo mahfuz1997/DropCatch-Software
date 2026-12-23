@@ -26,6 +26,7 @@ class RegistrarPool:
     def __init__(self, db: DB):
         self.db = db
         self._cache: dict[str, tuple[str, Registrar]] = {}
+        self.pace = None  # set by the app: the pace learned for each account (pace.py)
 
     def get(self, key: str) -> Registrar:
         if key == "auto":  # chosen without a name in mind; choice.pick() looks at the name too
@@ -47,6 +48,8 @@ class RegistrarPool:
         reg = REGISTRARS[key](contact=contact, **dict(acct["config"]))
         if cached:
             asyncio.ensure_future(cached[1].aclose())
+        if self.pace:
+            self.pace.apply(reg)
         self._cache[key] = (fp, reg)
         return reg
 

@@ -362,6 +362,7 @@ class Watcher:
         self.db.update("watches", wid, **fields)
 
     def _arm_window(self, w: dict, drop: datetime) -> None:
+        drop = (self.scheduler.times.exact(w["domain"]) if self.scheduler.times else None) or drop
         exists = self.db.one("SELECT id FROM schedules WHERE domain=? AND status NOT IN ('missed')", (w["domain"],))
         if exists:
             return

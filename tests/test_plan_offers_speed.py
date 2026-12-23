@@ -99,7 +99,7 @@ def test_offers(db):
     o.add({"domain": "solar.com", "at": f"{NOW - timedelta(days=30):%Y-%m-%d}"})
     o.add({"domain": "old.com", "amount": 5, "at": "2015-01-01"})
     got = o.by_name()
-    assert got["solar.com"] == {"offer": 900, "asked": 2} and "old.com" not in got
+    assert (got["solar.com"]["offer"], got["solar.com"]["asked"]) == (900, 2) and got["solar.com"]["last_asked"] and "old.com" not in got
     o.edit(i, {"status": "declined", "reply": 2500})
     assert o.summary() == {"total": 3, "open": 2, "best": 900}
     for bad in ({"domain": "??"}, {"domain": "a.com", "amount": -1}, {"domain": "a.com", "status": "x"}, {"domain": "a.com", "at": "soon"}):

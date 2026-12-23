@@ -55,7 +55,7 @@ DEFAULT_POLICY = TldPolicy()
 TLD_POLICIES: dict[str, TldPolicy] = {
     "com": TldPolicy(drop_hour_utc=12, drop_minute_utc=0, delete_run_delay_days=1),
     "net": TldPolicy(drop_hour_utc=12, drop_minute_utc=0, delete_run_delay_days=1),
-    "org": TldPolicy(drop_hour_utc=18, drop_minute_utc=0),
+    "org": TldPolicy(drop_hour_utc=17, drop_minute_utc=0),  # open to every registrar at noon in New York
     "info": TldPolicy(drop_hour_utc=18),
     "biz": TldPolicy(drop_hour_utc=18),
     "io": TldPolicy(grace_days=30, redemption_days=30, pending_delete_days=5, drop_hour_utc=15, auto_renew=False),

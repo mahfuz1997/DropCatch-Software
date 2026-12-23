@@ -24,6 +24,8 @@ TRUST = {"exact": 2, "start": 20, "end": 20, "middle": 20}
 STRONG, FAIR = 30, 10  # sales of the least-sold word
 ENOUGH = 200           # words needed to know the usual price of a place
 YEARS = 5    # how long a name is kept waiting for a buyer, if keeping it pays
+CUTS = (0.10, 0.15, 0.20)  # what to take off the asking price after each half year without an offer
+CUT_AFTER = 182            # days
 LEARN = 20  # sales of your own before they correct the suggestions
 
 
@@ -210,13 +212,34 @@ class Advisor:
             do, why = "think", why + f". But you have had it {years:.0f} years without an offer"
         return {"do": do, "why": why, "cost": round(cost, 2)}
 
+    @staticmethod
+    def cut(r: dict, suggest: dict | None) -> dict | None:
+        """A lower asking price for a name nobody has asked about in half a year: {"price", "why", "step"}. Never under your
+        lowest price, what you paid, or the low end of what such names sell for."""
+        asking, step = r.get("asking"), r.get("cuts") or 0
+        since = parse_dt(r.get("asking_since") or r.get("registered_at"))
+        if r.get("status") != "owned" or not asking or not since or step >= len(CUTS):
+            return None
+        days = (utcnow() - since).days
+        last = parse_dt(r.get("last_asked"))
+        if days < CUT_AFTER or last and last > since:
+            return None
+        least = max(r.get("floor") or 0, (r.get("cost") or 0) + (r.get("renewals") or 0), suggest["low"] if suggest else 0)
+        price = nice(asking * (1 - CUTS[step]))
+        if price < least:
+            price = nice(least)
+        if price >= asking:
+            return None
+        return {"price": price, "step": step + 1, "why": f"{days // 30} months at ${asking:,.0f} without an offer: try {1 - price / asking:.0%} less"}
+
     def add(self, rows: list[dict]) -> list[dict]:
         asked = self.offers.by_name() if self.offers else {}
         for r in rows:
             own = r["status"] == "owned"
-            r.update(asked.get(r["domain"]) or {"offer": None, "asked": 0})
+            r.update(asked.get(r["domain"]) or {"offer": None, "asked": 0, "last_asked": None})
             r["suggest"] = self.with_offer(self.price(r["domain"]), r["offer"]) if own else None
             r["advice"] = self.renew(r, r["suggest"]) if own else None
+            r["cut"] = self.cut(r, r["suggest"])
         return rows
 
     def line(self, r: dict) -> str:

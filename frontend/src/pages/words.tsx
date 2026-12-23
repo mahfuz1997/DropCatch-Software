@@ -5,7 +5,7 @@ import { useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { csvOf, DROPPING, int, uniq } from "@/lib/util";
 import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick, type Opt } from "@/ui/controls";
-import { DomainName, Ends, ScoreBadge, Status, TldCount, ValueBadge } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, Status, TldCount, ValueBadge, rank } from "@/ui/domain";
 import { ConfigButton, CsvButton, ListPanel, NumFilter, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced } from "@/ui/price";
@@ -26,7 +26,7 @@ export default function Words() {
   const cols0: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "wv", head: "Word value", tip: "One word over two, English, how common the words are, length and extension", w: "116px", sort: (r) => r.wv ?? null, first: -1, cell: (r) => <ValueBadge v={r.word ? r.wv : null} /> },
-    { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "score", head: "Score", w: "112px", sort: rank, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "word", head: "Word", w: "minmax(200px,1.6fr)", sort: (r) => r.word || null, cell: (r) => r.word ? <span>{r.word} <span className="text-xs text-ink-3">{langs[r.lang] || r.lang}, {r.wkind}{r.inflected ? ", word form" : ""}</span></span> : <span className="text-ink-3">Not a dictionary word</span> },
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },

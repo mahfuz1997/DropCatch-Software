@@ -199,7 +199,7 @@ class Registrar(ABC):
         return {
             "key": cls.key, "label": cls.label, "protocol": cls.protocol,
             "rate_note": cls.rate_note, "needs_contact": cls.needs_contact,
-            "supports_coupon": cls.supports_coupon,
+            "supports_coupon": cls.supports_coupon, "sets_ns": cls.sets_ns, "lists_sale": cls.lists_sale,
             "fields": [asdict(f) for f in cls.fields],
         }
 
@@ -220,6 +220,32 @@ class Registrar(ABC):
     async def _owned(self, domain: str) -> bool | None:
         """Is the name in this account? None when the adapter can't tell."""
         return None
+
+    # ---- selling: only ever called by a button you press
+    sets_ns = False    # set_nameservers() is written for this registrar
+    lists_sale = ""    # name of its own marketplace, where list_for_sale() is written
+
+    async def _nameservers(self, domain: str, hosts: list[str]) -> str:
+        """Set them. Returns "" or what the registrar said against it."""
+        raise NotImplementedError
+
+    async def _list_sale(self, domain: str, price: float, floor: float | None) -> str:
+        raise NotImplementedError
+
+    async def _tell(self, job) -> tuple[bool, str]:
+        try:
+            why = await job
+        except httpx.HTTPError as e:
+            return False, f"{self.label} didn't answer ({type(e).__name__}): look at the name there before trying again"
+        except Exception as e:  # noqa: BLE001
+            return False, f"{type(e).__name__}: {e}"
+        return not why, why
+
+    async def set_nameservers(self, domain: str, hosts: list[str]) -> tuple[bool, str]:
+        return await self._tell(self._nameservers(domain, hosts))
+
+    async def list_for_sale(self, domain: str, price: float, floor: float | None = None) -> tuple[bool, str]:
+        return await self._tell(self._list_sale(domain, price, floor))
 
     async def _ready(self) -> list[Note]:
         """Read-only checks of the account: credentials, balance, contact IDs. Must never buy."""

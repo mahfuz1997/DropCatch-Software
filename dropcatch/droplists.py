@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import logging
+import re
 import zipfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -35,6 +37,9 @@ from .notify import Notifier
 log = logging.getLogger("dropcatch.droplists")
 
 WF = "https://raw.githubusercontent.com/WhoisFreaks/daily-expired-and-dropped-domains/main/"
+# PendingDelete.net welcomes one download a day of its name lists and asks for a link. {day} is today or tomorrow there.
+PD_URL = "https://pendingdelete.net/datasets/org,xyz,info,top,shop,online,store,vip,site,app,biz,pro,bond/dropping/{day}/drop.csv"
+SE_URL = "https://data.internetstiftelsen.se/bardate_domains.txt"
 DEFAULT_SOURCES = [
     {"name": "WhoisFreaks free feed: dropped", "url": WF + "0-latest-free-dropped-domains.csv", "kind": "dropped",
      "enabled": True},
@@ -42,6 +47,8 @@ DEFAULT_SOURCES = [
      "enabled": True},
     {"name": "NameBio drop order: upcoming .com/.net deletions", "url": DROP_ORDER_URL, "kind": "expiring",
      "enabled": True},
+    {"name": "PendingDelete.net: .org .xyz .info .top .online and 8 more, today", "url": PD_URL, "kind": "expiring", "enabled": True},
+    {"name": "Sweden's registry: .se names free in two to four weeks", "url": SE_URL, "kind": "expiring", "enabled": False},
 ]
 DEFAULTS = {"enabled": True, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
             "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75,
@@ -104,6 +111,42 @@ def parse_drop_order(raw: bytes, now: datetime) -> dict[str, tuple[str, int]] | 
     return out
 
 
+_DATED_HEAD = re.compile(rb"^domain,drop_utc\b", re.I)
+ORG_FREE = 17  # UTC hour: .org names wait in a dropzone and are open to every registrar at noon in New York
+
+
+def parse_dated(raw: bytes, now: datetime) -> dict[str, tuple[str, str | None]] | None:
+    """A list that says when each name drops: PendingDelete.net's CSV (to the minute) or the Swedish registry's file (the
+    day). Returns {name: (day, moment or None)} for names still to come, or None if `raw` is some other list."""
+    raw = raw.lstrip(b"\xef\xbb\xbf")
+    out: dict[str, tuple[str, str | None]] = {}
+    if _DATED_HEAD.match(raw):
+        for r in csv.reader(raw.decode("utf-8", "replace").splitlines()[1:]):
+            if len(r) < 2:
+                continue
+            try:
+                at = datetime.fromisoformat(r[1]).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            name = r[0].strip().lower()
+            if name.endswith(".org"):
+                at = at.replace(hour=ORG_FREE, minute=0, second=0)
+            if at > now:
+                out[name] = (at.date().isoformat(), at.isoformat())
+        return out
+    if raw[:1] == b"{" and b'"release_at"' in raw[:400]:
+        items = [(x.get("name"), x.get("release_at")) for x in json.loads(raw).get("data") or []]
+    elif m := re.match(rb"[^\s]+\.(se|nu)\t\d{4}-\d\d-\d\d", raw):
+        items = [ln.split("\t")[:2] for ln in raw.decode("utf-8", "replace").splitlines() if "\t" in ln]
+    else:
+        return None
+    today, last = now.date().isoformat(), (now + timedelta(days=35)).date().isoformat()
+    for name, day in items:
+        if name and today <= str(day)[:10] <= last:
+            out[name.strip().lower()] = (str(day)[:10], None)
+    return out
+
+
 def _bonus_note(r: dict) -> str:
     """The extension bonus beside the score, as the app shows it (not part of the score)."""
     b = r.get("tld_bonus")
@@ -119,6 +162,7 @@ class DropListService:
         self.times = None    # set by the app: keeps the drop file to find names in later (droptimes.py)
         self.results = None  # set by the app: remembers names that weren't bought (results.py)
         self._daily_from_now_on()
+        self._more_lists()
 
     # ---------------------------------------------------------------- settings
     def _daily_from_now_on(self) -> None:
@@ -134,6 +178,20 @@ class DropListService:
                 old["enabled"] = True
             self.db.set_setting("droplists", old)
         self.db.set_setting("droplists_daily", True)
+
+    def _more_lists(self) -> None:
+        """Once per database: add the lists that came with 0.13. Where the app already buys or watches names on its own they
+        come switched off, so it never starts buying other extensions unasked."""
+        if self.db.setting("droplists_more"):
+            return
+        old = self.db.setting("droplists")
+        if old:
+            acts = any(old.get(k) for k in ("auto_register", "watch_expiring", "buy_dropping"))
+            have = old.get("sources") or [dict(s) for s in DEFAULT_SOURCES if s["url"] not in (PD_URL, SE_URL)]
+            old["sources"] = have + [{**s, "enabled": s["enabled"] and not acts} for s in DEFAULT_SOURCES
+                                     if s["url"] in (PD_URL, SE_URL) and not any(h.get("url") == s["url"] for h in have)]
+            self.db.set_setting("droplists", old)
+        self.db.set_setting("droplists_more", True)
 
     def config(self) -> dict:
         cfg = {**DEFAULTS, **(self.db.setting("droplists") or {})}
@@ -250,7 +308,14 @@ class DropListService:
             and now - datetime.fromisoformat(st["finished"].replace("Z", "+00:00")) >= RETRY_AFTER
 
     # ---------------------------------------------------------------- the daily run
+    @staticmethod
+    def _address(url: str, now: datetime | None = None) -> str:
+        """PendingDelete counts days in New York time. Late in its evening the names of the next day are the ones to come."""
+        ny = (now or datetime.now(timezone.utc)) - timedelta(hours=5)
+        return url.replace("{day}", "tomorrow" if ny.hour >= 20 else "today")
+
     async def _download(self, url: str) -> bytes:
+        url = self._address(url)
         async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
             async with c.stream("GET", url, headers={"User-Agent": "DropCatch"}) as r:
                 r.raise_for_status()
@@ -261,26 +326,27 @@ class DropListService:
                         raise ValueError("the list is over 200 MB")
         return bytes(buf)
 
-    def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple[str, int]]) -> dict:
+    def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple]) -> dict:
         """The best `top` names of each deletion day, and as many from the lists that carry no day."""
         res = self.scores.score_bulk(list(names), keep=None if order else cfg["top"], min_score=cfg["min_score"])
         rows, kept, days, scores, wide = [], {}, {}, {}, []
-        first = min((day for day, _ in order.values()), default=None)
-        for day, _ in order.values():
+        first = min((day for day, place, _ in order.values() if place), default=None)
+        for day, *_ in order.values():
             days[day] = days.get(day, 0) + 1
         for r in res["rows"]:  # best first
             kind, source = names[r["domain"]]
-            day, place = order.get(r["domain"], (None, None)) if kind == "expiring" else (None, None)
-            kept[day] = kept.get(day, 0) + 1
-            if day:
+            day, place, at = order.get(r["domain"], (None, None, None)) if kind == "expiring" else (None, None, None)
+            group = (day, bool(place)) if place or at else (None, bool(day))  # .com and .net don't crowd out the other extensions, nor the other way round
+            kept[group] = kept.get(group, 0) + 1
+            if place:
                 scores.setdefault(day, Counter())[r["score"]] += 1
-            if kept[day] > cfg["top"]:
-                if day and day == first and len(wide) < cfg["wider"]:
+            if kept[group] > cfg["top"]:
+                if place and day == first and len(wide) < cfg["wider"]:
                     wide.append({**r, "kind": kind, "source": source, "status": "pending_delete", "drop_day": day, "drop_order": place})
                 continue
             row = {**r, "kind": kind, "source": source, "status": "not checked"}
             if day:  # the registry's own deletion list, so the stage is known before we ask
-                row.update(drop_day=day, drop_order=place, status="pending_delete")
+                row.update(drop_day=day, drop_order=place, status="pending_delete", **({"drop_at": at} if at else {}))
             rows.append(row)
         return {"total": res["total"], "grades": res["grades"], "rows": rows, "days": dict(sorted(days.items())),
                 "scores": scores, "wide": wide}
@@ -422,16 +488,21 @@ class DropListService:
                         lists.append((await self._download(s["url"]), s["kind"], s["name"]))
                     except Exception as e:  # noqa: BLE001 - one broken source must not stop the others
                         report.append({"name": s["name"], "ok": False, "message": f"{type(e).__name__}: {e}"[:200]})
-            order: dict[str, tuple[str, int]] = {}
+            order: dict[str, tuple[str, int | None, str | None]] = {}  # name -> (day, place in the run, exact moment)
             for raw, kind, name in lists:
                 try:
                     found = await asyncio.to_thread(parse_drop_order, raw, datetime.now(timezone.utc))
-                    if found is None:
+                    dated = await asyncio.to_thread(parse_dated, raw, datetime.now(timezone.utc)) if found is None else None
+                    if dated is not None:
+                        for d, (day, at) in dated.items():
+                            order.setdefault(d, (day, None, at))
+                        got, _ = await asyncio.to_thread(clean, list(dated))
+                    elif found is None:
                         got = await asyncio.to_thread(parse_list, raw)
                     else:
                         if self.times:
                             await asyncio.to_thread(self.times.keep, raw)
-                        order.update(found)
+                        order.update({d: (day, place, None) for d, (day, place) in found.items()})
                         got, _ = await asyncio.to_thread(clean, list(found))
                 except Exception as e:  # noqa: BLE001 - one broken list must not stop the others
                     if imported:
@@ -446,6 +517,8 @@ class DropListService:
                 raise ValueError("no names in any list" + ("" if imported else ": check the sources"))
             res = await asyncio.to_thread(self._score, names, cfg, order)
             rows = res["rows"]
+            if self.times:
+                await asyncio.to_thread(self.times.note, {d: x[2] for d, x in order.items() if x[2]}, {r["domain"] for r in rows})
             soonest = self._soonest(rows)
             await self.check(soonest, cfg["check_top"])
             # other extensions of the same name: free and expiring names only, the rest are someone else's
@@ -517,6 +590,13 @@ class DropListService:
             if o := old.pop(r["domain"], None):
                 r.pop("drop_day", None)
                 r.update(kind="dropped", left=True, dropped_on=o["dropped_on"])
+        # names that dropped after the last look, such as .org in the evening
+        now, have = datetime.now(timezone.utc).isoformat(), {r["domain"] for r in rows}
+        for r in before.get("rows") or []:
+            if r.get("drop_at") and since <= r["drop_at"] < now and r["domain"] not in have and not r.get("left") \
+                    and r["status"] not in ("taken", "secured"):
+                old[r["domain"]] = {**{k: v for k, v in r.items() if k not in ("drop_day", "drop_at")}, "kind": "dropped", "left": True,
+                                    "dropped_on": r["drop_at"][:10]}
         old = list(old.values())
         await self.check(old, len(old))
         return [r for r in old if r["status"] in ("available", "unknown")]
@@ -539,7 +619,8 @@ class DropListService:
             day = (now or datetime.now(timezone.utc)).date().isoformat()
             cfg, use = self.config(), Use(self.db)
             st = self.db.setting("droplists_state") or {}
-            rows = sorted((r for r in st.get("rows") or [] if r.get("drop_day") == day and r["status"] not in ("taken", "secured", "available")),
+            until = ((now or datetime.now(timezone.utc)) - timedelta(minutes=10)).isoformat()
+            rows = sorted((r for r in st.get("rows") or [] if r.get("drop_day") == day and (r.get("drop_at") or "") <= until and r["status"] not in ("taken", "secured", "available")),
                           key=lambda r: -use.total(r))
             await self.check(rows, len(rows))
             missed = [r for r in rows if r["status"] == "unknown"]

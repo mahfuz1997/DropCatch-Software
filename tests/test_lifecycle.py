@@ -87,4 +87,4 @@ def test_live_18_dec_batch_com_entered_12_dec_drops_18_dec_and_org_keeps_its_hou
     net = classify("x.net", ["pending delete"], None, datetime(2026, 12, 12, 9, 23, tzinfo=timezone.utc), now=NOW)
     assert net.estimated_drop == datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
     org = classify("x.org", ["pending delete"], None, datetime(2026, 12, 12, 9, 23, tzinfo=timezone.utc), now=NOW)
-    assert org.estimated_drop == datetime(2026, 12, 17, 18, tzinfo=timezone.utc)
+    assert org.estimated_drop == datetime(2026, 12, 17, 17, tzinfo=timezone.utc)

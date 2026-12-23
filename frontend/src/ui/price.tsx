@@ -6,6 +6,8 @@ import { cn, copyText, usd } from "@/lib/util";
 import { Button, Sheet, Skeleton } from "@/ui/controls";
 import type { Col } from "@/ui/table";
 import { BuyersPanel, WorthPanel } from "./buyers";
+import { ChecksPanels } from "./checks";
+import { Trademark } from "./trademark";
 
 type Short = [price: number, low: number, high: number, chance: number | null, strength: 1 | 2 | 3, income: number | null, cost: number | null] | null;
 /** Prices fetched so far. Lists ask for the names on screen, all in one request; sorting by price asks for the whole list. */
@@ -95,5 +97,5 @@ function Worthy({ domain }: { domain: string }) {
 }
 export function PriceSheet() {
   const { domain, open } = useOpen(), close = () => useOpen.setState({ open: false });
-  return <Sheet open={open} onClose={close} title={<span title="Double-click to copy" className="domain-name select-text">{domain}</span>}>{domain && <div className="space-y-4"><PricePanel domain={domain} onUsed={close} /><Worthy domain={domain} /><BuyersPanel key={domain} domain={domain} /></div>}</Sheet>;
+  return <Sheet open={open} onClose={close} title={<span title="Double-click to copy" className="domain-name select-text">{domain}</span>}>{domain && <div className="space-y-4"><PricePanel domain={domain} onUsed={close} /><Worthy domain={domain} /><ChecksPanels domain={domain} /><BuyersPanel key={domain} domain={domain} /><Trademark domain={domain} /></div>}</Sheet>;
 }

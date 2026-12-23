@@ -9,7 +9,7 @@ export const useNow = (every = 1000) => {
   return n;
 };
 // When each registry starts deleting (UTC), as the app's own drop estimates use.
-const RUNS: [number, string][] = [[12, ".com .net"], [15, ".io .co"], [18, ".org .info .biz"]];
+const RUNS: [number, string][] = [[12, ".com .net"], [15, ".io .co"], [17, ".org"]];
 /** The next registry deletion run: which extensions, and the time left. */
 export function nextRun(now: number) {
   const d = new Date(now), sec = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds(), next = RUNS.find(([h]) => h * 3600 > sec) ?? RUNS[0];

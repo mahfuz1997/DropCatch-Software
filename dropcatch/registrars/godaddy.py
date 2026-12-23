@@ -7,6 +7,7 @@ COMPLETED or FAILED. Prices come in the currency's minor unit (cents for USD).
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 
 from .base import CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
@@ -189,6 +190,16 @@ class GoDaddyRegistrar(Registrar):
         listed = "; ".join(f"{t}{f' ({u})' if u else ''}" for t, u in items)
         return RegisterResult(ERROR, f"not bought: GoDaddy asks you to accept {listed}. Turn on \"Accept GoDaddy's "
                               f"agreements automatically\" in the account", "AGREEMENTS")
+
+    sets_ns = True
+
+    async def _nameservers(self, domain, hosts):
+        if self.v3:
+            r = await self.client.put(f"{self.base}/v3/domains/domain-names/{domain}/nameservers", json=hosts,
+                                      headers={**self.headers, "Idempotency-Key": str(uuid.uuid4())})
+        else:
+            r = await self.client.patch(f"{self.base}/v1/domains/{domain}", json={"nameServers": hosts}, headers=self.headers)
+        return "" if r.status_code in (200, 202, 204) else _err(json_or_text(r), r.status_code)[0]
 
     async def _owned(self, domain):
         if self.v3:

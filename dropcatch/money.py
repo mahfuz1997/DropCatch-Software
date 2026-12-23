@@ -271,6 +271,11 @@ class Portfolio:
             self.db.x("UPDATE purchases SET cost=?, estimated=0 WHERE id=(SELECT MAX(id) FROM purchases WHERE domain=?)",
                       (new["cost"] or 0, row["domain"]))
             Spending.of(self.db).fresh()
+        if "asking" in new and new["asking"] != row["asking"]:  # the clock of the price plan starts again (advice.py)
+            lower = new["asking"] and row["asking"] and new["asking"] < row["asking"]
+            new.update(asking_since=now_iso() if new["asking"] else None, cuts=(row["cuts"] or 0) + 1 if lower else 0)
+        if "renewals" in new and (more := round((new["renewals"] or 0) - (row["renewals"] or 0), 2)) > 0:
+            self.db.x("INSERT INTO ledger(domain, at, kind, amount) VALUES (?,?,'renewal',?)", (row["domain"], now_iso(), more))
         if "expires" in new and new["expires"] != row["expires"]:
             new["reminded"] = None
         self.db.update("portfolio", pid, **new)
@@ -298,6 +303,9 @@ class Portfolio:
                     years = round((st.expires - had).days / 365)
                     new["renewals"] = round((r["renewals"] or 0) + years * (r["renewal"] or 0), 2)
                     new["reminded"] = None
+                    if years * (r["renewal"] or 0) > 0:
+                        self.db.x("INSERT INTO ledger(domain, at, kind, amount) VALUES (?,?,'renewal',?)",
+                                  (r["domain"], now_iso(), round(years * r["renewal"], 2)))
             if not since and st.registered:
                 new["registered_at"] = st.registered.isoformat()
             if st.stage.value in ("grace", "redemption", "pending_delete"):

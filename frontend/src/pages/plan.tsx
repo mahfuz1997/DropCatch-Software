@@ -7,10 +7,11 @@ import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { clock, dropDay, int } from "@/lib/util";
 import { Button, confirm, Empty, Panel, SearchBox, Stats, Tabs, Tip } from "@/ui/controls";
-import { DomainName, Rivals, RIVALS_TIP, ScoreBadge, Tag } from "@/ui/domain";
+import { DomainName, Rivals, RIVALS_TIP, ScoreBadge, Tag, rank } from "@/ui/domain";
 import { useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { priceCol, profitOf, usePrices, wantPrices, worthCol } from "@/ui/price";
+import { PreCheck } from "@/ui/precheck";
 import { Rehearse } from "@/ui/rehearsal";
 import { Order, type Service } from "./backorders";
 
@@ -36,7 +37,7 @@ export default function Plan() {
   };
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,1.3fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
-    { id: "score", head: "Score", w: "112px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     worthCol(),
     { id: "rivals", head: "Rivals", tip: RIVALS_TIP, w: "80px", sort: (r) => r.rivals ?? null, cell: (r) => <Rivals p={r.rivals} /> },
@@ -45,7 +46,7 @@ export default function Plan() {
     { id: "act", head: "", w: "clamp(84px,18.8vw,206px)", right: true, cell: (r) => <span className="flex items-center justify-end gap-1.5">{r.racing ? <Tag tone="ok">Racing</Tag> : <Button size="sm" variant={["race", "both"].includes(r.do) ? "primary" : "ghost"} onClick={() => race([r])}>Race</Button>}{r.ordered ? <Tag tone="info">Ordered</Tag> : <span className="max-lg:hidden"><Order name={r.domain} services={services} api={!!bo?.api} variant={r.do === "backorder" ? "primary" : "plain"} /></span>}</span> }];
   return (
     <>
-      <PageHead title="Day plan" sub="The best names of the next drop, and what to do about each one. Nothing here is bought until you press Race or Backorder."><Rehearse /></PageHead>
+      <PageHead title="Day plan" sub="The best names of the next drop, and what to do about each one. Nothing here is bought until you press Race or Backorder."><PreCheck /><Rehearse /></PageHead>
       {room?.stopped && <p className="text-bad">All buying is stopped, so nothing will be bought.</p>}
       <Stats loading={!data} loud="Worth a try" items={[{ label: "Next drop", value: data?.day ? dropDay(data.day) : "–" }, { label: "Worth a try", value: good.length }, { label: "Already set up", value: rows.filter((r) => r.racing || r.ordered).length, tone: "ok" }, { label: "Room in limits", value: room?.names ?? "–", tip: room?.money != null ? `Names you can still buy that day, for up to $${int(room.money)}` : "Names you can still buy that day" }, { label: "Caught, 90 days", value: rec?.tried ? `${rec.caught} of ${rec.tried}` : "–", tip: "Of the names you raced for yourself. After 10 names with an extension, the suggestions use it." }]} />
       <Panel className="flex h-0 min-h-[28rem] grow basis-0 flex-col overflow-hidden">

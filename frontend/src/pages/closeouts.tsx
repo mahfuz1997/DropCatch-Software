@@ -7,7 +7,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { cash, csvOf, int, num, tldOf, uniq } from "@/lib/util";
 import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick } from "@/ui/controls";
-import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, TldCount, Why, rank } from "@/ui/domain";
 import { ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced, worthCol } from "@/ui/price";
@@ -24,7 +24,7 @@ export default function Closeouts() {
   const shown = useMemo(() => rows.filter((x) => dates.test(x) && priced(x) && x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [rows, f, dates, priced]); // eslint-disable-line
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
-    { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "score", head: "Score", w: "112px", sort: rank, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "price", head: "Price", w: "138px", sort: (r) => num(r.price), cell: (r) => <span className="num font-medium">{cash(r.price)}{r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}<NextPrice next={r.next} /></span> },
     worthCol((r) => num(r.price) ?? 0),

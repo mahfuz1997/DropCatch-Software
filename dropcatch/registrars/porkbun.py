@@ -61,6 +61,12 @@ class PorkbunRegistrar(Registrar):
             self._costs.pop(tld, None)  # the price changed: ask again next time
         return self.fail(msg, code, r.status_code)
 
+    sets_ns = True
+
+    async def _nameservers(self, domain, hosts):
+        r, d = await self._post(f"/domain/updateNs/{domain}", {"ns": hosts})
+        return "" if d.get("status") == "SUCCESS" else d.get("message") or d.get("_text") or f"HTTP {r.status_code}"
+
     async def _owned(self, domain):
         chk = await self._check(domain)
         return None if chk.available is None else chk.message == "already in your account"

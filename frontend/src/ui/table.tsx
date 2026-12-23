@@ -1,11 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, ClipboardCopy, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ClipboardCopy, Star, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePrefs } from "@/lib/store";
 import { cn, copyText } from "@/lib/util";
+import { CompareButton } from "./compare";
 import { usePrices, wantPrices } from "./price";
+import { star } from "./star";
 import { Button, CheckMark, Skeleton, spring, Tip } from "./controls";
 
 export type Col<R = any> = {
@@ -100,7 +102,7 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
 
 /** Slides up once names are ticked, with everything you can do to them. */
 export function SelectionBar({ selection, children }: { selection: Selection; children?: ReactNode }) {
-  const n = selection.sel.size, { clear } = selection;
+  const n = selection.sel.size, { clear } = selection, names = [...selection.sel].filter((k) => k.includes("."));
   useEffect(() => {
     if (!n) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector("[role=dialog]") && clear();
@@ -114,6 +116,7 @@ export function SelectionBar({ selection, children }: { selection: Selection; ch
           className="bar fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] items-center gap-1.5 overflow-x-auto rounded-full border border-line-strong bg-raised p-2.5 pl-6 shadow-pop">
           <span className="num mr-3 font-semibold whitespace-nowrap">{n.toLocaleString("en-US")} selected</span>
           {children}
+          {names.length > 0 && <><Button size="sm" onClick={async () => { await star(names); toast.success(`${names.length.toLocaleString("en-US")} on your shortlist`); }}><Star className="size-3.5" />Shortlist</Button><CompareButton names={names} /></>}
           <Button size="sm" onClick={async () => { await copyText([...selection.sel].join("\n")); toast.success(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "name" : "names"}`); }}><ClipboardCopy className="size-3.5" />Copy names</Button>
           <Button size="icon" variant="ghost" aria-label="Clear selection" onClick={clear}><X className="size-4" /></Button>
         </motion.div>

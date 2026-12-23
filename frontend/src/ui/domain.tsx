@@ -1,9 +1,11 @@
-import { ArrowUpRight, Check, Copy } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Heart, ShieldAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { openScore } from "@/lib/store";
 import { cn, dtm, utcMs, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
 import { Tip, toneText } from "./controls";
+import { StarButton } from "./star";
+import { openPrice } from "./price";
 
 const TINT: Record<Tone, string> = {
   ok: "bg-ok/12 text-ok", warn: "bg-warn/13 text-warn", bad: "bg-bad/12 text-bad", info: "bg-info/12 text-info",
@@ -42,6 +44,7 @@ export function DomainName({ name, link, children }: { name: string; link?: stri
       <span title="Double-click to copy" className="domain-name truncate text-[1.03em] font-medium select-text">{name.slice(0, dot)}<span className="text-ink-3">{name.slice(dot)}</span></span>
       {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
       {children}
+      <StarButton name={name} />
       <button type="button" aria-label={`Copy ${name}`} title="Copy" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover/name:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
         onClick={async (e) => { e.stopPropagation(); await copyText(name); setDone(true); setTimeout(() => setDone(false), 1200); }}>
         {done ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
@@ -74,6 +77,8 @@ export function installCopy() {
   });
 }
 
+/** For sorting: names of equal score with your kind of name first. */
+export const rank = (r: any) => (r.score == null ? null : r.score + (r.taste ?? 0) / 100);
 export function ScoreBadge({ score, domain, row }: { score?: number | null; domain?: string; row?: any }) {
   if (score === null || score === undefined) return <span className="text-ink-3">–</span>;
   const g = gradeOf(score), bonus = row ? tldBonus(row) : null;
@@ -83,6 +88,8 @@ export function ScoreBadge({ score, domain, row }: { score?: number | null; doma
       {domain ? <button type="button" title="Why this score?" onClick={(e) => openScore(domain, e.currentTarget)} className="-mx-2 rounded-full px-2 transition-[background,transform] hover:bg-hover active:scale-95">{badge}</button> : badge}
       {!!bonus && <Tip text={`Bonus beside the score: also taken in .${(row.all_list ?? row.tld_list).join(", .")}. .com, .ai and .io give 6, .net, .org, .app and .co 5, seven more 4 each, 12 at most.`}>
         <span className="num text-xs font-medium text-ok">+{bonus}</span></Tip>}
+      {row?.listed ? <button type="button" title="On a list of phishing sites" aria-label={`${domain} is on a list of phishing sites`} onClick={(e) => { e.stopPropagation(); openPrice(domain!); }} className="text-bad"><ShieldAlert className="size-4" /></button>
+        : row?.taste ? <button type="button" title="Your kind of name" aria-label={`${domain}: your kind of name`} onClick={(e) => { e.stopPropagation(); openPrice(domain!); }} className="text-warn/80"><Heart className="size-3 fill-current" /></button> : null}
     </span>
   );
 }

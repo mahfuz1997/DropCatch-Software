@@ -1,6 +1,6 @@
 import { PriceSheet } from "@/ui/price";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, ClipboardList, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, ClipboardList, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -15,6 +15,8 @@ import { useNow } from "@/ui/rail";
 import { CaughtHost, useCatches } from "@/fx/caught";
 import { useLabels } from "@/ui/list";
 import { ScoreSheet } from "@/ui/score-sheet";
+import { CompareHost } from "@/ui/compare";
+import { loadStars } from "@/ui/star";
 import { stopBuying } from "@/ui/spending";
 import { UpdateHost, UpdatePill } from "@/ui/update";
 
@@ -25,7 +27,8 @@ const NAV: [string, Item[]][] = [
     { to: "/drops", label: "Daily drops", icon: CalendarDays },
     { to: "/closeouts", label: "Expired closeouts", icon: TagIcon },
     { to: "/geo", label: "City + service", icon: MapPin },
-    { to: "/words", label: "Dictionary words", icon: BookOpenText }]],
+    { to: "/words", label: "Dictionary words", icon: BookOpenText },
+    { to: "/shortlist", label: "Shortlist", icon: Star }]],
   ["Catch them", [
     { to: "/plan", label: "Day plan", icon: ClipboardList },
     { to: "/watch", label: "Auto-register", icon: ShieldCheck, badge: (s) => s.watches.available + s.watches.registering },
@@ -136,15 +139,33 @@ function Appearance() {
   );
 }
 
+/** Where a found name can be shown, by the list it is on. The others open their score. */
+const PLACE: Record<string, string> = { Portfolio: "/portfolio", "Auto-register": "/watch", Shortlist: "/shortlist", Offers: "/offers" };
+const SETTINGS: [string, string][] = [["Updates", "new version install"], ["Spending limits", "money budget day month"], ["Never buy by itself", "avoid adult gambling blocklist phishing"], ["Daily lists", "download refresh hour"], ["Backups", "copy restore"], ["Trademark check", "EUIPO brand"], ["Registrant contact", "address phone whois"], ["Alerts", "notify quiet hours night weekly summary"], ["Email", "smtp gmail"], ["Telegram", "bot chat"], ["Marketplace keys", "sedo godaddy api"], ["Automatic drop windows", "interval race accounts boost pace"], ["Lists and hints", "taste setup guide"]];
+/** Scrolls to a part of Settings once the page is there. */
+function showSection(label: string, tries = 40) {
+  const h = [...document.querySelectorAll("#main h2")].find((x) => x.textContent === label);
+  if (h) { h.scrollIntoView({ block: "start", behavior: "smooth" }); return; }
+  if (tries) setTimeout(() => showSection(label, tries - 1), 50);
+}
 const DOMAIN = /^[^\s.]+(\.[^\s.]+)+$/;
 function Palette() {
   const open = useUi((s) => s.palette), set = useUi((s) => s.set), [, go] = useLocation(), [q, setQ] = useState("");
   const close = () => { set({ palette: false }); setQ(""); };
   const pick = (fn: () => unknown) => async () => { close(); try { await fn(); } catch (e) { toast.error((e as Error).message); } };
   const start = (path: string, to: string, msg: string, body?: unknown) => pick(async () => { await api(path, { method: "POST", body }); toast(msg); go(to); });
+  const [found, setFound] = useState<any[]>([]), ask = q.trim();
+  useEffect(() => {
+    if (ask.length < 2) { setFound([]); return; }
+    let on = true;
+    const t = setTimeout(() => api<any[]>(`/api/search?q=${encodeURIComponent(ask)}`).then((r) => on && setFound(r), () => {}), 120);
+    return () => { on = false; clearTimeout(t); };
+  }, [ask]);
   const name = DOMAIN.test(q.trim()) ? q.trim().toLowerCase() : "";
   const row = "flex h-11 cursor-pointer items-center gap-3 rounded-[0.875rem] px-3.5 data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-ink-3 data-[selected=true]:[&_svg]:text-accent-text";
   const group = "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-ink-3";
+  const mine = found.filter((r) => r.in.some((w: string) => w !== "Scored")), scored = found.filter((r) => !mine.includes(r)).slice(0, 6);
+  const hits = (heading: string, list: any[]) => list.length > 0 && <Command.Group heading={heading} forceMount className={group}>{list.map((r) => <Command.Item forceMount key={r.domain} value={`found ${r.domain}`} className={row} onSelect={pick(() => { const to = r.in.map((w: string) => PLACE[w]).find(Boolean); if (!to) return openScore(r.domain); usePrefs.getState().set({ filters: { ...usePrefs.getState().filters, [to.slice(1)]: { ...usePrefs.getState().filters[to.slice(1)], q: r.domain, ...(to === "/portfolio" && { st: "" }), ...(to === "/offers" && { st: "" }) } } }); go(to); })}><Gauge /><span className="min-w-0 flex-1 truncate">{r.domain}</span><span className="text-xs text-ink-3">{r.in.join(", ")}</span><b className="num w-7 text-right font-semibold">{r.score ?? ""}</b></Command.Item>)}</Command.Group>;
   return (
     <Dialog.Root open={open} onOpenChange={(o) => (o ? set({ palette: true }) : close())}>
       <Dialog.Portal>
@@ -152,7 +173,7 @@ function Palette() {
         <Dialog.Content aria-describedby={undefined} className="a-dialog fixed top-[34%] left-1/2 z-[61] w-[min(38rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[1.75rem] border border-line-strong bg-raised shadow-pop outline-none">
           <Dialog.Title className="sr-only">Search and commands</Dialog.Title>
           <Command loop>
-            <div className="flex items-center gap-3 border-b border-line px-6"><Search className="size-5 text-ink-3" /><Command.Input value={q} onValueChange={setQ} placeholder="Go to a page, or type a domain name" className="h-16 flex-1 bg-transparent text-lg outline-none placeholder:text-ink-3" /><Kbd>Esc</Kbd></div>
+            <div className="flex items-center gap-3 border-b border-line px-6"><Search className="size-5 text-ink-3" /><Command.Input value={q} onValueChange={setQ} placeholder="Find a name, page or setting" className="h-16 flex-1 bg-transparent text-lg outline-none placeholder:text-ink-3" /><Kbd>Esc</Kbd></div>
             <Command.List className="max-h-[22rem] overflow-y-auto p-2">
               <Command.Empty className="px-3 py-8 text-center text-ink-3">Nothing matches. Type a full name such as example.com to look it up.</Command.Empty>
               {name && <Command.Group heading={name} forceMount className={group}>
@@ -160,7 +181,9 @@ function Palette() {
                 <Command.Item forceMount value={`${name} score`} className={row} onSelect={pick(() => openScore(name))}><Gauge />Score it</Command.Item>
                 <Command.Item forceMount value={`${name} watch`} className={row} onSelect={pick(() => { set({ watchNames: name }); go("/watch"); })}><ShieldCheck />Watch it</Command.Item>
               </Command.Group>}
+              {hits("Your names", mine)}
               <Command.Group heading="Pages" className={group}>{PAGES.map(({ to, label, icon: I }) => <Command.Item key={to} value={label} className={row} onSelect={pick(() => go(to))}><I />{label}</Command.Item>)}</Command.Group>
+              {ask.length > 1 && <Command.Group heading="Settings" className={group}>{SETTINGS.map(([label, more]) => <Command.Item key={label} value={`${label} ${more} settings`} className={row} onSelect={pick(() => { go("/settings"); showSection(label); })}><Settings />{label}</Command.Item>)}</Command.Group>}
               <Command.Group heading="Actions" className={group}>
                 <Command.Item className={row} onSelect={start("/api/drops/run", "/drops", "Downloading today's drop lists…")}><Activity />Run daily drops now</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/closeouts/run", "/closeouts", "Loading GoDaddy closeouts…", { source: "godaddy" })}><Activity />Load GoDaddy closeouts now</Command.Item>
@@ -168,6 +191,7 @@ function Palette() {
                 <Command.Item className={row} onSelect={start("/api/words/find", "/words", "Scanning today's lists…")}><Activity />Scan for dictionary words</Command.Item>
                 <Command.Item className={row} onSelect={pick(() => toggleTheme())}><Sun />Switch light / dark</Command.Item>
               </Command.Group>
+              {hits("Scored before", scored)}
             </Command.List>
           </Command>
         </Dialog.Content>
@@ -180,6 +204,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [at] = useLocation(), ui = useUi(), { data: s } = useSummary(), qc = useQueryClient();
   const page = PAGES.find((p) => p.to === at);
   useCatches(s, useLabels());
+  useEffect(() => { loadStars().catch(() => {}); }, []);
   useEffect(() => { document.title = page ? `${page.label} · DropCatch` : "DropCatch"; }, [page]);
   useEffect(() => { // Load the big lists in the background, so the first visit to each page is instant.
     const t = setTimeout(async () => { for (const p of ["drops", "closeouts", "geo", "words"]) await qc.prefetchQuery({ queryKey: [`/api/${p}?rows=true`], queryFn: () => api(`/api/${p}?rows=true`), staleTime: 60_000 }); }, 900);
@@ -226,6 +251,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </main>
       <ScoreSheet />
       <PriceSheet />
+      <CompareHost />
       <UpdateHost />
       <CaughtHost />
       <Palette />

@@ -9,6 +9,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { ago, hms, longDay, until } from "@/lib/util";
 import { Button, Figure, Panel, Skeleton } from "@/ui/controls";
 import { DomainName, ScoreBadge } from "@/ui/domain";
+import { Guide } from "@/ui/guide";
 import { Price } from "@/ui/price";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
@@ -105,6 +106,7 @@ export default function Today() {
           <Figure className={small} loading={!co} label="Closeouts" value={Object.values<any>(co?.state ?? {}).reduce((n, x) => n + (x.rows?.length ?? 0), 0)} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} />
         </div>
       </div>
+      <Guide />
       {todo.length > 0 && <Panel className="grid gap-x-12 px-6 py-2 sm:px-7 lg:grid-cols-2"><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-2">
         <List title="Free now" to="/drops" rows={free} loading={!drops} empty="No kept name is free right now." action={(r) => <Button size="sm" className="w-22" variant="primary" onClick={() => registerDrop(r.domain, acct, label(acct))}>Register</Button>} />

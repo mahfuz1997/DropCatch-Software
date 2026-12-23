@@ -52,7 +52,16 @@ from .. import words as WORDS
 from ..findnames import find_names
 from ..names import clean, normalize
 from .. import tldcount
+from .. import guide, report
+from ..blocklist import Blocklist
 from ..buyers import Buyers
+from ..catchers import Catchers
+from ..comps import Comps
+from ..pace import Pace
+from ..pastuse import PastUse
+from ..precheck import PreCheck
+from ..shortlist import Shortlist, Taste
+from ..weekly import Weekly
 from ..rehearsal import Rehearsal
 from ..rivals import Rivals, Use
 from ..scoring.service import ScoreService, extract_domains
@@ -62,7 +71,7 @@ log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
-PRIVATE = ("backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
 
 
 class Services:
@@ -104,6 +113,14 @@ class Services:
         self.minimum = Minimum(db)
         self.buyers = Buyers(db, self.extensions)
         self.rehearsal = Rehearsal(db, self.plan, self.times, self.speed, self.clock, self.rdap, self.notifier)
+        self.pace = Pace(db, self.pool, busy=racing)
+        self.precheck = PreCheck(db, self.pool, self.notifier, self.clock)
+        self.catchers = Catchers(db, busy=racing)
+        self.blocklist = db._blocklist = Blocklist(db)  # Avoid reads it too
+        self.pastuse, self.comps = PastUse(db), Comps(db)
+        self.shortlist, self.taste = Shortlist(db, self.scores), Taste(db)
+        self.weekly = Weekly(db, self.notifier, self.results, busy=racing)
+        self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
         self.tasks: list[asyncio.Task] = []
 
     async def extensions(self, domain: str) -> list[str]:
@@ -111,6 +128,17 @@ class Services:
         row = {"domain": domain}
         await tldcount.count_rows(self.rdap, [row], 1)
         return row.get("all_list") or row.get("tld_list") or []
+
+    def mark(self, rows: list[dict] | None) -> list[dict]:
+        """What the app knows about list rows beyond their score: on a blocklist, like the names you star."""
+        now = (self.blocklist.version(), self.taste.version())
+        if now != self._marks_of:
+            self._marks_of, self._marks = now, {}
+        known, rows = self._marks, rows or []
+        new = [{k: r.get(k) for k in ("domain", "type", "words")} for r in rows if r["domain"] not in known]
+        for r in self.taste.mark(self.blocklist.mark(new)):
+            known[r["domain"]] = {k: r[k] for k in ("listed", "taste") if k in r}
+        return [{**r, **m} if (m := known.get(r["domain"])) else r for r in rows]
 
     async def warm(self) -> None:
         """Read the sales figures before anyone asks for a price: it takes seconds. Again after each new set."""
@@ -148,7 +176,9 @@ class Services:
                                                          self.drops, self.closeouts, self.closeouts.alerts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal)] + [warm]
+                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
+                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier)] + [
+            warm, asyncio.create_task(self.offers.loop(self.notifier))]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -553,7 +583,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         offer = (svc.advisor.offers.by_name().get(d) or {}).get("offer") if svc.advisor.offers else None
         own = db.one("SELECT id, asking FROM portfolio WHERE domain=? AND status='owned'", (d,))
         return {"domain": d, "suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales()),
-                "own": own and dict(own), "worth": svc.advisor.worths([d]).get(d), "buyers": svc.buyers.known(d)}
+                "own": own and dict(own), "worth": svc.advisor.worths([d]).get(d), "buyers": svc.buyers.known(d),
+                "past": svc.pastuse.known(d), "blocklist": svc.blocklist.known(d), "sales_near": svc.comps.near(d), "comps": svc.comps.total(),
+                "taste": svc.taste.of(d)}
 
     @app.post("/api/estimates/{domain}/buyers")
     async def buyers_look(domain: str):
@@ -562,6 +594,137 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if not valid(d):
             raise HTTPException(400, "not a domain name")
         return await svc.buyers.look(d)
+
+    @app.post("/api/estimates/{domain}/past")
+    async def past_look(domain: str):
+        """Asks the Wayback Machine what the name was used for. Only when you press the button."""
+        try:
+            return await svc.pastuse.look(good(domain))
+        except ValueError as e:
+            raise HTTPException(502, str(e)) from e
+
+    @app.post("/api/estimates/{domain}/blocklist")
+    async def blocklist_look(domain: str):
+        return await svc.blocklist.look(good(domain))
+
+    @app.post("/api/comps")
+    async def comps_add(body: dict = Body(...)):
+        try:
+            return {"added": await asyncio.to_thread(svc.comps.add, base64.b64decode(body["b64"])), "total": svc.comps.total()}
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/comps")
+    def comps_clear():
+        svc.comps.clear()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ shortlist, compare, search
+    def good(domain: str) -> str:
+        if not (d := normalize(domain)):
+            raise HTTPException(400, "not a domain name")
+        return d
+
+    @app.get("/api/shortlist")
+    def shortlist_get():
+        return _fast_json({"rows": svc.mark(svc.shortlist.rows()), "taste": svc.taste.report()})
+
+    @app.get("/api/shortlist/names")
+    def shortlist_names():
+        return svc.shortlist.names()
+
+    @app.post("/api/shortlist")
+    def shortlist_add(body: dict = Body(...)):
+        names, _ = clean(lines(body.get("domains", "")))
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        return {"added": svc.shortlist.add(names, body.get("note"))}
+
+    @app.patch("/api/shortlist/{domain}")
+    def shortlist_note(domain: str, body: dict = Body(...)):
+        svc.shortlist.note(good(domain), body.get("note"))
+        return {"ok": True}
+
+    @app.post("/api/shortlist/remove")
+    def shortlist_remove(body: dict = Body(...)):
+        svc.shortlist.remove(body.get("domains") or [])
+        return {"ok": True}
+
+    @app.post("/api/compare")
+    def compare(body: dict = Body(...)):
+        names, _ = clean(lines(body.get("domains", "")))
+        if not 2 <= len(names) <= 5:
+            raise HTTPException(400, "choose 2 to 5 names to compare")
+        use, rivals, offers, worth, out = Use(db), Rivals(db), svc.offers.by_name(), svc.advisor.worths(names), []
+        for d in names:
+            s = svc.scores.score(d, save=False)
+            t = use.taken(d)
+            past, tm = svc.pastuse.known(d), svc.trademarks.known(d)
+            near = svc.comps.near(d, 1)
+            out.append({"domain": d, "score": s.score, "grade": s.grade, "type": s.type, "words": s.words, "verdict": s.verdict,
+                        "pillars": s.pillars, "letters": len(d.partition(".")[0]), "suggest": svc.advisor.with_offer(svc.advisor.price(d), (offers.get(d) or {}).get("offer")),
+                        "worth": worth.get(d), "tlds": t, "bonus": use.bonus(d), "rivals": rivals.chance(d, s.score, len(t) if t is not None else None),
+                        "taste": svc.taste.bonus(d, s.type, s.words), "listed": svc.blocklist.listed(d), "past": past and {k: past[k] for k in ("labels", "first", "last", "years")},
+                        "trademark": tm and tm["level"], "avoid": svc.watcher.avoid.why_not(d), "near": near[0] if near else None})
+        return out
+
+    @app.get("/api/search")
+    def search(q: str = ""):
+        """Names for the search box: what you own, watch, starred or scored, best match first."""
+        text = "".join(ch for ch in q.strip().lower() if ch.isalnum() or ch in ".-")[:80]
+        if len(text) < 2:
+            return []
+        got: dict[str, dict] = {}
+        for sql, where in (("SELECT domain, score FROM portfolio", "Portfolio"), ("SELECT domain, score FROM watches", "Auto-register"),
+                           ("SELECT domain, NULL score FROM shortlist", "Shortlist"), ("SELECT domain, NULL score FROM offers", "Offers"),
+                           ("SELECT domain, NULL score FROM schedules", "Scheduled windows"), ("SELECT domain, score FROM backorders", "Backorders"),
+                           ("SELECT domain, score FROM domain_scores", "Scored")):
+            for op in (f"{text}%", f"%{text}%"):
+                for r in db.q(f"{sql} WHERE domain LIKE ? LIMIT 12", (op,)):
+                    x = got.setdefault(r["domain"], {"domain": r["domain"], "score": r["score"], "in": []})
+                    x["score"] = x["score"] if x["score"] is not None else r["score"]
+                    if where not in x["in"]:
+                        x["in"].append(where)
+                if where == "Scored" and len(got) >= 12:
+                    break
+        return sorted(got.values(), key=lambda x: (not x["domain"].startswith(text), x["in"] == ["Scored"], len(x["domain"])))[:12]
+
+    @app.get("/api/guide")
+    def guide_get():
+        return guide.steps(db, svc.notifier)
+
+    @app.put("/api/guide")
+    def guide_put(body: dict = Body(...)):
+        db.set_setting("guide_state", {"hidden": bool(body.get("hidden"))})
+        return {"ok": True}
+
+    @app.get("/api/weekly")
+    def weekly_get():
+        rep = svc.weekly.report()
+        subject, text = svc.weekly.text(rep)
+        return {**rep, "subject": subject, "text": text}
+
+    @app.post("/api/weekly/send")
+    async def weekly_send():
+        subject, text = svc.weekly.text(svc.weekly.report())
+        return {"error": await svc.notifier.send("weekly", subject, text, force=True)}
+
+    @app.get("/api/precheck")
+    def precheck_get():
+        return svc.precheck.state()
+
+    @app.post("/api/precheck")
+    async def precheck_run():
+        return await svc.precheck.run()
+
+    @app.get("/api/pace")
+    def pace_get():
+        return svc.pace.report()
+
+    @app.post("/api/pace/reset")
+    def pace_reset():
+        svc.pace.reset()
+        return svc.pace.report()
 
     @app.get("/api/rehearsal")
     def rehearsal_get():
@@ -820,9 +983,63 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         db.x("DELETE FROM portfolio WHERE id=?", (pid,))
         return {"ok": True}
 
+    @app.get("/api/portfolio/report")
+    def portfolio_report(year: int | None = None):
+        return report.build(db, year)
+
+    @app.get("/api/portfolio/report.csv")
+    def portfolio_report_csv(what: str = "months", year: int | None = None):
+        name = f"dropcatch-{'sales' if what == 'sales' else 'months'}{f'-{year}' if year else ''}.csv"
+        return Response(report.to_csv(report.build(db, year), what), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    def _owned_account(pid: int):
+        row = db.one("SELECT * FROM portfolio WHERE id=? AND status='owned'", (pid,))
+        if not row:
+            raise HTTPException(404, "no such name")
+        try:
+            return row, svc.pool.get(row["registrar"] or "")
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, "choose the registrar this name is at first (Edit), and add its account") from e
+
+    @app.post("/api/portfolio/{pid}/nameservers")
+    async def portfolio_ns(pid: int, body: dict = Body(...)):
+        """Points a name at its sale page. Only on your click: visitors and email for the name go there from then on."""
+        row, reg = _owned_account(pid)
+        to = str(body.get("to") or "")
+        hosts = selling.NAMESERVERS.get(to, {}).get("hosts") or [h.strip().lower().rstrip(".") for h in body.get("hosts") or [] if h.strip()]
+        if not 2 <= len(hosts) <= 12 or not all(normalize(h) for h in hosts):
+            raise HTTPException(400, "enter at least two name servers, such as ns1.example.com")
+        if not reg.sets_ns:
+            raise HTTPException(400, f"{reg.label} can't be told through its API here: change the name servers on its website")
+        ok, why = await reg.set_nameservers(row["domain"], hosts)
+        if not ok:
+            raise HTTPException(502, f"{reg.label}: {why}")
+        db.update("portfolio", pid, sale_page=to if to in selling.NAMESERVERS else ", ".join(hosts))
+        return {"ok": True, "hosts": hosts}
+
+    @app.post("/api/portfolio/{pid}/list")
+    async def portfolio_list(pid: int):
+        """Lists a name on its registrar's own marketplace at your asking price. Only on your click: anyone can buy it then."""
+        row, reg = _owned_account(pid)
+        if not reg.lists_sale:
+            raise HTTPException(400, f"{reg.label} has no marketplace DropCatch can list on")
+        if not row["asking"]:
+            raise HTTPException(400, "give the name an asking price first")
+        ok, why = await reg.list_for_sale(row["domain"], row["asking"], row["floor"])
+        if not ok:
+            raise HTTPException(502, f"{reg.label}: {why}")
+        db.update("portfolio", pid, listed=f"{reg.lists_sale}, ${row['asking']:,.0f}")
+        return {"ok": True}
+
     @app.get("/api/results")
     def results_get(days: int = 90):
-        return {**svc.results.report(max(1, min(days, 3650))), "drop_times": svc.times.state()}
+        return {**svc.results.report(max(1, min(days, 3650))), "drop_times": svc.times.state(), "catchers": svc.catchers.state()}
+
+    @app.get("/api/results/{domain}")
+    def results_one(domain: str):
+        if not (got := svc.results.explain(domain.lower())):
+            raise HTTPException(404, "not a name you lost")
+        return got
 
     # ------------------------------------------------------------------ day plan, offers, speed
     @app.get("/api/plan")
@@ -849,6 +1066,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         except (TypeError, ValueError) as e:
             raise bad(e) from e
         return {"ok": True}
+
+    @app.get("/api/offers/{oid}/drafts")
+    def offers_drafts(oid: int):
+        row = db.one("SELECT domain FROM offers WHERE id=?", (oid,))
+        if not row:
+            raise HTTPException(404, "no such offer")
+        return svc.offers.drafts(oid, svc.advisor.price(row["domain"]))
 
     @app.delete("/api/offers/{oid}")
     def offers_del(oid: int):
@@ -988,6 +1212,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         return {"ok": True}
 
     # ------------------------------------------------------------------ selling
+    @app.get("/api/selling/places")
+    def selling_places():
+        return selling.NAMESERVERS
+
     @app.post("/api/selling/site")
     def selling_site(body: dict = Body(...)):
         try:
@@ -1137,6 +1365,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                          else old["folder"]}
                 except (TypeError, ValueError) as e:
                     raise HTTPException(400, str(e)) from e
+            if k == "quiet":
+                try:
+                    v = {"enabled": bool(v["enabled"]), "from": int(v["from"]) % 24, "to": int(v["to"]) % 24}
+                except (KeyError, TypeError, ValueError) as e:
+                    raise HTTPException(400, "quiet hours are full hours from 0 to 23") from e
             if k == "avoid":
                 try:
                     v = avoid_ok(v)
@@ -1146,6 +1379,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 svc.trademarks.reset()
             db.set_setting(k, v)
             svc.spending.fresh()
+            if k == "pace":
+                svc.pace.refresh()
             if k == "contact":
                 svc.pool.invalidate()
         return {"ok": True}
@@ -1156,6 +1391,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.feed.state()
         if not rows:
             st = {k: v for k, v in st.items() if k != "rows"}
+        elif st.get("rows"):
+            st = {**st, "rows": svc.mark(st["rows"])}
         return _fast_json({"config": svc.feed.config(), "state": st})
 
     @app.put("/api/feed")
@@ -1179,6 +1416,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.closeouts.state()
         if not rows:
             st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
+        else:
+            st = {k: {**x, "rows": svc.mark(x["rows"])} if x.get("rows") else x for k, x in st.items()}
         return _fast_json({"config": svc.closeouts.config(), "state": st, "sources": CLOSEOUT_SOURCES,
                            "dynadot_account": bool(db.account("dynadot"))})
 
@@ -1229,10 +1468,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def _geo_err(e):
         return HTTPException(404 if isinstance(e, KeyError) else 400, str(e).strip("'"))
 
+    def marked(st: dict) -> dict:
+        return {k: {**x, "rows": svc.mark(x["rows"])} if x.get("rows") else x for k, x in st.items()}
+
     @app.get("/api/geo")
     def geo_get(rows: bool = False):
         from ..geo_lists import SERVICES
-        return _fast_json({"config": svc.geo.config(), "state": svc.geo.state(rows=rows), "sources": GEO.FIND_SOURCES,
+        return _fast_json({"config": svc.geo.config(), "state": marked(svc.geo.state(rows=rows)), "sources": GEO.FIND_SOURCES,
                            "dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(),
                            "categories": list(SERVICES), "kinds": list(GEO.KINDS)})
 
@@ -1266,7 +1508,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ dictionary-word names
     @app.get("/api/words")
     def words_get(rows: bool = False):
-        return _fast_json({"config": svc.words.config(), "state": svc.words.state(rows=rows),
+        return _fast_json({"config": svc.words.config(), "state": marked(svc.words.state(rows=rows)),
                            "sources": GEO.FIND_SOURCES, "dynadot_account": bool(db.account("dynadot")),
                            "lists": svc.words.lists_summary(), "langs": WORDS.LANGS})
 
@@ -1358,7 +1600,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         elif st.get("rows"):
             rivals = Rivals(db)
             st = {**st, "rows": [{**r, "rivals": rivals.chance(r["domain"], r["score"], r.get("tlds"))} if r.get("status") == "pending_delete"
-                                 else r for r in st["rows"]]}
+                                 else r for r in svc.mark(st["rows"])]}
         return _fast_json({"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()})
 
     @app.put("/api/drops")

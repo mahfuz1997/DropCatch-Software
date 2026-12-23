@@ -338,10 +338,14 @@ class WordService(GeoService):
         m = self.index().match(domain.partition(".")[0])
         return {**m, "wv": word_value(m, domain)} if m else None
 
+    _counts = None
+
     def lists_summary(self) -> dict:
-        lex = lexicon()
-        return {"languages": {k: {"name": n, "words": len(lex[k]),
-                                  "base": sum(1 for v in lex[k].values() if not v[1])} for k, n in LANGS.items()}}
+        if self._counts is None:  # the word lists never change while the app runs
+            lex = lexicon()
+            type(self)._counts = {"languages": {k: {"name": n, "words": len(lex[k]),
+                                                    "base": sum(1 for v in lex[k].values() if not v[1])} for k, n in LANGS.items()}}
+        return self._counts
 
     def _score(self, found: dict[str, dict], keep: int) -> list[dict]:
         if len(found) > SCORE_AT_MOST:  # two-word names are plentiful: score the best by word value

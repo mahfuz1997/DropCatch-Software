@@ -7,7 +7,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { useFilters, usePrefs, useUi } from "@/lib/store";
 import { fileB64, gradeOf, int, saveCsv, tldOf, uniq } from "@/lib/util";
 import { Button, confirm, Empty, Field, FileButton, Input, SearchBox, Section, Select, Stats, SwitchRow, Tabs, Textarea, Tick, type Opt } from "@/ui/controls";
-import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
+import { DomainName, Ends, ScoreBadge, TldCount, Why, rank } from "@/ui/domain";
 import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, RunLine, useAccount, useDraft } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced } from "@/ui/price";
@@ -25,7 +25,7 @@ export default function ScorePage() {
   const auction = rows.some((r) => r.bids !== undefined), tlds = rows.some((r) => r.tlds !== undefined && r.tlds !== null), names = () => [...sel.sel];
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(230px,1.8fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
-    { id: "score", head: "Score", w: "112px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "type", head: "Type", w: "146px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "words", head: "Words", w: "minmax(130px,1fr)", sort: (r) => wordsOf(r).length, cell: (r) => <span className="text-ink-2">{wordsOf(r).join(" + ")}</span> },

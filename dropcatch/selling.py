@@ -19,6 +19,12 @@ from .db import DB
 EMAIL = re.compile(r"[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+")
 MAX_TEMPLATE = 10_000_000
 
+# Where a name can point to show a "for sale" page. Both want the name listed with them first.
+NAMESERVERS = {
+    "afternic": {"label": "Afternic", "hosts": ["ns1.afternic.com", "ns2.afternic.com"], "page": "https://www.afternic.com/sales-landers"},
+    "sedo": {"label": "Sedo", "hosts": ["ns1.sedoparking.com", "ns2.sedoparking.com"], "page": "https://sedo.com/uk/parking-domains/"},
+}
+
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><meta name="description" content="{title}"><style>

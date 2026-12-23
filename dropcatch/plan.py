@@ -58,7 +58,8 @@ class Planner:
         for r in (self.db.setting("droplists_state") or {}).get("rows") or []:
             day = r.get("drop_day") or (r.get("drop") or "")[:10]
             if r.get("status") == "pending_delete" and day >= first and use.total(r) >= LOOK_FROM:
-                got[r["domain"]] = {"domain": r["domain"], "score": r["score"], "day": day, "place": r.get("drop_order"), "tlds": r.get("tlds"), "all_list": taken(r)}
+                got[r["domain"]] = {"domain": r["domain"], "score": r["score"], "day": day, "place": r.get("drop_order"), "tlds": r.get("tlds"), "all_list": taken(r),
+                                    "drop_at": r.get("drop_at")}
         for w in self.db.q("SELECT domain, score, estimated_drop, mode, registrar FROM watches WHERE status='pending_delete'"):
             day = (w["estimated_drop"] or "")[:10]
             r = got.get(w["domain"])
@@ -114,7 +115,7 @@ class Planner:
         for r in rows:
             tld = r["domain"].partition(".")[2]
             r["at"] = (datetime.fromisoformat(r["day"]).replace(hour=12, tzinfo=timezone.utc)
-                       + timedelta(seconds=r["place"] * pace)).isoformat() if r["place"] and tld in ("com", "net") else None
+                       + timedelta(seconds=r["place"] * pace)).isoformat() if r["place"] and tld in ("com", "net") else r.pop("drop_at", None)
             r["rivals"] = rivals.chance(r["domain"], r["score"], r.get("tlds"))
             r["do"], r["why"] = self._advise(r, minimum, record, rates)
             r["ordered"] = r["domain"] in orders

@@ -147,7 +147,7 @@ async def test_a_broken_source_is_reported_and_the_rest_still_run(db):
     svc.save_config({"min_score": 0})
     assert (await svc.run())["ok"]
     st = svc.state()
-    assert [s["ok"] for s in st["sources"]] == [False, True, False] and "404" in st["sources"][0]["message"]
+    assert [s["ok"] for s in st["sources"]] == [False, False, True, False] and "404" in st["sources"][0]["message"]
     assert st["rows"][0]["status"] == "unknown"  # a failed lookup never reads as free
 
 
@@ -174,7 +174,7 @@ def test_due_and_settings(db):
 def test_drops_api(client):  # noqa: F811
     login(client)
     r = client.get("/api/drops", headers=H).json()
-    assert r["config"]["enabled"] is True and r["auto_min"] == 95 and len(r["config"]["sources"]) == 3
+    assert r["config"]["enabled"] is True and r["auto_min"] == 95 and len(r["config"]["sources"]) == 5
     assert client.put("/api/drops", json={"hour_utc": 30}, headers=H).json()["hour_utc"] == 23
     assert client.put("/api/drops", json={"auto_register": True, "registrar": "nope"}, headers=H).status_code == 400
     assert "droplists" not in client.get("/api/settings", headers=H).json()
@@ -210,6 +210,7 @@ async def test_a_list_that_failed_is_tried_again_the_same_day(db):
     svc.save_config({"min_score": 0})
     respx.get(url__startswith="https://raw.githubusercontent.com").respond(200, text="domain\nlawyer.com\n")
     order = respx.get(DEFAULT_SOURCES[2]["url"]).respond(503)
+    respx.get(url__startswith="https://pendingdelete.net").respond(200, text="domain,drop_utc,drop_local\n")
     now = datetime.now(timezone.utc)
     late = now.replace(hour=23)
     assert svc.due(late)
@@ -238,7 +239,7 @@ def test_older_settings_get_the_namebio_list_and_the_daily_run_once(tmp_path):
         d.set_setting("droplists", {"enabled": False, "sources": [dict(DEFAULT_SOURCES[0])], **old})
         return d, service(d, {})[0]
     d, svc = upgraded("a.db")
-    assert svc.config()["enabled"] and [s["url"] for s in svc.config()["sources"]] == [DROPPED, DEFAULT_SOURCES[2]["url"]]
+    assert svc.config()["enabled"] and [s["url"] for s in svc.config()["sources"]] == [DROPPED, *(s["url"] for s in DEFAULT_SOURCES[2:])]
     svc.save_config({"enabled": False, "sources": [dict(DEFAULT_SOURCES[0])]})  # your own choice afterwards is kept
     svc = service(d, {})[0]
     assert not svc.config()["enabled"] and len(svc.config()["sources"]) == 1

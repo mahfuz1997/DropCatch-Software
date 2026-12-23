@@ -8,6 +8,8 @@ import { ago, cn, int } from "@/lib/util";
 import { Button, confirm, Empty, Panel, Section, Select, Stats, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, Tag } from "@/ui/domain";
 import { useLabels } from "@/ui/list";
+import { LossSheet } from "@/ui/loss";
+import { PacePanel } from "@/ui/pace";
 import { SpeedPanel } from "@/ui/speed";
 import { type Col, DataTable } from "@/ui/table";
 import { priceCol } from "@/ui/price";
@@ -15,8 +17,9 @@ import { priceCol } from "@/ui/price";
 const GRID = "grid grid-cols-[4.5rem_6rem_minmax(7rem,1fr)_5.5rem_6rem] gap-x-3 px-3";
 const secs = (g: number) => { const a = Math.abs(g); return a < 10 ? `${a.toFixed(1)} s` : a < 120 ? `${Math.round(a)} s` : a < 7200 ? `${Math.round(a / 60)} min` : `${Math.round(a / 3600)} h`; };
 const off = (r: any) => (Date.parse(r.registered_at) - Date.parse(r.expected_at)) / 1000;
-const WHY: Record<string, [string, string]> = { beaten: ["Someone was faster", "Your requests were on time: the next one went out within 2 seconds of the drop"], slow: ["Between two requests", "It dropped and was taken before your next request"], refused: ["Registrar refused", "Your requests around the drop were refused or not answered"], late: ["Asked too late", "Someone had it before your first request"] };
+const WHY: Record<string, string> = { beaten: "Someone was faster", slow: "Between two requests", refused: "Registrar refused", late: "Asked too late" };
 export default function Results() {
+  const [loss, setLoss] = useState<string | null>(null);
   const [f, set] = useFilters("results", { days: "90" }), { data } = useData(`/api/results?days=${f.days}`, 30_000), label = useLabels(), regs: any[] = data?.registrars ?? [], lost: any[] = data?.losses ?? [];
   const caught = regs.reduce((n, r) => n + r.caught, 0), adv = data?.advice;
   const rc: Col[] = [
@@ -34,7 +37,7 @@ export default function Results() {
     priceCol,
     { id: "result", head: "What happened", w: "150px", sort: (r) => r.result, cell: (r) => <Status s={r.result ?? "checking"} /> },
     { id: "registrar", head: "Went to", tip: "The registrar it was registered through", w: "minmax(130px,1fr)", sort: (r) => r.registrar, cell: (r) => <span className="truncate text-ink-2">{r.registrar || "–"}</span> },
-    { id: "why", head: "Why you missed it", w: "184px", sort: (r) => r.why ?? (r.gap > 0 ? "late" : null), cell: (r) => { const late = r.gap > 1, k = late ? "late" : r.why; return !k ? <span className="text-ink-3">{r.gap === null ? "–" : `Asked ${secs(r.gap)} before`}</span> : <Tip text={WHY[k][1] + "." + (r.next_ask != null && !late ? ` Your next request went out ${secs(r.next_ask)} after it.` : "") + (r.gap < 0 ? ` You had been asking since ${secs(r.gap)} before.` : "")}><span className={late ? "num text-bad" : "text-ink-2"}>{late ? `Asked ${secs(r.gap)} too late` : WHY[k][0]}</span></Tip>; } },
+    { id: "why", head: "Why you missed it", w: "184px", sort: (r) => r.why ?? (r.gap > 0 ? "late" : null), cell: (r) => { const late = r.gap > 1, k = late ? "late" : r.why; return <button type="button" onClick={() => setLoss(r.domain)} className={cn("-mx-2 rounded-full px-2 leading-7 underline decoration-current/30 underline-offset-4 hover:bg-hover", late ? "num text-bad" : "text-ink-2")}>{late ? `Asked ${secs(r.gap)} too late` : k ? WHY[k] : r.gap === null ? "See what happened" : `Asked ${secs(r.gap)} before`}</button>; } },
     { id: "off", head: "Expected", tip: "How far the expected drop time was from the real one", w: "104px", sort: (r) => (r.expected_at ? Math.abs(off(r)) : null), cell: (r) => r.expected_at ? <span className="num text-ink-2">{secs(off(r))} {off(r) > 0 ? "early" : "late"}</span> : <span className="text-ink-3">–</span> },
     { id: "tries", head: "Requests", w: "92px", first: -1, sort: (r) => r.tries, cell: (r) => <span className="num text-ink-2">{int(r.tries)}</span> },
     { id: "when", head: "When", w: "104px", first: -1, sort: (r) => r.added_at, cell: (r) => <span className="num text-ink-2">{ago(r.added_at)}</span> },
@@ -75,10 +78,14 @@ export default function Results() {
       <Panel className="flex flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Registrars</h2><DataTable loading={!data} id="results-reg" className={regs.length ? "" : "min-h-64"} cols={rc} rows={regs} rowKey={(r) => r.registrar} empty={<Empty icon={Trophy} title="No requests yet">Dry-run requests aren't counted.</Empty>} />{data?.best?.length > 0 && <div className="border-t border-line px-6 py-5"><h3 className="font-semibold">What "Best for the name" picks now</h3><p className="mt-0.5 max-w-[72ch] text-ink-3">Choose it as the registrar for a watch or window. Your own account order decides until another account has a clearly better record.</p>
         <div className="mt-3 grid gap-x-10 gap-y-2 md:grid-cols-2">{data.best.map((b: any) => <div key={b.tld} className="flex items-baseline gap-3"><b className="num w-16 shrink-0 font-medium">.{b.tld}</b><span className="min-w-0"><span className="font-medium">{label(b.registrar)}</span> <span className="text-ink-3">{b.why}</span></span></div>)}</div></div>}</Panel>
       <SpeedPanel />
+      <PacePanel />
+      {data?.catchers?.rows?.length > 0 && <Section title="Who caught the names" sub={<>{int(data.catchers.total)} .com names caught on {data.catchers.day ?? "the last day"}. Counted by <a className="underline" href="https://pendingdelete.net" target="_blank" rel="noopener noreferrer">PendingDelete.net</a>. A backorder with one of the services at the top uses the same connections.</>}>
+        <div className="grid gap-x-12 md:grid-cols-2">{data.catchers.rows.slice(0, 12).map((r: any) => <div key={r.name} className="flex items-center gap-3 border-b border-line py-2"><span className="w-44 truncate font-medium">{r.name}</span><span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-line"><i className="block h-full rounded-full bg-accent" style={{ width: `${(100 * r.names) / data.catchers.rows[0].names}%` }} /></span><span className="num w-24 text-right text-ink-2">{int(r.names)} <span className="text-ink-3">{Math.round(r.share * 100)}%</span></span></div>)}</div></Section>}
       {data?.drop_times && <Section title="Drop times" sub=".com and .net names are deleted one after another from 12:00 UTC, in a published order.">
         <p className="max-w-[80ch] text-ink-2">{data.drop_times.runs ? <>Measured on {data.drop_times.runs === 1 ? "one run" : `the last ${data.drop_times.runs} runs`}: one name every <b className="num font-semibold text-ink">{data.drop_times.pace_ms} ms</b>. Each window for a .com or .net name aims at the moment its turn comes.</> : <>DropCatch hasn't measured a run itself yet, so it uses <b className="num font-semibold text-ink">{data.drop_times.pace_ms} ms</b> a name. It learns the real pace after 14:00 UTC each day it is running.</>}</p>
         {data.accuracy?.names > 0 && <p className="mt-2 max-w-[80ch] text-ink-2">On {data.accuracy.names} {data.accuracy.names === 1 ? "name" : "names"} you raced for, the expected time was {data.accuracy.names > 1 && "typically "}off by <b className="num font-semibold text-ink">{secs(data.accuracy.median)}</b>{data.accuracy.names > 1 && <>, at worst by {secs(data.accuracy.worst)}</>}.</p>}</Section>}
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Names you didn't get</h2>{data?.causes?.text && <p className="-mt-1 px-6 pb-4 text-ink-2">{data.causes.text}</p>}<DataTable loading={!data} id="results-lost" className="flex-1" cols={lc} rows={lost} rowKey={(r) => r.domain} empty={<Empty icon={Trophy} title="Nothing lost">Names you raced for and didn't get are looked up here an hour later.</Empty>} /></Panel>
+      <LossSheet domain={loss} onClose={() => setLoss(null)} />
     </>
   );
 }
