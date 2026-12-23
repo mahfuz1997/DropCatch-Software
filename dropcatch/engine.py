@@ -98,6 +98,18 @@ class Racer:
         self._next = {r.key: 0 for r in registrars}       # whose turn it is, so no name starves
         self._tasks: set[asyncio.Task] = set()
 
+    def swap(self, old: Registrar, new: Registrar) -> bool:
+        """Use another account from now on. Not while the old one may still have an order for a name."""
+        if old not in self.registrars or new in self.registrars or any(
+                d in old.following or d in old._orders or d in old._unsure for d in self.pending):
+            return False
+        self.registrars[self.registrars.index(old)] = new
+        self._in_flight.setdefault(new.key, 0)
+        self._cap[new.key] = min(self.max_in_flight, new.max_in_flight or self.max_in_flight)
+        self._next.setdefault(new.key, 0)
+        Lane.of(old).forget(self)
+        return True
+
     def stop(self) -> None:
         self.stopped = True
 

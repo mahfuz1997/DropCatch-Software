@@ -9,17 +9,17 @@ import time
 import zlib
 from datetime import datetime, timedelta
 
-from .choice import pick, pick_all
+from .choice import AUTO, Book, Choice, pick, pick_all
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
 from .lanes import FREE, YOURS, Lane
 from .lifecycle import Stage
-from .money import BLOCKED, Spending
+from .money import BLOCKED, Spending, is_real
 from .names import clean, normalize
 from .notify import Notifier
 from .rdap import RdapClient
 from .registrars import CAUGHT
-from .registrars.base import RATE_LIMITED, TAKEN, TIMEOUT
+from .registrars.base import ERROR, RATE_LIMITED, TAKEN, TIMEOUT
 from .scoring.service import ScoreService
 
 log = logging.getLogger("dropcatch.jobs")
@@ -96,6 +96,7 @@ class RaceService:
 
 class Scheduler:
     ARM_MINUTES = 10
+    REFUSALS = 3  # account errors in a row before a "Best for the name" window goes on with another account
 
     def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier):
         self.db, self.pool, self.notifier = db, pool, notifier
@@ -144,17 +145,34 @@ class Scheduler:
     async def _run(self, row: dict) -> None:
         sid = row["id"]
 
+        book, bad, tried = Choice.of(self.db).book, {}, set()
+
         def on_result(domain, reg, res):
             self.db.update("schedules", sid, last_response=f"{res.status}: {res.error_code or res.message}"[:200])
+            if res.error_code == BLOCKED or row["registrar"] != AUTO:
+                return
+            bad[reg.key] = bad.get(reg.key, 0) + 1 if res.status == ERROR and res.error_code != "PENDING" else 0
+            if bad[reg.key] >= self.REFUSALS and reg in racer.registrars and is_real(reg):
+                tried.update((reg.key, *(r.key for r in racer.registrars)))
+                other = Choice.of(self.db).place(domain, Book.span(expect), avoid=tried, who=sid)
+                if other not in tried and racer.swap(reg, self.pool.get(other)):
+                    log.info("%s refuses %s: going on with %s", reg.key, domain, other)
+                    book.drop(sid)
+                    for r in racer.registrars:
+                        book.add(r.key, sid, Book.span(expect))
 
         try:
+            expect = self.expect(row)
             score = self.score_of(row["domain"]) if self.db.setting("boost")["enabled"] else None
-            regs = pick_all(self.db, self.pool, row["registrar"], row["domain"], score)
+            regs = pick_all(self.db, self.pool, row["registrar"], row["domain"], score, expect, who=sid)
+            for r in regs:
+                book.add(r.key, sid, Book.span(expect))
             racer = Racer(self.db, "schedule", sid, [row["domain"]], regs, row["interval_ms"], parse_dt(row["end_at"]),
-                          on_result=on_result, coupon=row.get("coupon"), expect=(expect := self.expect(row)),
+                          on_result=on_result, coupon=row.get("coupon"), expect=expect,
                           scores=known_scores(self.db, [row["domain"]]),
                           fast_ms=int(self.db.setting("droptimes")["fast_ms"] or 200))
         except KeyError as e:
+            book.drop(sid)
             self.db.update("schedules", sid, status="missed", last_response=str(e))
             return
         self.racers[sid] = racer
@@ -164,6 +182,7 @@ class Scheduler:
             caught = await racer.run()
         finally:
             self.racers.pop(sid, None)
+            book.drop(sid)
         cur = self.db.one("SELECT status FROM schedules WHERE id=?", (sid,))
         if not cur:
             return

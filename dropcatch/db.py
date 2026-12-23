@@ -138,7 +138,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
                "update": True, "backorder": True, "plan": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "droptimes": {"focus": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
-    "boost": {"enabled": False, "min_score": 95, "accounts": 3},  # the best names through several accounts at once
+    "boost": {"enabled": False, "min_score": 95, "accounts": 3,  # the best names through several accounts at once
+              "spread": True},  # names dropping together go to different accounts
     # What the app may buy by itself. usual_price stands in where a registrar doesn't report what it charged.
     "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_month": 1000,
                  "usual_price": 12, "backorders": True, "backorder_price": 20},

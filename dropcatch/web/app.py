@@ -981,7 +981,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 try:
                     v = {"droptimes": lambda: {"focus": bool(v["focus"]), "fast_ms": min(5000, max(20, int(v["fast_ms"])))},
                          "boost": lambda: {"enabled": bool(v["enabled"]), "min_score": min(100.0, max(0.0, float(v["min_score"]))),
-                                           "accounts": min(10, max(2, int(v["accounts"])))},
+                                           "accounts": min(10, max(2, int(v["accounts"]))), "spread": bool(v.get("spread", True))},
                          "window": lambda: {n: max(0, int(v[n])) for n in ("lead_minutes", "after_minutes", "interval_ms")}}[k]()
                 except (KeyError, TypeError, ValueError) as e:
                     raise HTTPException(400, "the drop window settings must be numbers") from e

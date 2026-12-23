@@ -3,6 +3,9 @@
 Your own order decides until there are results. An account only moves ahead of it with at least ENOUGH names tried and
 a clearly better record: more of the names caught, fewer refusals, faster answers. An account whose last requests were
 all refused (no balance, a bad key) is passed over.
+
+Names that drop at the same moment are spread over the accounts: one stays with that choice unless the account is
+crowded then and another one would give it clearly more requests.
 """
 from __future__ import annotations
 
@@ -11,11 +14,47 @@ from datetime import timedelta
 
 from .clock import utcnow
 from .db import DB
-from .money import is_real
+from .money import Spending, is_real
 from .registrars import REGISTRARS
 
 AUTO = "auto"
 DAYS, ENOUGH, LEAD, FRESH, STREAK = 90, 10, 1.15, 900, 5
+
+
+COMMON = ("com", "net", "org", "info", "biz")  # every registrar here sells these; others must have shown it
+DEARER = 1.5   # an account that charges this much more isn't used only to spread names
+NEEDS = 5.0    # requests a second one name can use
+
+
+class Book:
+    """Which names use which account, and when each one is due: what an account's request limit is shared by."""
+
+    def __init__(self):
+        self.names: dict[tuple[str, object], tuple[float, float] | None] = {}  # (account, who) -> (moment, room) or None
+
+    @staticmethod
+    def span(expect: dict | None) -> tuple[float, float] | None:
+        return (expect["at"].timestamp(), (expect["to"] - expect["at"]).total_seconds()) if expect else None
+
+    def add(self, key: str, who, span) -> None:
+        self.names[(key, who)] = span
+
+    def drop(self, who) -> None:
+        for k in [k for k in self.names if k[1] == who]:
+            del self.names[k]
+
+    def load(self, key: str, span, who=None) -> float:
+        """How many other names compete for the account's requests at that moment. One whose moment isn't known asks
+        all through its window, but gets few turns while another is due (lanes.py)."""
+        n = 0.0
+        for (k, w), s in self.names.items():
+            if k != key or w == who:
+                continue
+            if span and s:
+                n += max(0.0, 1 - abs(span[0] - s[0]) / (span[1] + s[1]))
+            else:
+                n += 0.2 if span else 1.0
+        return n
 
 
 class Choice:
@@ -30,6 +69,7 @@ class Choice:
         self.at = 0.0
         self.stats: dict[tuple[str, str], dict] = {}  # (registrar, extension or "" for all) -> what it did
         self.failing: set[str] = set()
+        self.book = Book()  # the windows open right now
 
     def refresh(self) -> None:
         """Read the record of the last three months. Done in the background, so a drop never waits for it."""
@@ -101,6 +141,37 @@ class Choice:
     def best(self, domain: str = "") -> str:
         return self.explain(domain.partition(".")[2])["registrar"]
 
+    def place(self, domain: str, span=None, book: Book | None = None, avoid: set[str] | frozenset = frozenset(), who=None) -> str:
+        """The account for a name that drops at `span`: the best one, or a quieter one when that is crowded then."""
+        tld = domain.partition(".")[2]
+        first = self.explain(tld)["registrar"]
+        if first == "dryrun" or not self.db.setting("boost").get("spread", True):
+            return first
+        book, spending = book or self.book, Spending.of(self.db)
+        known = {k: self._worth(k, tld)[0] for k in self.accounts()}
+        usual = known.get(first) or min((w for w in known.values() if w), default=1.0)
+
+        def value(k: str) -> float:
+            """How good the account is, times the requests a second it leaves for this name."""
+            cls = REGISTRARS[k]
+            rate = min(NEEDS, 1 / cls.min_gap if cls.min_gap else NEEDS, (cls.max_in_flight or 99) / 0.4)
+            return (known[k] or usual) * min(NEEDS, rate / (1 + book.load(k, span, who)))
+        if first not in avoid and not book.load(first, span, who):
+            return first
+        best, top = first, 0.0 if first in avoid else value(first) * LEAD
+        price = spending.expected(domain, first)
+        for k in known:
+            if k == first or k in avoid or k in self.failing:
+                continue
+            s = self.stats.get((k, tld))
+            if tld not in COMMON and not (s and s["n"] > s["bad"]):
+                continue
+            if price and spending.expected(domain, k) > DEARER * price:
+                continue
+            if (v := value(k)) > top:
+                best, top = k, v * 1.001  # equals: your own order
+        return best
+
     def several(self, domain: str, first: str, n: int) -> list[str]:
         """`first`, then your other accounts that work, best first: for a name sent through several at once."""
         if first == "dryrun":
@@ -128,8 +199,11 @@ def pick(db: DB, pool, key: str, domain: str = ""):
     return pool.get(Choice.of(db).best(domain) if key == AUTO else key)
 
 
-def pick_all(db: DB, pool, key: str, domain: str, score: float | None) -> list:
+def pick_all(db: DB, pool, key: str, domain: str, score: float | None, expect: dict | None = None, who=None) -> list:
     """The accounts to use for a name: one, or several for the best names when you switched that on."""
+    if key == AUTO:
+        choice = Choice.of(db)
+        key = choice.place(domain, Book.span(expect), who=who)
     first = pick(db, pool, key, domain)
     cfg = db.setting("boost")
     if not cfg["enabled"] or (score or 0) < cfg["min_score"] or not is_real(first):

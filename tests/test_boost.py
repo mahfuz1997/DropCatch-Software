@@ -156,7 +156,7 @@ def test_the_new_settings_over_the_api(client):  # noqa: F811
     put = lambda **b: client.put("/api/settings", json=b, headers=H).status_code  # noqa: E731
     assert put(droptimes={"focus": True, "fast_ms": 1}, boost={"enabled": True, "min_score": 120, "accounts": 50}) == 200
     s = client.get("/api/settings").json()
-    assert s["droptimes"]["fast_ms"] == 20 and s["boost"] == {"enabled": True, "min_score": 100, "accounts": 10}
+    assert s["droptimes"]["fast_ms"] == 20 and s["boost"] == {"enabled": True, "min_score": 100, "accounts": 10, "spread": True}
     assert put(boost={"enabled": True, "min_score": "x"}) == 400
     assert put(spending={"backorder_price": 30, "backorders": False}) == 200
     sp = client.get("/api/summary").json()["spending"]

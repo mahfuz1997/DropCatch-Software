@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from . import history
-from .choice import Choice
+from .choice import AUTO, Book, Choice
 from .clock import utcnow
 from .db import DB, parse_dt
 from .money import Spending
@@ -113,10 +113,13 @@ class Planner:
 
     def _crowds(self, rows: list[dict]) -> None:
         """How many names want the same account within the same minute or two."""
-        choice, due = Choice.of(self.db), []
+        choice, due, book = Choice.of(self.db), [], Book()
         for r in rows:
-            key = r.get("account") if r.get("account") not in (None, "auto") else choice.best(r["domain"])
+            span = (parse_dt(r["at"]).timestamp(), 60.0) if r["at"] else None
+            key = r.get("account") if r.get("account") not in (None, AUTO) else choice.place(r["domain"], span, book)
             r["account"], r["crowd"] = key, 0
+            if r["racing"] or r["do"] in ("race", "both"):
+                book.add(key, r["domain"], span)
             if r["at"] and (r["racing"] or r["do"] in ("race", "both")) and key in REGISTRARS and key != "dryrun" \
                     and (REGISTRARS[key].min_gap or REGISTRARS[key].max_in_flight):
                 due.append((key, parse_dt(r["at"]), r))
