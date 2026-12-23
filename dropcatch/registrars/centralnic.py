@@ -30,6 +30,7 @@ def parse(text: str) -> tuple[str, str, dict[str, list[str]]]:
 
 class CentralNicRegistrar(Registrar):
     key = "centralnic"
+    homes = (LIVE, TEST)
     label = "CentralNic Reseller"
     protocol = "HTTPS · RRPproxy"
     rate_note = "Request limit not published; an account that asks too often is locked for some minutes"

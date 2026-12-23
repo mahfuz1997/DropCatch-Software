@@ -13,6 +13,7 @@ API = "https://api.namebright.com"
 
 class NameBrightRegistrar(Registrar):
     key = "namebright"
+    homes = (API,)
     label = "NameBright"
     protocol = "REST · OAuth"
     rate_note = "Request limit not published; IP allow list required"
@@ -24,6 +25,9 @@ class NameBrightRegistrar(Registrar):
 
     _token = ""
     _until = 0.0
+
+    async def _sign_in(self):
+        await self._auth()
 
     async def _auth(self) -> dict:
         if not self._token or time.monotonic() > self._until:

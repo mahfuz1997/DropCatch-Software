@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from .base import CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
+from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
 
 API = "https://api.vercel.com/v1/registrar"
 
 
 class VercelRegistrar(Registrar):
     key = "vercel"
+    homes = (API,)
     label = "Vercel"
     protocol = "REST · v1"
     rate_note = "Request limit for orders not published"
@@ -30,7 +31,7 @@ class VercelRegistrar(Registrar):
         x = next((x for x in d.get("results") or [] if x.get("domain") == domain), None)
         if x is None or not isinstance(x.get("available"), bool):
             return CheckResult(None, message=str((x or d).get("message") or d.get("_text") or f"HTTP {r.status_code}")), r
-        return CheckResult(x["available"], number(x.get("price")), premium=bool(x.get("premium"))), r
+        return CheckResult(x["available"], number(x.get("price")), premium=bool(x.get("premium")), renewal=number(x.get("renewalPrice"))), r
 
     async def _check(self, domain):
         return (await self._look(domain))[0]
@@ -65,6 +66,19 @@ class VercelRegistrar(Registrar):
                                  e.get("code") or "FAILED", 200)
             return None
         return await self.follow(domain, poll)
+
+    async def _names(self, page):
+        if not page:
+            self._until = None
+        team = self.config["team_id"]
+        r = await self.client.get("https://api.vercel.com/v5/domains", headers={"Authorization": f"Bearer {self.config['token']}"},
+                                  params={"limit": 100, **({"teamId": team} if team else {}), **({"until": self._until} if self._until else {})})
+        d = json_or_text(r)
+        if r.status_code != 200:
+            raise RuntimeError(str((d.get("error") or {}).get("message") or d.get("_text") or f"HTTP {r.status_code}"))
+        self._until = (d.get("pagination") or {}).get("next")
+        # names you only connected to Vercel have no expiry date there: they are registered elsewhere
+        return owned_rows([x for x in d.get("domains") or [] if x.get("expiresAt")]), bool(self._until)
 
     async def _owned(self, domain):
         team = self.config["team_id"]

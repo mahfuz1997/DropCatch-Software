@@ -11,15 +11,16 @@ export const where = (x: any) => x.kind === "closeout" ? `${x.source === "dynado
 export const FIND_STATUS: [string, string][] = [["", "All"], ["available", "Free now"], ["dropping", "Dropping soon"], ["for sale", "Closeouts"], ["auction", "Auctions"], ["taken", "Taken"]];
 export const PASTE_STATUS: [string, string][] = [["", "All"], ["available", "Free now"], ["expired", "Expired"], ["redemption", "Redemption"], ["pending_delete", "Pending delete"], ["taken", "Taken"], ["not checked", "Not checked"]];
 
-export const scan = (kind: "geo" | "words") => async () => { await api(`/api/${kind}/find`, { method: "POST" }); toast("Scanning today's lists…"); await refresh(`/api/${kind}?`); };
-export const ScanButton = ({ kind, running }: { kind: "geo" | "words"; running?: boolean }) => <Button variant="primary" busy={running} onClick={scan(kind)}>{!running && <Play className="size-3.5 fill-current" />}{running ? "Scanning" : "Scan now"}</Button>;
+type Kind = "geo" | "words" | "short" | "brands";
+export const scan = (kind: Kind) => async () => { await api(`/api/${kind}/find`, { method: "POST" }); toast("Scanning today's lists…"); await refresh(`/api/${kind}?`); };
+export const ScanButton = ({ kind, running }: { kind: Kind; running?: boolean }) => <Button variant="primary" busy={running} onClick={scan(kind)}>{!running && <Play className="size-3.5 fill-current" />}{running ? "Scanning" : "Scan now"}</Button>;
 export const scanLine = (f: any, what: string) => (
   <RunLine daily st={f} working={f.progress || "Reading today's lists."} idle="Not scanned yet." errors={(f.sources ?? []).filter((s: any) => !s.ok)}
     done={<span title={(f.sources ?? []).filter((s: any) => s.ok).map((s: any) => `${s.name}: ${(s.found ?? 0).toLocaleString()} of ${(s.names ?? 0).toLocaleString()}`).join("\n")}><b className="num font-medium text-ink">{(f.total ?? 0).toLocaleString()}</b> names read, <b className="num font-medium text-ink">{(f.found ?? 0).toLocaleString()}</b> {what} found.</span>} />
 );
 
 /** Paste or drop a list of names to evaluate. Shrinks once there are results to look at. */
-export function PasteBox({ kind, p, hint, placeholder, found: what, checkTop }: { kind: "geo" | "words"; p: any; hint: string; placeholder: string; found: string; checkTop: number }) {
+export function PasteBox({ kind, p, hint, placeholder, found: what, checkTop }: { kind: Kind; p: any; hint: string; placeholder: string; found: string; checkTop: number }) {
   const [text, setText] = useState(""), found = useNames(text, "list"), [check, setCheck] = useState(true), [edit, setEdit] = useState(!p.rows?.length);
   const send = async (t: string) => {
     const r = await api(`/api/${kind}/paste`, { method: "POST", body: { text: t, check } });
@@ -40,7 +41,7 @@ export function PasteBox({ kind, p, hint, placeholder, found: what, checkTop }: 
   );
 }
 
-export function ScanConfig({ kind, open, onClose, data, extra }: { kind: "geo" | "words"; open: boolean; onClose: () => void; data: any; extra?: (d: any, set: (p: any) => void) => ReactNode }) {
+export function ScanConfig({ kind, open, onClose, data, extra }: { kind: Kind; open: boolean; onClose: () => void; data: any; extra?: (d: any, set: (p: any) => void) => ReactNode }) {
   const c = data?.config;
   return (
     <ConfigSheet open={open} onClose={onClose} title="Scan settings" cfg={c} daily="Scan every day"

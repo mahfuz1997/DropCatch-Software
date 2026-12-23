@@ -19,6 +19,8 @@ Each match gets a word value (0-100): one English word ranks highest, then commo
 """
 from __future__ import annotations
 
+from pathlib import Path
+import json
 import logging
 import re
 import threading
@@ -341,10 +343,8 @@ class WordService(GeoService):
     _counts = None
 
     def lists_summary(self) -> dict:
-        if self._counts is None:  # the word lists never change while the app runs
-            lex = lexicon()
-            type(self)._counts = {"languages": {k: {"name": n, "words": len(lex[k]),
-                                                    "base": sum(1 for v in lex[k].values() if not v[1])} for k, n in LANGS.items()}}
+        if self._counts is None:  # counted ahead of time (tests/test_words.py keeps it true): reading the lists takes seconds
+            type(self)._counts = {"languages": json.loads((Path(__file__).parent / "scoring" / "data" / "word_counts.json").read_text(encoding="utf-8"))}
         return self._counts
 
     def _score(self, found: dict[str, dict], keep: int) -> list[dict]:

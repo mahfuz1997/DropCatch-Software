@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from .base import CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
+from .base import owned_rows, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
 
 API = "https://spaceship.dev/api/v1"
 
 
 class SpaceshipRegistrar(Registrar):
     key = "spaceship"
+    homes = (API,)
     label = "Spaceship"
     protocol = "REST · v1"
     rate_note = "30 registrations per 30 seconds"
@@ -85,6 +86,13 @@ class SpaceshipRegistrar(Registrar):
                 "minPriceEnabled": bool(floor), **({"minPrice": {"amount": f"{floor:.2f}", "currency": "USD"}} if floor else {})}
         r = await self.client.post(f"{API}/sellerhub/domains", json=body, headers=self.headers)
         return "" if r.status_code in (200, 201, 202) else self._err(r, json_or_text(r))[0] + (" (the key needs sellerhub:write)" if r.status_code == 403 else "")
+
+    async def _names(self, page):
+        r = await self.client.get(f"{API}/domains", params={"take": 100, "skip": page * 100}, headers=self.headers)
+        d = json_or_text(r)
+        if r.status_code != 200:
+            raise RuntimeError(self._err(r, d)[0])
+        return owned_rows(d.get("items") or []), (page + 1) * 100 < int(d.get("total") or 0)
 
     async def _owned(self, domain):
         r = await self.client.get(f"{API}/domains/{domain}", headers=self.headers)

@@ -22,6 +22,7 @@ def _price(data) -> float | None:
 
 class ConnectResellerRegistrar(Registrar):
     key = "connectreseller"
+    homes = (API,)
     label = "ConnectReseller"
     protocol = "REST · ESHOP"
     rate_note = "not published; IP whitelist required"

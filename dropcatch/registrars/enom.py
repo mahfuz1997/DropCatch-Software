@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from .base import (CAUGHT, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar, RegisterResult,
+from .base import (owned_rows, CAUGHT, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar, RegisterResult,
                    number)
 
 PROD = "https://reseller.enom.com/interface.asp"
@@ -13,6 +13,7 @@ TEST = "https://resellertest.enom.com/interface.asp"
 
 class EnomRegistrar(Registrar):
     key = "enom"
+    homes = (PROD, TEST)
     label = "Enom"
     protocol = "XML · interface.asp"
     rate_note = "set by your reseller agreement"
@@ -69,6 +70,13 @@ class EnomRegistrar(Registrar):
         if code in ("211", "540", "541"):
             return RegisterResult(TAKEN, self._errors(root) or "not available", code, r.status_code)
         return self.fail(self._errors(root) or "failed", code, r.status_code)
+
+    async def _names(self, page):
+        _, root = await self._call("GetDomains", {"Tab": "IOwn", "Display": 100, "Start": page * 100 + 1})
+        got = [{"domain": f"{d.findtext('sld')}.{d.findtext('tld')}", "expires": d.findtext("expiration-date")} for d in root.findall(".//domain-list/domain")]
+        if not got and (why := self._errors(root)):
+            raise RuntimeError(why)
+        return owned_rows(got), len(got) >= 100
 
     async def _owned(self, domain):
         sld, tld = self.split(domain)

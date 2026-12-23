@@ -129,7 +129,7 @@ def test_minimum_avoid_and_daily_in_the_app(client):  # noqa: F811
     assert client.put("/api/settings", json={"avoid": {"topics": ["dark"], "words": ["crypto"]}}, headers=H).status_code == 200
     assert client.get("/api/settings").json()["avoid"] == {"topics": ["dark"], "words": ["crypto"]}
     d = client.get("/api/daily").json()
-    assert not d["all"] and {x["key"]: x["on"] for x in d["lists"]} == {"drops": True, "closeouts": False, "feed": False, "geo": False, "words": False}
+    assert not d["all"] and {x["key"]: x["on"] for x in d["lists"]} == {"drops": True, "closeouts": False, "feed": False, "geo": False, "words": False, "short": False, "brands": False}
     assert client.put("/api/daily", json={"on": True}, headers=H).json()["all"]
     assert client.get("/api/geo").json()["config"]["enabled"] and client.get("/api/closeouts").json()["config"]["top"] == 500
     assert not client.put("/api/daily", json={"on": False}, headers=H).json()["all"]

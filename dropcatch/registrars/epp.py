@@ -87,6 +87,10 @@ class EppRegistrar(Registrar):
             self._drop()
             raise RuntimeError(f"EPP login failed: {code} {msg}")
 
+    async def _warm(self, n):
+        async with self._lock:
+            await self._connect()
+
     async def _cmd(self, body: str) -> str:
         async with self._lock:
             xml = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command>{body}'

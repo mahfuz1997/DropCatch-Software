@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from .base import CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text
+from .base import owned_rows, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text
 
 API = "https://api.gandi.net/v5"
 SANDBOX = "https://api.sandbox.gandi.net/v5"
@@ -12,6 +12,7 @@ SANDBOX = "https://api.sandbox.gandi.net/v5"
 
 class GandiRegistrar(Registrar):
     key = "gandi"
+    homes = (API, SANDBOX)
     label = "Gandi"
     protocol = "REST · v5"
     rate_note = "about 1000 requests/minute"
@@ -84,6 +85,14 @@ class GandiRegistrar(Registrar):
         text = "; ".join(f"{e.get('name') or ''} {e.get('description') or ''}".strip() for e in errs)
         msg = " ".join(x for x in (d.get("message") or d.get("_text") or "", text) if x) or f"HTTP {r.status_code}"
         return msg, str((errs[0].get("name") if errs else "") or d.get("cause") or "")
+
+    async def _names(self, page):
+        r = await self.client.get(f"{self.base}/domain/domains", params={**(self._params() or {}), "page": page + 1, "per_page": 100}, headers=self.headers)
+        d = json_or_text(r)
+        if r.status_code != 200:
+            raise RuntimeError(d.get("message") or d.get("_text") or f"HTTP {r.status_code}")
+        got = d.get("_list") or []
+        return owned_rows(got), len(got) >= 100
 
     async def _owned(self, domain):
         r = await self.client.get(f"{self.base}/domain/domains/{domain}", params=self._params(), headers=self.headers)

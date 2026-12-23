@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timezone
 
-from .base import (COUPON_FIELDS, CAUGHT, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar,
+from .base import (owned_rows, COUPON_FIELDS, CAUGHT, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar,
                    RegisterResult, json_or_text, number)
 
 API = "https://www.namesilo.com/apibatch"
@@ -24,6 +24,7 @@ def in_drop_window(now: datetime | None = None) -> bool:
 
 class NameSiloRegistrar(Registrar):
     key = "namesilo"
+    homes = (API,)
     label = "NameSilo"
     protocol = "REST · apibatch"
     rate_note = "1 request/second, one at a time"
@@ -55,7 +56,8 @@ class NameSiloRegistrar(Registrar):
         if isinstance(entry, list):
             entry = entry[0] if entry else None
         if isinstance(entry, dict):
-            return CheckResult(True, number(entry.get("price")), premium=str(entry.get("premium")) in ("1", "True"))
+            return CheckResult(True, number(entry.get("price")), premium=str(entry.get("premium")) in ("1", "True"),
+                               renewal=number(entry.get("renew")))
         return CheckResult(bool(entry))
 
     async def _register(self, domain, years, coupon=""):
@@ -85,6 +87,15 @@ class NameSiloRegistrar(Registrar):
     async def _nameservers(self, domain, hosts):
         _, reply = await self._call("changeNameServers", {"domain": domain, **{f"ns{i}": h for i, h in enumerate(hosts[:13], 1)}})
         return "" if str(reply.get("code")) in OK_CODES else str(reply.get("detail") or "refused")
+
+    async def _names(self, page):
+        _, reply = await self._call("listDomains", {"page": page + 1, "pageSize": 1000})
+        if str(reply.get("code")) not in OK_CODES:
+            raise RuntimeError(reply.get("detail") or "NameSilo sent no list")
+        got = reply.get("domains") or []
+        got = got.get("domain") or [] if isinstance(got, dict) else got
+        got = [x.get("domain", x) if isinstance(x, dict) and isinstance(x.get("domain"), dict) else x for x in (got if isinstance(got, list) else [got])]
+        return owned_rows(got), len(got) >= 1000
 
     async def _owned(self, domain):
         _, reply = await self._call("getDomainInfo", {"domain": domain})

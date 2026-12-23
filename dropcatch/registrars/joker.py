@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from .base import CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, number
+from .base import owned_rows, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, number
 
 API = "https://dmapi.joker.com/request"
 OTE = "https://dmapi.ote.joker.com/request"
@@ -24,6 +24,7 @@ def parse_dmapi(text: str) -> tuple[dict, str]:
 
 class JokerRegistrar(Registrar):
     key = "joker"
+    homes = (API, OTE)
     label = "Joker.com"
     protocol = "DMAPI · session"
     rate_note = "requests on one session are processed in order"
@@ -41,6 +42,9 @@ class JokerRegistrar(Registrar):
     @property
     def base(self):
         return OTE if self.config["ote"] else API
+
+    async def _sign_in(self):
+        await self._session()
 
     async def _session(self):
         if self._sid and time.time() - self._sid_at < 3000:
@@ -95,6 +99,13 @@ class JokerRegistrar(Registrar):
             return await self.follow(domain, poll)
         msg = f"{h.get('status-text', '')}: {body.strip()[:200]}".strip(": ")
         return self.fail(msg or r.text[:200], h.get("status-code", ""), r.status_code)
+
+    async def _names(self, page):
+        _, h, body = await self._send("query-domain-list", {"pattern": "*"})
+        if h.get("status-code") not in OK:
+            raise RuntimeError(h.get("status-text") or "Joker sent no list")
+        parts = [line.split() for line in body.splitlines() if line.strip()]
+        return owned_rows([{"domain": p[0], "expires": p[1] if len(p) > 1 else None} for p in parts]), False
 
     async def _owned(self, domain):
         _, h, body = await self._send("query-domain-list", {"pattern": domain})

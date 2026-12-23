@@ -27,9 +27,11 @@ import logging
 import os
 import re
 import tempfile
+import time
 from datetime import datetime, timezone
 
 from . import geo_lists as G
+from .aside import politely
 from .db import DB, now_iso
 from .findnames import find_names, tlds
 from .lifecycle import TLD_POLICIES
@@ -37,6 +39,8 @@ from .scoring import lexicon as L
 from .scoring import text as T
 
 log = logging.getLogger("dropcatch.geo")
+
+SHARE = 2 * 3600  # seconds a downloaded list serves the other finders too: GoDaddy's is 70 MB
 
 SEED_VERSION = 2  # bump when the built-in lists change: missing entries are added, your edits are kept
 KINDS = ("city", "county", "state", "country", "destination")
@@ -503,7 +507,7 @@ class GeoService:
 
     def _match_all(self, items: dict[str, dict]) -> dict[str, dict]:
         out = {}
-        for d, info in items.items():
+        for d, info in politely(items.items()):
             m = self.hit(d)
             if m:
                 out[d] = {**info, **m}
@@ -536,6 +540,15 @@ class GeoService:
         if "find" in self.running:
             return {"ok": False, "message": "already running"}
         self.running.add("find")
+        self.progress["find"] = "Waiting for another scan to finish…"
+        try:
+            async with self.closeouts.queue():  # the finders read the same lists: one after the other
+                return await self._find()
+        finally:
+            self.running.discard("find")
+            self.progress.pop("find", None)
+
+    async def _find(self) -> dict:
         cfg = self.config()
         state = {"started": now_iso()}
         try:
@@ -579,9 +592,6 @@ class GeoService:
             old = (self.db.setting(self.STATE_KEY) or {}).get("find") or {}
             state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__,
                          rows=old.get("rows", []), sources=old.get("sources", []))
-        finally:
-            self.running.discard("find")
-            self.progress.pop("find", None)
         self._save("find", state)
         return {"ok": state["ok"], "message": state.get("message", "")}
 
@@ -604,11 +614,16 @@ class GeoService:
         return n, await asyncio.to_thread(self._match_all, items)
 
     async def _from_godaddy(self, url: str, source: str, kind: str) -> tuple[int, dict]:
+        if (at := self.closeouts.shared.get(url)) and time.monotonic() - at[1] < SHARE and os.path.exists(at[0]):
+            return await asyncio.to_thread(self._scan_file, at[0], source, kind)  # another finder fetched it just now
+        self.closeouts.forget(url)
         path = await self._download_file(url)
+        self.closeouts.shared[url] = (path, time.monotonic())
         try:
             return await asyncio.to_thread(self._scan_file, path, source, kind)
-        finally:
-            os.remove(path)
+        except Exception:
+            self.closeouts.forget(url)
+            raise
 
     async def _from_dynadot(self) -> tuple[int, dict]:
         key, cur = self.closeouts.dynadot_key()
@@ -706,6 +721,7 @@ class GeoService:
             try:
                 if self.due():
                     await self.run_find()
+                self.closeouts.forget(older=SHARE)
             except Exception:  # noqa: BLE001
                 log.exception("%s loop failed", self.LABEL)
             await asyncio.sleep(60)

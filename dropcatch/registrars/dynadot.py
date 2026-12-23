@@ -9,7 +9,7 @@ import json
 
 import httpx
 
-from .base import (COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text,
+from .base import (owned_rows, COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text,
                    number)
 
 HOST = "https://api.dynadot.com"
@@ -23,6 +23,7 @@ def v2_signature(api_key: str, secret: str, path: str, body: str, request_id: st
 
 class DynadotRegistrar(Registrar):
     key = "dynadot"
+    homes = (API,)
     label = "Dynadot"
     protocol = "REST · api3.json or v2"
     rate_note = "regular accounts: 1 request at a time, 60/min; bulk: 5 at a time, 600/min"
@@ -137,6 +138,13 @@ class DynadotRegistrar(Registrar):
         _, resp = await self._call({"command": "set_for_sale", "domains": domain, "for_sale_type": "marketplace", "listing_type": "buy_now",
                                     "price": f"{price:.2f}"})
         return "" if self._ok(resp) else self._why(resp)
+
+    async def _names(self, page):
+        _, resp = await self._call({"command": "list_domain", "count_per_page": 250, "page_index": page})
+        if not self._ok(resp):
+            raise RuntimeError(self._why(resp))
+        got = resp.get("MainDomains") or []
+        return owned_rows(got), len(got) >= 250
 
     async def _owned(self, domain):
         _, resp = await self._call({"command": "domain_info", "domain": domain})

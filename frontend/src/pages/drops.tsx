@@ -13,13 +13,14 @@ import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFiel
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced, worthCol } from "@/ui/price";
 import { DateFilter, useDates } from "@/ui/dates";
+import { Quote } from "@/ui/quote";
 import { MinimumGuide } from "@/ui/minimum";
 
 const PATH = "/api/drops?rows=true";
 const kindOf = (s: string): [string, string][] => [["dropped", `${s}dropped names`], ["expiring", `${s}expiring names`]];
 
 export async function registerDrop(domain: string, registrar: string, label: string) {
-  if (!(await confirm({ title: `Register ${domain}?`, body: `This buys the name now through ${label}, at the normal price.`, action: "Register name" }))) return;
+  if (!(await confirm({ title: `Register ${domain}?`, body: <>This buys the name now through {label}.<Quote domain={domain} registrar={registrar} /></>, action: "Register name" }))) return;
   const r = await api("/api/drops/register", { method: "POST", body: { domain, registrar } });
   if (r.ok) celebrate(domain, registrar, label); else toast.error(`${domain} was not registered`, { description: r.message || statusOf(r.status)[0] });
   await refresh("/api/drops");

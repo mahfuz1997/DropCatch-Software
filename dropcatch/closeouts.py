@@ -15,7 +15,9 @@ import asyncio
 import logging
 import os
 import tempfile
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 
@@ -115,6 +117,20 @@ class CloseoutService:
         self.godaddy_url = godaddy_url
         self.running: set[str] = set()
         self.alerts = CloseoutAlerts(db, notifier)
+        self.shared: dict[str, tuple[str, float]] = {}  # address -> (file, when): lists the finders share (geo.py)
+        self._queue: asyncio.Lock | None = None
+
+    def queue(self) -> asyncio.Lock:
+        if self._queue is None:
+            self._queue = asyncio.Lock()
+        return self._queue
+
+    def forget(self, url: str | None = None, older: float = 0) -> None:
+        """Delete shared list files: one, or all that are old."""
+        if self._queue and self._queue.locked() and url is None and older:
+            return  # one of them may be read right now
+        for k in [k for k, (_, at) in self.shared.items() if url in (None, k) and time.monotonic() - at >= older]:
+            Path(self.shared.pop(k)[0]).unlink(missing_ok=True)
 
     # ---------------------------------------------------------------- settings
     def config(self) -> dict:

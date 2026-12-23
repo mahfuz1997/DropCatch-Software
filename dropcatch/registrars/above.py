@@ -19,6 +19,7 @@ DOWN_CODES = {"500"}                   # system unavailable
 
 class AboveRegistrar(Registrar):
     key = "above"
+    homes = (API,)
     label = "Above.com"
     protocol = "XML · query.html"
     rate_note = "1 register request at a time"

@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from .base import CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
+from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
 
 PROD = "https://api.godaddy.com"
 OTE = "https://api.ote-godaddy.com"
@@ -64,6 +64,7 @@ def _err(d: dict, status: int) -> tuple[str, str]:
 
 class GoDaddyRegistrar(Registrar):
     key = "godaddy"
+    homes = (PROD, OTE)
     label = "GoDaddy"
     protocol = "REST · v3 (v1 with an API key)"
     rate_note = "60/min per endpoint"
@@ -200,6 +201,20 @@ class GoDaddyRegistrar(Registrar):
         else:
             r = await self.client.patch(f"{self.base}/v1/domains/{domain}", json={"nameServers": hosts}, headers=self.headers)
         return "" if r.status_code in (200, 202, 204) else _err(json_or_text(r), r.status_code)[0]
+
+    async def _names(self, page):
+        if self.v3:
+            raise RuntimeError("GoDaddy's new API has no list of your names. Paste them, or use an API key and secret for this account")
+        if not page:
+            self._marker = ""
+        r = await self.client.get(f"{self.base}/v1/domains", headers=self.headers,
+                                  params={"limit": 500, "statuses": "ACTIVE", **({"marker": self._marker} if self._marker else {})})
+        d = json_or_text(r)
+        if r.status_code != 200:
+            raise RuntimeError(d.get("message") or f"HTTP {r.status_code}")
+        rows = owned_rows(d.get("_list") or [])
+        self._marker = rows[-1]["domain"] if rows else ""
+        return rows, len(rows) >= 500
 
     async def _owned(self, domain):
         if self.v3:

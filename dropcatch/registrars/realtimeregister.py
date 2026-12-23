@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import CAUGHT, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
+from .base import owned_rows, CAUGHT, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
 
 LIVE = "https://api.yoursrs.com/v2"
 TEST = "https://api.yoursrs-ote.com/v2"
@@ -10,6 +10,7 @@ TEST = "https://api.yoursrs-ote.com/v2"
 
 class RealtimeRegisterRegistrar(Registrar):
     key = "realtimeregister"
+    homes = (LIVE, TEST)
     label = "Realtime Register"
     protocol = "REST · v2"
     rate_note = "Request limit not published"
@@ -63,6 +64,12 @@ class RealtimeRegisterRegistrar(Registrar):
                     return None
             return RegisterResult(CAUGHT, "registered", "", 200) if process or await self._owned(domain) else None
         return await self.follow(domain, poll, "registration")
+
+    async def _names(self, page):
+        r, d, text, _ = await self._call("GET", "domains", params={"limit": 250, "offset": page * 250})
+        if r.status_code != 200:
+            raise RuntimeError(text)
+        return owned_rows(d.get("entities") or []), (page + 1) * 250 < int((d.get("pagination") or {}).get("total") or 0)
 
     async def _owned(self, domain):
         r, d, _, kind = await self._call("GET", f"domains/{domain}")

@@ -358,7 +358,7 @@ async def test_reply_drafts_and_reminders(db):
     db.x("INSERT INTO portfolio(domain, asking, floor) VALUES ('a.com', 3000, 1500)")
     i = o.add({"domain": "a.com", "who": "Ann Lee", "amount": 1000, "at": (utcnow() - timedelta(days=3)).isoformat()})
     d = o.drafts(i)
-    assert [x["kind"] for x in d] == ["counter", "decline"] and d[0]["price"] == 2000 and d[0]["text"].startswith("Hello Ann,") and "$2,000" in d[0]["text"]
+    assert [x["kind"] for x in d] == ["counter", "decline"] and d[0]["price"] == 2400 and d[0]["text"].startswith("Hello Ann,") and "$2,400" in d[0]["text"]
     assert [x["kind"] for x in o.drafts(o.add({"domain": "a.com", "amount": 1600}))][:2] == ["accept", "counter"]
     assert [x["kind"] for x in o.drafts(o.add({"domain": "a.com"}))] == ["price", "ask", "decline"]
     n = NullNotifier()

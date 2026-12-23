@@ -18,10 +18,11 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, auth, backup, link, selling
+from ..aside import Answering
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
 from ..engine import RegistrarPool, utcnow
-from ..jobs import RaceService, Scheduler, Watcher
+from ..jobs import RaceService, Scheduler, Watcher, cut_off, keep, recover_names
 from ..notify import Notifier
 from ..prices import PriceService
 from ..rdap import RdapClient
@@ -61,7 +62,13 @@ from ..comps import Comps
 from ..pace import Pace
 from ..pastuse import PastUse
 from ..precheck import PreCheck
-from ..shortlist import Shortlist, Taste
+from ..shortlist import Rejected, Shortlist, Taste
+from .. import calendar as CAL, importer, quotes, vault
+from ..confirm import Confirm
+from ..finder import KINDS as FILTER_KINDS, SHOW as FILTER_SHOW, Finder, clean_rules
+from ..namekinds import BrandService, ShortService
+from ..practice import Practice
+from ..twins import Twins
 from ..weekly import Weekly
 from ..rehearsal import Rehearsal
 from ..rivals import Rivals, Use
@@ -72,7 +79,7 @@ log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
-PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
 
 
 class Services:
@@ -91,6 +98,7 @@ class Services:
         self.closeouts = CloseoutService(db, self.scores, self.pool, self.notifier, self.rdap)
         self.geo = GeoService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
         self.words = WORDS.WordService(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed)
+        self.short, self.brands = (k(db, self.scores, self.rdap, self.drops, self.closeouts, self.feed) for k in (ShortService, BrandService))
         self.namebio = NameBioService(db, self.scores)
         self.clock = Clock()
         self.spending = Spending.of(db)
@@ -122,6 +130,10 @@ class Services:
         self.pastuse, self.comps = PastUse(db), Comps(db)
         self.shortlist, self.taste = Shortlist(db, self.scores), Taste(db)
         self.weekly = Weekly(db, self.notifier, self.results, busy=racing)
+        self.watcher.on_out = self.drops.fell_out
+        self.practice, self.confirm = Practice(db, self.rdap), Confirm(db, self.pool, self.rdap, self.notifier)
+        self.rejected = Rejected(db)
+        self.finder = Finder(db, self.notifier, self.rejected, racing)
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
         self.tasks: list[asyncio.Task] = []
 
@@ -132,11 +144,13 @@ class Services:
         return row.get("all_list") or row.get("tld_list") or []
 
     def mark(self, rows: list[dict] | None) -> list[dict]:
-        """What the app knows about list rows beyond their score: on a blocklist, like the names you star."""
+        """What the app knows about list rows beyond their score: on a blocklist, like the names you star. Names you hid are left out."""
         now = (self.blocklist.version(), self.taste.version())
         if now != self._marks_of:
             self._marks_of, self._marks = now, {}
-        known, rows = self._marks, rows or []
+        known, rows, gone = self._marks, rows or [], self.rejected.names()
+        if gone:
+            rows = [r for r in rows if r["domain"] not in gone]
         new = [{k: r.get(k) for k in ("domain", "type", "words")} for r in rows if r["domain"] not in known]
         for r in self.taste.mark(self.blocklist.mark(new)):
             known[r["domain"]] = {k: r[k] for k in ("listed", "taste") if k in r}
@@ -157,12 +171,13 @@ class Services:
     def daily(self) -> dict:
         """The lists that can refresh by themselves, and whether they do."""
         lists = [("drops", "Daily drops", self.drops), ("closeouts", "Expired closeouts", self.closeouts), ("feed", "GoDaddy auctions", self.feed),
-                 ("geo", "City + service", self.geo), ("words", "Dictionary words", self.words)]
+                 ("geo", "City + service", self.geo), ("words", "Dictionary words", self.words),
+                 ("short", "Short names", self.short), ("brands", "Brand names", self.brands)]
         rows = [{"key": k, "label": n, "on": bool(s.config()["enabled"]), "hour": s.config()["hour_utc"]} for k, n, s in lists]
         return {"lists": rows, "all": all(r["on"] for r in rows)}
 
     def set_daily(self, on: bool) -> dict:
-        for s in (self.drops, self.closeouts, self.feed, self.geo, self.words):
+        for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands):
             if bool(s.config()["enabled"]) != on:
                 s.save_config({"enabled": on})
         return self.daily()
@@ -171,11 +186,15 @@ class Services:
         # Scoring runs in threads. With Python's usual 5 ms turns, a request or a race waits that long for each of its
         # many small database reads; shorter turns cut the longest waits to a fifth and cost the scoring nothing.
         sys.setswitchinterval(0.0005)
+        if cut := cut_off(self.db):  # before anything marks those runs as over
+            keep(recover_names(self.db, self.pool, self.notifier, cut))
         self.races.recover()
         self.spending.backfill()
+        self.db.x("DELETE FROM decisions WHERE at < ?", ((utcnow() - timedelta(days=180)).isoformat(),))
         warm = asyncio.create_task(self.warm())
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
-                                                         self.drops, self.closeouts, self.closeouts.alerts, self.geo, self.words,
+                                                         self.drops, self.closeouts, self.closeouts.alerts, self.geo, self.words, self.short, self.brands,
+                                                         self.practice, self.confirm, self.finder,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
@@ -191,7 +210,9 @@ class Services:
     async def stop(self):
         for t in self.tasks:
             t.cancel()
-        for r in list(self.races.racers.values()) + list(self.scheduler.racers.values()):
+        self.races.close()
+        self.closeouts.forget()
+        for r in self.scheduler.racers.values():
             r.stop()
         await self.trademarks.aclose()
         await self.bot.aclose()
@@ -260,6 +281,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 return JSONResponse({"detail": "missing CSRF header"}, status_code=403)
         return await call_next(request)
 
+    app.add_middleware(Answering)  # around the login check too
+
     # ------------------------------------------------------------------ auth
     @app.get("/api/auth/state")
     def auth_state(request: Request):
@@ -302,16 +325,17 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                           for s in ("queued", "armed", "running", "caught", "missed", "paused")},
             "watches": {s: c("SELECT COUNT(*) n FROM watches WHERE status=?", (s,))
                         for s in ("queued", "taken", "expired", "redemption", "pending_delete", "available",
-                                  "registering", "secured", "lost", "needs_attention", "error")},
+                                  "registering", "secured", "lost", "needs_attention", "error", "practiced")},
+            "practice": bool(db.setting("practice")["on"]),
             "prices": {s: c("SELECT COUNT(*) n FROM price_watches WHERE status=?", (s,))
                        for s in ("queued", "alert", "rising", "falling", "stable", "unlisted", "error")},
             "alerts_24h": c("SELECT COUNT(*) n FROM alerts WHERE at >= ?",
                             ((utcnow() - timedelta(days=1)).isoformat(),)),
             "accounts": len(db.accounts(enabled_only=True)),
-            "clock": svc.clock.status(),
+            "clock": svc.clock.status(), "keys_encrypted": vault.available(),
             "telegram": svc.bot.state(),
             "spending": {**svc.spending.config(), **{k: v for k, v in svc.spending.totals().items() if k != "orders"}},
-            "offers": c("SELECT COUNT(*) n FROM offers WHERE status='open'"),
+            "offers": c("SELECT COUNT(*) n FROM offers WHERE status IN ('open', 'accepted', 'paid')"),
             "renewals": c("SELECT COUNT(*) n FROM portfolio WHERE status='owned' AND expires <= ?",
                           ((utcnow() + timedelta(days=30)).isoformat(),)),
             "backorders": c("SELECT COUNT(*) n FROM backorders WHERE status='caught'"),
@@ -328,14 +352,15 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/accounts")
     def accounts():
-        out = []
+        out, lost = [], db.lost_keys()
         real = {r["registrar"]: r for r in db.q("SELECT registrar, domain, MAX(at) at FROM purchases GROUP BY registrar")}
         for a in db.accounts():
             cls = REGISTRARS.get(a["registrar"])
             out.append({"registrar": a["registrar"], "label": cls.label if cls else a["registrar"],
                         "protocol": cls.protocol if cls else "", "rate_note": cls.rate_note if cls else "",
                         "enabled": bool(a["enabled"]), "position": a["position"], "config": mask(a["config"]),
-                        "proven": real.get(a["registrar"])})
+                        "proven": real.get(a["registrar"]), "lost": a["registrar"] in lost,
+                        "lists_names": bool(cls and cls.describe()["lists_names"])})
         return out
 
     @app.put("/api/accounts/{key}")
@@ -934,7 +959,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ money, portfolio, results, clock, updates
     def spending_ok(v: dict) -> dict:
         try:
-            nums = {k: max(0.0, float(v[k] or 0)) for k in ("names_day", "max_day", "max_month", "usual_price", "backorder_price")}
+            nums = {k: max(0.0, float(v[k] or 0)) for k in ("names_day", "max_day", "max_month", "usual_price", "backorder_price", "max_renewal")}
             if not all(n < 1e9 for n in nums.values()):
                 raise ValueError
         except (KeyError, TypeError, ValueError) as e:
@@ -949,6 +974,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/portfolio")
     def portfolio_get():
         rows = svc.advisor.add(svc.portfolio.rows())
+        seen = {r["domain"]: r for r in db.q("SELECT domain, confirmed, confirmed_at FROM purchases WHERE confirmed IS NOT NULL ORDER BY id")}
+        for r in rows:
+            if r["status"] == "owned" and (p := seen.get(r["domain"])):
+                r["confirmed"], r["confirmed_at"] = p["confirmed"], p["confirmed_at"]
         return _fast_json({"rows": rows, "summary": svc.portfolio.summary(rows), "learned": svc.advisor.learned()})
 
     @app.post("/api/portfolio")
@@ -962,6 +991,46 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         except (TypeError, ValueError) as e:
             raise HTTPException(400, "the price must be a number") from e
         return {"added": svc.portfolio.add(names, str(body.get("registrar") or ""), cost), "skipped": bad}
+
+    # ---- prices for many names at once, and names read from your accounts
+    @app.post("/api/portfolio/prices/preview")
+    def prices_preview(body: dict = Body(...)):
+        num = lambda k, d: d if body.get(k) in (None, "") else float(body[k])  # noqa: E731
+        try:
+            return _fast_json(selling.price_plan(svc.advisor.add(svc.portfolio.rows()), str(body.get("rule") or "suggested"), num("factor", 1.0),
+                                                 num("floor_pct", 60.0), bool(body.get("only_empty", True))))
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+
+    @app.post("/api/portfolio/prices")
+    def prices_apply(body: dict = Body(...)):
+        try:
+            rows = [(int(r["id"]), round(float(r["asking"]), 2), round(float(r["floor"]), 2) if r.get("floor") not in (None, "") else None)
+                    for r in body.get("rows") or []]
+        except (KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, "prices must be numbers") from e
+        if not rows or any(not 0 < a < 1e9 or (f is not None and not 0 <= f <= a) for _, a, f in rows):
+            raise HTTPException(400, "each name needs a price, and a lowest price that isn't above it" if rows else "choose at least one name")
+        for pid, ask, floor in rows:
+            svc.portfolio.edit(pid, {"asking": ask, "floor": floor})
+        return {"saved": len(rows)}
+
+    @app.get("/api/portfolio/import/{key}")
+    async def import_look(key: str):
+        try:
+            return _fast_json(await importer.look(db, svc.pool, key))
+        except KeyError as e:
+            raise HTTPException(404, "add this registrar's account first") from e
+        except ValueError as e:
+            raise bad(e) from e
+
+    @app.post("/api/portfolio/import/{key}")
+    def import_take(key: str, body: dict = Body(...)):
+        rows = [{"domain": d, "expires": r.get("expires"), "registered": r.get("registered")} for r in body.get("rows") or []
+                if isinstance(r, dict) and (d := normalize(str(r.get("domain") or "")))]
+        if key not in REGISTRARS or not rows:
+            raise HTTPException(400, "choose at least one name")
+        return importer.take(db, key, rows)
 
     @app.patch("/api/portfolio/{pid}")
     def portfolio_edit(pid: int, body: dict = Body(...)):
@@ -1076,9 +1145,34 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             raise HTTPException(404, "no such offer")
         return svc.offers.drafts(oid, svc.advisor.price(row["domain"]))
 
+    @app.get("/api/offers/{oid}/counter")
+    def offers_counter(oid: int):
+        row = next((r for r in svc.offers.rows() if r["id"] == oid), None)
+        if not row:
+            raise HTTPException(404, "no such offer")
+        return {"counter": svc.offers.counters(row, svc.advisor.price(row["domain"])) if row["status"] in ("open", "answered") else None}
+
+    @app.get("/api/offers/{oid}/events")
+    def offers_events(oid: int):
+        try:
+            return svc.offers.events(oid)
+        except KeyError as e:
+            raise HTTPException(404, "no such offer") from e
+
+    @app.post("/api/offers/{oid}/events")
+    def offers_note(oid: int, body: dict = Body(...)):
+        try:
+            svc.offers.note(oid, body.get("text"))
+        except KeyError as e:
+            raise HTTPException(404, "no such offer") from e
+        except ValueError as e:
+            raise bad(e) from e
+        return {"ok": True}
+
     @app.delete("/api/offers/{oid}")
     def offers_del(oid: int):
         db.x("DELETE FROM offers WHERE id=?", (oid,))
+        db.x("DELETE FROM offer_events WHERE offer_id=?", (oid,))
         return {"ok": True}
 
     @app.get("/api/speed")
@@ -1221,10 +1315,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/selling/site")
     def selling_site(body: dict = Body(...)):
         try:
-            data, n = selling.site(db, body.get("email"))
+            title, about, priced = str(body.get("title") or "")[:120], str(body.get("about") or "")[:400], bool(body.get("priced"))
+            data, n = selling.site(db, body.get("email"), title, about, priced)
         except ValueError as e:
             raise bad(e) from e
-        db.set_setting("selling", {"email": str(body["email"]).strip()})
+        db.set_setting("selling", {"email": str(body["email"]).strip(), "title": title, "about": about, "priced": priced})
         return {"b64": base64.b64encode(data).decode(), "names": n}
 
     @app.post("/api/selling/template")
@@ -1356,7 +1451,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 try:
                     v = {"droptimes": lambda: {"focus": bool(v["focus"]), "fast_ms": min(5000, max(20, int(v["fast_ms"])))},
                          "boost": lambda: {"enabled": bool(v["enabled"]), "min_score": min(100.0, max(0.0, float(v["min_score"]))),
-                                           "accounts": min(10, max(2, int(v["accounts"]))), "spread": bool(v.get("spread", True))},
+                                           "accounts": min(10, max(2, int(v["accounts"]))), "spread": bool(v.get("spread", True)), "switch": bool(v.get("switch", True))},
                          "window": lambda: {n: max(0, int(v[n])) for n in ("lead_minutes", "after_minutes", "interval_ms")}}[k]()
                 except (KeyError, TypeError, ValueError) as e:
                     raise HTTPException(400, "the drop window settings must be numbers") from e
@@ -1540,6 +1635,149 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         asyncio.create_task(svc.words.run_paste(text, bool(body.get("check", True))))
         await asyncio.sleep(0)
         return {"ok": True, "names": len(names)}
+
+    # ------------------------------------------------------------------ short names, brand names
+    def kind_routes(path: str, s):
+        @app.get(f"/api/{path}")
+        def kind_get(rows: bool = False):
+            return _fast_json({"config": s.config(), "state": marked(s.state(rows=rows)), "sources": GEO.FIND_SOURCES,
+                               "dynadot_account": bool(db.account("dynadot")), "lists": s.lists_summary()})
+
+        @app.put(f"/api/{path}")
+        def kind_put(body: dict = Body(...)):
+            try:
+                return s.save_config(body)
+            except (KeyError, ValueError, TypeError) as e:
+                raise _geo_err(e) from e
+
+        @app.post(f"/api/{path}/find")
+        async def kind_find():
+            if "find" in s.running:
+                raise HTTPException(409, "already running")
+            asyncio.create_task(s.run_find())
+            await asyncio.sleep(0)
+            return {"ok": True}
+
+    kind_routes("short", svc.short)
+    kind_routes("brands", svc.brands)
+
+    # ------------------------------------------------------------------ your filters, hidden names
+    def filters_of(f: dict) -> dict:
+        return {**f, "count": len(svc.finder.matches(f["rules"]))}
+
+    @app.get("/api/filters")
+    def filters_get():
+        return {"rows": [filters_of(f) for f in svc.finder.filters()], "kinds": FILTER_KINDS, "names": len(svc.finder.pool())}
+
+    @app.post("/api/filters/try")
+    def filters_try(body: dict = Body(...)):
+        """The names that fit, for a filter that may not be saved yet."""
+        try:
+            rows = svc.finder.matches(clean_rules(body.get("rules") or {}))
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+        return _fast_json({"total": len(rows), "rows": svc.mark(rows[:FILTER_SHOW])})
+
+    @app.post("/api/filters")
+    def filters_add(body: dict = Body(...)):
+        try:
+            return {"id": svc.finder.save(body)}
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+
+    @app.put("/api/filters/{fid}")
+    def filters_put(fid: int, body: dict = Body(...)):
+        try:
+            return {"id": svc.finder.save(body, fid)}
+        except KeyError as e:
+            raise HTTPException(404, "no such filter") from e
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+
+    @app.delete("/api/filters/{fid}")
+    def filters_del(fid: int):
+        svc.finder.delete(fid)
+        return {"ok": True}
+
+    @app.get("/api/rejected")
+    def rejected_get():
+        return _fast_json({"rows": svc.rejected.rows()})
+
+    @app.post("/api/rejected")
+    def rejected_add(body: dict = Body(...)):
+        names, _ = clean(lines(body.get("domains", "")))
+        if not names:
+            raise HTTPException(400, "no domain names found in the text")
+        return {"added": svc.rejected.add(names)}
+
+    @app.post("/api/rejected/remove")
+    def rejected_remove(body: dict = Body(...)):
+        svc.rejected.remove(body.get("domains") or [])
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ what the app decided, practice, before buying
+    @app.get("/api/decisions")
+    def decisions_get(q: str = "", do: str = "", limit: int = 500, csv_file: bool = False):
+        where, args = ["1"], []
+        if text := "".join(ch for ch in q.strip().lower() if ch.isalnum() or ch in ".-"):
+            where.append("instr(domain, ?) > 0")
+            args.append(text)
+        if do:
+            where.append("do = ?")
+            args.append(do)
+        rows = db.q(f"SELECT * FROM decisions WHERE {' AND '.join(where)} ORDER BY at DESC, id DESC LIMIT ?",
+                    (*args, 100_000 if csv_file else max(1, min(limit, 5000))))
+        if csv_file:
+            safe = lambda v: f"'{v}" if str(v or "")[:1] in ("=", "+", "-", "@") else v  # noqa: E731 - not a spreadsheet formula
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["time_utc", "domain", "decision", "reason", "score", "registrar", "times"])
+            w.writerows([r["at"], r["domain"], r["do"], safe(r["why"]), r["score"], r["registrar"], r["n"]] for r in rows)
+            return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="dropcatch-decisions.csv"'})
+        since = (utcnow() - timedelta(days=30)).isoformat()
+        return _fast_json({"rows": rows, "counts": {r["do"]: r["n"] for r in db.q("SELECT do, COUNT(*) n FROM decisions WHERE at >= ? GROUP BY do", (since,))}})
+
+    @app.get("/api/practice")
+    def practice_get():
+        return svc.practice.report()
+
+    @app.put("/api/practice")
+    async def practice_put(body: dict = Body(...)):
+        db.set_setting("practice", {"on": bool(body.get("on"))})
+        svc.spending.fresh()
+        if body.get("on"):
+            for racer in svc.scheduler.racers.values():  # a window already open would really buy
+                racer.stop()
+        return svc.practice.report()
+
+    @app.delete("/api/practice")
+    def practice_clear():
+        svc.practice.clear()
+        return {"ok": True}
+
+    @app.get("/api/quote/{domain}")
+    async def quote_get(domain: str, registrar: str = ""):
+        """What it costs now and every year after, and whether you have nearly the same name. Reads only."""
+        d = good(domain)
+        out = {"domain": d, "twins": Twins(db).of(d), "renewal": quotes.usual_renewal(d), "renewal_usual": True, "price": None, "warning": None, "practice": bool(db.setting("practice")["on"])}
+        if registrar:
+            try:
+                out |= await asyncio.wait_for(quotes.quote(db, svc.pool.get(registrar), d), 20)
+            except KeyError as e:
+                raise HTTPException(400, f"no such account: {e}") from e
+            except Exception as e:  # noqa: BLE001 - the price is good to know, not needed
+                out["message"] = f"The price could not be read: {e or type(e).__name__}"
+        return out
+
+    # ------------------------------------------------------------------ calendar
+    @app.get("/api/calendar")
+    def calendar_get():
+        return {"rows": CAL.events(db), "kinds": CAL.KINDS}
+
+    @app.get("/api/calendar.ics")
+    def calendar_file(kinds: str = ""):
+        rows = CAL.events(db, [k for k in kinds.split(",") if k in CAL.KINDS] or None)
+        return Response(CAL.ics(rows), media_type="text/calendar", headers={"Content-Disposition": 'attachment; filename="dropcatch.ics"'})
 
     @app.get("/api/geo/places")
     def geo_places(q: str = "", kind: str = "", cc: str = "", min_pop: int = 0, common: str = "", enabled: str = "",

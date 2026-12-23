@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import (COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number)
+from .base import (owned_rows, COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number)
 
 PROD = "https://api.name.com/core/v1"
 TEST = "https://api.dev.name.com/core/v1"
@@ -10,6 +10,7 @@ TEST = "https://api.dev.name.com/core/v1"
 
 class NameComRegistrar(Registrar):
     key = "namecom"
+    homes = (PROD, TEST)
     label = "Name.com"
     protocol = "REST · Core v1"
     rate_note = "Name.com's API terms forbid drop catching: use it for ordinary registrations only"
@@ -43,7 +44,7 @@ class NameComRegistrar(Registrar):
         res = (d.get("results") or [{}])[0]
         normal = res.get("purchaseType") in (None, "", "registration")
         return CheckResult(bool(res.get("purchasable")) and normal, res.get("purchasePrice"),
-                           premium=bool(res.get("premium")),
+                           premium=bool(res.get("premium")), renewal=number(res.get("renewalPrice")),
                            message="" if normal else f"only for sale as {res['purchaseType']}")
 
     async def _register(self, domain, years, coupon=""):
@@ -55,6 +56,12 @@ class NameComRegistrar(Registrar):
         if r.status_code in (200, 201) and (d.get("order") or d.get("totalPaid") is not None):
             return RegisterResult(CAUGHT, "registered", "", r.status_code, d.get("totalPaid"))
         return self.fail(self._err(r, d), "", r.status_code)
+
+    async def _names(self, page):
+        r, d = await self._send("GET", "/domains", params={"perPage": 1000, "page": page + 1})
+        if r.status_code != 200:
+            raise RuntimeError(self._err(r, d))
+        return owned_rows(d.get("domains") or []), bool(d.get("nextPage"))
 
     async def _owned(self, domain):
         r, _ = await self._send("GET", f"/domains/{domain}")

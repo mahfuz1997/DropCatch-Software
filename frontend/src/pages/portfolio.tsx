@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, FileSpreadsheet, HandCoins, MessageSquareText, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { BadgeCheck, BriefcaseBusiness, CloudDownload, FileSpreadsheet, HandCoins, MessageSquareText, Pencil, Plus, RefreshCw, Tags, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
@@ -8,6 +8,8 @@ import { cn, csvOf, day } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Section, Select, Sheet, Stats, Tabs, Textarea, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { CsvButton, Found, useDraft, useLabels, useNames } from "@/ui/list";
+import { BulkPrice } from "@/ui/bulkprice";
+import { ImportSheet } from "@/ui/importer";
 import { Selling } from "@/ui/selling";
 import { Meters, stopBuying } from "@/ui/spending";
 import { type Col, DataTable } from "@/ui/table";
@@ -18,13 +20,15 @@ import { SalePanel } from "@/ui/sale";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 const ADVICE: Record<string, [string, string, number]> = { drop: ["Let go", "text-bad", 0], think: ["Unsure", "text-warn", 1], keep: ["Renew", "text-ok", 2] };
+/** What DropCatch saw when it looked for a bought name in the account. */
+const SEEN: Record<string, [string, string]> = { yes: ["Seen in your registrar account after the purchase", "text-ok"], registry: ["The registry shows it at your registrar", "text-ok"], no: ["Bought, but not seen in your account. Ask the registrar", "text-bad"] };
 export default function Portfolio() {
   const { data } = useData("/api/portfolio", 10_000), { data: sum } = useSummary(), rows: any[] = data?.rows ?? [], s = data?.summary, label = useLabels();
-  const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false), [report, setReport] = useState(false), cuts = rows.filter((r) => r.cut);
+  const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false), [report, setReport] = useState(false), [pricing, setPricing] = useState(false), [reading, setReading] = useState(false), cuts = rows.filter((r) => r.cut);
   const lower = async (r: any) => { if (!(await confirm({ title: `Lower ${r.domain} to ${usd(r.cut.price)}?`, body: `${r.cut.why}. ${r.listed || r.sale_page ? "Change the price where it is listed too." : ""}`, action: `Ask ${usd(r.cut.price)}` }))) return; await api(`/api/portfolio/${r.id}`, { method: "PATCH", body: { asking: r.cut.price } }); await refresh("/api/portfolio", "/api/summary"); toast.success(`Asking price is now ${usd(r.cut.price)}`); };
   const c = (k: string) => rows.filter((r) => r.status === k).length, shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
   const hide = f.st === "owned" ? ["status", "profit"] : f.st ? ["status", "advice"] : [], cols: Col[] = ([
-    { id: "domain", head: "Domain", w: "minmax(190px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.asked > 0 && <Tip text={`${r.asked} ${r.asked === 1 ? "person" : "people"} asked about it${r.offer ? `, best offer ${usd(r.offer)}` : ""}`}><span className="ml-2 inline-flex align-middle text-info" aria-label={r.offer ? `Offer ${usd(r.offer)}` : "Someone asked"}><MessageSquareText className="size-4" /></span></Tip>}{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}</DomainName> },
+    { id: "domain", head: "Domain", w: "minmax(190px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.asked > 0 && <Tip text={`${r.asked} ${r.asked === 1 ? "person" : "people"} asked about it${r.offer ? `, best offer ${usd(r.offer)}` : ""}`}><span className="ml-2 inline-flex align-middle text-info" aria-label={r.offer ? `Offer ${usd(r.offer)}` : "Someone asked"}><MessageSquareText className="size-4" /></span></Tip>}{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}{SEEN[r.confirmed] && <Tip text={SEEN[r.confirmed][0]}><span className={cn("ml-2 inline-flex align-middle", SEEN[r.confirmed][1])} aria-label={SEEN[r.confirmed][0]}>{r.confirmed === "no" ? <TriangleAlert className="size-4" /> : <BadgeCheck className="size-4" />}</span></Tip>}</DomainName> },
     { id: "score", head: "Score", w: "76px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
     priceCol,
     { id: "status", head: "Status", w: "104px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
@@ -42,7 +46,7 @@ export default function Portfolio() {
   ] as Col[]).filter((x) => !hide.includes(x.id));
   return (
     <>
-      <PageHead title="Portfolio" sub="Every name DropCatch registers is added here. You're reminded 30, 7 and 1 day before each one expires."><Button onClick={() => setReport(true)}><FileSpreadsheet className="size-4" />Profit report</Button><Button onClick={() => setSelling(true)}><HandCoins className="size-4" />Sell names</Button><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button>{sum && !sum.spending.stopped && <Button variant="danger" onClick={() => stopBuying(true)}>Stop all buying</Button>}</PageHead>
+      <PageHead title="Portfolio" sub="Every name DropCatch registers is added here. You're reminded 30, 7 and 1 day before each one expires."><Button onClick={() => setReport(true)}><FileSpreadsheet className="size-4" />Profit report</Button><Button onClick={() => setSelling(true)}><HandCoins className="size-4" />Sell names</Button><Button onClick={() => setPricing(true)}><Tags className="size-4" />Price names</Button><Button onClick={() => setReading(true)}><CloudDownload className="size-4" />From an account</Button><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button>{sum && !sum.spending.stopped && <Button variant="danger" onClick={() => stopBuying(true)}>Stop all buying</Button>}</PageHead>
       <Stats loading={!data} loud="Profit so far" items={[{ label: "Owned", value: s?.owned ?? 0 }, { label: "Paid for them", value: usd(s?.invested) }, { label: "Asking in total", value: usd(s?.asking) }, { label: "Sold", value: s?.sold ?? 0 }, { label: "Profit so far", value: usd(s?.profit), tip: "Sales, less what sold and let-go names cost" }, { label: "Due in 30 days", value: s?.due ?? 0, tone: "warn", tip: s?.due_cost ? `About ${usd(s.due_cost)} to renew them all` : "" }]} />
       <Section title="Spending"><Meters /></Section>
       {data?.learned.sales > 0 && <p className="px-1 text-ink-3">{data.learned.factor ? `Suggested prices are adjusted to ${Math.round(data.learned.factor * 100)}% from your own ${data.learned.sales} sales.` : `${data.learned.sales} of ${data.learned.need} sales recorded. From ${data.learned.need} on, your own prices correct the suggestions.`}</p>}
@@ -52,6 +56,8 @@ export default function Portfolio() {
         <DataTable loading={!data} id="portfolio" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={BriefcaseBusiness} title={rows.length ? "No names match" : "No names yet"} action={!rows.length && <Button onClick={() => setAdding(true)}>Add names you own</Button>}>{rows.length ? "" : "Names appear here when DropCatch registers them. You can also add the ones you already have."}</Empty>} />
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.domain}>{edit && <Edit key={edit.id} r={edit} close={() => setEdit(null)} />}</Sheet>
+      <BulkPrice open={pricing} onClose={() => setPricing(false)} />
+      <ImportSheet open={reading} onClose={() => setReading(false)} />
       <ReportSheet open={report} onClose={() => setReport(false)} />
       <Sheet open={selling} onClose={() => setSelling(false)} title="Sell your names">{selling && <Selling rows={rows} />}</Sheet>
       <Sheet open={adding} onClose={() => setAdding(false)} title="Add names you own" sub="Expiry dates are read from the registry.">{adding && <Add close={() => setAdding(false)} />}</Sheet>

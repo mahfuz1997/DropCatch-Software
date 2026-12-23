@@ -62,6 +62,36 @@ class Shortlist:
         return rows
 
 
+class Rejected:
+    """Names you don't want to see again. Every list leaves them out, and the app never buys them by itself."""
+
+    def __init__(self, db: DB):
+        self.db = db
+        self._names: set[str] | None = None
+
+    def names(self) -> set[str]:
+        if self._names is None:
+            self._names = {r["domain"] for r in self.db.q("SELECT domain FROM rejected")}
+        return self._names
+
+    def add(self, domains: list[str]) -> int:
+        got = [n for d in domains if (n := normalize(d))]
+        for d in got:
+            self.db.x("INSERT OR IGNORE INTO rejected(domain, at) VALUES (?,?)", (d, now_iso()))
+            self.db.x("DELETE FROM shortlist WHERE domain=?", (d,))
+        self._names = None
+        return len(got)
+
+    def remove(self, domains: list[str]) -> None:
+        for d in domains:
+            self.db.x("DELETE FROM rejected WHERE domain=?", (str(d).lower(),))
+        self._names = None
+
+    def rows(self) -> list[dict]:
+        return self.db.q("SELECT r.domain, r.at, d.score, d.grade, d.type, d.words FROM rejected r LEFT JOIN domain_scores d ON d.domain=r.domain "
+                         "ORDER BY r.at DESC LIMIT 5000")
+
+
 def _traits(domain: str, kind: str | None, words) -> list[str]:
     sld, tld = split_domain(domain)
     n = len(sld)

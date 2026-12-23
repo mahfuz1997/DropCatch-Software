@@ -22,6 +22,7 @@ from collections import Counter, deque
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor, wait
 from typing import Callable
 
+from ..aside import politely
 from .engine import Settings, score_domain
 
 log = logging.getLogger("dropcatch.scoring")
@@ -71,7 +72,7 @@ def _start_worker() -> None:
 def _score_names(names: list[str], looks: dict, mets: dict) -> list[tuple]:
     w, en, sales = _W["weights"], _W["enabled"], _W["sales"]
     out = []
-    for d in names:
+    for d in politely(names, 4):
         s = score_domain(d, weights=w, enabled=en, lookup=looks.get(d), metrics=mets.get(d), sales=sales, lean=True)
         out.append((s.domain, s.score, s.grade, s.type, " ".join(s.words), s.verdict))
     return out

@@ -9,13 +9,17 @@ crowded then and another one would give it clearly more requests.
 """
 from __future__ import annotations
 
+import logging
 import time
 from datetime import timedelta
 
 from .clock import utcnow
 from .db import DB
-from .money import Spending, is_real
+from .money import BLOCKED, Spending, is_real
 from .registrars import REGISTRARS
+from .registrars.base import ERROR, account_trouble
+
+log = logging.getLogger("dropcatch.choice")
 
 AUTO = "auto"
 DAYS, ENOUGH, LEAD, FRESH, STREAK = 90, 10, 1.15, 900, 5
@@ -145,7 +149,7 @@ class Choice:
         """The account for a name that drops at `span`: the best one, or a quieter one when that is crowded then."""
         tld = domain.partition(".")[2]
         first = self.explain(tld)["registrar"]
-        if first == "dryrun" or not self.db.setting("boost").get("spread", True):
+        if first == "dryrun" or (first not in avoid and not self.db.setting("boost").get("spread", True)):
             return first
         book, spending = book or self.book, Spending.of(self.db)
         known = {k: self._worth(k, tld)[0] for k in self.accounts()}
@@ -192,6 +196,41 @@ class Choice:
             if t:
                 tlds[t] = tlds.get(t, 0) + s["names"]
         return [{"tld": t, "names": n, **self.explain(t)} for t, n in sorted(tlds.items(), key=lambda x: -x[1])[:12]]
+
+
+class Switch:
+    """Goes on with another account in the middle of a race when one keeps refusing: no money, blocked, a bad key."""
+    REFUSALS = 3  # in a row
+
+    def __init__(self, db: DB, pool, any_error: bool = False):
+        self.db, self.pool = db, pool
+        self.any_error = any_error  # "Best for the name": the account doesn't matter to you, so any refusal counts
+        self.bad: dict[str, int] = {}
+        self.tried: set[str] = set()
+        self.on = any_error or bool(db.setting("boost").get("switch", True))
+
+    def __call__(self, racer, domain: str, reg, res, span=None, who=None):
+        """The account that took over, or None."""
+        if res.error_code == BLOCKED or not self.on:
+            return None
+        bad = res.status == ERROR and res.error_code != "PENDING" if self.any_error else account_trouble(res)
+        self.bad[reg.key] = self.bad.get(reg.key, 0) + 1 if bad else 0
+        if self.bad[reg.key] < self.REFUSALS or reg not in racer.registrars or not is_real(reg):
+            return None
+        self.tried.update((reg.key, *(r.key for r in racer.registrars)))
+        key = Choice.of(self.db).place(domain, span, avoid=self.tried, who=who)
+        if key in self.tried:
+            return None
+        try:
+            new = self.pool.get(key)
+        except (KeyError, ValueError):
+            return None
+        if not is_real(new) or not racer.swap(reg, new):
+            return None
+        log.info("%s refuses %s: going on with %s", reg.key, domain, new.key)
+        self.db.decide(domain, "switched", f"{reg.label} refused {self.REFUSALS} times in a row ({res.message[:120]}), so the race goes on "
+                       f"with {new.label}", registrar=new.key)
+        return new
 
 
 def pick(db: DB, pool, key: str, domain: str = ""):

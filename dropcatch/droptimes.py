@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import feeds
+from .aside import politely
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
 from .namebio import DROP_ORDER_URL
@@ -78,7 +79,7 @@ class DropTimes:
         count: dict[str, int] = {}
         with gzip.open(self.file, "rt", encoding="utf-8-sig", errors="replace") as f:
             next(f, None)
-            for line in f:
+            for line in politely(f, 1000):
                 name, _, day = line.strip().rpartition(":")
                 if name:
                     count[day] = count.get(day, 0) + 1

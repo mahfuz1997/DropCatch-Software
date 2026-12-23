@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import vault
 from .clock import utcnow
 
 SCHEMA = """
@@ -136,6 +137,21 @@ CREATE TABLE IF NOT EXISTS past_use (domain TEXT PRIMARY KEY, data TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS comps (                       -- sales you imported (comps.py)
     domain TEXT NOT NULL, price REAL NOT NULL, sold_at TEXT, venue TEXT, words TEXT NOT NULL, PRIMARY KEY(domain, price));
 CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS decisions (                  -- what the app did by itself, and why (DB.decide)
+    id INTEGER PRIMARY KEY, at TEXT NOT NULL, domain TEXT NOT NULL, do TEXT NOT NULL, why TEXT NOT NULL, score REAL,
+    registrar TEXT, n INTEGER NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS decisions_domain ON decisions(domain, id);
+CREATE INDEX IF NOT EXISTS decisions_at ON decisions(at);
+CREATE TABLE IF NOT EXISTS practice (                   -- names practice mode would have bought (practice.py)
+    domain TEXT PRIMARY KEY, at TEXT NOT NULL, how TEXT NOT NULL, registrar TEXT, price REAL, renewal REAL, score REAL,
+    outcome TEXT, checked_at TEXT, by_whom TEXT);      -- outcome: free|stayed|taken
+CREATE TABLE IF NOT EXISTS rejected (domain TEXT PRIMARY KEY, at TEXT NOT NULL);  -- names you never want to see again
+CREATE TABLE IF NOT EXISTS saved_filters (              -- finder.py
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, rules TEXT NOT NULL, notify INTEGER NOT NULL DEFAULT 1, created_at TEXT);
+CREATE TABLE IF NOT EXISTS filter_hits (filter_id INTEGER NOT NULL, domain TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(filter_id, domain));
+CREATE TABLE IF NOT EXISTS offer_events (               -- what happened with each buyer (offers.py)
+    id INTEGER PRIMARY KEY, offer_id INTEGER NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, text TEXT, amount REAL);
+CREATE INDEX IF NOT EXISTS offer_events_offer ON offer_events(offer_id, id);
 CREATE TABLE IF NOT EXISTS held_alerts (id INTEGER PRIMARY KEY, at TEXT NOT NULL, event TEXT, subject TEXT, body TEXT);  -- quiet hours
 -- Place + service finder: places and service words (built-in ones are added on first use; yours are custom=1).
 CREATE TABLE IF NOT EXISTS geo_places (
@@ -158,8 +174,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
-               "update": True, "backorder": True, "plan": True, "precheck": True, "weekly": True, "offer": True},
+               "update": True, "backorder": True, "plan": True, "precheck": True, "weekly": True, "offer": True, "filter": True},
     "quiet": {"enabled": False, "from": 23, "to": 7},  # this PC's own time; urgent alerts still come through
+    "practice": {"on": False},      # automatic buying only writes down what it would have done (practice.py)
     "precheck": {"enabled": True},  # half an hour before the drop (precheck.py)
     "pace": {"learn": True},        # each account's fastest accepted pace (pace.py)
     "blocklist": {"enabled": True, "block": True},
@@ -167,9 +184,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "droptimes": {"focus": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
     "boost": {"enabled": False, "min_score": 95, "accounts": 3,  # the best names through several accounts at once
+              "switch": True,   # another account takes over when one keeps refusing in the middle of a race
               "spread": True},  # names dropping together go to different accounts
     # What the app may buy by itself. usual_price stands in where a registrar doesn't report what it charged.
-    "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_month": 1000,
+    "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_renewal": 0, "max_month": 1000,
                  "usual_price": 12, "backorders": True, "backorder_price": 20},
     "portfolio_started": False,
     "plan_state": {},
@@ -180,7 +198,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "avoid": {"topics": ["adult", "swear"], "words": []},  # what the app never buys by itself (avoid.py)
     "server": {"url": "", "link_key": ""},  # the DropCatch on your server that this one runs
     "link_key": {},                         # on the server: hash of the key that lets another copy run it
-    "selling": {"email": ""},
+    "selling": {"email": "", "title": "", "about": "", "priced": False},
     "updates": {"check": True, "auto": False},
     "update_state": {},
     "scoring": {"gate": True, "min_score": 95, "count_bonus": True},  # auto-buy only the very best; review the rest
@@ -221,6 +239,8 @@ class DB:
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.lock = threading.RLock()
+        self.stamps: dict[str, int] = {}  # setting -> times it was saved since the start: a cheap "did it change"
+        self._seal_keys()
         if new and self.path != ":memory:":
             try:
                 os.chmod(self.path, 0o600)  # holds registrar keys
@@ -235,7 +255,9 @@ class DB:
                      ("schedules", "expected_at", "TEXT"), ("outcomes", "expected_at", "TEXT"), ("outcomes", "next_ask", "REAL"),
                      ("outcomes", "why", "TEXT"), ("outcomes", "tlds", "INTEGER"), ("outcomes", "final_at", "TEXT"),
                      ("portfolio", "asking_since", "TEXT"), ("portfolio", "cuts", "INTEGER"), ("portfolio", "sale_page", "TEXT"),
-                     ("portfolio", "listed", "TEXT"), ("offers", "remind_at", "TEXT"), ("offers", "answered_at", "TEXT"), ("offers", "reminded", "TEXT")]
+                     ("portfolio", "listed", "TEXT"), ("offers", "remind_at", "TEXT"), ("offers", "answered_at", "TEXT"), ("offers", "reminded", "TEXT"),
+                     ("purchases", "confirmed", "TEXT"), ("purchases", "confirmed_at", "TEXT"), ("purchases", "looks", "INTEGER"),
+                     ("offers", "agreed", "REAL"), ("offers", "moved_at", "TEXT")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:
@@ -292,11 +314,16 @@ class DB:
         if not row:
             return json.loads(json.dumps(default))
         val = json.loads(row["value"])
-        if isinstance(default, dict) and isinstance(val, dict):
-            return {**default, **val}
+        if isinstance(val, dict):
+            val = vault.unseal_all(val)
+            if isinstance(default, dict):
+                return {**default, **val}
         return val
 
     def set_setting(self, key: str, value) -> None:
+        self.stamps[key] = self.stamps.get(key, 0) + 1
+        if isinstance(value, dict) and not SECRET_KEYS.isdisjoint(value):
+            value = vault.seal_all(value, SECRET_KEYS)
         self.x("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                (key, json.dumps(value)))
 
@@ -308,24 +335,64 @@ class DB:
         sql = "SELECT * FROM accounts" + (" WHERE enabled=1" if enabled_only else "") + " ORDER BY position, registrar"
         rows = self.q(sql)
         for r in rows:
-            r["config"] = json.loads(r["config"])
+            r["config"] = self._config(r)
         return rows
+
+    @staticmethod
+    def _config(r: dict) -> dict:
+        return vault.unseal_all(json.loads(r["config"]))
+
+    def _seal_keys(self) -> None:
+        """Keys saved before the app encrypted them. The old text is wiped from the file, not only replaced."""
+        if not vault.available():
+            return
+        n = 0
+        for table, col, key in (("accounts", "config", "registrar"), ("settings", "value", "key")):
+            for r in self.conn.execute(f"SELECT {key} k, {col} v FROM {table}").fetchall():
+                if table == "settings" and len(r["v"]) > 20_000:
+                    continue  # a list, never a key
+                val = json.loads(r["v"])
+                if isinstance(val, dict) and (new := vault.seal_all(val, SECRET_KEYS)) != val:
+                    self.conn.execute(f"UPDATE {table} SET {col}=? WHERE {key}=?", (json.dumps(new), r["k"]))
+                    n += 1
+        if n:
+            self.conn.execute("VACUUM")
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def lost_keys(self) -> list[str]:
+        """Accounts and settings with a key that was encrypted on another PC."""
+        out = [r["registrar"] for r in self.q("SELECT registrar, config FROM accounts") if vault.lost(json.loads(r["config"]))]
+        for r in self.q("SELECT key, value FROM settings WHERE length(value) < 20000 AND value LIKE '%' || ? || '%'", (vault.MARK,)):
+            if isinstance(v := json.loads(r["value"]), dict) and vault.lost(v):
+                out.append(r["key"])
+        return out
 
     def account(self, registrar: str) -> dict | None:
         r = self.one("SELECT * FROM accounts WHERE registrar=?", (registrar,))
         if r:
-            r["config"] = json.loads(r["config"])
+            r["config"] = self._config(r)
         return r
 
     def save_account(self, registrar: str, config: dict, enabled: bool = True) -> None:
         pos = self.one("SELECT COALESCE(MAX(position), -1) + 1 AS p FROM accounts")["p"]
         self.x("INSERT INTO accounts(registrar, config, enabled, position) VALUES (?,?,?,?) "
                "ON CONFLICT(registrar) DO UPDATE SET config=excluded.config, enabled=excluded.enabled",
-               (registrar, json.dumps(config), int(enabled), pos))
+               (registrar, json.dumps(vault.seal_all(config, SECRET_KEYS)), int(enabled), pos))
 
     def reorder_accounts(self, keys: list[str]) -> None:
         for i, k in enumerate(keys):
             self.x("UPDATE accounts SET position=? WHERE registrar=?", (i, k))
+
+    # ---- what the app decided by itself ----
+    def decide(self, domain: str, do: str, why: str, score: float | None = None, registrar: str = "") -> None:
+        """One line for the decision log. The same decision again only moves its line up and counts."""
+        with self.lock, self.quick():
+            last = self.one("SELECT id, do, why FROM decisions WHERE domain=? ORDER BY id DESC LIMIT 1", (domain,))
+            if last and last["do"] == do and last["why"] == why[:500]:
+                self.x("UPDATE decisions SET at=?, n=n+1 WHERE id=?", (now_iso(), last["id"]))
+            else:
+                self.x("INSERT INTO decisions(at, domain, do, why, score, registrar) VALUES (?,?,?,?,?,?)",
+                       (now_iso(), domain, do, why[:500], score, registrar))
 
     # ---- attempts ----
     def log_attempt(self, kind: str, ref_id: int | None, domain: str, registrar: str, status: str,

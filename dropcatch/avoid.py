@@ -82,6 +82,8 @@ class Avoid:
         self.db = db
 
     def why_not(self, domain: str) -> str | None:
+        if self.db.one("SELECT 1 FROM rejected WHERE domain=?", (domain,)):
+            return "you hid this name"
         listed = getattr(self.db, "_blocklist", None)  # set by the app (blocklist.py)
         return why_not(self.db.setting("avoid"), domain) or (listed.why_not(domain) if listed else None)
 

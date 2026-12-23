@@ -47,7 +47,7 @@ export async function setDaily(on: boolean, lists: any[]) {
     body: on ? `These run by themselves each day (UTC): ${lists.map((l) => `${l.label} from ${String(l.hour).padStart(2, "0")}:00`).join(", ")}. A list whose hour has passed starts now. Together they download about 300 MB a day, and each keeps its own alert settings.`
       : "The lists then only change when you run them yourself." }))) return;
   await api("/api/daily", { method: "PUT", body: { on } });
-  await refresh("/api/daily", "/api/drops", "/api/closeouts", "/api/feed", "/api/geo", "/api/words");
+  await refresh("/api/daily", "/api/drops", "/api/closeouts", "/api/feed", "/api/geo", "/api/words", "/api/short", "/api/brands");
   toast.success(on ? "Every list refreshes daily" : "Daily refresh is off");
 }
 /** Warns when a list is more than a day old, and offers the switch that prevents it. */

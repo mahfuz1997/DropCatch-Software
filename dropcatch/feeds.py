@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from .aside import politely
 from .db import DB, now_iso
 from .notify import Notifier
 
@@ -101,7 +102,7 @@ def read_records(path: str, wanted: set[str] | None = None):
         member = next(i for i in z.infolist() if i.filename.lower().endswith(".json"))
         with z.open(member) as raw:
             rec: dict = {}
-            for line in (b.decode("utf-8", "replace") for b in raw):
+            for line in (b.decode("utf-8", "replace") for b in politely(raw, 500)):
                 s = line.strip()
                 if s.startswith("}"):
                     name = str(rec.get("domainName", "")).lower()

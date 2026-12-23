@@ -1,0 +1,57 @@
+"""Background reading steps aside while the app is answering you.
+
+Python runs one thread at a time. While one reads a list of 300,000 names, every small step of an answer waits for its
+turn, and a page that takes 30 ms takes two seconds. So a loop over a long list asks here now and then whether an answer
+is being made, and sleeps until it is out. With nothing to answer it runs at full speed.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from contextvars import ContextVar
+
+LONG = 2.0   # an answer that takes longer than this is itself waiting for something: the reading goes on
+WAIT = 0.25  # the longest pause before the reading does a little again, however busy the app is
+EVERY = 0.002
+
+_busy: dict[int, float] = {}  # answers being made -> since when
+_mine: ContextVar[int] = ContextVar("answer", default=0)  # work done for an answer doesn't wait for that same answer
+
+
+class Answering:
+    """ASGI middleware: notes which requests are being answered."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        key = id(scope)
+        _busy[key] = time.monotonic()
+        _mine.set(key)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _busy.pop(key, None)
+
+
+def answering() -> bool:
+    now, mine = time.monotonic(), _mine.get()
+    return any(now - t < LONG and k != mine for k, t in list(_busy.items()))
+
+
+def step_aside() -> None:
+    """Called from a background thread between two pieces of work."""
+    if not _busy or threading.current_thread() is threading.main_thread():
+        return
+    end = time.monotonic() + WAIT
+    while answering() and time.monotonic() < end:
+        time.sleep(EVERY)
+
+
+def politely(items, every: int = 50):
+    """The same items, with a look now and then whether to step aside."""
+    for i, x in enumerate(items):
+        if not i % every:
+            step_aside()
+        yield x

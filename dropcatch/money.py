@@ -45,13 +45,20 @@ class Spending:
     def config(self) -> dict:
         return self.db.setting("spending")
 
+    def practice(self) -> bool:
+        return bool(self.db.setting("practice").get("on"))
+
     def fresh(self) -> None:
         self._cache = None
 
     def _now(self) -> tuple[dict, dict]:
         """Settings and totals; read at most twice a second, as a race asks for every name on every tick."""
         if self._cache is None or time.monotonic() - self._cache[0] > 0.5:
-            self._cache = (time.monotonic(), self.config(), self.totals())
+            tot = self.totals()
+            if self.practice():  # names it would have bought today use up the day's limits like real ones
+                r = self.db.one("SELECT COUNT(*) n, COALESCE(SUM(price), 0) s FROM practice WHERE how='free' AND at >= ?", (utcnow().strftime("%Y-%m-%d"),))
+                tot = {**tot, "day_names": tot["day_names"] + r["n"], "day": tot["day"] + r["s"], "month": tot["month"] + r["s"]}
+            self._cache = (time.monotonic(), self.config(), tot)
         return self._cache[1], self._cache[2]
 
     def totals(self) -> dict:
@@ -156,6 +163,8 @@ class Spending:
         why = self.why_not(domain, reg, manual)
         if why:
             return RegisterResult(ERROR, why, BLOCKED)
+        if not manual and source != "race" and self.practice():  # nothing automatic gets past this, whatever asked for it
+            return RegisterResult(ERROR, "practice mode is on: nothing is bought", BLOCKED)
         if not is_real(reg):
             return await reg.register(domain, coupon=coupon)
         self.hold(domain, reg)
@@ -190,7 +199,7 @@ class Spending:
                       "registrar=excluded.registrar, registered_at=excluded.registered_at, expires=excluded.expires, "
                       "cost=excluded.cost, estimated=excluded.estimated, status='owned', sold_price=NULL, sold_at=NULL, "
                       "renewals=0, reminded=NULL, checked_at=NULL",
-                      (domain, registrar, at, expires.isoformat(), cost, int(price is None), cost or None,
+                      (domain, registrar, at, expires.isoformat(), cost, int(price is None), getattr(self.db, "_renewals", {}).get(domain) or cost or None,
                        score["score"] if score else None, source or "caught"))
         self.fresh()
 

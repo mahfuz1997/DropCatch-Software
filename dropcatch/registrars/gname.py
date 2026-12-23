@@ -20,6 +20,7 @@ def sign(params: dict, app_key: str) -> str:
 
 class GnameRegistrar(Registrar):
     key = "gname"
+    homes = (API,)
     label = "GNAME"
     protocol = "Signed form · MD5"
     rate_note = "not published"

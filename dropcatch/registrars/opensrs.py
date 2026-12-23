@@ -6,7 +6,7 @@ import hashlib
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
-from .base import CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, number
+from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, number
 
 LIVE = "https://rr-n1-tor.opensrs.net:55443"
 TEST = "https://horizon.opensrs.net:55443"
@@ -43,6 +43,7 @@ def signature(xml: str, key: str) -> str:
 
 class OpenSrsRegistrar(Registrar):
     key = "opensrs"
+    homes = (LIVE, TEST)
     label = "OpenSRS"
     protocol = "XML · signed"
     rate_note = "Request limit not published; IP allow list required"
@@ -114,6 +115,14 @@ class OpenSrsRegistrar(Registrar):
         if a.get("forced_pending"):
             why = f"{why}. OpenSRS kept the order as pending: cancel it there"
         return RegisterResult(TAKEN, why, code, r.status_code) if code == "485" else self.fail(why, code, r.status_code)
+
+    async def _names(self, page):
+        _, d, code, text = await self._call("GET_DOMAINS_BY_EXPIREDATE", exp_from="2000-01-01", exp_to="2100-01-01", limit="1000", page=str(page + 1))
+        if code != "200":
+            raise RuntimeError(text)
+        a = d["attributes"]
+        got = a.get("exp_domains") or []
+        return owned_rows(got if isinstance(got, list) else list(got.values())), str(a.get("remainder")) == "1"
 
     async def _owned(self, domain):
         _, d, _, _ = await self._call("BELONGS_TO_RSP", domain=domain)

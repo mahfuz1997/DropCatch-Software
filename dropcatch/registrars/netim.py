@@ -11,6 +11,7 @@ API = "https://rest.netim.com/1.0"
 
 class NetimRegistrar(Registrar):
     key = "netim"
+    homes = (API,)
     label = "Netim"
     protocol = "REST · 1.0"
     rate_note = "Request limit not published; Netim has to allow the API on your account"
@@ -27,6 +28,9 @@ class NetimRegistrar(Registrar):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         self._session, self._door = "", asyncio.Lock()
+
+    async def _sign_in(self):
+        await self._login()
 
     async def _login(self) -> str:
         async with self._door:  # Netim limits how many sessions are open

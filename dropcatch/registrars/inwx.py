@@ -9,7 +9,7 @@ import hmac
 import struct
 import time
 
-from .base import CAUGHT, ERROR, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text, number
+from .base import owned_rows, CAUGHT, ERROR, TAKEN, TIMEOUT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text, number
 
 LIVE = "https://api.domrobot.com/jsonrpc/"
 TEST = "https://api.ote.domrobot.com/jsonrpc/"
@@ -25,6 +25,7 @@ def totp(secret: str, at: float | None = None) -> str:
 
 class InwxRegistrar(Registrar):
     key = "inwx"
+    homes = (LIVE, TEST)
     label = "INWX"
     protocol = "JSON-RPC · DomRobot"
     rate_note = "Request limit not published"
@@ -49,6 +50,9 @@ class InwxRegistrar(Registrar):
         d = json_or_text(r)
         text = f"{d.get('msg') or d.get('_text') or f'HTTP {r.status_code}'} {d.get('reason') or ''}".strip()
         return int(d.get("code") or r.status_code), text, d.get("resData") if isinstance(d.get("resData"), dict) else {}
+
+    async def _sign_in(self):
+        await self._login()
 
     async def _login(self):
         async with self._door:
@@ -114,6 +118,13 @@ class InwxRegistrar(Registrar):
         if code == 2104:
             return RegisterResult(ERROR, text, "2104", 200)
         return self.fail(text, str(code), code if code < 600 else 200)
+
+    async def _names(self, page):
+        code, text, data = await self._call("domain.list", page=page + 1, pagelimit=250)
+        if code != 1000:
+            raise RuntimeError(text)
+        got = [{**x, **{k: v.get("scalar") for k, v in x.items() if isinstance(v, dict)}} for x in data.get("domain") or [] if isinstance(x, dict)]
+        return owned_rows(got), (page + 1) * 250 < int(data.get("count") or 0)
 
     async def _owned(self, domain):
         code, _, data = await self._call("domain.info", domain=domain)

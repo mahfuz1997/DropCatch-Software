@@ -46,6 +46,39 @@ if(/^[a-z0-9.-]+$/.test(host))fetch("names/"+host+".json").then(r=>r.ok?r.json()
 </script>"""
 
 
+# The list of all your names, with a search box: for one site of your own. Everything it needs is inside the page.
+CATALOGUE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title><meta name="description" content="{about}"><style>
+:root{{color-scheme:light dark;--bg:#fbfaf8;--card:#fff;--ink:#17151f;--soft:#625e70;--line:#e6e3dd;--go:#17151f;--on:#fff}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#111016;--card:#1a1921;--ink:#f4f2f8;--soft:#a7a3b5;--line:#2c2a36;--go:#f4f2f8;--on:#17151f}}}}
+*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}}
+main{{max-width:64rem;margin:0 auto;padding:clamp(1.5rem,5vw,4rem) 1.25rem}}
+h1{{margin:0;font-size:clamp(1.9rem,5vw,3.25rem);line-height:1.1;letter-spacing:-.035em;text-wrap:balance}}header p{{margin:.75rem 0 0;color:var(--soft);max-width:60ch}}
+.tools{{display:flex;flex-wrap:wrap;gap:.75rem;margin:2rem 0 1rem}}input,select{{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:.75rem;padding:.7rem .9rem}}
+input{{flex:1 1 16rem;min-width:0}}#count{{color:var(--soft);margin:0 0 .5rem}}ul{{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}}
+li{{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:1rem;padding:.85rem 0;border-bottom:1px solid var(--line)}}
+.n{{font-size:1.15rem;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}}.p{{font-variant-numeric:tabular-nums;color:var(--soft)}}
+a{{background:var(--go);color:var(--on);text-decoration:none;font-weight:600;border-radius:999px;padding:.5rem 1rem;white-space:nowrap}}
+@media(max-width:34rem){{li{{grid-template-columns:minmax(0,1fr) auto}}.p{{grid-row:2}}a{{grid-row:1/3;grid-column:2}}}}
+</style></head><body><main><header><h1>{title}</h1><p>{about}</p></header>
+<div class="tools"><input id="q" type="search" placeholder="Search" aria-label="Search names"><select id="s" aria-label="Order"><option value="n">Name</option><option value="l">Shortest first</option><option value="a">Lowest price</option><option value="d">Highest price</option></select></div>
+<p id="count" aria-live="polite"></p><ul id="list">{rows}</ul></main><script>
+const list=document.getElementById("list"),all=[...list.children],q=document.getElementById("q"),s=document.getElementById("s"),c=document.getElementById("count");
+const num=e=>+e.dataset.p||0,len=e=>e.dataset.n.split(".")[0].length,by={{n:(a,b)=>a.dataset.n<b.dataset.n?-1:1,l:(a,b)=>len(a)-len(b),a:(a,b)=>(num(a)||1e12)-(num(b)||1e12),d:(a,b)=>num(b)-num(a)}};
+function show(){{const t=q.value.trim().toLowerCase(),got=all.filter(e=>e.dataset.n.includes(t)).sort(by[s.value]);list.replaceChildren(...got);c.textContent=got.length+(got.length===1?" name":" names")}}
+q.oninput=s.onchange=show;show();
+</script></body></html>
+"""
+
+
+def catalogue(rows: list[dict], email: str, title: str = "", about: str = "") -> str:
+    e = html.escape
+    items = "".join(f'<li data-n="{e(r["domain"])}" data-p="{r["asking"] or ""}"><span class="n">{e(r["domain"])}</span><span class="p">{e(money(r["asking"]) or "Make an offer")}</span>'
+                    f'<a href="{e(mailto(email, r["domain"]))}">{"Buy" if r["asking"] else "Offer"}</a></li>' for r in rows)
+    return CATALOGUE.format(title=e(title or "Domain names for sale"), about=e(about or "Choose a name and write to us. Payment goes through an escrow service, so your money is safe until the name is yours."), rows=items)
+
+
 def money(v) -> str:
     return f"${v:,.2f}".removesuffix(".00") if v else ""
 
@@ -67,25 +100,32 @@ def check_email(email: str) -> str:
     return email
 
 
-README = """Two ways to use these pages. You need one of them.
+README = """Three kinds of pages. Use the ones you want.
+
+catalogue/     One page that lists all your names with their prices and a search box. Good for a site of your own.
 
 all-names/     One site for every name. Upload this folder to any web host (static hosting is enough) and point your
                names at it. The page shows the name it was opened under, with your asking price.
 
 one-by-one/    A ready page for each name, for hosts that keep a folder per domain.
 
+Putting a folder online for free: Cloudflare Pages, Netlify and GitHub Pages all take a folder of files as it is. In
+Cloudflare Pages choose "Upload assets", in Netlify "Deploy manually", and drop the folder in. Then add your own domain
+name in their settings; they show which DNS record to set.
+
 Made by DropCatch from your Portfolio. Make them again after you change a price.
 """
 
 
-def site(db: DB, email: str) -> tuple[bytes, int]:
+def site(db: DB, email: str, title: str = "", about: str = "", priced: bool = False) -> tuple[bytes, int]:
     email = check_email(email)
-    rows = db.q("SELECT domain, asking FROM portfolio WHERE status='owned' ORDER BY domain")
+    rows = db.q("SELECT domain, asking FROM portfolio WHERE status='owned'" + (" AND asking > 0" if priced else "") + " ORDER BY domain")
     if not rows:
         raise ValueError("your portfolio has no names to sell")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("README.txt", README)
+        z.writestr("catalogue/index.html", catalogue(rows, email, str(title)[:120].strip(), str(about)[:400].strip()))
         z.writestr("all-names/index.html", PAGE.format(
             title="This domain name is for sale", name="This name", price="Make an offer", mail="#", button="Make an offer",
             script=SCRIPT % json.dumps(email).replace("<", "\\u003c")))
@@ -93,6 +133,43 @@ def site(db: DB, email: str) -> tuple[bytes, int]:
             z.writestr(f"all-names/names/{r['domain']}.json", json.dumps({"price": money(r["asking"])}))
             z.writestr(f"one-by-one/{r['domain']}/index.html", page(r["domain"], r["asking"], email))
     return buf.getvalue(), len(rows)
+
+
+# -------------------------------------------------------------------- prices for many names at once
+RULES = {"suggested": "Suggested price", "low": "Quick sale: the low end", "high": "Patient: the high end", "times": "What you paid, times a number"}
+
+
+def price_plan(rows: list[dict], rule: str = "suggested", factor: float = 1.0, floor_pct: float = 60, only_empty: bool = True) -> dict:
+    """What each name would get. rows: Portfolio rows with "suggest" (advice.py). Nothing is saved here."""
+    if rule not in RULES:
+        raise ValueError("unknown rule")
+    if not 0 < factor <= 1000:
+        raise ValueError("the multiplier must be more than 0")
+    if not 0 <= floor_pct <= 100:
+        raise ValueError("the lowest price is 0 to 100% of the asking price")
+    from .advice import nice
+    out, skipped = [], {"priced": 0, "unknown": 0}
+    for r in rows:
+        if r["status"] != "owned":
+            continue
+        if only_empty and r["asking"]:
+            skipped["priced"] += 1
+            continue
+        s = r.get("suggest")
+        base = (r.get("paid") or None) if rule == "times" else s and s[{"suggested": "price"}.get(rule, rule)]
+        if not base:
+            skipped["unknown"] += 1
+            continue
+        ask, why = nice(base * factor), []
+        least = (r.get("paid") or 0) * 1.2
+        if ask < least:
+            ask, why = nice(least * 1.05), ["raised above what you paid"]
+        if rule != "times" and s:
+            why.insert(0, f"sells for about ${s['low']:,} to ${s['high']:,}" + (", few sales to go on" if s.get("strength") == 1 else ""))
+        floor = max(nice(ask * floor_pct / 100), round(r.get("paid") or 0)) if floor_pct else None
+        out.append({"id": r["id"], "domain": r["domain"], "score": r["score"], "old": r["asking"], "old_floor": r["floor"], "asking": ask,
+                    "floor": min(floor, ask) if floor else None, "paid": r.get("paid"), "why": ". ".join(w[0].upper() + w[1:] for w in why), "weak": bool(s and s.get("strength") == 1)})
+    return {"rows": out, "skipped": skipped, "rules": RULES}
 
 
 # -------------------------------------------------------------------- a marketplace's own template

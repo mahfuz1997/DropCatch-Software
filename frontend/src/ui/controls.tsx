@@ -260,7 +260,7 @@ export function Sheet({ open, onClose, title, sub, children, footer, wide }: { o
 }
 
 // ------------------------------------------------------------------ confirm
-type Ask = { title: string; body?: string; action: string; danger?: boolean };
+type Ask = { title: string; body?: ReactNode; action: string; danger?: boolean };
 const useAsk = create<{ ask: Ask | null; done?: (v: boolean) => void }>(() => ({ ask: null }));
 export const confirm = (ask: Ask) => new Promise<boolean>((done) => useAsk.setState({ ask, done }));
 export function ConfirmHost() {
@@ -274,7 +274,7 @@ export function ConfirmHost() {
         <Dialog.Overlay className="a-overlay fixed inset-0 z-[90] bg-black/50" />
         <Dialog.Content aria-describedby={undefined} className="a-dialog fixed top-1/2 left-1/2 z-[91] w-[min(26rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-[1.75rem] border border-line-strong bg-raised p-7 shadow-pop outline-none">
           <Dialog.Title className="text-2xl font-semibold tracking-[-0.04em] break-words">{a?.title}</Dialog.Title>
-          {a?.body && <p className="mt-1.5 text-ink-2">{a.body}</p>}
+          {a?.body && <div className="mt-1.5 text-ink-2">{a.body}</div>}
           <div className="mt-7 flex justify-end gap-2">
             <Button onClick={() => end(false)}>Cancel</Button>
             <Button variant={a?.danger ? "danger" : "primary"} onClick={() => end(true)}>{a?.action}</Button>

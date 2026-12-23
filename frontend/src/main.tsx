@@ -13,10 +13,14 @@ import { installCopy } from "@/ui/domain";
 import { loadSession, Login } from "./login";
 import Accounts from "./pages/accounts";
 import Backorders from "./pages/backorders";
+import CalendarPage from "./pages/calendar";
 import Check from "./pages/check";
 import Closeouts from "./pages/closeouts";
+import Decisions from "./pages/decisions";
 import Drops from "./pages/drops";
+import Filters from "./pages/filters";
 import Geo from "./pages/geo";
+import { Brands, Short } from "./pages/kinds";
 import Offers from "./pages/offers";
 import Plan from "./pages/plan";
 import Portfolio from "./pages/portfolio";
@@ -34,7 +38,7 @@ import Watch from "./pages/watch";
 import Words from "./pages/words";
 import { Shell } from "./shell";
 
-const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/shortlist": Shortlist, "/plan": Plan, "/offers": Offers, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/backorders": Backorders, "/server": ServerPage, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
+const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/short": Short, "/brands": Brands, "/filters": Filters, "/decisions": Decisions, "/calendar": CalendarPage, "/shortlist": Shortlist, "/plan": Plan, "/offers": Offers, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/backorders": Backorders, "/server": ServerPage, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
 
 function App() {
   const user = useSession((s) => s.user), [err, setErr] = useState("");

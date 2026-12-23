@@ -101,7 +101,7 @@ def test_offers(db):
     got = o.by_name()
     assert (got["solar.com"]["offer"], got["solar.com"]["asked"]) == (900, 2) and got["solar.com"]["last_asked"] and "old.com" not in got
     o.edit(i, {"status": "declined", "reply": 2500})
-    assert o.summary() == {"total": 3, "open": 2, "best": 900}
+    assert o.summary() == {"total": 3, "open": 2, "best": 900, "moving": 0, "due": None}
     for bad in ({"domain": "??"}, {"domain": "a.com", "amount": -1}, {"domain": "a.com", "status": "x"}, {"domain": "a.com", "at": "soon"}):
         with pytest.raises(ValueError):
             o.add(bad)

@@ -7,7 +7,7 @@ import hmac
 import json
 from datetime import datetime, timezone
 
-from .base import CAUGHT, ERROR, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text
+from .base import owned_rows, CAUGHT, ERROR, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text
 
 HOST = "route53domains.us-east-1.amazonaws.com"
 REGION, SERVICE = "us-east-1", "route53domains"
@@ -47,6 +47,7 @@ def sigv4_headers(access_key: str, secret_key: str, target: str, body: bytes,
 
 class Route53Registrar(Registrar):
     key = "route53"
+    homes = (f"https://{HOST}",)
     label = "Amazon Route 53"
     protocol = "JSON 1.1 · SigV4"
     rate_note = "1 request/second; one operation in flight per name"
@@ -110,6 +111,15 @@ class Route53Registrar(Registrar):
         if code == "DomainLimitExceeded":
             return RegisterResult(ERROR, d.get("message") or "your AWS account can't hold more names", code, r.status_code)
         return self.fail(d.get("message") or d.get("Message") or d.get("_text") or "", code, r.status_code)
+
+    async def _names(self, page):
+        if not page:
+            self._marker = ""
+        r, d = await self._call("ListDomains", {"MaxItems": 100, **({"Marker": self._marker} if self._marker else {})})
+        if r.status_code != 200:
+            raise RuntimeError(d.get("message") or d.get("Message") or f"HTTP {r.status_code}")
+        self._marker = d.get("NextPageMarker") or ""
+        return owned_rows(d.get("Domains") or []), bool(self._marker)
 
     async def _owned(self, domain):
         r, d = await self._call("GetDomainDetail", {"DomainName": domain})

@@ -7,17 +7,19 @@ import json
 import logging
 import time
 from functools import partial
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Awaitable, Callable
 
 from .clock import utcnow
 from .db import DB
 from .lanes import DROP, SENT, SKIP, WAIT, Lane
-from .money import BLOCKED, Spending
+from .money import BLOCKED, Spending, is_real
 from .registrars import REGISTRARS, Registrar, RegisterResult
 from .registrars.base import ERROR
 
 log = logging.getLogger("dropcatch.engine")
+
+WARM_AHEAD = timedelta(seconds=8)  # before the moment a name can drop
 
 
 class RegistrarPool:
@@ -98,8 +100,10 @@ class Racer:
         self.stopped = False
         self._in_flight = {r.key: 0 for r in registrars}
         self._cap = {r.key: min(max_in_flight, r.max_in_flight or max_in_flight) for r in registrars}
-        self._next = {r.key: 0 for r in registrars}       # whose turn it is, so no name starves
+        self._turns: dict[str, dict[str, float]] = {}     # account -> name -> requests had, counted against its weight
         self._tasks: set[asyncio.Task] = set()
+        self._warmed: int | None = None
+        self._warming: set[asyncio.Task] = set()
 
     def swap(self, old: Registrar, new: Registrar) -> bool:
         """Use another account from now on. Not while the old one may still have an order for a name."""
@@ -109,7 +113,6 @@ class Racer:
         self.registrars[self.registrars.index(old)] = new
         self._in_flight.setdefault(new.key, 0)
         self._cap[new.key] = min(self.max_in_flight, new.max_in_flight or self.max_in_flight)
-        self._next.setdefault(new.key, 0)
         Lane.of(old).forget(self)
         return True
 
@@ -139,6 +142,10 @@ class Racer:
             self._in_flight[reg.key] -= 1
             if Lane.limited(reg):
                 Lane.of(reg).release(domain)
+
+    def share(self, domain: str) -> float:
+        """How many requests a name gets for every one a name scoring 70 gets."""
+        return max(0.3, (self.scores.get(domain) or 70) / 70) ** 4
 
     def weight(self, domain: str, now: datetime | None = None) -> float:
         """How much this name needs the account's next request, against the names of other windows."""
@@ -196,20 +203,22 @@ class Racer:
             return lane.pump()
         following = getattr(reg, "following", {})
         waiting = sum(d in following for d in names)
-        start = self._next[reg.key] % len(names) if names else 0
-        for i in range(len(names)):
-            domain = names[(start + i) % len(names)]
+        # The one that is furthest behind its share goes first. A better name's share is larger, so when there are more
+        # names than free slots it is asked for more often; none ever starves.
+        turns = self._turns.setdefault(reg.key, {})
+        if not turns:
+            turns.update(dict.fromkeys(names, 0.0))
+        for domain in sorted(names, key=lambda d: turns.get(d, 0.0)) if len(names) > 1 else names:
             if domain in following or any(domain in getattr(r, "following", {}) for r in self.registrars):
                 continue
             if self._in_flight[reg.key] - waiting >= self._cap[reg.key]:
-                self._next[reg.key] = (start + i) % len(names)
                 return
             if self.spending.why_not(domain, reg):
                 if self.spending.why_not(domain, reg, waiting=False):
                     self._hold(domain, reg)
                     continue
-                self._next[reg.key] = (start + i) % len(names)  # only waiting for a place in your limits: it's next,
-                return                                          # so names already being asked for can't keep it out
+                return  # only waiting for a place in your limits: it's next, so names already being asked for can't keep it out
+            turns[domain] = turns.get(domain, 0.0) + 1 / self.share(domain)
             self._send(domain, reg)
 
     def pause(self, now: datetime | None = None) -> float:
@@ -221,9 +230,23 @@ class Racer:
             return min(max(self.interval, min(self.interval * 4, 2.0)), max(0.02, (self.expect["from"] - now).total_seconds()))
         return self.fast if now <= self.expect["to"] else self.interval
 
+    def _warm(self) -> None:
+        """Connections ready for the first request, and again just before the name should drop."""
+        now, x = utcnow(), self.expect
+        due = 0 if self._warmed is None else 1 if x and x["from"] - WARM_AHEAD <= now < x["from"] else None
+        if due is None or self._warmed == due:
+            return
+        self._warmed = due
+        for reg in self.registrars:
+            if is_real(reg):
+                t = asyncio.create_task(reg.warm(max(1, min(3, self._cap[reg.key]))))
+                self._warming.add(t)
+                t.add_done_callback(self._warming.discard)
+
     async def run(self) -> dict[str, str]:
         while self.pending and not self.stopped and utcnow() < self.until:
-            for reg in self.registrars:
+            self._warm()
+            for reg in list(self.registrars):
                 self._tick(reg)
             await asyncio.sleep(self.pause())
         for reg in self.registrars:

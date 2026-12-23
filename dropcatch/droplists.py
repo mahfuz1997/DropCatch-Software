@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from .aside import politely
 from .avoid import Avoid
 from .db import DB, now_iso
 from .dnscount import overlooked, quick_rows
@@ -101,7 +102,7 @@ def parse_drop_order(raw: bytes, now: datetime) -> dict[str, tuple[str, int]] | 
     first = (now.date() + timedelta(days=now.hour >= TLD_POLICIES["com"].drop_hour_utc)).isoformat()
     out: dict[str, tuple[str, int]] = {}
     count: dict[str, int] = {}
-    for line in raw.decode("utf-8-sig", "replace").splitlines()[1:]:
+    for line in politely(raw.decode("utf-8-sig", "replace").splitlines()[1:], 1000):
         name, _, day = line.strip().rpartition(":")
         if name and day >= first:
             count[day] = count.get(day, 0) + 1
@@ -121,7 +122,7 @@ def parse_dated(raw: bytes, now: datetime) -> dict[str, tuple[str, str | None]] 
     raw = raw.lstrip(b"\xef\xbb\xbf")
     out: dict[str, tuple[str, str | None]] = {}
     if _DATED_HEAD.match(raw):
-        for r in csv.reader(raw.decode("utf-8", "replace").splitlines()[1:]):
+        for r in csv.reader(politely(raw.decode("utf-8", "replace").splitlines()[1:], 500)):
             if len(r) < 2:
                 continue
             try:
@@ -267,16 +268,38 @@ class DropListService:
                                               f"registered in {r['tlds']} other extensions, you ask for {cfg['buy_tlds']}")
             elif why := avoid.why_not(r["domain"]):
                 r["note"] = f"not bought: {why}"
+                self.db.decide(r["domain"], "skipped", why, r["score"])
             elif n >= room:
                 r["note"] = f"not bought: {cfg['buy_a_day']} better names that day"
+                self.db.decide(r["domain"], "waiting", f"{cfg['buy_a_day']} better names that day. It takes the place of the first one that falls out", r["score"])
             else:
                 self.watcher.add([r["domain"]], 60, reg, mode="auto", auto_window=True, min_score=limit)
                 r["note"] = "Auto-register tries to catch it"
+                twin = self.watcher.twins.note(r["domain"])
+                self.db.decide(r["domain"], "chosen", f"Number {cfg['buy_a_day'] - room + n + 1} of the {cfg['buy_a_day']} a day you allow" + (f". {twin}" if twin else ""), r["score"], reg)
                 mine[r["domain"]] = first
                 n += 1
         keep = (datetime.now(timezone.utc) - timedelta(days=10)).date().isoformat()
         self.db.set_setting("droplists_buying", {d: day for d, day in mine.items() if day >= keep})
         return n
+
+    def fell_out(self, domain: str, why: str) -> list[str]:
+        """A name the app had chosen won't be bought: the owner renewed it, or your rules hold it back. The next best one
+        of that day takes its place. After the drop "taken" means something else: then nothing happens here."""
+        mine, cfg = self.db.setting("droplists_buying") or {}, self.config()
+        day = mine.get(domain)
+        now = datetime.now(timezone.utc)
+        if not day or not cfg["buy_dropping"] or (now.date().isoformat(), now.hour) >= (day, 12):
+            return []
+        for s in self.db.q("SELECT id FROM schedules WHERE domain=? AND source='watch' AND status IN ('queued', 'armed')", (domain,)):
+            self.watcher.scheduler.delete(s["id"])
+        self.db.set_setting("droplists_buying", {d: x for d, x in mine.items() if d != domain})
+        rows = [r for r in (self.db.setting("droplists_state") or {}).get("rows") or [] if r["domain"] != domain and r.get("drop_day") == day]
+        before = set(mine)
+        self._buy_dropping(rows, cfg, cfg["registrar"] or "dryrun")
+        new = [d for d in self.db.setting("droplists_buying") or {} if d not in before]
+        self.db.decide(domain, "replaced", f"{why[0].upper()}{why[1:]}. " + (f"{', '.join(new)} takes its place" if new else "No other name of that day reaches your minimum"))
+        return new
 
     @staticmethod
     def _sources(items: list) -> list[dict]:
@@ -411,6 +434,7 @@ class DropListService:
                 if r["kind"] == "dropped" and r["status"] == "available" and use.total(r) >= limit:
                     if why := Avoid(self.db).why_not(r["domain"]):
                         r["note"] = f"not bought: {why}"
+                        self.db.decide(r["domain"], "skipped", why, r["score"])
                         continue
                     res = await self.register(r["domain"], reg, min_score=limit, manual=False)
                     r["status"] = res.get("status", r["status"])

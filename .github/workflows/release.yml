@@ -118,11 +118,14 @@ jobs:
             dist/*-setup.exe
             dist/*-portable.zip
             dist/*-portable.zip.json
+          append_body: true  # your own release notes stay, this goes below them
           body: |
+
+            ---
             **Windows**
             - `DropCatch-*-setup.exe`: installer (Start menu, optional desktop shortcut and start-with-Windows, uninstaller).
             - `DropCatch-*-windows-portable.zip`: no install. Unzip anywhere and run `DropCatch.exe`; data stays in the `data` folder beside it.
 
-            Double-click DropCatch.exe and the console opens in your browser. The program isn't code-signed, so Windows SmartScreen may warn: choose **More info → Run anyway**.
+            Double-click DropCatch.exe and the console opens in its own window. The program isn't code-signed, so Windows SmartScreen may warn: choose **More info → Run anyway**.
 
             **Mac / Linux / any OS with Python 3.11+**: `pip install https://github.com/${{ github.repository }}/archive/refs/tags/${{ github.ref_name }}.zip` then `dropcatch serve`.

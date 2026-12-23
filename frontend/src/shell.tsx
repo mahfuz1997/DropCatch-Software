@@ -1,6 +1,6 @@
 import { PriceSheet } from "@/ui/price";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, Check, CircleUserRound, ClipboardList, Gauge, Hourglass, KeyRound, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -28,13 +28,17 @@ const NAV: [string, Item[]][] = [
     { to: "/closeouts", label: "Expired closeouts", icon: TagIcon },
     { to: "/geo", label: "City + service", icon: MapPin },
     { to: "/words", label: "Dictionary words", icon: BookOpenText },
+    { to: "/short", label: "Short names", icon: CaseSensitive },
+    { to: "/brands", label: "Brand names", icon: Sparkles },
+    { to: "/filters", label: "My filters", icon: Filter },
     { to: "/shortlist", label: "Shortlist", icon: Star }]],
   ["Catch them", [
     { to: "/plan", label: "Day plan", icon: ClipboardList },
     { to: "/watch", label: "Auto-register", icon: ShieldCheck, badge: (s) => s.watches.available + s.watches.registering },
     { to: "/schedule", label: "Scheduled windows", icon: CalendarClock, badge: (s) => s.schedules.running + s.schedules.armed + s.schedules.queued, live: (s) => s.schedules.running > 0 },
     { to: "/race", label: "Manual race", icon: Zap, live: (s) => s.races_running > 0 },
-    { to: "/backorders", label: "Backorders", icon: Hourglass, badge: (s) => s.backorders }]],
+    { to: "/backorders", label: "Backorders", icon: Hourglass, badge: (s) => s.backorders },
+    { to: "/decisions", label: "Decisions", icon: ListChecks }]],
   ["Research", [
     { to: "/score", label: "Domain scoring", icon: Gauge },
     { to: "/rules", label: "Scoring rules", icon: SlidersHorizontal },
@@ -43,6 +47,7 @@ const NAV: [string, Item[]][] = [
   ["Your names", [
     { to: "/portfolio", label: "Portfolio", icon: BriefcaseBusiness, badge: (s) => s.renewals },
     { to: "/offers", label: "Offers", icon: MessageSquareText, badge: (s) => s.offers },
+    { to: "/calendar", label: "Calendar", icon: CalendarRange },
     { to: "/results", label: "Results", icon: Trophy }]],
   ["Setup", [
     { to: "/accounts", label: "Registrar accounts", icon: KeyRound },
@@ -189,6 +194,8 @@ function Palette() {
                 <Command.Item className={row} onSelect={start("/api/closeouts/run", "/closeouts", "Loading GoDaddy closeouts…", { source: "godaddy" })}><Activity />Load GoDaddy closeouts now</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/geo/find", "/geo", "Scanning today's lists…")}><Activity />Scan for city + service names</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/words/find", "/words", "Scanning today's lists…")}><Activity />Scan for dictionary words</Command.Item>
+                <Command.Item className={row} onSelect={start("/api/short/find", "/short", "Scanning today's lists…")}><Activity />Scan for short names</Command.Item>
+                <Command.Item className={row} onSelect={start("/api/brands/find", "/brands", "Scanning today's lists…")}><Activity />Scan for brand names</Command.Item>
                 <Command.Item className={row} onSelect={pick(() => toggleTheme())}><Sun />Switch light / dark</Command.Item>
               </Command.Group>
               {hits("Scored before", scored)}
@@ -238,6 +245,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="flex items-center justify-end gap-1.5">
           <AnimatePresence>{!!s?.active_runs && <motion.span initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} transition={spring} title={`${s.active_runs} running now`} className="tile-grad num flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap"><Zap className="size-3.5 fill-current" />{s.active_runs}<span className="max-2xl:hidden">running</span></motion.span>}</AnimatePresence>
           <button type="button" aria-label="Look up a domain or jump to a page" onClick={() => ui.set({ palette: true })} className="flex h-10 items-center gap-2 rounded-full border border-line px-3.5 text-ink-2 transition-colors hover:border-line-strong hover:text-ink"><Search className="size-4" /><span className="max-2xl:hidden">Search</span><Kbd className="whitespace-nowrap max-2xl:hidden">Ctrl K</Kbd></button>
+          {s?.practice && <Tip text="Practice mode: DropCatch buys nothing by itself." side="bottom"><Link href="/decisions" onClick={() => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, decisions: { ...p.filters.decisions, tab: "practice" } } }); }} aria-label="Practice mode is on" className="flex h-10 items-center gap-2 rounded-full bg-accent/14 px-3.5 font-medium whitespace-nowrap text-accent-text"><FlaskConical className="size-4" /><span className="max-2xl:hidden">Practice</span></Link></Tip>}
           {s?.spending.stopped && <Tip text="All buying is stopped. Press to resume." side="bottom"><span><Button size="sm" variant="danger" aria-label="Resume buying" className="h-10 max-2xl:w-10 max-2xl:px-0" onClick={() => stopBuying(false)}><OctagonX className="size-4" /><span className="max-2xl:hidden">Resume buying</span></Button></span></Tip>}
           <UpdatePill u={s?.update} />
           <Clock tight={!!s?.spending.stopped} />

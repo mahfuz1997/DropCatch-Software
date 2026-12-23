@@ -14,6 +14,7 @@ LOGIN, NOT_YOURS, DISCOUNT = "107002", "100005", "108"
 
 class InternetBsRegistrar(Registrar):
     key = "internetbs"
+    homes = (LIVE, TEST)
     label = "Internet.bs"
     protocol = "REST · JSON"
     rate_note = "Request limit not published; the key only works from the IP you gave"
@@ -42,7 +43,7 @@ class InternetBsRegistrar(Registrar):
         p = d.get("price") if isinstance(d.get("price"), dict) else {}
         reg = p.get("registration") if isinstance(p.get("registration"), dict) else {}
         return r, CheckResult(free, number(reg.get("1")), p.get("currency") or "USD", p.get("ispremium") == "YES",
-                              "" if free is not None else text), code
+                              "" if free is not None else text, number((p.get("renewal") or {}).get("1")) if isinstance(p.get("renewal"), dict) else None), code
 
     async def _check(self, domain):
         return (await self._look(domain))[1]

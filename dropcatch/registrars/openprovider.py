@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import time
 
-from .base import (COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text)
+from .base import (owned_rows, COUPON_FIELDS, CAUGHT, CheckResult, Field, Note, Registrar, RegisterResult, dig, json_or_text)
 
 API = "https://api.openprovider.eu/v1beta"
 
 
 class OpenProviderRegistrar(Registrar):
     key = "openprovider"
+    homes = (API,)
     label = "OpenProvider"
     protocol = "REST · v1beta"
     rate_note = "about 100/min"
@@ -26,6 +27,9 @@ class OpenProviderRegistrar(Registrar):
 
     _token: str = ""
     _token_at: float = 0.0
+
+    async def _sign_in(self):
+        await self._auth()
 
     async def _auth(self):
         if self._token and time.time() - self._token_at < 3600 * 12:
@@ -83,6 +87,14 @@ class OpenProviderRegistrar(Registrar):
                 return self.fail("OpenProvider couldn't complete the registration", status, 200)
             return None
         return await self.follow(domain, poll)
+
+    async def _names(self, page):
+        _, d = await self._send("GET", "/domains", params={"limit": 500, "offset": page * 500, "status": "ACT"})
+        if d.get("code") != 0:
+            raise RuntimeError(d.get("desc") or "OpenProvider sent no list")
+        data = d.get("data") or {}
+        got = [{**x, "domain": f"{(x.get('domain') or {}).get('name')}.{(x.get('domain') or {}).get('extension')}"} for x in data.get("results") or []]
+        return owned_rows(got), (page + 1) * 500 < int(data.get("total") or 0)
 
     async def _owned(self, domain):
         _, d = await self._send("GET", "/domains", params={"full_name": domain, "limit": 1})

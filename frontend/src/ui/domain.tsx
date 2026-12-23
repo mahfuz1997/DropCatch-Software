@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { openScore } from "@/lib/store";
 import { cn, dtm, utcMs, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
 import { Tip, toneText } from "./controls";
+import { canHide, HideButton } from "./hide";
 import { StarButton } from "./star";
 import { openPrice } from "./price";
 
@@ -45,6 +46,7 @@ export function DomainName({ name, link, children }: { name: string; link?: stri
       {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
       {children}
       <StarButton name={name} />
+      {canHide() && <HideButton name={name} />}
       <button type="button" aria-label={`Copy ${name}`} title="Copy" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover/name:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
         onClick={async (e) => { e.stopPropagation(); await copyText(name); setDone(true); setTimeout(() => setDone(false), 1200); }}>
         {done ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}

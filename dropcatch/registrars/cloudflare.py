@@ -4,13 +4,14 @@ Each order is a workflow: 201 when it finished within ten seconds, else 202 and 
 
 from __future__ import annotations
 
-from .base import CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
+from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number
 
 API = "https://api.cloudflare.com/client/v4"
 
 
 class CloudflareRegistrar(Registrar):
     key = "cloudflare"
+    homes = (API,)
     label = "Cloudflare"
     protocol = "REST · v4"
     rate_note = "1,200 requests per 5 minutes; an attempt takes two"
@@ -38,7 +39,8 @@ class CloudflareRegistrar(Registrar):
         sold = "extension" not in reason
         return CheckResult(bool(x.get("registrable")) if sold else None, number(p.get("registration_cost")),
                            p.get("currency", "USD"), x.get("tier") == "premium",
-                           reason if sold else f"Cloudflare doesn't sell this extension through its API ({reason})"), reason, r.status_code
+                           reason if sold else f"Cloudflare doesn't sell this extension through its API ({reason})",
+                           number(p.get("renewal_cost"))), reason, r.status_code
 
     async def _check(self, domain):
         return (await self._look(domain))[0]
@@ -70,6 +72,17 @@ class CloudflareRegistrar(Registrar):
         async def poll():
             return self._state((await self._call("GET", f"registrations/{domain}/registration-status"))[1])
         return await self.follow(domain, poll, "registration")
+
+    async def _names(self, page):
+        if not page:
+            self._cursor = ""
+        r = await self.client.get(f"{API}/accounts/{self.config['account_id']}/registrar/registrations", headers={"Authorization": f"Bearer {self.config['token']}"},
+                                  params={"per_page": 50, **({"cursor": self._cursor} if self._cursor else {})})
+        d = json_or_text(r)
+        if r.status_code != 200 or not isinstance(d.get("result"), list):
+            raise RuntimeError(str(next((e.get("message") for e in d.get("errors") or [] if isinstance(e, dict)), None) or d.get("_text") or f"HTTP {r.status_code}"))
+        self._cursor = (d.get("result_info") or {}).get("cursor") or ""
+        return owned_rows(d["result"]), bool(self._cursor)
 
     async def _owned(self, domain):
         r, res, _, _ = await self._call("GET", f"registrations/{domain}")

@@ -31,6 +31,7 @@ def sign_params(params: dict, secret: str, method: str = "GET") -> dict:
 
 class AlibabaRegistrar(Registrar):
     key = "alibaba"
+    homes = (CHINA, INTERNATIONAL)
     label = "Alibaba Cloud"
     protocol = "RPC · signed"
     rate_note = "per-API QPS limits set by Alibaba Cloud"
@@ -43,6 +44,9 @@ class AlibabaRegistrar(Registrar):
         *COUPON_FIELDS,
     ]
     supports_coupon = True
+
+    def home(self):
+        return self.homes[int(bool(self.config["international"]))]
 
     async def _call(self, action, extra):
         p = {

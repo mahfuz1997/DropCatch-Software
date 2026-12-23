@@ -1,0 +1,152 @@
+{
+ "en": {
+  "name": "English",
+  "words": 85054,
+  "base": 70132
+ },
+ "es": {
+  "name": "Spanish",
+  "words": 23005,
+  "base": 16420
+ },
+ "fr": {
+  "name": "French",
+  "words": 19435,
+  "base": 14125
+ },
+ "de": {
+  "name": "German",
+  "words": 35672,
+  "base": 28895
+ },
+ "it": {
+  "name": "Italian",
+  "words": 27675,
+  "base": 20952
+ },
+ "pt": {
+  "name": "Portuguese",
+  "words": 24740,
+  "base": 18671
+ },
+ "nl": {
+  "name": "Dutch",
+  "words": 20426,
+  "base": 17731
+ },
+ "pl": {
+  "name": "Polish",
+  "words": 23653,
+  "base": 9120
+ },
+ "sv": {
+  "name": "Swedish",
+  "words": 14965,
+  "base": 8501
+ },
+ "da": {
+  "name": "Danish",
+  "words": 14490,
+  "base": 8475
+ },
+ "nb": {
+  "name": "Norwegian",
+  "words": 13737,
+  "base": 8254
+ },
+ "fi": {
+  "name": "Finnish",
+  "words": 30209,
+  "base": 12876
+ },
+ "cs": {
+  "name": "Czech",
+  "words": 26842,
+  "base": 13841
+ },
+ "sk": {
+  "name": "Slovak",
+  "words": 28027,
+  "base": 12740
+ },
+ "hu": {
+  "name": "Hungarian",
+  "words": 23177,
+  "base": 12613
+ },
+ "ro": {
+  "name": "Romanian",
+  "words": 19616,
+  "base": 8781
+ },
+ "sh": {
+  "name": "Croatian/Serbian",
+  "words": 31120,
+  "base": 17405
+ },
+ "ca": {
+  "name": "Catalan",
+  "words": 14102,
+  "base": 8194
+ },
+ "tr": {
+  "name": "Turkish",
+  "words": 26881,
+  "base": 9612
+ },
+ "id": {
+  "name": "Indonesian",
+  "words": 15785,
+  "base": 10683
+ },
+ "ms": {
+  "name": "Malay",
+  "words": 15821,
+  "base": 15113
+ },
+ "fil": {
+  "name": "Filipino",
+  "words": 13799,
+  "base": 9449
+ },
+ "vi": {
+  "name": "Vietnamese",
+  "words": 741,
+  "base": 741
+ },
+ "zh": {
+  "name": "Chinese (pinyin)",
+  "words": 5750,
+  "base": 5750
+ },
+ "ja": {
+  "name": "Japanese (romaji)",
+  "words": 6238,
+  "base": 5613
+ },
+ "ko": {
+  "name": "Korean (romanised)",
+  "words": 7840,
+  "base": 7840
+ },
+ "hi": {
+  "name": "Hindi (romanised)",
+  "words": 14163,
+  "base": 14163
+ },
+ "ur": {
+  "name": "Urdu (romanised)",
+  "words": 28626,
+  "base": 28626
+ },
+ "bn": {
+  "name": "Bengali (romanised)",
+  "words": 26371,
+  "base": 26371
+ },
+ "ru": {
+  "name": "Russian (romanised)",
+  "words": 30950,
+  "base": 13701
+ }
+}

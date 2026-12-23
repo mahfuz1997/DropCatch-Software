@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, ClipboardCopy, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ClipboardCopy, Star, X, EyeOff } from "lucide-react";
+import { canHide, hideNames } from "./hide";
 import { AnimatePresence, motion } from "motion/react";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -116,7 +117,7 @@ export function SelectionBar({ selection, children }: { selection: Selection; ch
           className="bar fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] items-center gap-1.5 overflow-x-auto rounded-full border border-line-strong bg-raised p-2.5 pl-6 shadow-pop">
           <span className="num mr-3 font-semibold whitespace-nowrap">{n.toLocaleString("en-US")} selected</span>
           {children}
-          {names.length > 0 && <><Button size="sm" onClick={async () => { await star(names); toast.success(`${names.length.toLocaleString("en-US")} on your shortlist`); }}><Star className="size-3.5" />Shortlist</Button><CompareButton names={names} /></>}
+          {names.length > 0 && <><Button size="sm" onClick={async () => { await star(names); toast.success(`${names.length.toLocaleString("en-US")} on your shortlist`); }}><Star className="size-3.5" />Shortlist</Button><CompareButton names={names} />{canHide() && <Button size="sm" onClick={async () => { await hideNames(names); clear(); }}><EyeOff className="size-3.5" />Hide</Button>}</>}
           <Button size="sm" onClick={async () => { await copyText([...selection.sel].join("\n")); toast.success(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "name" : "names"}`); }}><ClipboardCopy className="size-3.5" />Copy names</Button>
           <Button size="icon" variant="ghost" aria-label="Clear selection" onClick={clear}><X className="size-4" /></Button>
         </motion.div>

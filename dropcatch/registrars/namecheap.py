@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from .base import (COUPON_FIELDS, CAUGHT, RATE_LIMITED, CheckResult, Field, Note, Registrar, RegisterResult,
+from .base import (owned_rows, COUPON_FIELDS, CAUGHT, RATE_LIMITED, CheckResult, Field, Note, Registrar, RegisterResult,
                    number)
 
 PROD = "https://api.namecheap.com/xml.response"
@@ -15,6 +15,7 @@ RATE_CODES = {"500000", "3050900"}  # "Too many requests"; "Unknown response fro
 
 class NamecheapRegistrar(Registrar):
     key = "namecheap"
+    homes = (PROD, SANDBOX)
     label = "Namecheap"
     protocol = "XML · api"
     rate_note = "50/min, 700/hour"
@@ -56,7 +57,8 @@ class NamecheapRegistrar(Registrar):
         price = node.get("PremiumRegistrationPrice")
         premium = node.get("IsPremiumName") == "true"
         return CheckResult(node.get("Available") == "true",
-                           float(price) if premium and price else None, premium=premium)
+                           float(price) if premium and price else None, premium=premium,
+                           renewal=number(node.get("PremiumRenewalPrice")) if premium else None)
 
     async def _register(self, domain, years, coupon=""):
         p = {"DomainName": domain, "Years": years}
@@ -80,6 +82,15 @@ class NamecheapRegistrar(Registrar):
         if code in RATE_CODES or r.status_code == 405:
             return RegisterResult(RATE_LIMITED, msg or "rate limited", code, r.status_code)
         return self.fail(msg or "registration failed", code, r.status_code)
+
+    async def _names(self, page):
+        r, root = await self._call("namecheap.domains.getList", {"PageSize": 100, "Page": page + 1})
+        if root is None or root.get("Status") != "OK":
+            raise RuntimeError(self._errors(r, root)[0] or "Namecheap sent no list")
+        got = [{"name": n.get("Name"), "expires": n.get("Expires"), "created": n.get("Created")} for n in root.findall(".//nc:DomainGetListResult/nc:Domain", NS)
+               if n.get("IsExpired") != "true"]
+        total = root.findtext(".//nc:Paging/nc:TotalItems", "0", NS)
+        return owned_rows(got), (page + 1) * 100 < int(total or 0)
 
     async def _owned(self, domain):
         r, root = await self._call("namecheap.domains.getInfo", {"DomainName": domain})

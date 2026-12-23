@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from .base import (CAUGHT, ERROR, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number)
+from .base import (owned_rows, CAUGHT, ERROR, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number)
 
 API = "https://api.porkbun.com/api/json/v3"
 PRICE_FOR = 1800.0  # seconds a price is reused before asking again
@@ -12,6 +12,7 @@ PRICE_FOR = 1800.0  # seconds a price is reused before asking again
 
 class PorkbunRegistrar(Registrar):
     key = "porkbun"
+    homes = (API,)
     label = "Porkbun"
     protocol = "REST · v3"
     rate_note = "1 registration attempt/second; needs prepaid credit"
@@ -39,7 +40,8 @@ class PorkbunRegistrar(Registrar):
             years = int(number(resp.get("minDuration")) or 1)
             self._costs[self.split(domain)[1]] = (time.monotonic(), round(price * 100) * years)
         return CheckResult(resp.get("avail") == "yes", price, premium=premium,
-                           message="already in your account" if resp.get("inYourAccount") else "")
+                           message="already in your account" if resp.get("inYourAccount") else "",
+                           renewal=number(((resp.get("additional") or {}).get("renewal") or {}).get("price")))
 
     async def _register(self, domain, years, coupon=""):
         # Checks are far more limited than registrations, so the TLD's price is asked once and reused.
@@ -66,6 +68,13 @@ class PorkbunRegistrar(Registrar):
     async def _nameservers(self, domain, hosts):
         r, d = await self._post(f"/domain/updateNs/{domain}", {"ns": hosts})
         return "" if d.get("status") == "SUCCESS" else d.get("message") or d.get("_text") or f"HTTP {r.status_code}"
+
+    async def _names(self, page):
+        _, d = await self._post("/domain/listAll", {"start": str(page * 1000)})
+        if d.get("status") != "SUCCESS":
+            raise RuntimeError(d.get("message") or d.get("_text") or "Porkbun sent no list")
+        got = d.get("domains") or []
+        return owned_rows(got), len(got) >= 1000
 
     async def _owned(self, domain):
         chk = await self._check(domain)
