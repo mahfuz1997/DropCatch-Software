@@ -15,6 +15,7 @@ from .scoring.engine import split_domain
 
 # Bonus points beside the score when the same name is taken in other extensions. Tuned on half of 2,179 names that dropped on
 # 22 Dec 2026 and tested on the rest: of the 25 names it ranks highest others registered 68%, by score alone 36%.
+# Checked on 2,336 names of 23 Dec, counted before they dropped: 76% against 56% in the top 25, 66% against 50% in the top 50.
 BONUS_POINTS = {"com": 6, "ai": 6, "io": 6, "net": 5, "org": 5, "app": 5, "co": 5, "info": 4, "biz": 4, "us": 4, "de": 4, "uk": 4,
                 "shop": 4, "online": 4}
 BONUS_MOST = 12

@@ -1,7 +1,6 @@
 import "./index.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "motion/react";
-import { Tooltip } from "radix-ui";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
@@ -50,12 +49,10 @@ installCopy();
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <MotionConfig reducedMotion="user">
-      <Tooltip.Provider delayDuration={250} skipDelayDuration={400}>
-        <App />
-        <ConfirmHost />
-        <WindowFrame />
-        <Toaster position="bottom-right" offset={20} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
-      </Tooltip.Provider>
+      <App />
+      <ConfirmHost />
+      <WindowFrame />
+      <Toaster position="bottom-right" offset={20} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
     </MotionConfig>
   </QueryClientProvider>,
 );

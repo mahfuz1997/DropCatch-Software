@@ -118,4 +118,4 @@ export function Why({ r }: { r: any }) {
 /** How likely someone else takes the name at the drop. */
 export const Rivals = ({ p }: { p?: number | null }) => p === null || p === undefined ? <span className="text-ink-3">–</span>
   : <span className={cn("num font-medium", p >= 0.45 ? "text-warn" : p >= 0.25 ? "text-ink" : "text-ok")}>{Math.round(p * 100)}%</span>;
-export const RIVALS_TIP = "Chance that someone else takes it the moment it drops. Learned from names that dropped on 22 December 2026, and from your own lists every day after";
+export const RIVALS_TIP = "Chance that someone else takes it the moment it drops. Learned from 4,515 names that dropped on 22 and 23 December 2026, and from your own lists every day after";

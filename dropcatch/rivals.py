@@ -1,7 +1,7 @@
 """How likely someone else takes a .com or .net name the moment it drops.
 
-Starts from 2,179 names that dropped on 22 December 2026 and were looked up in the registry afterwards: a name others
-already use in another extension goes about four times as often as one nobody uses, and a higher score helps them see it.
+Starts from 4,515 names that dropped on 22 and 23 December 2026 and were looked up in the registry afterwards: a name others
+already use in another extension goes about five times as often as one nobody uses, and a higher score helps them see it.
 Names on your own lists are looked up the day after they drop, and those results count more with every week.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from .clock import utcnow
 from .db import DB, now_iso, parse_dt
 from .tldcount import bonus
 
-BASE, PER_SCORE, ONE, MORE = -1.968, 0.0423, 1.911, 2.039   # logistic fit; score counted from 60
+BASE, PER_SCORE, ONE, MORE = -1.965, 0.0439, 1.808, 2.353   # logistic fit; score counted from 60
 BANDS = (0, 60, 70, 75)
 WEIGHT = 30    # the starting point counts as this many names of your own
 OVER = 14      # UTC hour: registered before it on the drop day means taken at the drop
