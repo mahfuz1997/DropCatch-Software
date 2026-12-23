@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS offers (
 CREATE INDEX IF NOT EXISTS offers_domain ON offers(domain);
 CREATE TABLE IF NOT EXISTS score_days (day TEXT NOT NULL, kind TEXT NOT NULL, low REAL, scores TEXT NOT NULL, top TEXT NOT NULL,
     at TEXT, PRIMARY KEY(day, kind));  -- how many names had each score (minimum.py)
+CREATE TABLE IF NOT EXISTS closeout_alerts (domain TEXT NOT NULL, source TEXT NOT NULL, target REAL NOT NULL, due_at TEXT NOT NULL,
+    ends TEXT NOT NULL, link TEXT, score INTEGER, status TEXT NOT NULL, added_at TEXT, PRIMARY KEY(domain, source));  -- pricedrops.py
 CREATE TABLE IF NOT EXISTS trademarks (domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, level TEXT NOT NULL, marks TEXT);
 
 CREATE TABLE IF NOT EXISTS lookups (
@@ -217,7 +219,7 @@ class DB:
                      ("sales_keywords", "mx", "REAL"), ("sales_keywords", "sd", "REAL"), ("sales_tlds", "data", "TEXT"),
                      ("attempts", "ms", "INTEGER"), ("portfolio", "floor", "REAL"),
                      ("schedules", "expected_at", "TEXT"), ("outcomes", "expected_at", "TEXT"), ("outcomes", "next_ask", "REAL"),
-                     ("outcomes", "why", "TEXT")]
+                     ("outcomes", "why", "TEXT"), ("outcomes", "tlds", "INTEGER"), ("outcomes", "final_at", "TEXT")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:

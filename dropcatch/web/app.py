@@ -87,7 +87,7 @@ class Services:
         self.backorders = Backorders(db, self.pool, self.rdap, self.notifier)
         self.trademarks = self.watcher.trademarks = Trademarks(db, self.scores)
         self.server = link.Server(db, self.scheduler, self.scores)
-        self.times = self.scheduler.times = self.drops.times = DropTimes(db, self.rdap)
+        self.times = self.scheduler.times = self.drops.times = self.results.times = DropTimes(db, self.rdap)
         self.times.busy = lambda: self.drops.running or self.drops.due()
         self.advisor = self.portfolio.advisor = Advisor(db, self.scores)
         self.offers = self.advisor.offers = Offers(db)
@@ -133,7 +133,7 @@ class Services:
         self.spending.backfill()
         warm = asyncio.create_task(self.warm())
         self.tasks = [asyncio.create_task(t.loop()) for t in (self.scheduler, self.watcher, self.prices, self.feed,
-                                                         self.drops, self.closeouts, self.geo, self.words,
+                                                         self.drops, self.closeouts, self.closeouts.alerts, self.geo, self.words,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning)] + [warm]
@@ -1143,6 +1143,26 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 raise HTTPException(400, str(e)) from e
         asyncio.create_task(svc.closeouts.run(source))
         await asyncio.sleep(0)
+        return {"ok": True}
+
+    @app.get("/api/closeouts/alerts")
+    def closeout_alerts():
+        return svc.closeouts.alerts.list()
+
+    @app.post("/api/closeouts/alerts")
+    def closeout_alert_add(body: dict = Body(...)):
+        source, domain = str(body.get("source", "")), str(body.get("domain", "")).lower()
+        row = next((r for r in svc.closeouts.state().get(source, {}).get("rows") or [] if r["domain"] == domain), None)
+        if not row:
+            raise HTTPException(404, "that name isn't in the list any more")
+        try:
+            return svc.closeouts.alerts.add(source, row, float(body.get("target")))
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/closeouts/alerts/{source}/{domain}")
+    def closeout_alert_del(source: str, domain: str):
+        svc.closeouts.alerts.remove(domain, source)
         return {"ok": True}
 
     # ------------------------------------------------------------------ city + service names

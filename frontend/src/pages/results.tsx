@@ -1,4 +1,5 @@
 import { Trophy } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
@@ -11,6 +12,7 @@ import { SpeedPanel } from "@/ui/speed";
 import { type Col, DataTable } from "@/ui/table";
 import { priceCol } from "@/ui/price";
 
+const GRID = "grid grid-cols-[4.5rem_6rem_minmax(7rem,1fr)_5.5rem_6rem] gap-x-3 px-3";
 const secs = (g: number) => { const a = Math.abs(g); return a < 10 ? `${a.toFixed(1)} s` : a < 120 ? `${Math.round(a)} s` : a < 7200 ? `${Math.round(a / 60)} min` : `${Math.round(a / 3600)} h`; };
 const off = (r: any) => (Date.parse(r.registered_at) - Date.parse(r.expected_at)) / 1000;
 const WHY: Record<string, [string, string]> = { beaten: ["Someone was faster", "Your requests were on time: the next one went out within 2 seconds of the drop"], slow: ["Between two requests", "It dropped and was taken before your next request"], refused: ["Registrar refused", "Your requests around the drop were refused or not answered"], late: ["Asked too late", "Someone had it before your first request"] };
@@ -37,20 +39,39 @@ export default function Results() {
     { id: "tries", head: "Requests", w: "92px", first: -1, sort: (r) => r.tries, cell: (r) => <span className="num text-ink-2">{int(r.tries)}</span> },
     { id: "when", head: "When", w: "104px", first: -1, sort: (r) => r.added_at, cell: (r) => <span className="num text-ink-2">{ago(r.added_at)}</span> },
   ];
+  const [band, setBand] = useState<number | null>(null), use: any[] = data?.use ?? [], followed: any[] = data?.followed ?? [], top = (data?.bands ?? []).filter((b: any) => band !== null && b.from > band).reduce((m: number, b: any) => Math.min(m, b.from), 101);
+  const shownF = band === null ? followed : followed.filter((r) => r.score >= band && r.score < top);
+  const fc: Col[] = [
+    { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{!!r.for_sale && <Tag tone="info">For sale</Tag>}</DomainName> },
+    { id: "score", head: "Score", w: "92px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
+    priceCol,
+    { id: "result", head: "What happened", w: "150px", sort: (r) => r.result, cell: (r) => (r.result === "free" ? <Tag>Nobody took it</Tag> : <Tag tone="warn">Taken</Tag>) },
+    { id: "after", head: "How soon", tip: "From the moment it should have dropped to its registration", w: "150px", sort: (r) => r.after, cell: (r) => <span className="num text-ink-2">{r.after === null ? "–" : Math.abs(r.after) <= 600 ? "At the drop" : r.after < 0 ? "Before it was due" : `${secs(r.after)} later`}</span> },
+    { id: "registrar", head: "Went to", w: "minmax(150px,1fr)", sort: (r) => r.registrar, cell: (r) => <span className="truncate text-ink-2">{r.registrar || "–"}</span> },
+    { id: "tlds", head: "Other TLDs", tip: "Extensions it was taken in when it was on your list", w: "104px", first: -1, sort: (r) => r.tlds, cell: (r) => <span className="num text-ink-2">{r.tlds ?? "–"}</span> },
+  ];
   return (
     <>
       <PageHead title="Results" sub="Which registrars catch names, how close you were on the ones you lost, and whether your minimum score is right."><Select plain prefix="Registrars over" value={f.days} onChange={(days) => set({ days })} options={[["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "a year"]]} /></PageHead>
       <Stats loading={!data} items={[{ label: "Caught", value: caught, tone: "ok" }, { label: "Lost", value: lost.filter((r) => r.result === "taken").length }, { label: "Asked too late", value: data?.late ?? 0, tone: "bad", tip: "Someone had the name before your first request" }, { label: "Asked in time, lost", value: data?.in_time ?? 0, tone: "warn", tip: "Your requests were already running; another registrar was faster" }]} />
-      <Section title="Is your minimum score right?" sub="Three weeks after a name was on your lists and not bought, DropCatch asks the registry whether someone else registered it.">
-        <div className="grid items-center gap-x-12 gap-y-5 lg:grid-cols-2">
-          <div className="space-y-3">{(data?.bands ?? []).map((b: any) => <div key={b.band} className="grid grid-cols-[5rem_1fr_9.5rem] items-center gap-3"><span className="num font-medium">{b.band}</span>
-            <span className="h-2.5 overflow-hidden rounded-full bg-line"><i className="block h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${b.rate ?? 0}%` }} /></span>
-            <span className="num text-right text-ink-2">{b.checked ? <><b className="font-semibold text-ink">{b.rate}%</b> of {b.checked} taken</> : b.waiting ? `${b.waiting} waiting` : "none yet"}</span></div>)}</div>
+      <Section title="Would your minimum have worked?" sub="DropCatch looks up names it listed and didn't buy the day after they drop, and again three weeks later: did others want them?">
+        <div className="grid items-start gap-x-12 gap-y-6 lg:grid-cols-[1.25fr_1fr]">
+          <div role="table" aria-label="What became of the names at each score">
+            <div role="row" className={cn(GRID, "pb-1.5 text-[0.8125rem] text-ink-3")}>{["Score", "Looked up", "Taken by others", "At the drop", "For sale now"].map((h) => <span key={h} role="columnheader">{h}</span>)}</div>
+            {(data?.bands ?? []).map((b: any) => <button type="button" role="row" key={b.band} aria-pressed={band === b.from} onClick={() => setBand(band === b.from ? null : b.from)} className={cn(GRID, "h-10 w-full items-center rounded-[0.625rem] text-left transition-colors hover:bg-hover", band === b.from && "bg-accent/14")}>
+              <span role="cell" className="num font-medium">{b.band}</span><span role="cell" className="num text-ink-2">{b.checked || (b.waiting ? `${b.waiting} waiting` : "–")}</span>
+              <span role="cell" className="flex items-center gap-2">{b.checked ? <><b className="num w-12 font-semibold">{b.rate}%</b><i className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-line"><i className="block h-full rounded-full bg-accent" style={{ width: `${b.rate}%` }} /></i></> : <span className="text-ink-3">–</span>}</span>
+              <span role="cell" className="num text-ink-2">{b.timed ? b.at_drop : "–"}</span><span role="cell" className="num text-ink-2">{b.checked ? b.for_sale : "–"}</span></button>)}
+          </div>
           <div><p className={cn("text-lg font-medium", adv?.level === "lower" && "text-warn")}>{adv?.text}</p>
             {adv?.level === "lower" && <Button className="mt-3" onClick={async () => { if (!(await confirm({ title: `Set your minimum to ${adv.minimum}?`, body: "Names scoring this or more can then be bought automatically where auto-buy is on. Your spending limits still apply.", action: `Use ${adv.minimum}` }))) return; await api("/api/score/settings", { method: "PUT", body: { min_score: adv.minimum } }); await refresh("/api/results", "/api/score", "/api/drops"); toast.success(`Minimum score is now ${adv.minimum}`); }}>Use {adv.minimum}</Button>}
-            <p className="mt-2 text-ink-3">Being registered shows that someone wanted the name, not that it sells.</p></div>
+            <p className="mt-2 text-ink-3">Being registered shows that someone wanted the name, not that it sells.</p>
+            {use.some((u) => u.names > 0) && <div className="mt-5"><div className="font-medium">Good names, by use in other extensions</div>{use.map((u) => <div key={u.label} className="num mt-1.5 flex justify-between text-ink-2"><span>{u.label}</span><span>{u.names ? <><b className="font-semibold text-ink">{Math.round((100 * u.taken) / u.names)}%</b> of {int(u.names)} taken</> : "none yet"}</span></div>)}</div>}
+          </div>
         </div>
       </Section>
+      {followed.length > 0 && <Panel className="flex flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">What became of names you didn't buy</h2>
+        <DataTable id="results-followed" className="h-96" cols={fc} rows={shownF} rowKey={(r) => r.domain} empty={<Empty icon={Trophy} title="None looked up yet at this score">Click the score again to see them all.</Empty>} /></Panel>}
       <Panel className="flex flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Registrars</h2><DataTable loading={!data} id="results-reg" className={regs.length ? "" : "min-h-64"} cols={rc} rows={regs} rowKey={(r) => r.registrar} empty={<Empty icon={Trophy} title="No requests yet">Dry-run requests aren't counted.</Empty>} />{data?.best?.length > 0 && <div className="border-t border-line px-6 py-5"><h3 className="font-semibold">What "Best for the name" picks now</h3><p className="mt-0.5 max-w-[72ch] text-ink-3">Choose it as the registrar for a watch or window. Your own account order decides until another account has a clearly better record.</p>
         <div className="mt-3 grid gap-x-10 gap-y-2 md:grid-cols-2">{data.best.map((b: any) => <div key={b.tld} className="flex items-baseline gap-3"><b className="num w-16 shrink-0 font-medium">.{b.tld}</b><span className="min-w-0"><span className="font-medium">{label(b.registrar)}</span> <span className="text-ink-3">{b.why}</span></span></div>)}</div></div>}</Panel>
       <SpeedPanel />

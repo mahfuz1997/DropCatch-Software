@@ -7,7 +7,7 @@ import { api, refresh, setData, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
 import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
-import { DomainName, ScoreBadge, Status, TldCount, Why } from "@/ui/domain";
+import { DomainName, ScoreBadge, Status, Tag, TldCount, Why } from "@/ui/domain";
 import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced } from "@/ui/price";
@@ -48,7 +48,7 @@ export default function Drops() {
     toast.success(out.length === 1 ? `${out[0].domain}: ${statusOf(out[0].status)[0].toLowerCase()}` : `Rechecked ${out.length} names`);
   };
   const cols: Col[] = [
-    { id: "domain", head: "Domain", w: "minmax(230px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
+    { id: "domain", head: "Domain", w: "minmax(230px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.note?.startsWith("Auto-register") && <Tag tone="ok">Catching</Tag>}</DomainName> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
@@ -135,8 +135,13 @@ function DropConfig({ open, onClose, cfg }: { open: boolean; onClose: () => void
         <div className="flex flex-col gap-2.5">
           <Tick checked={d.email} onChange={(email) => set({ email })}>Email me the list</Tick>
           <Tick checked={d.watch_expiring} onChange={(watch_expiring) => set({ watch_expiring })}>Watch the best expiring names and alert me when they drop</Tick>
+          <Tick checked={d.buy_dropping} onChange={(buy_dropping) => set({ buy_dropping })}>Catch dropping names by themselves when they reach the auto-buy minimum</Tick>
           <Tick checked={d.auto_register} onChange={(auto_register) => set({ auto_register })}>Register free names by themselves when they reach the auto-buy minimum</Tick>
         </div>
+        {d.buy_dropping && <div className="space-y-3 rounded-xl border border-line p-4">
+          <p className="text-ink-2">Each day the best names of the next drop go to Auto-register, which spends real money when a catch succeeds. Your spending limits, the never-buy list and the Stop button still apply.</p>
+          <NumFields d={d} set={set} rows={[{ k: "buy_tlds", label: "Only if taken in this many other extensions", max: 10, hint: "Others want such names about twice as often. 0 ignores it" }, { k: "buy_a_day", label: "Names to try a day at most", min: 1, max: 50 }]} />
+        </div>}
         <Field label="Auto-buy minimum score" hint="Shared with Auto-register. Nothing scoring lower is bought without you."><Input type="number" min={0} max={100} value={d.amin} onChange={(e) => set({ amin: e.target.value === "" ? "" : +e.target.value })} /></Field>
         <MinimumGuide value={d.amin} onPick={(amin) => set({ amin })} />
       </>}

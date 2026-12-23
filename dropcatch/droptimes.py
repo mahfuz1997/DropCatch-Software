@@ -186,6 +186,10 @@ class DropTimes:
         return rows
 
     # ---------------------------------------------------------------- the answer
+    def moment(self, day: str, place: int) -> datetime:
+        """When number `place` of a day's .com/.net run is deleted."""
+        return datetime.fromisoformat(day).replace(hour=RUN_HOUR, tzinfo=timezone.utc) + timedelta(seconds=place * self.pace()[0])
+
     def expect(self, domain: str, start: datetime, end: datetime) -> dict | None:
         """When a name should drop inside a window: {"from", "at", "to", "how"}, or None when it can't be told."""
         if not self.on():

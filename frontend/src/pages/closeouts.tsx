@@ -1,4 +1,4 @@
-import { Play, Tag as TagIcon } from "lucide-react";
+import { Bell, Play, Tag as TagIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
@@ -11,20 +11,23 @@ import { DomainName, Ends, ScoreBadge, TldCount, Why } from "@/ui/domain";
 import { ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { priceCol, usePriced } from "@/ui/price";
-import { DateFilter, EndedTick, NextPrice, useDates, useLive } from "@/ui/dates";
+import { AlertButton, AlertList, AlertSheet, useCloseoutAlerts } from "@/ui/closealert";
+import { DateFilter, EndedTick, NextPrice, type Shop, useDates, useLive } from "@/ui/dates";
 
 export default function Closeouts() {
   const { data } = useData("/api/closeouts?rows=true", (d) => (d && Object.values<any>(d.state).some((x) => x.running) ? 3000 : 60_000));
-  const [f, set] = useFilters("closeouts", { src: "godaddy", min: 0, tld: "", mintld: 0, maxp: 0, minest: 0, q: "", day: "", ended: false }), [open, setOpen] = useState(false), sel = useSelection();
+  const [f, set] = useFilters("closeouts", { src: "godaddy", min: 0, tld: "", mintld: 0, maxp: 0, minest: 0, q: "", day: "", ended: false }), [open, setOpen] = useState(false), sel = useSelection(), alerts = useCloseoutAlerts(), [ask, setAsk] = useState<any>(null), [listed, setListed] = useState(false);
+  const alertOf = (d?: string) => alerts.find((a) => a.domain === d && a.source === f.src), waiting = alerts.filter((a) => a.status === "waiting").length;
   const c = data?.config, st = data?.state[f.src] ?? {}, gd = f.src === "godaddy";
-  const saved = useMemo(() => st.rows ?? [], [data, f.src]), [rows, over] = useLive<any>(saved, f.ended, () => f.src === "godaddy"), priced = usePriced(f.minest, rows); // eslint-disable-line
+  const saved = useMemo(() => st.rows ?? [], [data, f.src]), [rows, over] = useLive<any>(saved, f.ended, () => f.src as Shop), priced = usePriced(f.minest, rows); // eslint-disable-line
   const dates = useDates(f.day, rows, (r) => r.ends);
   const shown = useMemo(() => rows.filter((x) => dates.test(x) && priced(x) && x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [rows, f, dates, priced]); // eslint-disable-line
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "score", head: "Score", w: "112px", sort: (r) => r.score, first: -1, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
-    { id: "price", head: "Price", w: gd ? "138px" : "92px", sort: (r) => num(r.price), cell: (r) => <span className="num font-medium">{cash(r.price)}{r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}<NextPrice next={r.next} /></span> },
+    { id: "price", head: "Price", w: "138px", sort: (r) => num(r.price), cell: (r) => <span className="num font-medium">{cash(r.price)}{r.currency && r.currency !== "USD" ? ` ${r.currency}` : ""}<NextPrice next={r.next} /></span> },
+    { id: "alert", head: "Alert", tip: "Be told before the price drops to what you want to pay", w: "78px", first: -1, sort: (r) => (alertOf(r.domain)?.status === "waiting" ? 1 : 0), cell: (r) => <AlertButton alert={alertOf(r.domain)} name={r.domain} onClick={() => setAsk(r)} /> },
     { id: "tlds", head: "TLDs", tip: "The same name registered in other extensions", w: "78px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
     { id: "value", head: gd ? "GoDaddy value" : "Estibot value", tip: "The appraisal the list comes with", w: "122px", sort: (r) => num(r.value), first: -1, cell: (r) => <span className="num text-ink-2">{r.value ? cash(r.value) : ""}</span> },
     { id: "age", head: "Age", w: "70px", sort: (r) => num(r.age), first: -1, cell: (r) => <span className="num text-ink-2">{r.age ? `${r.age}y` : ""}</span> },
@@ -37,6 +40,7 @@ export default function Closeouts() {
   return (
     <>
       <PageHead title="Expired closeouts" sub={gd ? "Names nobody bid on at GoDaddy, sold at a fixed price that drops each day ($50, $40, $30, $11, $5), plus registration. First come, first served." : "Names nobody bid on at Dynadot. The price drops each day ($30, $15, $5). First come, first served."}>
+        <Button onClick={() => setListed(true)}><Bell className="size-4" />Alerts{waiting ? <span className="num text-ink-3">{waiting}</span> : null}</Button>
         <ConfigButton on={!!c?.enabled} onClick={() => setOpen(true)} />
         <Button variant="primary" busy={st.running} disabled={missing} onClick={run}>{!st.running && <Play className="size-3.5 fill-current" />}{st.running ? "Running" : "Run now"}</Button>
       </PageHead>
@@ -57,6 +61,8 @@ export default function Closeouts() {
         <DataTable loading={!data} id="closeouts" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel}
           empty={<Empty icon={TagIcon} title={rows.length ? "No names match" : over ? "Every offer in this list has ended" : "No names yet"} action={rows.length ? <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, maxp: 0, minest: 0, tld: "" })}>Clear filters</Button> : !missing && <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters to see more." : over ? "Run it again for today's names." : "Load the list to score it and keep the best."}</Empty>} />
       </ListPanel>
+      <AlertSheet row={ask} shop={f.src as Shop} alert={alertOf(ask?.domain)} onClose={() => setAsk(null)} />
+      <AlertList open={listed} onClose={() => setListed(false)} alerts={alerts} />
       <ConfigSheet open={open} onClose={() => setOpen(false)} title="Closeout settings" cfg={c} daily="Run every day"
         onSave={async (d) => { await api("/api/closeouts", { method: "PUT", body: d }); await refresh("/api/closeouts"); toast.success("Settings saved"); }}>
         {(d, s) => <>

@@ -22,8 +22,10 @@ log = logging.getLogger("dropcatch.results")
 LATE, REFUSED, SLOW, BEATEN = "late", "refused", "slow", "beaten"
 SLOW_AFTER = 2.0       # seconds; the registry's own times are whole seconds
 
-BANDS = ((95, 101), (90, 95), (85, 90), (80, 85), (0, 80))
-PER_BAND = 30          # names a day recorded from each score band
+BANDS = ((95, 101), (90, 95), (85, 90), (80, 85), (75, 80), (0, 75))
+PER_BAND = 30          # names a run recorded from each score band
+TOP_BAND = 200         # ... and from 80 up, where the choice of a minimum is made
+AT_DROP = 600          # seconds around the expected moment that count as "caught at the drop"
 SOON = timedelta(hours=1)
 LATER = timedelta(days=21)
 ENOUGH = 40            # names looked up before a band's rate means anything
@@ -43,6 +45,7 @@ def band_name(i: int) -> str:
 class Results:
     def __init__(self, db: DB, rdap, scores):
         self.db, self.rdap, self.scores = db, rdap, scores
+        self.times = None  # set by the app: when each name should have dropped (droptimes.py)
 
     # ---------------------------------------------------------------- what to look up later
     def note_skipped(self, rows: list[dict]) -> int:
@@ -52,12 +55,16 @@ class Results:
         now, n = utcnow(), 0
         for r in rows:
             b = band_of(r.get("score"))
-            if took[b] >= PER_BAND or r["domain"] in have or r.get("status") not in ("available", "pending_delete"):
+            if took[b] >= (TOP_BAND if BANDS[b][0] >= 80 else PER_BAND) or r["domain"] in have or r.get("status") not in ("available", "pending_delete"):
                 continue
             took[b] += 1
             start = max(now, parse_dt(r["drop_day"])) if r.get("drop_day") else now
-            self.db.x("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at) VALUES (?,?,?,'skipped',?)",
-                      (r["domain"], now.isoformat(), r.get("score"), (start + LATER).isoformat()))
+            final = (start + LATER).isoformat()
+            look = (start + timedelta(days=1)).isoformat() if r.get("drop_day") else final  # the day after the drop, then in three weeks
+            plan = self.times.moment(r["drop_day"], r["drop_order"]) if self.times and r.get("drop_day") and r.get("drop_order") else None
+            self.db.x("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at, final_at, tlds, expected_at) VALUES "
+                      "(?,?,?,'skipped',?,?,?,?)", (r["domain"], now.isoformat(), r.get("score"), look, final, r.get("tlds"),
+                                                   plan.isoformat() if plan else None))
             n += 1
         return n
 
@@ -138,6 +145,9 @@ class Results:
             new["result"] = "kept"  # the owner renewed it after all
         if row["reason"] == "lost" and checks == 1:  # once more in three weeks: is it for sale?
             new["check_at"] = (now + LATER).isoformat()
+        final = row.get("final_at") if row["reason"] == "skipped" else None
+        if final and final > now.isoformat() and new.get("result") in ("free", "taken"):
+            new["check_at"] = final
         self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), row["domain"]))
 
     async def run(self, limit: int = 60) -> int:
@@ -183,9 +193,9 @@ class Results:
         return out
 
     def bands(self) -> list[dict]:
-        out = [{"band": band_name(i), "from": lo, "checked": 0, "taken": 0, "for_sale": 0, "waiting": 0}
+        out = [{"band": band_name(i), "from": lo, "checked": 0, "taken": 0, "for_sale": 0, "waiting": 0, "at_drop": 0, "timed": 0}
                for i, (lo, _) in enumerate(BANDS)]
-        for r in self.db.q("SELECT score, result, for_sale FROM outcomes WHERE reason='skipped'"):
+        for r in self.db.q("SELECT score, result, for_sale, expected_at, registered_at FROM outcomes WHERE reason='skipped'"):
             b = out[band_of(r["score"])]
             if r["result"] is None:
                 b["waiting"] += 1
@@ -193,18 +203,49 @@ class Results:
                 b["checked"] += 1
                 b["taken"] += r["result"] == "taken"
                 b["for_sale"] += bool(r["for_sale"])
+                late = self._after(r)
+                b["timed"] += late is not None
+                b["at_drop"] += late is not None and abs(late) <= AT_DROP
         for b in out:
             b["rate"] = round(100 * b["taken"] / b["checked"], 1) if b["checked"] else None
+        return out
+
+    @staticmethod
+    def _after(r: dict) -> float | None:
+        """Seconds from the expected drop to the registration, or None when either isn't known to the second."""
+        if r["result"] != "taken" or not r["expected_at"] or not r["registered_at"]:
+            return None
+        got = parse_dt(r["registered_at"])
+        return None if (got.hour, got.minute, got.second) == (0, 0, 0) else (got - parse_dt(r["expected_at"])).total_seconds()
+
+    def followed(self, limit: int = 400) -> list[dict]:
+        """Names nobody bought for you, best first, and what became of each."""
+        rows = self.db.q("SELECT domain, score, result, registered_at, registrar, for_sale, expected_at, tlds, added_at, checked_at FROM "
+                         "outcomes WHERE reason='skipped' AND result IN ('taken', 'free') ORDER BY score DESC, checked_at DESC LIMIT ?", (limit,))
+        return [{**r, "after": self._after(r)} for r in rows]
+
+    def use(self) -> list[dict]:
+        """How often names were taken by others, by how many other extensions they were already registered in."""
+        out = [{"label": t, "names": 0, "taken": 0} for t in ("In none", "In one", "In two or more")]
+        for r in self.db.q("SELECT tlds, result FROM outcomes WHERE reason='skipped' AND score >= 65 AND tlds IS NOT NULL AND "
+                           "result IN ('taken', 'free')"):
+            b = out[min(2, r["tlds"])]
+            b["names"] += 1
+            b["taken"] += r["result"] == "taken"
         return out
 
     def advice(self, bands: list[dict], minimum: float) -> dict:
         """What the look-ups say about the auto-buy minimum. Says so when there is too little to go on."""
         have = [b for b in bands if b["checked"] >= ENOUGH]
         if len(have) < 2:
-            return {"level": "wait", "text": f"Not enough results yet. DropCatch looks names up three weeks after it "
-                    f"lists them and needs {ENOUGH} in at least two score bands."}
+            return {"level": "wait", "text": f"Not enough results yet. DropCatch looks names up the day after they "
+                    f"drop and needs {ENOUGH} in at least two score bands."}
         at = next((b for b in have if b["from"] <= minimum), have[-1])  # the band your minimum falls in, or the next one
         below = [b for b in have if b["from"] < at["from"]]
+        if at["from"] < BANDS[band_of(minimum)][0]:  # nothing at your minimum to judge it by
+            seen = "; ".join(f"{b['rate']:g}% of those scoring {b['band']}" for b in have)
+            return {"level": "wait", "text": f"Too few names at your minimum of {minimum:g} have been looked up to judge it. "
+                    f"So far others registered {seen}."}
         if not at["rate"]:
             return {"level": "ok", "text": f"Almost nobody registered the names scoring {at['band']} that you skipped, so "
                     "there is no reason to lower your minimum."}
@@ -227,7 +268,7 @@ class Results:
         """How far the expected drop times were from the real ones, on names you lost and names you caught."""
         since = (utcnow() - timedelta(days=days)).isoformat()
         pairs = [(r["e"], r["r"]) for r in self.db.q(
-            "SELECT expected_at e, registered_at r FROM outcomes WHERE expected_at IS NOT NULL AND result='taken' AND "
+            "SELECT expected_at e, registered_at r FROM outcomes WHERE expected_at IS NOT NULL AND reason='lost' AND result='taken' AND "
             "registered_at > ? UNION ALL SELECT s.expected_at, a.at FROM schedules s JOIN attempts a ON a.kind='schedule' AND "
             "a.ref_id=s.id AND a.status='caught' AND a.registrar != 'dryrun' WHERE s.expected_at IS NOT NULL AND a.at > ?",
             (since, since))]
@@ -257,7 +298,7 @@ class Results:
         minimum = float(self.scores.settings().get("min_score") or 95)
         lost = self.losses()
         gaps = [r["gap"] for r in lost if r["gap"] is not None]
-        return {"days": days, "registrars": self.registrars(days), "best": Choice.of(self.db).table(), "losses": lost, "bands": bands, "minimum": minimum,
+        return {"days": days, "registrars": self.registrars(days), "best": Choice.of(self.db).table(), "losses": lost, "bands": bands, "followed": self.followed(), "use": self.use(), "minimum": minimum,
                 "advice": self.advice(bands, minimum), "accuracy": self.accuracy(days), "causes": self.causes(lost),
                 "late": sum(g > 0 for g in gaps), "in_time": sum(g <= 0 for g in gaps),
                 "median_gap": sorted(gaps)[len(gaps) // 2] if gaps else None}

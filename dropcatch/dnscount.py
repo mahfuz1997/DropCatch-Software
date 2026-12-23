@@ -23,6 +23,8 @@ TOP_TLDS = (
     "it", "es", "ca", "au", "in", "ch", "be", "at", "se", "dk",
     "pl", "ru", "br", "mx", "jp", "cn", "nz", "ie", "pt", "cz",
 )
+# The dozen where other people's use of a name shows most; asked for every kept name.
+QUICK_TLDS = ("net", "org", "info", "co", "io", "ai", "app", "de", "uk", "us", "shop", "online")
 RESOLVERS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve")
 CONCURRENCY = 16
 NXDOMAIN, NOERROR = 3, 0
@@ -75,6 +77,31 @@ class DnsCounter:
         return {"dns_tlds": len(taken), "dns_list": taken, "dns_checked": sum(v is not None for v in res.values()),
                 "dns_of": len([t for t in self.tlds if t != tld]),
                 "dns_answered": [t for t, v in res.items() if v is not None]}
+
+
+async def quick_rows(client: httpx.AsyncClient | None, rows: list[dict]) -> int:
+    """A first count over QUICK_TLDS for rows without any. Marked quick, so the precise count can still replace it."""
+    todo = [r for r in rows if r.get("tlds") is None]
+    if not todo or client is None:
+        return 0
+    counter = DnsCounter(client, QUICK_TLDS)
+    try:
+        await counter._wildcards()
+    except Exception:  # noqa: BLE001
+        return 0
+    if len(counter.wildcard) == len(counter.tlds):
+        return 0
+
+    async def one(r):
+        try:
+            got = await counter.count(r["domain"])
+        except Exception:  # noqa: BLE001
+            return
+        if got["dns_checked"] >= 8:  # too few answers: better no count than a wrong one
+            r.update(tlds=got["dns_tlds"], all_list=got["dns_list"], all_checked=got["dns_checked"], all_of=got["dns_of"], quick=True)
+
+    await asyncio.gather(*(one(r) for r in todo))
+    return len(todo)
 
 
 async def count_rows(client: httpx.AsyncClient | None, rows: list[dict], limit: int) -> None:

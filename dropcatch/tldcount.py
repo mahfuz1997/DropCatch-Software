@@ -75,16 +75,39 @@ async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 8) -
     """Fill tlds / tld_list / tld_checked on the first `limit` rows that don't have a count yet, and the quick DNS
     count over the top 50 extensions (dns_tlds / dns_list, see dnscount.py)."""
     sem = asyncio.Semaphore(concurrency)
-    todo = [r for r in rows[:max(0, limit)] if r.get("tlds") is None]
+    todo = [r for r in rows[:max(0, limit)] if r.get("tlds") is None or r.get("quick")]
 
     async def one(r):
         r.update(await count_tlds(rdap, r["domain"], sem))
+        r.pop("quick", None)
 
     from . import dnscount  # the quick count over the top 50 extensions runs alongside the precise one
     await asyncio.gather(asyncio.gather(*(one(r) for r in todo)),
                          dnscount.count_rows(getattr(rdap, "_client", None), rows, limit))
     for r in rows[:max(0, limit)]:
         merge(r)
+
+
+COUNTED = ("tlds", "tld_list", "tld_checked", "tld_of", "tld_bonus", "tld_answered", "dns_tlds", "dns_list", "dns_checked",
+           "dns_of", "dns_answered", "all_list", "all_checked", "all_of", "quick")
+
+
+def carry(old: list[dict], rows: list[dict]) -> None:
+    """A deletion list names a domain about five days in a row: keep the count it already has."""
+    have = {r["domain"]: r for r in old if r.get("tlds") is not None}
+    for r in rows:
+        if (o := have.get(r["domain"])) and r.get("tlds") is None:
+            r.update({k: o[k] for k in COUNTED if k in o})
+
+
+def spread(rows: list[dict], key: str = "drop_day") -> list[dict]:
+    """Rows without a precise count, taking turns between the drop days, the best of each first."""
+    by: dict[str, list[dict]] = {}
+    for r in sorted(rows, key=lambda r: -r["score"]):
+        if r.get("tlds") is None or r.get("quick"):
+            by.setdefault(r.get(key) or "", []).append(r)
+    turns = [by[k] for k in sorted(by)]
+    return [t[i] for i in range(max(map(len, turns), default=0)) for t in turns if i < len(t)]
 
 
 def merge(r: dict) -> None:

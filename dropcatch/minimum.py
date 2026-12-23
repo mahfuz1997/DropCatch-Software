@@ -56,4 +56,4 @@ class Minimum:
         held = Avoid(self.db).flags({t[0] for d in days for t in d["top"]})
         spending, drops = self.db.setting("spending"), self.db.setting("droplists") or {}
         return {"days": days, "held": held, "price": spending["usual_price"], "names_day": spending["names_day"] if spending["limits"] else 0,
-                "max_day": spending["max_day"] if spending["limits"] else 0, "buys_free": bool(drops.get("auto_register"))}
+                "max_day": spending["max_day"] if spending["limits"] else 0, "buys_free": bool(drops.get("auto_register")), "buys_dropping": bool(drops.get("buy_dropping"))}

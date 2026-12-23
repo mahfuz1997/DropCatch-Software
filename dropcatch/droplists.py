@@ -23,7 +23,8 @@ import httpx
 
 from .avoid import Avoid
 from .db import DB, now_iso
-from .tldcount import count_rows
+from .dnscount import quick_rows
+from .tldcount import carry, count_rows, spread
 from .names import clean
 from .lifecycle import TLD_POLICIES
 from .minimum import Minimum
@@ -42,7 +43,8 @@ DEFAULT_SOURCES = [
      "enabled": True},
 ]
 DEFAULTS = {"enabled": True, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
-            "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75}
+            "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75,
+            "buy_dropping": False, "buy_tlds": 1, "buy_a_day": 5}
 RETRY_AFTER, MAX_TRIES = timedelta(hours=1), 6  # a day's run in which a list could not be downloaded
 KINDS = ("dropped", "expiring")
 MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
@@ -167,10 +169,51 @@ class DropListService:
         cfg["top"] = min(5000, max(1, cfg["top"]))
         cfg["check_top"] = min(2000, max(0, cfg["check_top"]))
         cfg["tld_top"] = min(1000, max(0, cfg["tld_top"]))
-        if cfg["auto_register"] or cfg["watch_expiring"]:
+        cfg["buy_tlds"] = min(10, max(0, cfg["buy_tlds"]))
+        cfg["buy_a_day"] = min(50, max(1, cfg["buy_a_day"]))
+        if cfg["auto_register"] or cfg["watch_expiring"] or cfg["buy_dropping"]:
             self.watcher.pool.get(cfg["registrar"] or "dryrun")  # KeyError if no such account
         self.db.set_setting("droplists", cfg)
+        if not cfg["buy_dropping"]:
+            self._stop_dropping()
         return cfg
+
+    def _stop_dropping(self) -> None:
+        """Switched off: names this switch added are only watched from now on, and their planned windows go."""
+        for d in self.db.setting("droplists_buying") or {}:
+            if self.db.one("SELECT 1 FROM watches WHERE domain=? AND mode='auto' AND status NOT IN ('secured', 'lost')", (d,)):
+                self.db.x("UPDATE watches SET mode='notify' WHERE domain=?", (d,))
+                for s in self.db.q("SELECT id FROM schedules WHERE domain=? AND source='watch' AND status IN "
+                                   "('queued', 'armed', 'running', 'paused')", (d,)):
+                    self.watcher.scheduler.delete(s["id"])
+        self.db.set_setting("droplists_buying", {})
+
+    def _buy_dropping(self, rows: list[dict], cfg: dict, reg: str) -> int:
+        """Put the best names of the next run on Auto-register: at your minimum, and wanted by others already."""
+        first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
+        mine = self.db.setting("droplists_buying") or {}
+        room = cfg["buy_a_day"] - sum(day == first for day in mine.values())
+        have = {w["domain"] for w in self.db.q("SELECT domain FROM watches")}  # never change a watch you set up yourself
+        avoid, limit, n = Avoid(self.db), self.auto_min(), 0
+        for r in sorted(rows, key=lambda r: (-r["score"], -(r.get("tlds") or 0))):
+            if r["score"] < limit or r["kind"] != "expiring" or not first or r.get("drop_day") != first or r["domain"] in have \
+                    or r["status"] not in ("pending_delete", "unknown"):
+                continue
+            if cfg["buy_tlds"] and (r.get("tlds") or 0) < cfg["buy_tlds"]:
+                r["note"] = "not bought: " + ("no count of other extensions" if r.get("tlds") is None else
+                                              f"registered in {r['tlds']} other extensions, you ask for {cfg['buy_tlds']}")
+            elif why := avoid.why_not(r["domain"]):
+                r["note"] = f"not bought: {why}"
+            elif n >= room:
+                r["note"] = f"not bought: {cfg['buy_a_day']} better names that day"
+            else:
+                self.watcher.add([r["domain"]], 60, reg, mode="auto", auto_window=True, min_score=limit)
+                r["note"] = "Auto-register tries to catch it"
+                mine[r["domain"]] = first
+                n += 1
+        keep = (datetime.now(timezone.utc) - timedelta(days=10)).date().isoformat()
+        self.db.set_setting("droplists_buying", {d: day for d, day in mine.items() if day >= keep})
+        return n
 
     @staticmethod
     def _sources(items: list) -> list[dict]:
@@ -299,6 +342,8 @@ class DropListService:
                     res = await self.register(r["domain"], reg, min_score=limit, manual=False)
                     r["status"] = res.get("status", r["status"])
                     bought += r["status"] == "secured"
+        if cfg["buy_dropping"]:
+            watched += self._buy_dropping(rows, cfg, reg)
         if cfg["watch_expiring"]:
             # names of later days wait for their own day's run, so the watcher only follows what drops next
             first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
@@ -308,7 +353,7 @@ class DropListService:
             have = {w["domain"] for w in self.db.q("SELECT domain FROM watches")}
             names = [d for d in names if d not in have]  # never change a watch you set up yourself
             if names:
-                watched = self.watcher.add(names, 60, reg, mode="notify")
+                watched += self.watcher.add(names, 60, reg, mode="notify")
         return bought, watched
 
     async def register(self, domain: str, registrar: str, min_score: float | None = 0,
@@ -392,7 +437,11 @@ class DropListService:
             soonest = self._soonest(rows)
             await self.check(soonest, cfg["check_top"])
             # other extensions of the same name: free and expiring names only, the rest are someone else's
-            await count_rows(self.rdap, [r for r in soonest if r["status"] not in ("taken", "unknown")], cfg["tld_top"])
+            carry(before.get("rows") or [], rows)
+            mine = [r for r in soonest if r["status"] not in ("taken", "unknown")]
+            if cfg["tld_top"]:
+                await count_rows(self.rdap, spread(mine), cfg["tld_top"])  # the best of every drop day, not only the next
+                await quick_rows(getattr(self.rdap, "_client", None), mine)  # and a quick look at all the others
             bought, watched = await self._act(rows, cfg)
             followed = await self.follow_up()
             if not imported:

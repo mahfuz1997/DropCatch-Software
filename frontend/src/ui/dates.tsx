@@ -4,21 +4,30 @@ import { cn, day, dropDay, int, num, utcMs } from "@/lib/util";
 import { Button, Input, PopClose, Popover, Tick } from "./controls";
 
 const D = 864e5, plus = (n: number) => new Date(Date.now() + n * D).toISOString().slice(0, 10);
-/** GoDaddy's closeout file gives the time of the next price drop, not the end: each day at that time an unsold name goes one
- *  step down, and only a $5 name ends (2,274 of 2,274 names on two lists in Dec 2026). Works out the price now and the real end. */
-const STEPS = [50, 40, 30, 11, 5];
-function stepped(r: any, now: number) {
-  const i = STEPS.indexOf(num(r.price) ?? 0), t = utcMs(r.ends);
-  if (i < 0 || isNaN(t)) return r;
-  const gone = now < t ? 0 : Math.floor((now - t) / D) + 1, k = Math.min(i + gone, STEPS.length - 1), more = k < STEPS.length - 1;
-  return { ...r, price: `$${STEPS[k]}`, ends: new Date(t + (STEPS.length - 1 - i) * D).toISOString(), next: more ? { price: STEPS[k + 1], at: t + gone * D } : null };
+/** Both shops lower an unsold closeout's price once a day. GoDaddy's file gives the time of the next step, Dynadot's list the time
+ *  the offer ends (both checked on two real lists a day apart, Dec 2026). The same rule as pricedrops.py. */
+const STEPS = { godaddy: [50, 40, 30, 11, 5], dynadot: [30, 15, 5] };
+export type Shop = keyof typeof STEPS;
+export function timetable(shop: Shop, r: any): { price: number; from: number; to: number }[] {
+  if (r.table) return r.table;
+  const steps = STEPS[shop], i = steps.indexOf(num(r.price) ?? 0), t = utcMs(r.ends), last = steps.length - 1;
+  if (i < 0 || isNaN(t) || (r.currency ?? "USD") !== "USD") return [];
+  const end = shop === "godaddy" ? t + (last - i) * D : t;
+  return steps.slice(i).map((price, n) => ({ price, from: end - (last - i - n + 1) * D, to: end - (last - i - n) * D }));
 }
-const byGoDaddy = (r: any) => r.kind === "closeout" && r.source === "godaddy_closeouts";
-/** Leaves out offers that have ended, unless you ask for them. `steps`: which rows are GoDaddy closeouts. */
-export function useLive<R extends { ends?: string | null }>(list: R[], ended: boolean, steps: (r: R) => boolean = byGoDaddy): [live: R[], over: number] {
+/** The price now, the next one and the real end, however old the list is. */
+function stepped(shop: Shop, r: any, now: number) {
+  const table = timetable(shop, r);
+  if (!table.length) return r;
+  const k = Math.max(0, table.filter((s) => s.from <= now).length - 1), next = table[k + 1];
+  return { ...r, table, price: `$${table[k].price}`, ends: new Date(table[table.length - 1].to).toISOString(), next: next ? { price: next.price, at: next.from } : null };
+}
+const shopOf = (r: any): Shop | null => (r.kind !== "closeout" ? null : r.source === "godaddy_closeouts" ? "godaddy" : r.source === "dynadot" ? "dynadot" : null);
+/** Leaves out offers that have ended, unless you ask for them. `shop`: whose price steps a row follows. */
+export function useLive<R extends { ends?: string | null }>(list: R[], ended: boolean, shop: (r: R) => Shop | null = shopOf): [live: R[], over: number] {
   const minute = Math.floor(Date.now() / 6e4);
   return useMemo(() => {
-    const now = Date.now(), rows: R[] = list.map((r) => (r.ends && steps(r) ? stepped(r, now) : r)), live = rows.filter((r) => { const t = r.ends ? utcMs(r.ends) : NaN; return !(t <= now); });
+    const now = Date.now(), rows: R[] = list.map((r) => { const s = r.ends ? shop(r) : null; return s ? stepped(s, r, now) : r; }), live = rows.filter((r) => { const t = r.ends ? utcMs(r.ends) : NaN; return !(t <= now); });
     return [ended ? rows : live, rows.length - live.length];
   }, [list, ended, minute]); // eslint-disable-line
 }

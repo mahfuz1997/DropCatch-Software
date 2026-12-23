@@ -95,7 +95,10 @@ export function TldCount({ r }: { r: any }) {
   if (r.tlds === undefined || r.tlds === null) return <Tip text="Not counted: only the best names are looked up"><span className="text-ink-3">–</span></Tip>;
   const n = +r.tlds, bonus = tldBonus(r);
   let of: number | undefined, tip: ReactNode;
-  if (Array.isArray(r.all_list)) { // registries where they answer (exact), DNS for the rest of the top 50
+  if (r.quick) {
+    of = r.all_checked;
+    tip = <>A quick look at 12 common extensions over DNS. Taken in {n}{n ? <>: <b>.{r.all_list.join(", .")}</b></> : ""}. The best names get an exact count.</>;
+  } else if (Array.isArray(r.all_list)) { // registries where they answer (exact), DNS for the rest of the top 50
     of = r.all_checked;
     tip = <>Taken in {n} of the {r.all_checked} extensions that answered{r.all_list.length ? <>: <b>.{r.all_list.join(", .")}</b></> : ""}. The major ones are asked at their registries (exact), the rest of the top 50 over DNS (a name registered without nameservers reads as free).{r.all_checked < r.all_of ? ` ${r.all_of - r.all_checked} didn't answer.` : ""}</>;
   } else if (r.tld_list) {
@@ -109,5 +112,5 @@ export const Coupon = ({ code }: { code?: string | null }) => (code ? <Tag class
 /** The verdict without its opening phrase, which the score already says: what lifts the name, and what holds it back. */
 export function Why({ r }: { r: any }) {
   const v = String(r.verdict ?? ""), up = v.match(/best: ([^;)]+)/)?.[1], down = v.match(/held back by: ([^;)]+)/)?.[1];
-  return <span title={v}>{up || down ? <>{up}{down && <span className="text-warn">{up && ", "}but {down}</span>}</> : v}</span>;
+  return <span title={v}>{r.note && <span className="text-accent-text">{r.note}. </span>}{up || down ? <>{up}{down && <span className="text-warn">{up && ", "}but {down}</span>}</> : v}</span>;
 }

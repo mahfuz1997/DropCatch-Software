@@ -83,8 +83,9 @@ async def test_renewed_by_its_owner_is_not_a_win_for_anyone(db, res):
 
 def test_sample_is_spread_over_the_bands(db, res):
     rows = [{"domain": f"n{s}x{i}.com", "score": s, "status": "available"} for s in (97, 92, 86) for i in range(50)]
-    assert res.note_skipped(rows + [{"domain": "t.com", "score": 99, "status": "taken"}]) == 3 * PER_BAND
-    assert [b["waiting"] for b in res.bands()] == [PER_BAND, PER_BAND, PER_BAND, 0, 0]
+    rows += [{"domain": f"n{s}x{i}.com", "score": s, "status": "available"} for s in (77, 60) for i in range(50)]
+    assert res.note_skipped(rows + [{"domain": "t.com", "score": 99, "status": "taken"}]) == 150 + 2 * PER_BAND
+    assert [b["waiting"] for b in res.bands()] == [50, 50, 50, 0, PER_BAND, PER_BAND]  # all of the top ones, a sample below 80
 
 
 def test_blocked_and_simulated_requests_are_not_losses(db, res):
@@ -110,3 +111,7 @@ def test_advice(res):
     low = fill(20, 19)
     assert low["level"] == "lower" and low["minimum"] == 90
     assert fill(0, 0)["level"] == "ok"
+    bands[0].update(checked=0, rate=None)
+    bands[2].update(checked=ENOUGH, rate=10)
+    got = res.advice(bands, 95)  # nothing at 95: say so, don't call the minimum right
+    assert got["level"] == "wait" and "minimum of 95" in got["text"]

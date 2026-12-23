@@ -27,7 +27,7 @@ export function MinimumGuide({ value, onPick, className }: { value: number | "";
         : `At ${now}, up to ${some(perDay)} a day, about ${usd(Math.ceil(perDay * data.price))} at your usual price.${data.names_day || data.max_day ? ` Your limits stop at ${[data.names_day && `${data.names_day} names`, data.max_day && usd(data.max_day)].filter(Boolean).join(" and ")} a day.` : ""}`}</p>
       {names.length > 0 && <div className="mt-2 max-h-64 divide-y divide-line overflow-y-auto">{names.slice(0, 40).map(([n, s, day, kind]) => (
         <div key={n + day} className="flex min-h-10 items-center gap-3 py-1"><ScoreBadge score={s} domain={n} /><span className={cn("min-w-0 flex-1", data.held[n] && "opacity-60")}><DomainName name={n} /></span><span className="text-right text-[0.8125rem] text-ink-3">{data.held[n] ? "Never bought" : kind === "free" ? "Free" : dropDay(day)}</span></div>))}</div>}
-      <p className="mt-3 text-[0.8125rem] text-ink-3">{data.buys_free ? "Free names at your minimum are bought by the daily run." : "Free names are only bought if you tick that in Daily drops, List settings."} Dropping names are only bought if you add them to Auto-register, for example from Day plan.</p>
+      <p className="mt-3 text-[0.8125rem] text-ink-3">{data.buys_free ? "Free names at your minimum are bought by the daily run." : "Free names are only bought if you tick that in Daily drops, List settings."} {data.buys_dropping ? "The best dropping names at your minimum go to Auto-register each day." : "Dropping names are only bought if you add them to Auto-register, or switch on catching them in Daily drops, List settings."}</p>
     </div>
   );
 }

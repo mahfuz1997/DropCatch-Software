@@ -23,6 +23,7 @@ from . import history
 from .db import DB, now_iso
 from .feeds import AuctionMetrics, download, other_tlds, read_metrics, read_records
 from .notify import Notifier
+from .pricedrops import CloseoutAlerts
 from .tldcount import count_rows
 
 log = logging.getLogger("dropcatch.closeouts")
@@ -113,6 +114,7 @@ class CloseoutService:
         self.db, self.scores, self.pool, self.notifier, self.rdap = db, scores, pool, notifier, rdap
         self.godaddy_url = godaddy_url
         self.running: set[str] = set()
+        self.alerts = CloseoutAlerts(db, notifier)
 
     # ---------------------------------------------------------------- settings
     def config(self) -> dict:
@@ -179,7 +181,10 @@ class CloseoutService:
         res = self.scores.score_bulk(met.names(), keep=cfg["top"], min_score=cfg["min_score"],
                                      metrics_for=_closeout_metrics(met))
         del met
-        details = {r["domainName"]: r for r in read_records(path, {x["domain"] for x in res["rows"]})}
+        waiting = self.alerts.waiting("godaddy")
+        details = {r["domainName"]: r for r in read_records(path, {x["domain"] for x in res["rows"]} | waiting)}
+        self.alerts.refresh("godaddy", {d: {"price": details[d].get("price"), "ends": details[d].get("auctionEndTime")}
+                                        for d in waiting if d in details})
         rows = []
         for r in res["rows"]:
             d = details.get(r["domain"], {})
@@ -243,6 +248,8 @@ class CloseoutService:
         key, currency = self.dynadot_key()
         recs = await self.fetch_dynadot(key, currency)
         by = {x["domain"]: x for x in recs}
+        if recs:
+            self.alerts.refresh("dynadot", by)
         res = await asyncio.to_thread(self.scores.score_bulk, list(by), True, cfg["top"], cfg["min_score"],
                                       dynadot_metrics(by))
         rows = [{**r, **{k: v for k, v in by.get(r["domain"], {}).items() if k != "domain"}, "currency": currency}
