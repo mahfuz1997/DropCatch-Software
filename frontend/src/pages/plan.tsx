@@ -6,7 +6,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { clock, dropDay, int } from "@/lib/util";
 import { Button, confirm, Empty, Panel, SearchBox, Stats, Tabs, Tip } from "@/ui/controls";
-import { DomainName, ScoreBadge, Tag } from "@/ui/domain";
+import { DomainName, Rivals, RIVALS_TIP, ScoreBadge, Tag } from "@/ui/domain";
 import { useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { priceCol } from "@/ui/price";
@@ -26,8 +26,9 @@ export default function Plan() {
   };
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,1.3fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
-    { id: "score", head: "Score", w: "80px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
+    { id: "score", head: "Score", w: "112px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
+    { id: "rivals", head: "Rivals", tip: RIVALS_TIP, w: "80px", sort: (r) => r.rivals ?? null, cell: (r) => <Rivals p={r.rivals} /> },
     { id: "at", head: "Drops (UTC)", tip: "For .com and .net names, from their place in the day's deletion order", w: "124px", sort: (r) => r.at, cell: (r) => <span className="num text-ink-2">{r.at ? clock(r.at) : "–"}{r.crowd > 0 && <Tip text={`${r.crowd} other ${r.crowd === 1 ? "name drops" : "names drop"} within 90 seconds of this one at ${label(r.account)}. They share its request limit, so each gets fewer requests. Another registrar account would help.`}><span className="ml-2 inline-flex items-center gap-1 align-middle text-warn"><Users className="size-3.5" />{r.crowd}</span></Tip>}</span> },
     { id: "do", head: "Suggestion", w: "minmax(230px,2.4fr)", sort: (r) => DO[r.do][2], cell: (r) => { const why = r.why[0].toUpperCase() + r.why.slice(1); return <Tip text={why + "."}><span className="block min-w-0"><span className={`block font-medium ${DO[r.do][1]}`}>{DO[r.do][0]}</span><span className="block truncate text-[0.8125rem] text-ink-3">{why}</span></span></Tip>; } },
     { id: "act", head: "", w: "clamp(84px,18.8vw,206px)", right: true, cell: (r) => <span className="flex items-center justify-end gap-1.5">{r.racing ? <Tag tone="ok">Racing</Tag> : <Button size="sm" variant={["race", "both"].includes(r.do) ? "primary" : "ghost"} onClick={() => race([r])}>Race</Button>}{r.ordered ? <Tag tone="info">Ordered</Tag> : <span className="max-lg:hidden"><Order name={r.domain} services={services} api={!!bo?.api} variant={r.do === "backorder" ? "primary" : "plain"} /></span>}</span> }];

@@ -13,19 +13,17 @@ from .scoring import lexicon as L
 from .scoring.engine import split_domain
 
 
-# Bonus points shown next to the score (never added to it) when the same name is taken in the major extensions.
-BONUS_POINTS = {"com": 3, "ai": 3, "io": 3, "net": 2, "org": 2, "app": 2, "co": 1.5}
-BONUS_MAJORS = ("ai", "io", "net", "org", "app")
-BONUS_OTHER = 0.5
+# Bonus points beside the score when the same name is taken in other extensions. Tuned on half of 2,179 names that dropped on
+# 22 Dec 2026 and tested on the rest: of the 25 names it ranks highest others registered 68%, by score alone 36%.
+BONUS_POINTS = {"com": 6, "ai": 6, "io": 6, "net": 5, "org": 5, "app": 5, "co": 5, "info": 4, "biz": 4, "us": 4, "de": 4, "uk": 4,
+                "shop": 4, "online": 4}
+BONUS_MOST = 12
 
 
 def bonus(taken: list[str]) -> float:
-    """.com/.ai/.io 3, .net/.org/.app 2, .co 1.5, any other 0.5, and 2 more when 3+ of .ai/.io/.net/.org/.app are
-    taken: other people paid for the same word in the extensions that matter. Shown beside the score, not in it."""
-    pts = sum(BONUS_POINTS.get(t, BONUS_OTHER) for t in taken)
-    if sum(t in taken for t in BONUS_MAJORS) >= 3:
-        pts += 2
-    return pts
+    """.com/.ai/.io 6, .net/.org/.app/.co 5, seven more 4 each, 12 at most: other people already use the word. Shown beside
+    the score, never in it; it counts towards your auto-buy minimum unless you switch that off."""
+    return min(BONUS_MOST, sum(BONUS_POINTS.get(t, 0) for t in taken))
 
 
 RETRY_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before asking a rate-limited registry again (a per-minute quota)
@@ -125,3 +123,4 @@ def merge(r: dict) -> None:
     r["all_checked"] = len(reg_ans | dns_ans)
     r["all_of"] = len({*L.CHECK_TLDS, *(TOP_TLDS if "dns_answered" in r else ())} - {own})
     r["tlds"] = len(taken)
+    r["tld_bonus"] = bonus(r["all_list"])

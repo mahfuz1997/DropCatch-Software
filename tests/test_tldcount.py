@@ -50,9 +50,9 @@ def test_bonus_for_major_extensions_is_shown_beside_the_score_not_in_it():
     from dropcatch.droplists import _bonus_note
     from dropcatch.scoring.engine import score_domain
     assert tldcount.bonus([]) == 0
-    assert tldcount.bonus(["net"]) == 2 and tldcount.bonus(["ai"]) == 3 and tldcount.bonus(["info"]) == 0.5
-    assert tldcount.bonus(["ai", "io", "net", "org", "app"]) == 14  # 12 for the five, +2 for 3+ majors
-    assert "+14 bonus: also taken in .ai, .io" in _bonus_note({"tld_bonus": 14, "tld_list": ["ai", "io", "net", "org", "app"]})
+    assert tldcount.bonus(["net"]) == 5 and tldcount.bonus(["ai"]) == 6 and tldcount.bonus(["de"]) == 4 and tldcount.bonus(["xyz"]) == 0
+    assert tldcount.bonus(["ai", "io", "net", "org", "app"]) == 12  # never more
+    assert "+12 bonus: also taken in .ai, .io" in _bonus_note({"tld_bonus": 12, "tld_list": ["ai", "io", "net", "org", "app"]})
     assert _bonus_note({"tld_bonus": 0, "tld_list": []}) == ""
     # the score itself does not change with the extensions found
     assert score_domain("pubfleet.com").score == score_domain("pubfleet.com", metrics={"taken_list": ["ai", "io"]}).score

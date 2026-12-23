@@ -10,6 +10,7 @@ import zlib
 from datetime import datetime, timedelta
 
 from .avoid import Avoid
+from .rivals import Use
 from .choice import AUTO, Book, Choice, pick, pick_all
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
@@ -294,8 +295,9 @@ class Watcher:
             return None
         if score != w.get("score"):
             self.db.update("watches", w["id"], score=score)
-        if score < limit:
-            return f"score {score} is below your minimum {limit:g}: not auto-registered"
+        extra = Use(self.db).bonus(w["domain"]) if score < limit else 0
+        if score + extra < limit:
+            return f"score {score}{f' + {extra:g} bonus' if extra else ''} is below your minimum {limit:g}: not auto-registered"
         return None
 
     async def check(self, wid: int, manual: bool = False) -> None:

@@ -81,6 +81,7 @@ class DnsCounter:
 
 async def quick_rows(client: httpx.AsyncClient | None, rows: list[dict]) -> int:
     """A first count over QUICK_TLDS for rows without any. Marked quick, so the precise count can still replace it."""
+    from .tldcount import bonus
     todo = [r for r in rows if r.get("tlds") is None]
     if not todo or client is None:
         return 0
@@ -98,10 +99,35 @@ async def quick_rows(client: httpx.AsyncClient | None, rows: list[dict]) -> int:
         except Exception:  # noqa: BLE001
             return
         if got["dns_checked"] >= 8:  # too few answers: better no count than a wrong one
-            r.update(tlds=got["dns_tlds"], all_list=got["dns_list"], all_checked=got["dns_checked"], all_of=got["dns_of"], quick=True)
+            r.update(tlds=got["dns_tlds"], all_list=got["dns_list"], all_checked=got["dns_checked"], all_of=got["dns_of"], tld_bonus=bonus(got["dns_list"]), quick=True)
 
     await asyncio.gather(*(one(r) for r in todo))
     return len(todo)
+
+
+FIRST_TLDS = ("de", "net", "org")   # where most names used elsewhere show up
+
+
+async def overlooked(client: httpx.AsyncClient | None, rows: list[dict], least: int = 2, top: int = 100) -> list[dict]:
+    """Names that score too low for the list but are registered in several extensions. Asks three first, the rest on a hit."""
+    if not rows or client is None:
+        return []
+    counter = DnsCounter(client, FIRST_TLDS)
+    try:
+        await counter._wildcards()
+    except Exception:  # noqa: BLE001
+        return []
+
+    async def one(r):
+        try:
+            return (await counter.count(r["domain"]))["dns_tlds"] > 0
+        except Exception:  # noqa: BLE001
+            return False
+
+    hits = [r for r, hit in zip(rows, await asyncio.gather(*(one(r) for r in rows))) if hit]
+    await quick_rows(client, hits)
+    hits = [r for r in hits if (r.get("tlds") or 0) >= least]
+    return sorted(hits, key=lambda r: -(r["score"] + r["tld_bonus"]))[:top]
 
 
 async def count_rows(client: httpx.AsyncClient | None, rows: list[dict], limit: int) -> None:

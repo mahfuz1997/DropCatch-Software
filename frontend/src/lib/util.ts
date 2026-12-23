@@ -39,13 +39,11 @@ export type Tone = "ok" | "warn" | "bad" | "info" | "accent" | "neutral";
 export const gradeTone = (g: string): Tone => (({ "A+": "ok", A: "ok", B: "info", C: "warn" }) as Record<string, Tone>)[g] ?? "bad";
 
 // Bonus points beside the score (not part of it): the name is also taken in the major extensions.
-const BONUS: Record<string, number> = { com: 3, ai: 3, io: 3, net: 2, org: 2, app: 2, co: 1.5 };
+/** Bonus points beside the score, 12 at most. The same table as dropcatch/tldcount.py. */
+const BONUS: Record<string, number> = { com: 6, ai: 6, io: 6, net: 5, org: 5, app: 5, co: 5, info: 4, biz: 4, us: 4, de: 4, uk: 4, shop: 4, online: 4 };
 export function tldBonus(r: any): number | null {
-  if (!Array.isArray(r.tld_list)) return null;
-  if (r.tld_bonus !== undefined && r.tld_bonus !== null) return +r.tld_bonus;
-  let p = r.tld_list.reduce((a: number, t: string) => a + (BONUS[t] ?? 0.5), 0);
-  if (["ai", "io", "net", "org", "app"].filter((t) => r.tld_list.includes(t)).length >= 3) p += 2;
-  return p;
+  const list = Array.isArray(r.all_list) ? r.all_list : r.tld_list;
+  return Array.isArray(list) ? Math.min(12, list.reduce((a: number, t: string) => a + (BONUS[t] ?? 0), 0)) : null;
 }
 
 export function saveCsv(file: string, head: string[], rows: unknown[][]) {

@@ -17,6 +17,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from .avoid import Avoid
+from .rivals import Use
 from .db import DB, now_iso
 from .money import Spending
 
@@ -173,8 +174,9 @@ class Server:
             groups.setdefault((mode, o.get("max_price"), low, bool(o.get("auto_window", True))), []).append(d)
         res: dict = {"added": 0, "names": []}
         try:
+            use = Use(self.db)
             for (mode, price, low, window), part in groups.items():
-                r = await self.call("POST", "watches", {"domains": part, "mode": mode, "max_price": price, "min_score": low,
+                r = await self.call("POST", "watches", {"domains": part, "taken": {d: t for d in part if (t := use.taken(d)) is not None}, "mode": mode, "max_price": price, "min_score": low,
                                                         "auto_window": window})
                 res = {"added": res["added"] + r.get("added", 0), "names": res["names"] + (r.get("names") or [])}
         finally:  # whatever the server took is no longer watched here, even if a later part failed

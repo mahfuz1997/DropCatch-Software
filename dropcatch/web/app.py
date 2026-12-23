@@ -50,7 +50,8 @@ from .. import geo as GEO
 from ..geo import GeoService
 from .. import words as WORDS
 from ..findnames import find_names
-from ..names import clean
+from ..names import clean, normalize
+from ..rivals import Rivals, Use
 from ..scoring.service import ScoreService, extract_domains
 from ..scoring import valid
 
@@ -285,11 +286,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/accounts")
     def accounts():
         out = []
+        real = {r["registrar"]: r for r in db.q("SELECT registrar, domain, MAX(at) at FROM purchases GROUP BY registrar")}
         for a in db.accounts():
             cls = REGISTRARS.get(a["registrar"])
             out.append({"registrar": a["registrar"], "label": cls.label if cls else a["registrar"],
                         "protocol": cls.protocol if cls else "", "rate_note": cls.rate_note if cls else "",
-                        "enabled": bool(a["enabled"]), "position": a["position"], "config": mask(a["config"])})
+                        "enabled": bool(a["enabled"]), "position": a["position"], "config": mask(a["config"]),
+                        "proven": real.get(a["registrar"])})
         return out
 
     @app.put("/api/accounts/{key}")
@@ -343,6 +346,27 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             notes = [Note("fail", str(e.args[0] if e.args else e))]
         level = next((x for x in ("fail", "warn") if any(n.level == x for n in notes)), "ok")
         return {"level": level, "notes": [{"level": n.level, "text": n.text} for n in notes]}
+
+    @app.post("/api/accounts/{key}/trial")
+    async def account_trial(key: str, body: dict = Body(...)):
+        """One real purchase through one account, at a price you have just seen: the only full proof that it works."""
+        domain, price = normalize(str(body.get("domain") or "")), body.get("price")
+        if not domain:
+            raise HTTPException(400, "not a domain name")
+        try:
+            reg = svc.pool.get(key)
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e)) from e
+        if key == "dryrun":
+            raise HTTPException(400, "the simulator can't prove anything")
+        chk = await reg.check(domain)
+        if not chk.available:
+            raise HTTPException(400, f"{domain} isn't available at {reg.label}{f': {chk.message}' if chk.message else ''}")
+        if chk.premium:
+            raise HTTPException(400, f"{domain} is a premium name. Pick an ordinary one")
+        if chk.price is not None and (price is None or chk.price > float(price) + 0.005):
+            raise HTTPException(409, f"the price is {chk.price:g} {chk.currency}. Check the name again")
+        return {**await svc.drops.register(domain, key), "domain": domain}
 
     # ------------------------------------------------------------------ manual race
     @app.post("/api/races")
@@ -612,7 +636,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.put("/api/score/settings")
     def score_settings(body: dict = Body(...)):
-        return svc.scores.save_settings(body.get("gate"), body.get("min_score"))
+        return svc.scores.save_settings(body.get("gate"), body.get("min_score"), body.get("count_bonus"))
 
     @app.delete("/api/watches/{wid}")
     def del_watch(wid: int):
@@ -1023,6 +1047,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         names, _ = clean([str(d) for d in body.get("domains") or []][:5000])
         if body.get("mode") != "notify" and not db.accounts(enabled_only=True):
             raise HTTPException(400, "no registrar account is switched on here, so nothing would be bought")
+        Use(db).save([{"domain": d, "all_list": [str(t) for t in v]} for d, v in (body.get("taken") or {}).items()
+                      if d in names and isinstance(v, list)])  # so the bonus counts here too
         num = lambda k: float(body[k]) if body.get(k) not in (None, "") else None  # noqa: E731
         try:
             n = svc.watcher.add(names, 15, "auto", "notify" if body.get("mode") == "notify" else "auto",
@@ -1295,6 +1321,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.drops.state()
         if not rows:
             st = {k: v for k, v in st.items() if k != "rows"}
+        elif st.get("rows"):
+            rivals = Rivals(db)
+            st = {**st, "rows": [{**r, "rivals": rivals.chance(r["domain"], r["score"], r.get("tlds"))} if r.get("status") == "pending_delete"
+                                 else r for r in st["rows"]]}
         return _fast_json({"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()})
 
     @app.put("/api/drops")

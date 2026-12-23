@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleX, GripVertical, KeyRound, Pencil, Plus, ShieldCheck } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleX, GripVertical, KeyRound, Pencil, Plus, ShieldCheck, ShoppingCart } from "lucide-react";
 import { AnimatePresence, motion, Reorder, useDragControls } from "motion/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -22,19 +22,20 @@ function Report({ h }: { h: Health | "busy" }) {
       <ul className="space-y-1.5">{[...h.notes].sort((x, y) => rank[x.level] - rank[y.level]).map((n, i) => { const [I, t] = MARK[n.level]; return <li key={i} className="flex items-start gap-2 text-ink-2"><I aria-label={n.level} className={cn("mt-0.5 size-3.5 shrink-0", t)} /><span className="max-w-[80ch] break-words">{n.text}</span></li>; })}</ul></div>
   );
 }
-function Row({ a, h, onCheck, onEdit, onDrop }: { a: any; h?: Health | "busy"; onCheck: () => unknown; onEdit: () => void; onDrop: () => void }) {
+function Row({ a, h, onCheck, onEdit, onTrial, onDrop }: { onTrial: () => void; a: any; h?: Health | "busy"; onCheck: () => unknown; onEdit: () => void; onDrop: () => void }) {
   const drag = useDragControls(), [d, setD] = useState("example.com"), [out, setOut] = useState("");
   return (
     <Reorder.Item value={a} dragListener={false} dragControls={drag} onDragEnd={onDrop} transition={spring} whileDrag={{ scale: 1.01, zIndex: 5 }} className="relative border-b border-line bg-panel px-4 last:border-0">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3.5">
       <button type="button" aria-label={`Move ${a.label}`} onPointerDown={(e) => drag.start(e)} className="cursor-grab touch-none text-ink-3 hover:text-ink active:cursor-grabbing"><GripVertical className="size-4" /></button>
-      <div className={cn("min-w-0 flex-1 transition-opacity", !a.enabled && "opacity-55")}><div className="font-semibold">{a.label}</div><div className="truncate text-xs text-ink-3">{a.protocol}{a.rate_note ? `. ${a.rate_note}` : ""}</div></div>
+      <div className={cn("min-w-0 flex-1 transition-opacity", !a.enabled && "opacity-55")}><div className="flex flex-wrap items-center gap-2 font-semibold">{a.label}{a.registrar !== "dryrun" && (a.proven ? <Tag tone="ok">Bought a name</Tag> : <Tag tone="warn">Never bought yet</Tag>)}</div><div className="truncate text-xs text-ink-3">{a.protocol}{a.rate_note ? `. ${a.rate_note}` : ""}</div></div>
       <Popover align="end" className="w-80" trigger={<Button size="sm">Look up a name</Button>}>
         <form onSubmit={(e) => e.preventDefault()}><Field label="Ask this registrar about"><Input value={d} onChange={(e) => setD(e.target.value)} /></Field>
           <Button type="submit" variant="primary" className="mt-3 w-full" onClick={async () => { setOut(""); const r = await api(`/api/accounts/${a.registrar}/test`, { method: "POST", body: { domain: d.trim() } }); setOut(r.available == null ? `Check failed: ${r.message}` : `The account works. ${d} is ${r.available ? "available" : "not available"}${r.price ? `, ${r.price} ${r.currency}` : ""}.`); }}>Check the name</Button>
           {out && <p className={cn("mt-3", out.startsWith("Check failed") ? "text-bad" : "text-ok")}>{out}</p>}</form>
       </Popover>
       <Button size="sm" onClick={onCheck}><ShieldCheck className="size-3.5" />Go-live check</Button>
+      {a.registrar !== "dryrun" && <Button size="sm" disabled={!a.enabled} onClick={onTrial}><ShoppingCart className="size-3.5" />Test purchase</Button>}
       <Button size="sm" onClick={onEdit}><Pencil className="size-3.5" />Edit</Button>
       <Switch label={`Use ${a.label}`} checked={a.enabled} onChange={async (enabled) => { await api(`/api/accounts/${a.registrar}`, { method: "PUT", body: { config: a.config, enabled } }); await again(); }} />
       </div>
@@ -43,7 +44,7 @@ function Row({ a, h, onCheck, onEdit, onDrop }: { a: any; h?: Health | "busy"; o
   );
 }
 export default function Accounts() {
-  const { data } = useData<any[]>("/api/accounts"), { data: regs } = useData<any[]>("/api/registrars"), [list, setList] = useState<any[]>([]), [edit, setEdit] = useState<string | null>(null), [health, setHealth] = useState<Record<string, Health | "busy">>({});
+  const { data } = useData<any[]>("/api/accounts"), { data: regs } = useData<any[]>("/api/registrars"), [list, setList] = useState<any[]>([]), [edit, setEdit] = useState<string | null>(null), [trial, setTrial] = useState<string | null>(null), [health, setHealth] = useState<Record<string, Health | "busy">>({});
   useEffect(() => { if (data) setList(data); }, [data]);
   const check = async (key: string) => {
     setHealth((x) => ({ ...x, [key]: "busy" }));
@@ -57,12 +58,13 @@ export default function Accounts() {
       <PageHead title="Registrar accounts" sub="Drag to set the order used in races and menus. Credentials stay in your own database on this machine.">
         {list.some((a) => a.enabled) && <Button variant="primary" onClick={() => Promise.all(list.filter((a) => a.enabled).map((a) => check(a.registrar)))}><ShieldCheck className="size-4" />Check every account</Button>}
       </PageHead>
-      <Panel className="overflow-hidden">{list.length ? <Reorder.Group axis="y" values={list} onReorder={setList}>{list.map((a) => <Row key={a.registrar} a={a} h={health[a.registrar]} onCheck={() => check(a.registrar)} onEdit={() => setEdit(a.registrar)} onDrop={() => { setList((l) => { api("/api/accounts/order", { method: "POST", body: { keys: l.map((x) => x.registrar) } }).then(again, (e) => toast.error(e.message)); return l; }); }} />)}</Reorder.Group>
+      <Panel className="overflow-hidden">{list.length ? <Reorder.Group axis="y" values={list} onReorder={setList}>{list.map((a) => <Row key={a.registrar} a={a} h={health[a.registrar]} onCheck={() => check(a.registrar)} onEdit={() => setEdit(a.registrar)} onTrial={() => setTrial(a.registrar)} onDrop={() => { setList((l) => { api("/api/accounts/order", { method: "POST", body: { keys: l.map((x) => x.registrar) } }).then(again, (e) => toast.error(e.message)); return l; }); }} />)}</Reorder.Group>
         : data && <Empty icon={KeyRound} title="No accounts yet">Until you add one, races and windows use the simulator and buy nothing.</Empty>}</Panel>
       <Section title="Add an account"><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{(regs ?? []).filter((x) => !have.has(x.key)).map((x) => (
         <button key={x.key} type="button" onClick={() => setEdit(x.key)} className="group flex items-center gap-3 rounded-[1.25rem] border border-line bg-sunk px-5 py-4 text-left transition-[border,background,transform] hover:border-line-strong hover:bg-raised active:scale-[0.99]">
           <div className="min-w-0 flex-1"><div className="font-medium">{x.label}{x.supports_coupon && <Tag className="ml-2">coupons</Tag>}</div><div className="truncate text-xs text-ink-3">{x.protocol}</div></div><Plus className="size-4 text-ink-3 transition-transform duration-300 group-hover:rotate-90 group-hover:text-accent-text" /></button>))}</div></Section>
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={r?.label ?? ""} sub={r && `${r.protocol}. ${r.rate_note ?? ""}`}>{r && <Form key={r.key} r={r} acct={have.get(r.key)} onDone={() => setEdit(null)} />}</Sheet>
+      <Sheet open={!!trial} onClose={() => setTrial(null)} title="Test purchase" sub={have.get(trial ?? "")?.label}>{trial && <Trial key={trial} a={have.get(trial)} />}</Sheet>
     </>
   );
 }
@@ -82,5 +84,28 @@ function Form({ r, acct, onDone }: { r: any; acct: any; onDone: () => void }) {
         <Button type="submit" variant="primary" onClick={async () => { await api(`/api/accounts/${r.key}`, { method: "PUT", body: { config: c, enabled: acct?.enabled ?? true } }); await again(); toast.success(`${r.label} saved`); onDone(); }}>Save account</Button>
       </div>
     </form>
+  );
+}
+/** One cheap real purchase, a step at a time. Nothing is bought before the last button and its question. */
+function Trial({ a }: { a: any }) {
+  const [d, setD] = useState(""), [got, setGot] = useState<any>(null), [res, setRes] = useState<any>(null), name = d.trim().toLowerCase();
+  const price = got?.price != null ? `${got.price} ${got.currency}` : "";
+  const buy = async () => {
+    if (!(await confirm({ title: `Buy ${got.domain} for real?`, body: `${a.label} charges your account ${price || "its normal price, which it doesn't tell in advance"}. A registration usually can't be refunded.`, action: price ? `Buy for ${price}` : "Buy it" }))) return;
+    setRes(await api(`/api/accounts/${a.registrar}/trial`, { method: "POST", body: { domain: got.domain, price: got.price } }));
+    await refresh("/api/accounts", "/api/portfolio", "/api/summary");
+  };
+  return (
+    <div className="space-y-6">
+      <p className="text-ink-2">The go-live check asks the registrar everything it will tell without buying. Only a real order shows that your balance, contact details and permissions are accepted. Pick any cheap name you wouldn't mind owning.</p>
+      {a.proven && <p className="text-ok">This account has already bought {a.proven.domain}, on {a.proven.at.slice(0, 10)}. You don't need another test.</p>}
+      <form onSubmit={(e) => e.preventDefault()} className="flex items-end gap-2"><Field label="1. A name to buy" className="flex-1"><Input value={d} placeholder="my-test-name.com" onChange={(e) => { setD(e.target.value); setGot(null); setRes(null); }} /></Field>
+        <Button type="submit" disabled={!name.includes(".")} onClick={async () => { setRes(null); setGot({ domain: name, ...(await api(`/api/accounts/${a.registrar}/test`, { method: "POST", body: { domain: name } })) }); }}>Check price</Button></form>
+      {got && (got.available && !got.premium ? <div className="space-y-3"><p><span className="text-ok">{got.domain} is available</span>{price ? <> for <b className="num font-semibold">{price}</b>.</> : ". The registrar doesn't tell its price."}</p>
+        {!res?.ok && <Button variant="primary" onClick={buy}><ShoppingCart className="size-4" />2. Buy it as a test</Button>}</div>
+        : <p className="text-warn">{got.available ? `${got.domain} is a premium name. Pick an ordinary one.` : got.available === false ? `${got.domain} isn't available. Pick another.` : `The check failed: ${got.message}`}</p>)}
+      {res && (res.ok ? <p className="flex items-center gap-2 font-medium text-ok" role="status"><CircleCheck className="size-4" />It works. {res.domain} is yours, and this account is marked as tested.</p>
+        : <div role="status"><p className="flex items-center gap-2 font-medium text-bad"><CircleX className="size-4" />The purchase didn't go through</p><p className="mt-1.5 text-ink-2">{res.message || res.status}</p><p className="mt-1.5 text-ink-3">The name is still on Auto-register. Remove it there if you don't want it.</p></div>)}
+    </div>
   );
 }

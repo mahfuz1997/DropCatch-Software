@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS offers (
 CREATE INDEX IF NOT EXISTS offers_domain ON offers(domain);
 CREATE TABLE IF NOT EXISTS score_days (day TEXT NOT NULL, kind TEXT NOT NULL, low REAL, scores TEXT NOT NULL, top TEXT NOT NULL,
     at TEXT, PRIMARY KEY(day, kind));  -- how many names had each score (minimum.py)
+CREATE TABLE IF NOT EXISTS tld_use (domain TEXT PRIMARY KEY, taken TEXT NOT NULL, at TEXT);  -- extensions a name is taken in (rivals.py)
 CREATE TABLE IF NOT EXISTS closeout_alerts (domain TEXT NOT NULL, source TEXT NOT NULL, target REAL NOT NULL, due_at TEXT NOT NULL,
     ends TEXT NOT NULL, link TEXT, score INTEGER, status TEXT NOT NULL, added_at TEXT, PRIMARY KEY(domain, source));  -- pricedrops.py
 CREATE TABLE IF NOT EXISTS trademarks (domain TEXT PRIMARY KEY, checked_at TEXT NOT NULL, level TEXT NOT NULL, marks TEXT);
@@ -169,7 +170,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "selling": {"email": ""},
     "updates": {"check": True, "auto": False},
     "update_state": {},
-    "scoring": {"gate": True, "min_score": 95},  # auto-buy only the very best; review the rest
+    "scoring": {"gate": True, "min_score": 95, "count_bonus": True},  # auto-buy only the very best; review the rest
     "learning": {"enabled": True},  # the scoring corrects its own weights a little each day
     "learned": {"weights": {}},     # parameter -> multiplier learned so far
     "droplists": {},

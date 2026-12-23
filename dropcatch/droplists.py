@@ -23,7 +23,8 @@ import httpx
 
 from .avoid import Avoid
 from .db import DB, now_iso
-from .dnscount import quick_rows
+from .dnscount import overlooked, quick_rows
+from .rivals import Use
 from .tldcount import carry, count_rows, spread
 from .names import clean
 from .lifecycle import TLD_POLICIES
@@ -44,7 +45,8 @@ DEFAULT_SOURCES = [
 ]
 DEFAULTS = {"enabled": True, "hour_utc": 4, "min_score": 50, "top": 300, "check_top": 200, "tld_top": 100, "email": True,
             "auto_register": False, "registrar": "", "watch_expiring": False, "watch_min": 75,
-            "buy_dropping": False, "buy_tlds": 1, "buy_a_day": 5}
+            "buy_dropping": False, "buy_tlds": 1, "buy_a_day": 5,
+            "after_drop": True, "after_hour": 14, "after_min": 75, "wider": 3000}
 RETRY_AFTER, MAX_TRIES = timedelta(hours=1), 6  # a day's run in which a list could not be downloaded
 KINDS = ("dropped", "expiring")
 MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
@@ -113,7 +115,7 @@ class DropListService:
 
     def __init__(self, db: DB, scores, watcher, notifier: Notifier, rdap):
         self.db, self.scores, self.watcher, self.notifier, self.rdap = db, scores, watcher, notifier, rdap
-        self.running = False
+        self.running = self.sweeping = False
         self.times = None    # set by the app: keeps the drop file to find names in later (droptimes.py)
         self.results = None  # set by the app: remembers names that weren't bought (results.py)
         self._daily_from_now_on()
@@ -140,7 +142,7 @@ class DropListService:
 
     def state(self) -> dict:
         st = self.db.setting("droplists_state") or {}
-        return {**st, "running": self.running}
+        return {**st, "running": self.running, "sweeping": self.sweeping}
 
     def auto_min(self) -> float:
         return float(self.scores.settings()["min_score"])
@@ -169,6 +171,9 @@ class DropListService:
         cfg["top"] = min(5000, max(1, cfg["top"]))
         cfg["check_top"] = min(2000, max(0, cfg["check_top"]))
         cfg["tld_top"] = min(1000, max(0, cfg["tld_top"]))
+        cfg["after_hour"] = min(23, max(13, cfg["after_hour"]))  # the .com run takes most of an hour from 12:00
+        cfg["after_min"] = min(100, max(0, cfg["after_min"]))
+        cfg["wider"] = min(20_000, max(0, cfg["wider"]))
         cfg["buy_tlds"] = min(10, max(0, cfg["buy_tlds"]))
         cfg["buy_a_day"] = min(50, max(1, cfg["buy_a_day"]))
         if cfg["auto_register"] or cfg["watch_expiring"] or cfg["buy_dropping"]:
@@ -194,9 +199,9 @@ class DropListService:
         mine = self.db.setting("droplists_buying") or {}
         room = cfg["buy_a_day"] - sum(day == first for day in mine.values())
         have = {w["domain"] for w in self.db.q("SELECT domain FROM watches")}  # never change a watch you set up yourself
-        avoid, limit, n = Avoid(self.db), self.auto_min(), 0
-        for r in sorted(rows, key=lambda r: (-r["score"], -(r.get("tlds") or 0))):
-            if r["score"] < limit or r["kind"] != "expiring" or not first or r.get("drop_day") != first or r["domain"] in have \
+        avoid, use, limit, n = Avoid(self.db), Use(self.db), self.auto_min(), 0
+        for r in sorted(rows, key=lambda r: (-use.total(r), -r["score"], -(r.get("tlds") or 0))):
+            if use.total(r) < limit or r["kind"] != "expiring" or not first or r.get("drop_day") != first or r["domain"] in have \
                     or r["status"] not in ("pending_delete", "unknown"):
                 continue
             if cfg["buy_tlds"] and (r.get("tlds") or 0) < cfg["buy_tlds"]:
@@ -259,7 +264,8 @@ class DropListService:
     def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple[str, int]]) -> dict:
         """The best `top` names of each deletion day, and as many from the lists that carry no day."""
         res = self.scores.score_bulk(list(names), keep=None if order else cfg["top"], min_score=cfg["min_score"])
-        rows, kept, days, scores = [], {}, {}, {}
+        rows, kept, days, scores, wide = [], {}, {}, {}, []
+        first = min((day for day, _ in order.values()), default=None)
         for day, _ in order.values():
             days[day] = days.get(day, 0) + 1
         for r in res["rows"]:  # best first
@@ -269,13 +275,15 @@ class DropListService:
             if day:
                 scores.setdefault(day, Counter())[r["score"]] += 1
             if kept[day] > cfg["top"]:
+                if day and day == first and len(wide) < cfg["wider"]:
+                    wide.append({**r, "kind": kind, "source": source, "status": "pending_delete", "drop_day": day, "drop_order": place})
                 continue
             row = {**r, "kind": kind, "source": source, "status": "not checked"}
             if day:  # the registry's own deletion list, so the stage is known before we ask
                 row.update(drop_day=day, drop_order=place, status="pending_delete")
             rows.append(row)
         return {"total": res["total"], "grades": res["grades"], "rows": rows, "days": dict(sorted(days.items())),
-                "scores": scores}
+                "scores": scores, "wide": wide}
 
     @staticmethod
     def _soonest(rows: list[dict]) -> list[dict]:
@@ -328,20 +336,24 @@ class DropListService:
         history.record(self.db, history.FOLLOWUP, got)
         return len(got)
 
-    async def _act(self, rows: list[dict], cfg: dict) -> tuple[int, int]:
-        """Auto-register free names at or above the minimum; watch the best expiring ones."""
-        reg = cfg["registrar"] or "dryrun"
-        bought = watched = 0
+    async def _buy_free(self, rows: list[dict], cfg: dict) -> int:
+        """Register the names that are free and reach your minimum, if you switched that on."""
+        reg, bought = cfg["registrar"] or "dryrun", 0
         if cfg["auto_register"]:
-            limit = self.auto_min()
+            limit, use = self.auto_min(), Use(self.db)
             for r in rows:
-                if r["kind"] == "dropped" and r["status"] == "available" and r["score"] >= limit:
+                if r["kind"] == "dropped" and r["status"] == "available" and use.total(r) >= limit:
                     if why := Avoid(self.db).why_not(r["domain"]):
                         r["note"] = f"not bought: {why}"
                         continue
                     res = await self.register(r["domain"], reg, min_score=limit, manual=False)
                     r["status"] = res.get("status", r["status"])
                     bought += r["status"] == "secured"
+        return bought
+
+    async def _act(self, rows: list[dict], cfg: dict) -> tuple[int, int]:
+        """Auto-register free names at or above the minimum; watch the best expiring ones."""
+        reg, bought, watched = cfg["registrar"] or "dryrun", await self._buy_free(rows, cfg), 0
         if cfg["buy_dropping"]:
             watched += self._buy_dropping(rows, cfg, reg)
         if cfg["watch_expiring"]:
@@ -387,7 +399,7 @@ class DropListService:
 
     async def run(self, imported: tuple[bytes, str, str] | None = None) -> dict:
         """Download every enabled list (or use the imported one), score, check, act, report."""
-        if self.running:
+        if self.running or self.sweeping:
             return {"ok": False, "message": "already running"}
         self.running = True
         cfg = self.config()
@@ -442,6 +454,11 @@ class DropListService:
             if cfg["tld_top"]:
                 await count_rows(self.rdap, spread(mine), cfg["tld_top"])  # the best of every drop day, not only the next
                 await quick_rows(getattr(self.rdap, "_client", None), mine)  # and a quick look at all the others
+                hidden = await overlooked(getattr(self.rdap, "_client", None), res["wide"])
+                rows += [{**r, "hidden": True} for r in hidden]
+            Use(self.db).save(rows)
+            if not imported:
+                rows += await self._still_left(before, rows)
             bought, watched = await self._act(rows, cfg)
             followed = await self.follow_up()
             if not imported:
@@ -490,11 +507,80 @@ class DropListService:
         lines += ["", "Free names can be taken by anyone at any moment: register the ones you want soon."]
         return f"Daily drops: {len(free)} good names free to register", "\n".join(lines)
 
+    # ---------------------------------------------------------------- after the drop
+    async def _still_left(self, before: dict, rows: list[dict]) -> list[dict]:
+        """Good names found free after the last few drops stay on the list for three days, if they still are."""
+        since = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
+        old = {r["domain"]: r for r in before.get("rows") or [] if r.get("left") and (r.get("dropped_on") or "") >= since
+               and r["status"] in ("available", "unknown")}
+        for r in rows:  # a second run on the same day has them in the registry's list again
+            if o := old.pop(r["domain"], None):
+                r.pop("drop_day", None)
+                r.update(kind="dropped", left=True, dropped_on=o["dropped_on"])
+        old = list(old.values())
+        await self.check(old, len(old))
+        return [r for r in old if r["status"] in ("available", "unknown")]
+
+    def due_after(self, now: datetime | None = None) -> bool:
+        """The day's .com run is over and nobody has looked at what it left."""
+        cfg, now = self.config(), now or datetime.now(timezone.utc)
+        day = now.date().isoformat()
+        st = self.db.setting("droplists_state") or {}
+        return bool(cfg["after_drop"] and cfg["enabled"] and not self.running and not self.sweeping and now.hour >= cfg["after_hour"]
+                    and st.get("after_on") != day and self.db.setting("droplists_after") != day
+                    and any(r.get("drop_day") == day for r in st.get("rows") or []))
+
+    async def after_drop(self, now: datetime | None = None) -> dict:
+        """Ask the registry about today's best names once the run is over. The free ones cost the normal price, no race."""
+        if self.running or self.sweeping:
+            return {"ok": False, "message": "already running"}
+        self.sweeping = True
+        try:
+            day = (now or datetime.now(timezone.utc)).date().isoformat()
+            cfg, use = self.config(), Use(self.db)
+            st = self.db.setting("droplists_state") or {}
+            rows = sorted((r for r in st.get("rows") or [] if r.get("drop_day") == day and r["status"] not in ("taken", "secured", "available")),
+                          key=lambda r: -use.total(r))
+            await self.check(rows, len(rows))
+            missed = [r for r in rows if r["status"] == "unknown"]
+            await self.check(missed, len(missed))
+            left = [r for r in rows if r["status"] == "available"]
+            for r in left:
+                r.update(kind="dropped", left=True, dropped_on=r.pop("drop_day"))
+            fresh, done = self.db.setting("droplists_state") or {}, {r["domain"]: r for r in rows}  # you may have clicked meanwhile
+            fresh["rows"] = [done[r["domain"]] if r["domain"] in done and r["status"] != "secured" else r for r in fresh.get("rows") or []]
+            self.db.set_setting("droplists_state", fresh)
+            bought = await self._buy_free(left, cfg)
+            st = self.db.setting("droplists_state") or {}
+            st.update(after={"day": day, "at": now_iso(), "asked": len(rows), "left": len(left), "bought": bought,
+                             "taken": sum(r["status"] == "taken" for r in rows)})
+            self.db.set_setting("droplists_state", st)
+            self.db.set_setting("droplists_after", day)
+            good = [r for r in left if r["status"] == "available" and (use.total(r) >= cfg["after_min"] or r.get("hidden"))]
+            if good:
+                await self.notifier.send("available", *self._after_text(good, use))
+            log.info("after the drop: %s names asked, %s still free", len(rows), len(left))
+            return {"ok": True, "left": len(left), "good": len(good), "bought": bought}
+        finally:
+            self.sweeping = False
+
+    @staticmethod
+    def _after_text(good: list[dict], use: Use) -> tuple[str, str]:
+        lines = [f"{use.total(r):g} {r['domain']}" + (f", also taken in {r['tlds']} other extension{'s' * (r['tlds'] != 1)}" if r.get("tlds") else "")
+                 for r in good[:25]]
+        if len(good) > 25:
+            lines.append(f"and {len(good) - 25} more under Daily drops.")
+        n = len(good)
+        return (f"{n} good {'name is' if n == 1 else 'names are'} still free after today's drop",
+                "\n".join([*lines, "", "Nobody caught them, so they cost the normal price. Open Daily drops, Left after the drop."]))
+
     async def loop(self) -> None:
         while True:
             try:
                 if self.due():
                     await self.run()
+                if self.due_after():
+                    await self.after_drop()
             except Exception:  # noqa: BLE001
                 log.exception("daily drops loop failed")
             await asyncio.sleep(60)

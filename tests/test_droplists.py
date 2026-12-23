@@ -103,7 +103,7 @@ async def test_auto_register_only_at_or_above_the_minimum(db):
     svc, _, reg = service(db, {"lawyer.com": Stage.AVAILABLE, "petcare.com": Stage.AVAILABLE})
     svc.save_config({"auto_register": True, "registrar": "a", "min_score": 0})
     scores = {r["domain"]: r["score"] for r in ScoreService(db).score_bulk(["lawyer.com", "petcare.com"], save=False)["rows"]}
-    svc.scores.save_settings(min_score=min(scores.values()) + 1)  # only the better one clears it
+    svc.scores.save_settings(min_score=min(scores.values()) + 1, count_bonus=False)  # only the better one clears it
     await svc.run()
     rows = {r["domain"]: r for r in svc.state()["rows"]}
     best = max(scores, key=scores.get)

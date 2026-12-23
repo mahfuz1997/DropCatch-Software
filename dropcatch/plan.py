@@ -17,6 +17,7 @@ from .clock import utcnow
 from .db import DB, parse_dt
 from .money import Spending
 from .registrars import REGISTRARS
+from .rivals import MANY, Rivals, Use, taken
 
 log = logging.getLogger("dropcatch.plan")
 
@@ -53,10 +54,11 @@ class Planner:
         now = utcnow()
         first = (now + timedelta(days=now.hour >= RUN_OVER)).date().isoformat()
         got: dict[str, dict] = {}
+        use = Use(self.db)
         for r in (self.db.setting("droplists_state") or {}).get("rows") or []:
             day = r.get("drop_day") or (r.get("drop") or "")[:10]
-            if r.get("status") == "pending_delete" and day >= first and (r.get("score") or 0) >= LOOK_FROM:
-                got[r["domain"]] = {"domain": r["domain"], "score": r["score"], "day": day, "place": r.get("drop_order")}
+            if r.get("status") == "pending_delete" and day >= first and use.total(r) >= LOOK_FROM:
+                got[r["domain"]] = {"domain": r["domain"], "score": r["score"], "day": day, "place": r.get("drop_order"), "tlds": r.get("tlds"), "all_list": taken(r)}
         for w in self.db.q("SELECT domain, score, estimated_drop, mode, registrar FROM watches WHERE status='pending_delete'"):
             day = (w["estimated_drop"] or "")[:10]
             r = got.get(w["domain"])
@@ -69,7 +71,11 @@ class Planner:
             if p["domain"] in got:
                 got[p["domain"]].update(place=p["place"], day=p["day"])
         day = min((r["day"] for r in got.values()), default=None)
-        rows = sorted((r for r in got.values() if r["day"] == day), key=lambda r: (-(r["score"] or 0), r["domain"]))
+        for r in got.values():
+            if r.get("all_list") is None and (t := use.taken(r["domain"])) is not None:
+                r["all_list"], r["tlds"] = t, len(t)
+            r["total"] = use.total(r)
+        rows = sorted((r for r in got.values() if r["day"] == day), key=lambda r: (-r["total"], r["domain"]))
         return day, rows[:SHOW]
 
     def _advise(self, r: dict, minimum: float, record: dict, rates: dict) -> tuple[str, str]:
@@ -79,18 +85,21 @@ class Planner:
             return "skip", "a registered trademark: a complaint could take it away"
         if held := self.avoid.why_not(r["domain"]):
             return "skip", held
-        if (r["score"] or 0) < minimum and r.get("watched") != "auto":
+        if r["total"] < minimum and r.get("watched") != "auto":
             return "skip", f"under your minimum of {minimum:g}"
         tld = r["domain"].partition(".")[2]
         took, seen = rates.get(history.segment(r["domain"]), (0, 0))
-        if seen >= 30:
+        if (p := r.get("rivals")) is not None:
+            wanted, how = p >= MANY, f"about {p:.0%} of names like it are taken by others at the drop"
+        elif seen >= 30:
             wanted, how = took / seen >= WANTED, f"{took / seen:.0%} of names like this were registered soon after they dropped"
         else:
             wanted, how = tld == "com" and (r["score"] or 0) >= 90, "a .com scoring this high is wanted by others too"
         won, tried = record.get(tld, (0, 0))
         mine = f"you caught {won} of the {tried} .{tld} names you raced for" if tried >= TRIED else ""
         if not wanted:
-            return "race", mine or "few others are likely to want it, so your own accounts have a fair chance"
+            return "race", mine or (f"only {how}, so your own accounts have a fair chance" if r.get("rivals") is not None else
+                                    "few others are likely to want it, so your own accounts have a fair chance")
         if mine and won / tried < 0.03:
             return "backorder", f"{mine}, and {how}"
         return "both", f"{how}. Whoever is first gets it, so only one of the two is charged" + (f"; {mine}" if mine else "")
@@ -99,12 +108,14 @@ class Planner:
         day, rows = self.names()
         minimum = float(self.scores.settings().get("min_score") or 95)
         record, rates = self.record(), history.catch_rates(self.db) if rows else {}
+        rivals = Rivals(self.db)
         orders = {r["domain"] for r in self.db.q("SELECT domain FROM backorders WHERE status IN ('placed', 'caught')")}
         pace = self.times.pace()[0] if self.times else 0.0244
         for r in rows:
             tld = r["domain"].partition(".")[2]
             r["at"] = (datetime.fromisoformat(r["day"]).replace(hour=12, tzinfo=timezone.utc)
                        + timedelta(seconds=r["place"] * pace)).isoformat() if r["place"] and tld in ("com", "net") else None
+            r["rivals"] = rivals.chance(r["domain"], r["score"], r.get("tlds"))
             r["do"], r["why"] = self._advise(r, minimum, record, rates)
             r["ordered"] = r["domain"] in orders
             r["racing"] = r.get("watched") == "auto"

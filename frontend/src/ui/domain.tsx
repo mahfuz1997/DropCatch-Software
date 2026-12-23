@@ -81,8 +81,8 @@ export function ScoreBadge({ score, domain, row }: { score?: number | null; doma
   return (
     <span className="inline-flex items-center gap-1.5">
       {domain ? <button type="button" title="Why this score?" onClick={(e) => openScore(domain, e.currentTarget)} className="-mx-2 rounded-full px-2 transition-[background,transform] hover:bg-hover active:scale-95">{badge}</button> : badge}
-      {!!bonus && <Tip text={`Bonus, not part of the score: also taken in .${row.tld_list.join(", .")}. .com/.ai/.io +3, .net/.org/.app +2, .co +1.5, others +0.5, and +2 when 3 or more of .ai/.io/.net/.org/.app are taken.`}>
-        <span className="num text-xs font-medium text-ok">+{bonus % 1 ? bonus.toFixed(1) : bonus}</span></Tip>}
+      {!!bonus && <Tip text={`Bonus beside the score: also taken in .${(row.all_list ?? row.tld_list).join(", .")}. .com, .ai and .io give 6, .net, .org, .app and .co 5, seven more 4 each, 12 at most.`}>
+        <span className="num text-xs font-medium text-ok">+{bonus}</span></Tip>}
     </span>
   );
 }
@@ -114,3 +114,8 @@ export function Why({ r }: { r: any }) {
   const v = String(r.verdict ?? ""), up = v.match(/best: ([^;)]+)/)?.[1], down = v.match(/held back by: ([^;)]+)/)?.[1];
   return <span title={v}>{r.note && <span className="text-accent-text">{r.note}. </span>}{up || down ? <>{up}{down && <span className="text-warn">{up && ", "}but {down}</span>}</> : v}</span>;
 }
+
+/** How likely someone else takes the name at the drop. */
+export const Rivals = ({ p }: { p?: number | null }) => p === null || p === undefined ? <span className="text-ink-3">–</span>
+  : <span className={cn("num font-medium", p >= 0.45 ? "text-warn" : p >= 0.25 ? "text-ink" : "text-ok")}>{Math.round(p * 100)}%</span>;
+export const RIVALS_TIP = "Chance that someone else takes it the moment it drops. Learned from names that dropped on 22 December 2026, and from your own lists every day after";

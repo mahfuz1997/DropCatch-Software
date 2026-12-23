@@ -99,6 +99,7 @@ function DataTab({ cfg }: { cfg: any }) {
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <Section title="Auto-buy limit">
         <SwitchRow title="Only register good names" checked={cfg.gate} onChange={async (gate) => { await api("/api/score/settings", { method: "PUT", body: { gate } }); await again(); }}>Automatic registration skips names under the minimum. Each watch can set its own.</SwitchRow>
+        <SwitchRow title="Count the bonus for other extensions" checked={cfg.count_bonus !== false} onChange={async (count_bonus) => { await api("/api/score/settings", { method: "PUT", body: { count_bonus } }); await again(); await refresh("/api/score/minimum"); }}>Up to 12 points when others already use the name in another extension. The score itself stays the same.</SwitchRow>
         <div className="mt-5 flex items-end gap-2"><Field label="Minimum score to buy without you" className="flex-1"><Input type="number" min={0} max={100} value={min} onChange={(e) => setMin(e.target.value === "" ? "" : +e.target.value)} /></Field><Button disabled={min === "" || min === cfg.min_score} onClick={async () => { await api("/api/score/settings", { method: "PUT", body: { min_score: min } }); await again(); toast.success(`Auto-buy minimum is now ${min}`); }}>Save</Button></div>
         <MinimumGuide className="mt-5" value={min} onPick={setMin} />
       </Section>

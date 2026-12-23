@@ -55,7 +55,7 @@ class Results:
         now, n = utcnow(), 0
         for r in rows:
             b = band_of(r.get("score"))
-            if took[b] >= (TOP_BAND if BANDS[b][0] >= 80 else PER_BAND) or r["domain"] in have or r.get("status") not in ("available", "pending_delete"):
+            if r.get("left") or took[b] >= (TOP_BAND if BANDS[b][0] >= 80 else PER_BAND) or r["domain"] in have or r.get("status") not in ("available", "pending_delete"):
                 continue
             took[b] += 1
             start = max(now, parse_dt(r["drop_day"])) if r.get("drop_day") else now
