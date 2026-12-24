@@ -43,6 +43,8 @@ export default function Results() {
     { id: "when", head: "When", w: "104px", first: -1, sort: (r) => r.added_at, cell: (r) => <span className="num text-ink-2">{ago(r.added_at)}</span> },
   ];
   const [band, setBand] = useState<number | null>(null), use: any[] = data?.use ?? [], followed: any[] = data?.followed ?? [], top = (data?.bands ?? []).filter((b: any) => band !== null && b.from > band).reduce((m: number, b: any) => Math.min(m, b.from), 101);
+  const [cause, setCause] = useState(""), test: Record<string, (r: any) => boolean> = { taken: (r) => r.result === "taken", late: (r) => r.gap !== null && r.gap > 0, in_time: (r) => r.gap !== null && r.gap <= 0 };
+  const tile = (k: string) => ({ value: lost.filter(test[k]).length, on: cause === k, onClick: () => { setCause(cause === k ? "" : k); if (cause !== k) document.getElementById("lost")?.scrollIntoView({ behavior: "smooth", block: "center" }); } });
   const shownF = band === null ? followed : followed.filter((r) => r.score >= band && r.score < top);
   const fc: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{!!r.for_sale && <Tag tone="info">For sale</Tag>}</DomainName> },
@@ -56,7 +58,7 @@ export default function Results() {
   return (
     <>
       <PageHead title="Results" sub="Which registrars catch names, how close you were on the ones you lost, and whether your minimum score is right."><Select plain prefix="Registrars over" value={f.days} onChange={(days) => set({ days })} options={[["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "a year"]]} /></PageHead>
-      <Stats loading={!data} items={[{ label: "Caught", value: caught, tone: "ok" }, { label: "Lost", value: lost.filter((r) => r.result === "taken").length }, { label: "Asked too late", value: data?.late ?? 0, tone: "bad", tip: "Someone had the name before your first request" }, { label: "Asked in time, lost", value: data?.in_time ?? 0, tone: "warn", tip: "Your requests were already running; another registrar was faster" }]} />
+      <Stats loading={!data} items={[{ label: "Caught", value: caught, tone: "ok", to: "/portfolio" }, { label: "Lost", ...tile("taken") }, { label: "Asked too late", ...tile("late"), tone: "bad", tip: "Someone had the name before your first request" }, { label: "Asked in time, lost", ...tile("in_time"), tone: "warn", tip: "Your requests were already running; another registrar was faster" }]} />
       <Section title="Would your minimum have worked?" sub="DropCatch looks up names it listed and didn't buy the day after they drop, and again three weeks later: did others want them?">
         <div className="grid items-start gap-x-12 gap-y-6 lg:grid-cols-[1.25fr_1fr]">
           <div role="table" aria-label="What became of the names at each score">
@@ -84,7 +86,7 @@ export default function Results() {
       {data?.drop_times && <Section title="Drop times" sub=".com and .net names are deleted one after another from 12:00 UTC, in a published order.">
         <p className="max-w-[80ch] text-ink-2">{data.drop_times.runs ? <>Measured on {data.drop_times.runs === 1 ? "one run" : `the last ${data.drop_times.runs} runs`}: one name every <b className="num font-semibold text-ink">{data.drop_times.pace_ms} ms</b>. Each window for a .com or .net name aims at the moment its turn comes.</> : <>DropCatch hasn't measured a run itself yet, so it uses <b className="num font-semibold text-ink">{data.drop_times.pace_ms} ms</b> a name. It learns the real pace after 14:00 UTC each day it is running.</>}</p>
         {data.accuracy?.names > 0 && <p className="mt-2 max-w-[80ch] text-ink-2">On {data.accuracy.names} {data.accuracy.names === 1 ? "name" : "names"} you raced for, the expected time was {data.accuracy.names > 1 && "typically "}off by <b className="num font-semibold text-ink">{secs(data.accuracy.median)}</b>{data.accuracy.names > 1 && <>, at worst by {secs(data.accuracy.worst)}</>}.</p>}</Section>}
-      <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Names you didn't get</h2>{data?.causes?.text && <p className="-mt-1 px-6 pb-4 text-ink-2">{data.causes.text}</p>}<DataTable loading={!data} id="results-lost" className="flex-1" cols={lc} rows={lost} rowKey={(r) => r.domain} empty={<Empty icon={Trophy} title="Nothing lost">Names you raced for and didn't get are looked up here an hour later.</Empty>} /></Panel>
+      <Panel id="lost" className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden"><h2 className="flex items-center justify-between px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Names you didn't get{cause && <Button size="sm" variant="ghost" onClick={() => setCause("")}>Show all</Button>}</h2>{data?.causes?.text && <p className="-mt-1 px-6 pb-4 text-ink-2">{data.causes.text}</p>}<DataTable loading={!data} id="results-lost" className="flex-1" cols={lc} rows={cause ? lost.filter(test[cause]) : lost} rowKey={(r) => r.domain} empty={<Empty icon={Trophy} title="Nothing lost">Names you raced for and didn't get are looked up here an hour later.</Empty>} /></Panel>
       <LossSheet domain={loss} onClose={() => setLoss(null)} />
     </>
   );

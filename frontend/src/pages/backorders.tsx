@@ -4,10 +4,10 @@ import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { ago, copyText, dropDay, dtm } from "@/lib/util";
+import { inSt, ago, copyText, dropDay, dtm } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, Popover, SearchBox, Select, Sheet, Stats, Tabs, Textarea, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status } from "@/ui/domain";
-import { Found, NumFilter, PriceFilters, useNames } from "@/ui/list";
+import { ClearFilters, Found, NumFilter, PriceFilters, useNames } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 
@@ -37,7 +37,7 @@ export function Order({ name, services, api: ready, variant = "primary" }: { nam
   );
 }
 export default function Backorders() {
-  const [f, set] = useFilters("backorders", { tab: "pick", q: "", min: 75, ...ANY_ESTIMATE }), { data } = useData(`/api/backorders?min_score=${f.min}`, 20_000), services: Service[] = data?.services ?? [], sel = useSelection();
+  const [f, set, filters] = useFilters("backorders", { tab: "pick", q: "", min: 75, st: "", ...ANY_ESTIMATE }, ["tab"]), { data } = useData(`/api/backorders?min_score=${f.min}`, 20_000), services: Service[] = data?.services ?? [], sel = useSelection();
   const [adding, setAdding] = useState(false), [won, setWon] = useState<any>(null), rows: any[] = data?.rows ?? [], picks: any[] = data?.candidates ?? [];
   const name = (k: string) => services.find((s) => s.key === k)?.label ?? k, c = (...k: string[]) => rows.filter((r) => k.includes(r.status)).length;
   const mark = async (r: any, status: string) => { await api(`/api/backorders/${r.id}`, { method: "PATCH", body: { status } }); await again(); };
@@ -57,15 +57,15 @@ export default function Backorders() {
       {r.status === "placed" && <><Tip text="Ask the registry now"><span><Button size="icon" variant="ghost" aria-label={`Check ${r.domain}`} onClick={async () => { const x = await api(`/api/backorders/${r.id}/check`, { method: "POST" }); await again(); if (!x.status) toast(`${r.domain} hasn't changed hands yet`); }}><RefreshCw className="size-3.5" /></Button></span></Tip>
         <Button size="sm" variant="ghost" onClick={async () => { const api_ = r.via === "api"; if (!(await confirm({ title: `Cancel the backorder for ${r.domain}?`, body: api_ ? "It is cancelled at Dynadot." : `This only changes your list. Cancel it at ${name(r.service)} too.`, action: "Cancel backorder", danger: true }))) return; const x = await api(`/api/backorders/${r.id}/cancel`, { method: "POST" }); if (!x.ok) toast.error("Dynadot didn't cancel it", { description: x.message }); await again(); }}>Cancel</Button></>}
       {!["placed", "caught"].includes(r.status) && <Tip text="Remove from this list"><span><Button size="icon" variant="ghost" aria-label={`Remove ${r.domain}`} onClick={async () => { await api(`/api/backorders/${r.id}`, { method: "DELETE" }); await again(); }}><Trash2 className="size-3.5" /></Button></span></Tip>}</span> }];
-  const pick = f.tab === "pick", [priced, waiting] = usePriced(pick ? f : ANY_ESTIMATE, picks), shown = (pick ? picks : rows).filter((r) => priced(r) && (!f.q || r.domain.includes(f.q)));
+  const pick = f.tab === "pick", [priced, waiting] = usePriced(pick ? f : ANY_ESTIMATE, picks), shown = (pick ? picks : rows).filter((r) => priced(r) && (pick || inSt(f.st, r.status)) && (!f.q || r.domain.includes(f.q)));
   return (
     <>
       <PageHead title="Backorders" sub="For names many people want, a drop-catching service has the best chance. Order them there and keep track here.">
         {data?.api && <Button onClick={async () => { const x = await api("/api/backorders/sync", { method: "POST" }); await again(); toast.success(x.added ? `${x.added} added from Dynadot` : "Nothing new at Dynadot"); }}><RefreshCw className="size-4" />Read from Dynadot</Button>}
         <Button onClick={() => setAdding(true)}>Add an order</Button></PageHead>
-      <Stats loading={!data} items={[{ label: "Worth ordering", value: picks.length }, { label: "Waiting for the drop", value: c("placed") }, { label: "Caught by a service", value: c("caught"), tone: "warn", tip: "See at the service whether it's yours or goes to an auction" }, { label: "Won", value: c("won"), tone: "ok" }, { label: "Lost", value: c("lost"), tone: "bad" }]} />
+      <Stats loading={!data} items={[{ label: "Worth ordering", value: picks.length, ...filters.tile({ tab: "pick", min: f.min }, sel.clear) }, { label: "Waiting for the drop", value: c("placed"), ...filters.tile({ tab: "mine", st: "placed", min: f.min }, sel.clear) }, { label: "Caught by a service", value: c("caught"), tone: "warn", tip: "See at the service whether it's yours or goes to an auction", ...filters.tile({ tab: "mine", st: "caught", min: f.min }, sel.clear) }, { label: "Won", value: c("won"), tone: "ok", ...filters.tile({ tab: "mine", st: "won", min: f.min }, sel.clear) }, { label: "Lost", value: c("lost"), tone: "bad", ...filters.tile({ tab: "mine", st: "lost", min: f.min }, sel.clear) }]} />
       <Panel className="flex h-0 min-h-[29rem] grow basis-0 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.tab} onChange={(tab) => { sel.clear(); set({ tab }); }} options={[["pick", "Worth ordering", picks.length], ["mine", "Your backorders", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} />{pick && <><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><PriceFilters f={f} set={set} /></>}</div>
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.tab} onChange={(tab) => { sel.clear(); set({ tab }); }} options={[["pick", "Worth ordering", picks.length], ["mine", "Your backorders", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} />{pick && <><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><PriceFilters f={f} set={set} /></>}<ClearFilters of={filters} then={sel.clear} /></div>
         {pick ? <DataTable key="p" loading={!data || waiting} id="bo-pick" className="flex-1" cols={pickCols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Hourglass} title="No names about to drop">Names that score {f.min} or more and are about to be deleted appear here after Daily drops has run.</Empty>} />
           : <DataTable key="m" loading={!data} id="bo-mine" className="flex-1" cols={rowCols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={Hourglass} title="No backorders yet">Order a name from the first tab, or add one you already placed.</Empty>} />}
       </Panel>

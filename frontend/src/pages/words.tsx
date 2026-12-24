@@ -6,22 +6,23 @@ import { useFilters } from "@/lib/store";
 import { csvOf, DROPPING, int, uniq } from "@/lib/util";
 import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick, type Opt } from "@/ui/controls";
 import { DomainName, Ends, ScoreBadge, Status, TldCount, ValueBadge, rank } from "@/ui/domain";
-import { ConfigButton, CsvButton, ListPanel, NumFilter, PriceFilters, useAccount } from "@/ui/list";
+import { ClearFilters, ConfigButton, CsvButton, ListPanel, NumFilter, PriceFilters, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 import { DateFilter, EndedTick, useDates, useLive } from "@/ui/dates";
 import { watchDrops } from "./drops";
-import { FIND_STATUS, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
+import { FIND_STATUS, paidUpTo, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
 
 export default function Words() {
   const { data } = useData("/api/words?rows=true", (d) => (d && (d.state.find.running || d.state.paste?.running) ? 2500 : 60_000));
-  const [f, set] = useFilters("words", { view: "find", st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", infl: false, all: false, pst: "", pq: "", day: "", pday: "", ...ANY_ESTIMATE, ended: false });
+  const [f, set, filters] = useFilters("words", { view: "find", st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", infl: false, all: false, pst: "", pq: "", day: "", pday: "", maxp: 0, ...ANY_ESTIMATE, ended: false }, ["view", "pst", "pq", "pday", "all"]);
   const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()(""), langs = data?.langs ?? {};
   const find = data?.state.find ?? {}, paste = data?.state.paste ?? {}, saved = useMemo(() => find.rows ?? [], [data]), prow: any[] = useMemo(() => paste.rows ?? [], [data]), [rows, over] = useLive<any>(saved, f.ended), base = rows.filter((x) => f.infl || !x.inflected);
   const ok = (x: any) => (f.infl || !x.inflected) && (!f.lang || x.lang === f.lang) && (!f.wk || x.wkind === f.wk);
+  const form = { infl: f.infl, ended: f.ended }; // the tiles count with or without these, as ticked
   const at = (r: any) => r.drop || r.ends, dates = useDates(f.day, rows, at), pdates = useDates(f.pday, prow, at);
   const [priced, waiting] = usePriced(f, rows), [ppriced, pwaiting] = usePriced(f, prow);
-  const shown = useMemo(() => rows.filter((x) => dates.test(x) && priced(x) && ok(x) && x.score >= f.min && (x.wv ?? 0) >= f.minwv && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [rows, f, dates, priced]); // eslint-disable-line
+  const shown = useMemo(() => rows.filter((x) => dates.test(x) && priced(x) && paidUpTo(x, f.maxp) && ok(x) && x.score >= f.min && (x.wv ?? 0) >= f.minwv && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [rows, f, dates, priced]); // eslint-disable-line
   const pshown = useMemo(() => prow.filter((x) => pdates.test(x) && ppriced(x) && (x.word ? ok(x) : f.all) && (!f.pst || x.status === f.pst) && (!f.pq || x.domain.includes(f.pq))), [prow, f, pdates, ppriced]); // eslint-disable-line
   const cols0: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
@@ -47,7 +48,7 @@ export default function Words() {
       </PageHead>
       <div><Tabs className="inline-flex" value={f.view} onChange={(view) => { set({ view }); sel.clear(); }} options={[["find", "Found today", base.length], ["paste", "Paste a list"]]} /></div>
       {f.view !== "paste" && <>
-        <Stats loading={!data} items={[{ label: "Found in today's lists", value: base.length }, { label: "One word", value: base.filter((x) => x.wkind === "one word").length }, { label: "Two words", value: base.filter((x) => x.wkind === "two words").length }, { label: "Free now", value: base.filter((x) => x.status === "available").length, tone: "ok" }, { label: "Dropping soon", value: base.filter((x) => DROPPING.includes(x.status)).length }]} />
+        <Stats loading={!data} items={[{ label: "Found in today's lists", value: base.length, ...filters.tile(form, sel.clear) }, { label: "One word", value: base.filter((x) => x.wkind === "one word").length, ...filters.tile({ ...form, wk: "one word" }, sel.clear) }, { label: "Two words", value: base.filter((x) => x.wkind === "two words").length, ...filters.tile({ ...form, wk: "two words" }, sel.clear) }, { label: "Free now", value: base.filter((x) => x.status === "available").length, tone: "ok", ...filters.tile({ ...form, st: "available" }, sel.clear) }, { label: "Dropping soon", value: base.filter((x) => DROPPING.includes(x.status)).length, ...filters.tile({ ...form, st: "dropping" }, sel.clear) }]} />
         <ListPanel selection={sel} actions={actions} status={data && scanLine(find, "dictionary words")} toolbar={<>
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
           <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={FIND_STATUS} />
@@ -55,9 +56,11 @@ export default function Words() {
           <NumFilter label="Word value from" value={f.minwv} onChange={(minwv) => set({ minwv })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
           <PriceFilters f={f} set={set} />
           {common(rows)}
+          <NumFilter label="Price up to $" value={f.maxp} onChange={(maxp) => set({ maxp })} max={1e6} placeholder="any" />
           <EndedTick n={over} on={f.ended} set={(ended) => set({ ended })} />
+          <ClearFilters of={filters} then={sel.clear} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span><CsvButton onClick={() => csvOf("dictionary-word-names.csv", ["domain", "wv", "score", "word", "lang", "wkind", "inflected", "kind", "source", "price", "status", "drop", "ends", "link"], sorted)} /></div></>}>
-          <DataTable loading={!data || waiting} id="words" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="words" running={find.running} /> : <Button onClick={() => set({ st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", day: "", ...ANY_ESTIMATE })}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for dictionary words."}</Empty>} />
+          <DataTable loading={!data || waiting} id="words" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title={rows.length ? "No names match" : "No names yet"} action={!rows.length ? <ScanButton kind="words" running={find.running} /> : <Button onClick={filters.clear ?? undefined}>Clear filters</Button>}>{rows.length ? "Loosen the filters to see more." : "Scan today's drop lists, closeouts and auctions for dictionary words."}</Empty>} />
         </ListPanel></>}
       {f.view === "paste" && data && <>
         <PasteBox key={paste.finished ?? "new"} kind="words" p={paste} found="dictionary words" checkTop={data.config.check_top} placeholder={"harbor.com\nbluefox.com\ncasabonita.com"} hint="One name a line, or the first column of a CSV. A name without an extension is read as .com." />

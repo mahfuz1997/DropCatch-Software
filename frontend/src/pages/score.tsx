@@ -5,24 +5,34 @@ import { Link, useLocation } from "wouter";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters, usePrefs, useUi } from "@/lib/store";
-import { fileB64, gradeOf, int, saveCsv, tldOf, uniq } from "@/lib/util";
+import { cash, cn, fileB64, gradeOf, int, num, saveCsv, tldOf, uniq } from "@/lib/util";
 import { Button, confirm, Empty, Field, FileButton, Input, SearchBox, Section, Select, Stats, SwitchRow, Tabs, Textarea, Tick, useEnter, type Opt } from "@/ui/controls";
 import { DomainName, Ends, ScoreBadge, TldCount, Why, rank } from "@/ui/domain";
-import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useDraft } from "@/ui/list";
+import { AccountSelect, ClearFilters, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useDraft } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
-import { EndedTick, useLive } from "@/ui/dates";
+import { DateFilter, EndedTick, NextPrice, useDates, useDays, useLive } from "@/ui/dates";
+import { useWhole } from "@/ui/whole";
 import { MinimumGuide } from "@/ui/minimum";
 import { RACE } from "./race";
 
 const wordsOf = (r: any): string[] => (Array.isArray(r.words) ? r.words : String(r.words || "").split(" ").filter(Boolean));
+/** GoDaddy's word for the kind of sale -> ours. */
+const SALE: Record<string, [string, string]> = { Bid: ["auction", "Auction"], BuyNow: ["closeout", "Closeout"], Closeout: ["closeout", "Closeout"], Offer: ["offer", "Offer"] };
+const shopOf = (r: any) => (SALE[r.auction]?.[0] === "closeout" ? "godaddy" as const : null);
+const TILES: [string, { min?: number; max?: number }, ("ok" | "info" | "warn")?][] = [["Scored", {}], ["A+ and A", { min: 75 }, "ok"], ["B", { min: 62, max: 74 }, "info"], ["C", { min: 50, max: 61 }, "warn"], ["D and F", { max: 49 }]];
 export default function ScorePage() {
   const { data: cfg } = useData("/api/score/settings"), { scored, set: ui } = useUi(), [, go] = useLocation(), sel = useSelection();
-  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "", ...ANY_ESTIMATE, ended: false }), [text, setText] = useState(""), found = useNames(text);
-  const [rows, over] = useLive<any>(scored.rows, f.ended), [priced, waiting] = usePriced(f, rows), grades = useMemo(() => scored.grades ?? rows.reduce<Record<string, number>>((o, r) => { const g = r.grade || gradeOf(r.score); o[g] = (o[g] || 0) + 1; return o; }, {}), [scored]); // eslint-disable-line
-  const show = (r: any) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null } }); sel.clear(); };
-  const shown = useMemo(() => rows.filter((r) => priced(r) && r.score >= f.min && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [rows, f, priced]); // eslint-disable-line
-  const auction = rows.some((r) => r.bids !== undefined), tlds = rows.some((r) => r.tlds !== undefined && r.tlds !== null), names = () => [...sel.sel];
+  const [f, set, filters] = useFilters("score", { view: "score", min: 0, max: 0, type: "", tld: "", q: "", maxp: 0, sale: "", mintld: 0, day: "", ...ANY_ESTIMATE, ended: false }, ["view"]), [text, setText] = useState(""), found = useNames(text);
+  // every name of a long list, or the rows at hand when they are all there is
+  const all = useWhole(scored.whole ?? null, "score", f, TILES.map(([, x]) => x)), whole = all.ready, deep = scored.deep;
+  const [best, bestOver] = useLive<any>(scored.rows, f.ended, shopOf), [pages] = useLive<any>(all.rows, f.ended, shopOf), rows = useMemo(() => (deep && whole ? pages.map((r) => (deep[r.domain] ? { ...r, ...deep[r.domain] } : r)) : whole ? pages : best), [whole, pages, best, deep]);
+  const [priced, waiting] = usePriced(whole ? ANY_ESTIMATE : f, best), at = (r: any) => r.ends, bestDates = useDates(f.day, best, at), allDates = useDays(f.day, all.days, at), dates = whole ? allDates : bestDates;
+  const show = (r: any, list?: string) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null, whole: list ?? r.whole ?? null } }); sel.clear(); };
+  const fits = (r: any, x: Partial<typeof f>) => r.score >= (x.min ?? 0) && (!x.max || r.score <= x.max);
+  const own = useMemo(() => best.filter((r) => dates.test(r) && priced(r) && fits(r, f) && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q)) && (!f.maxp || (num(r.price) ?? Infinity) <= f.maxp) && (!f.sale || SALE[r.auction]?.[0] === f.sale) && (!f.mintld || (r.tlds ?? -1) >= f.mintld)), [best, f, priced, dates]); // eslint-disable-line
+  const shown = whole ? rows : own, over = whole ? all.over : bestOver, some = whole ? all.total : best.length;
+  const auction = rows.some((r) => r.auction !== undefined), tlds = rows.some((r) => r.tlds !== undefined && r.tlds !== null), names = () => [...sel.sel], shop = scored.whole === "godaddy_auctions" || best.some((r) => r.auction !== undefined);
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(230px,1.8fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
@@ -30,13 +40,14 @@ export default function ScorePage() {
     { id: "type", head: "Type", w: "146px", sort: (r) => r.type, cell: (r) => r.type },
     { id: "words", head: "Words", w: "minmax(130px,1fr)", sort: (r) => wordsOf(r).length, cell: (r) => <span className="text-ink-2">{wordsOf(r).join(" + ")}</span> },
     ...(tlds ? [{ id: "tlds", head: "TLDs", w: "76px", first: -1 as const, sort: (r: any) => r.tlds ?? null, cell: (r: any) => <TldCount r={r} /> }] : []),
-    ...(auction ? [{ id: "price", head: "Price", w: "92px", sort: (r: any) => (r.price ? parseFloat(String(r.price).replace(/[^0-9.]/g, "")) : null), cell: (r: any) => <span className="num" title={r.auction}>{r.price}</span> },
+    ...(auction ? [{ id: "price", head: "Price", w: "138px", sort: (r: any) => (r.price ? parseFloat(String(r.price).replace(/[^0-9.]/g, "")) : null), cell: (r: any) => <span className="num font-medium">{cash(r.price)}<NextPrice next={r.next} /></span> },
+      { id: "sale", head: "Sale", tip: "An auction goes to the highest bid. A closeout is sold at once, at a price that drops each day", w: "104px", sort: (r: any) => SALE[r.auction]?.[1] ?? null, cell: (r: any) => <span className={cn("rounded-full px-2.5 py-1 text-[0.8125rem] font-medium", SALE[r.auction]?.[0] === "closeout" ? "bg-ok/14 text-ok" : "bg-accent/14 text-accent-text")}>{SALE[r.auction]?.[1] ?? r.auction}</span> },
       { id: "bids", head: "Bids", w: "70px", first: -1 as const, sort: (r: any) => r.bids ?? null, cell: (r: any) => <span className="num">{r.bids ?? 0}</span> },
-      { id: "value", head: "GoDaddy value", w: "120px", cell: (r: any) => <span className="num text-ink-2">{r.value}</span> },
+      { id: "value", head: "GoDaddy value", w: "122px", first: -1 as const, sort: (r: any) => num(r.value), cell: (r: any) => <span className="num text-ink-2">{r.value}</span> },
       { id: "ends", head: "Ends (UTC)", w: "176px", sort: (r: any) => r.ends || null, cell: (r: any) => <Ends at={r.ends} /> }] : []),
     { id: "verdict", head: "Why", w: "minmax(200px,1.8fr)", dim: true, cell: (r) => <Why r={r} /> },
   ];
-  const sorted = useSorted("score", cols, shown);
+  const sorted = useSorted("score", cols, shown, whole);
   const enter = useEnter(!found.busy, !!found.total);
   const score = async (body: object) => { show(await api("/api/score", { method: "POST", body: { ...body, limit: 5000 } })); };
   return (
@@ -49,27 +60,32 @@ export default function ScorePage() {
           <Button ref={enter.button} variant="primary" disabled={!found.total || found.busy} onClick={() => score({ text })}>Score names</Button>
           <FileButton accept=".txt,.csv,.json,.zip,.tsv,text/plain" onFiles={async ([x]) => { const id = toast.loading(`Scoring ${x.name}. A million names takes about a minute.`); try { await score({ b64: await fileB64(x), filename: x.name }); } finally { toast.dismiss(id); } }}><Upload className="size-4" />Open a file</FileButton>
           <span className="flex-1" />
-          <Button variant="ghost" onClick={async () => { const r = await api<any[]>("/api/score/history?limit=5000"); show({ rows: r, total: r.length }); set({ min: 0 }); }}>Show saved scores</Button>
+          <Button variant="ghost" onClick={async () => { const r = await api<any[]>("/api/score/history?limit=5000"); show({ rows: r, total: r.length }); filters.clear?.(); }}>Show saved scores</Button>
           <Button variant="ghost" onClick={async () => { if (await confirm({ title: "Delete all saved scores?", action: "Delete scores", danger: true })) { await api("/api/score/history", { method: "DELETE" }); show({ rows: [] }); toast.success("Saved scores deleted"); } }}><Trash2 className="size-4" />Clear saved</Button>
         </div></Section>}
-      {f.view === "feed" && <Feed onShow={async () => { const r = await api("/api/feed?rows=true"); show(r.state); set({ min: 0 }); }} />}
+      {f.view === "feed" && <Feed onShow={async () => { const r = await api("/api/feed?rows=true"); show(r.state, "godaddy_auctions"); filters.clear?.(); }} />}
       {f.view === "data" ? cfg && <DataTab cfg={cfg} /> : <>
-        {rows.length > 0 && <Stats items={[{ label: "Scored", value: scored.total }, { label: "A+ and A", value: (grades["A+"] || 0) + (grades.A || 0), tone: "ok" }, { label: "B", value: grades.B || 0, tone: "info" }, { label: "C", value: grades.C || 0, tone: "warn" }, { label: "D and F", value: (grades.D || 0) + (grades.F || 0) }]} />}
+        {(some > 0 || all.here) && <Stats loading={all.loading && !all.here} loud="A+ and A" items={TILES.map(([label, x, tone], i) => ({ label, tone, value: all.here ? all.tiles[i] ?? 0 : best.filter((r) => fits(r, x)).length, ...filters.tile(x, sel.clear) }))} />}
         <ListPanel selection={sel} actions={<>
           <Button size="sm" variant="primary" onClick={() => { ui({ watchNames: names().join("\n") }); go("/watch"); }}>Watch</Button>
           <Button size="sm" onClick={() => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, race: { ...RACE, ...p.filters.race, domains: names().join("\n") } } }); go("/race"); }}>Race</Button>
           <Button size="sm" title="Free registry lookups: age, registrar, nameservers and which other extensions are taken (first 50 names)" onClick={async () => {
             const out = await api<any[]>("/api/score/deep", { method: "POST", body: { domains: names().slice(0, 50) } }), by = Object.fromEntries(out.map((r) => [r.domain, r]));
-            ui({ scored: { ...scored, rows: scored.rows.map((r) => (by[r.domain] ? { ...r, ...by[r.domain] } : r)).sort((a, b) => b.score - a.score) } }); toast.success(`Deep-checked ${out.length} ${out.length === 1 ? "name" : "names"}`);
+            ui({ scored: { ...scored, deep: { ...scored.deep, ...by }, rows: scored.rows.map((r) => (by[r.domain] ? { ...r, ...by[r.domain] } : r)).sort((a, b) => b.score - a.score) } }); toast.success(`Deep-checked ${out.length} ${out.length === 1 ? "name" : "names"}`);
           }}>Deep check</Button></>}
+          status={scored.whole && !all.loading && !whole ? <p className="text-ink-2">{all.here ? "The prices of the whole list are still being worked out. Until then this shows the best names." : `Only the best ${int(best.length)} of ${int(scored.total)} names are here. Run the list again to see every name.`}</p> : undefined}
           toolbar={<>
-            <SearchBox value={f.q} onChange={(q) => set({ q })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><PriceFilters f={f} set={set} />
-            <Select size="sm" prefix="Type" value={f.type} onChange={(type) => set({ type })} options={[["", "All"], ...uniq(rows.map((r) => r.type)).map((t) => [t, t] as Opt)]} />
-            <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as Opt)]} />
-            <EndedTick n={over} on={f.ended} set={(ended) => set({ ended })} />
-            <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown{scored.total > scored.rows.length ? `, best ${int(scored.rows.length)} listed` : ""}</span>
-              <CsvButton onClick={() => saveCsv("scored-domains.csv", ["domain", "score", "grade", "type", "words", "verdict", "auction", "price", "bids", "ends", "value", "link"], sorted.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, wordsOf(r).join(" "), r.verdict, r.auction, r.price, r.bids, r.ends, r.value, r.link]))} /></div></>}>
-          <DataTable loading={waiting} id="score" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Gauge} title={rows.length ? "No names at this score" : "No names scored yet"} action={rows.length > 0 && <Button onClick={() => set({ min: 0, ...ANY_ESTIMATE, type: "", tld: "", q: "" })}>Clear filters</Button>}>{rows.length ? "" : "Score a list, or show today's GoDaddy auctions."}</Empty>} />
+            <SearchBox value={f.q} onChange={(q) => set({ q })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><NumFilter label="to" value={f.max} onChange={(max) => set({ max })} placeholder="100" /><PriceFilters f={f} set={set} />
+            {shop && <><NumFilter label="Price up to $" value={f.maxp} onChange={(maxp) => set({ maxp })} max={1e6} placeholder="any" />
+              <Select size="sm" prefix="Sale" value={f.sale} onChange={(sale) => set({ sale })} options={[["", "All"], ["auction", "Auctions", "highest bid wins"], ["closeout", "Closeouts", "fixed price"]]} />
+              <DateFilter label="Ends" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />
+              <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} /></>}
+            <Select size="sm" prefix="Type" value={f.type} onChange={(type) => set({ type })} options={[["", "All"], ...(whole ? all.types : uniq(best.map((r) => r.type))).map((t) => [t, t] as Opt)]} />
+            <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...(whole ? all.tlds : uniq(best.map((r) => tldOf(r.domain)))).map((t) => [t, "." + t] as Opt)]} />
+            <EndedTick n={over} on={f.ended} set={(ended) => set({ ended })} /><ClearFilters of={filters} then={sel.clear} />
+            <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(whole ? all.shown : shown.length)} shown{!whole && scored.total > scored.rows.length ? `, best ${int(scored.rows.length)} of ${int(scored.total)} listed` : ""}</span>
+              <CsvButton onClick={() => whole ? all.csv() : saveCsv("scored-domains.csv", ["domain", "score", "grade", "type", "words", "verdict", "auction", "price", "bids", "ends", "value", "link"], sorted.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, wordsOf(r).join(" "), r.verdict, r.auction, r.price, r.bids, r.ends, r.value, r.link]))} /></div></>}>
+          <DataTable loading={waiting || all.loading} remote={whole ? all.remote : undefined} id="score" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Gauge} title={filters.clear && some ? "No names match" : over ? "Every offer in this list has ended" : "No names scored yet"} action={filters.clear && some > 0 && <Button onClick={filters.clear}>Clear filters</Button>}>{some ? "" : "Score a list, or show today's GoDaddy auctions."}</Empty>} />
         </ListPanel></>}
     </>
   );

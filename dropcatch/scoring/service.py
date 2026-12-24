@@ -302,11 +302,12 @@ class ScoreService:
     SAVE_MIN = 50
 
     def score_bulk(self, domains: list[str], save: bool = True, keep: int | None = 5000,
-                   min_score: float = 0, metrics_for=None) -> dict:
+                   min_score: float = 0, metrics_for=None, whole=None) -> dict:
         """Score a list of any size (tested to 1,000,000) on every CPU core.
 
         Returns {"total", "grades" (over the whole list), "rows" (best `keep` at or above min_score)}.
-        Saved history keeps the short result; the breakdown is rebuilt when a name is opened."""
+        Saved history keeps the short result; the breakdown is rebuilt when a name is opened.
+        whole: where every name of the list is written down (whole.py)."""
         from .bulk import score_many
         w, en = self.weights()
         once = {}
@@ -340,7 +341,14 @@ class ScoreService:
                 return
             self.db.many(self._UPSERT_SHORT, [(*r, stamp) for r in rows if r[1] >= save_min])
 
-        return score_many(names, w, en, self.sales(), extra, on_batch, keep, min_score)
+        try:
+            res = score_many(names, w, en, self.sales(), extra, on_batch, keep, min_score, whole)
+            if whole:
+                whole.done()
+            return res
+        finally:
+            if whole:
+                whole.drop()
 
     def score_list(self, domains: list[str], save: bool = True) -> list[dict]:
         """Every valid name, best first (short rows). For big lists use score_bulk with `keep`."""

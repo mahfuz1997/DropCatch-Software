@@ -25,15 +25,27 @@ export const usePrefs = create<Prefs>()(persist(
   { name: "dropcatch-ui", version: 2, migrate: (p: any) => ({ ...p, accent: "sunset", collapsed: undefined, scene: undefined }) },
 ));
 
-/** A page's filters: remembered between visits and restarts. */
-export function useFilters<T extends object>(key: string, defaults: T): [T, (p: Partial<T>) => void] {
+/** A page's filters: remembered between visits and restarts. `keep`: what is no filter (the open tab, the account to buy with). */
+export function useFilters<T extends object>(key: string, defaults: T, keep: (keyof T)[] = []) {
   const saved = usePrefs((s) => s.filters[key]);
-  const value = useMemo(() => ({ ...defaults, ...saved }), [saved]); // eslint-disable-line
+  const value: T = useMemo(() => ({ ...defaults, ...saved }), [saved]); // eslint-disable-line
   const set = useCallback((p: Partial<T>) => {
     const s = usePrefs.getState();
     s.set({ filters: { ...s.filters, [key]: { ...defaults, ...s.filters[key], ...p } } });
   }, [key]); // eslint-disable-line
-  return [value, set];
+  const more = useMemo(() => {
+    const all = Object.keys(defaults) as (keyof T)[], bare = { ...defaults, ...Object.fromEntries(keep.map((k) => [k, value[k]])) } as T;
+    return {
+      /** Takes every filter off. Null while none is on. */
+      clear: all.some((k) => value[k] !== bare[k]) ? () => set(bare) : null,
+      /** For a number tile: a tap shows exactly the names it counts, a second tap takes that off again. */
+      tile: (own: Partial<T>, then?: () => void) => {
+        const want = { ...bare, ...own }, on = all.every((k) => value[k] === want[k]);
+        return { on, onClick: () => { set(on ? bare : want); then?.(); } };
+      },
+    };
+  }, [value]); // eslint-disable-line
+  return [value, set, more] as const;
 }
 
 interface Session {
@@ -48,7 +60,8 @@ export const useSession = create<Session>((set) => ({
 interface Ui {
   score: string | null; from: DOMRect | null; palette: boolean; nav: boolean;
   watchNames: string; lookup: string; window: { domain: string; drop?: string } | null;
-  scored: { rows: any[]; total: number; grades: Record<string, number> | null };
+  /** `whole`: where every name of the list is, when it is longer than `rows`. `deep`: what a deep check found out. */
+  scored: { rows: any[]; total: number; grades: Record<string, number> | null; whole?: string | null; deep?: Record<string, any> };
   set: (p: Partial<Ui>) => void;
 }
 export const useUi = create<Ui>((set) => ({

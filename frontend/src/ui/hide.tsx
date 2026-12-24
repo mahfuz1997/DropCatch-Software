@@ -3,14 +3,14 @@ import { toast } from "sonner";
 import { api, queryClient, refresh } from "@/lib/api";
 import { int } from "@/lib/util";
 
-const LISTS = ["/api/drops", "/api/closeouts", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/feed", "/api/filters", "/api/shortlist", "/api/rejected"];
+const LISTS = ["/api/drops", "/api/closeouts", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/feed", "/api/filters", "/api/whole", "/api/shortlist", "/api/rejected"];
 const PAGES = ["/drops", "/closeouts", "/geo", "/words", "/short", "/brands", "/filters", "/shortlist"];
 /** Pages of names you can wave away. */
 export const canHide = () => PAGES.includes(location.pathname);
 
 /** The same data without these names, wherever its rows sit. */
 function without(o: any, gone: Set<string>, deep = 0): any {
-  if (Array.isArray(o)) return o.some((r) => gone.has(r?.domain)) ? o.filter((r) => !gone.has(r?.domain)) : o;
+  if (Array.isArray(o)) return o.some((r) => gone.has(r?.domain)) ? o.filter((r) => !gone.has(r?.domain)) : o[0]?.rows ? o.map((x) => without(x, gone, deep + 1)) : o;
   if (!o || typeof o !== "object" || deep > 3) return o;
   let out = o;
   for (const k in o) if (o[k] && typeof o[k] === "object") { const v = without(o[k], gone, deep + 1); if (v !== o[k]) out = { ...(out === o ? o : out), [k]: v }; }

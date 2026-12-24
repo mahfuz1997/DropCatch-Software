@@ -41,16 +41,16 @@ export function Ends({ at }: { at?: string | null }) {
 export function DomainName({ name, link, children }: { name: string; link?: string | null; children?: ReactNode }) {
   const [done, setDone] = useState(false), href = safeHref(link), dot = name.indexOf(".");
   return (
-    <span className="group/name inline-flex max-w-full min-w-0 items-center gap-1">
+    <span className="group/name relative flex max-w-full min-w-0 items-center gap-1">
       <span title="Double-click to copy" className="domain-name truncate text-[1.03em] font-medium select-text">{name.slice(0, dot)}<span className="text-ink-3">{name.slice(dot)}</span></span>
       {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
       {children}
-      <StarButton name={name} />
+      <span className="name-acts"><StarButton name={name} />
       {canHide() && <HideButton name={name} />}
       <button type="button" aria-label={`Copy ${name}`} title="Copy" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 opacity-0 transition-opacity group-hover/name:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
         onClick={async (e) => { e.stopPropagation(); await copyText(name); setDone(true); setTimeout(() => setDone(false), 1200); }}>
         {done ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-      </button>
+      </button></span>
     </span>
   );
 }

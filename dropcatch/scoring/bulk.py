@@ -18,10 +18,13 @@ import os
 import pickle
 import tempfile
 import threading
+import time
+from array import array
 from collections import Counter, deque
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor, wait
 from typing import Callable
 
+from .. import whole as W
 from ..aside import politely
 from .engine import Settings, score_domain
 
@@ -69,16 +72,18 @@ def _start_worker() -> None:
         threading.Thread(target=leave, daemon=True).start()
 
 
-def _score_names(names: list[str], looks: dict, mets: dict) -> list[tuple]:
+def _score_names(names: list[str], looks: dict, mets: dict, piece: tuple[str, dict] | None = None) -> list[tuple]:
     w, en, sales = _W["weights"], _W["enabled"], _W["sales"]
     out = []
     for d in politely(names, 4):
         s = score_domain(d, weights=w, enabled=en, lookup=looks.get(d), metrics=mets.get(d), sales=sales, lean=True)
         out.append((s.domain, s.score, s.grade, s.type, " ".join(s.words), s.verdict))
+    if piece:
+        W.put(*piece, out)
     return out
 
 
-def _worker_batch(settings: tuple[str, str], names: list[str], looks: dict, mets: dict) -> list[tuple]:
+def _worker_batch(settings: tuple[str, str], names: list[str], looks: dict, mets: dict, piece: tuple[str, dict] | None = None) -> list[tuple]:
     """settings: (fingerprint, file) of the weights, switches and sales history this list is scored with. The file is
     read only when they differ from the last batch's."""
     key, path = settings
@@ -86,7 +91,7 @@ def _worker_batch(settings: tuple[str, str], names: list[str], looks: dict, mets
         with open(path, "rb") as f:  # written by score_many for its own workers, in a file only this user can read
             _use(*pickle.load(f))
         _W["key"] = key
-    out = _score_names(names, looks, mets)
+    out = _score_names(names, looks, mets, piece)
     if not _W.get("settled"):  # the word tables are loaded now: the garbage collector needn't walk them again
         _W["settled"] = True
         gc.collect()
@@ -193,8 +198,8 @@ def workers() -> int:
 
 def score_many(names: list[str], weights: dict, enabled: dict, sales,
                extra: Callable[[list[str]], tuple[dict, dict]],
-               on_batch: Callable[[list[tuple]], None], keep: int | None, min_score: float) -> dict:
-    """Score `names`; call on_batch(rows) for each finished batch (to save them).
+               on_batch: Callable[[list[tuple]], None], keep: int | None, min_score: float, whole: "W.Making | None" = None) -> dict:
+    """Score `names`; call on_batch(rows) for each finished batch (to save them). whole: every name is written down there too.
 
     Returns {"total", "grades", "rows"}: rows are the best `keep` (or all, when keep is None) at or
     above min_score, best first, as dicts."""
@@ -221,7 +226,7 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
     def batches():
         for i in range(0, len(names), size):
             part = names[i:i + size]
-            yield part, *extra(part)
+            yield part, *extra(part), whole and whole.piece(part)
 
     def serial() -> None:
         _use(weights, enabled, sales)
@@ -247,6 +252,8 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
             log.warning("worker processes failed (%s); scoring on one core instead", e)
             broken = True
             grades.clear(), best.clear(), every.clear()
+            if whole:
+                whole.again(pending)
             serial()
         finally:
             for f in pending:  # only after an error: the rest of this list isn't wanted
@@ -269,3 +276,65 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
         d["words"] = d["words"].split() if d["words"] else []
         out.append(d)
     return {"total": sum(grades.values()), "grades": dict(grades), "rows": out}
+
+
+def _price_names(settings: tuple[str, str], path: str, first: int, last: int) -> tuple[array, bytes, array]:
+    """What the names in these places of a whole list would sell for (0: nobody can say), how sure that is, and the likely
+    profit before the price of the offer. As Advisor.short says it."""
+    from ..advice import income, nice
+    from .engine import context
+    from . import investor as I
+    from . import price as P
+    key, file = settings
+    if _W.get("prices") != key:
+        with open(file, "rb") as f:  # written by price_many for its own workers
+            how = pickle.load(f)
+        _W.update(prices=key, price=(how, P.usual_of(how["sales"])))
+    how, usual = _W["price"]
+    sales, factor, model = how["sales"], how.get("factor"), P.model()
+    est, sure, worth = array("q"), bytearray(), array("q")
+    for d, score in politely(W.names_of(path, first, last), 4):
+        try:
+            e = model.estimate(d, sales, usual, how.get("lessons"))
+            c = context(d, sales=sales) if e else None
+        except Exception:  # noqa: BLE001 - one odd name must not cost the others their price
+            e = None
+        v = nice(e.price) if e else 0
+        v = nice(v * factor) if v and factor else v
+        est.append(v)
+        sure.append(P.strength(c)[0] if e else 0)
+        worth.append(round(income(e.chance, v, how["wanted"][score], I._renewal(c))[0] - how["cost"]) if e and e.chance else W.NONE)
+    return est, bytes(sure), worth
+
+
+def price_many(path: str, total: int, how: dict, wait: Callable[[], bool]) -> list[tuple[array, bytes, array]]:
+    """_price_names for the whole list, on every core. wait() is asked now and then: a race goes first."""
+    file, key = _pack(how)
+    n, broken, pool, out = workers(), True, None, []
+    size = max(1, min(BATCH, max(250, total // (n * 8))))
+    parts = [(i, min(total, i + size - 1)) for i in range(1, total + 1, size)]
+    try:
+        if n > 1 and total >= WARM_FROM:
+            pool = POOL.open(n)
+        pending: deque = deque()
+        for a, b in parts:
+            while wait():
+                time.sleep(5)
+            if pool is None:
+                out.append(_price_names((key, file), path, a, b))
+                continue
+            pending.append(pool.submit(_price_names, (key, file), path, a, b))
+            if len(pending) >= n * 2:
+                out.append(pending.popleft().result())
+        out += [p.result() for p in pending]
+        broken = False
+        return out
+    finally:
+        if pool is not None:
+            POOL.done(pool, broken)
+        else:
+            _W.pop("prices", None), _W.pop("price", None)
+        try:
+            os.unlink(file)
+        except OSError:
+            pass

@@ -32,6 +32,17 @@ def nice(v: float) -> int:
     return int(round(v / step) * step)
 
 
+def income(chance: float, price: float, wanted: float, renew: float) -> tuple[int, float, int]:
+    """(what a name brings in on average, its chance to sell in a year, the years to keep it)"""
+    sells = chance * wanted
+    year = sells * price * (1 - FEE)
+    years, left, total = YEARS if year > renew else 1, 1.0, 0.0
+    for y in range(years):
+        total += left * (year - (renew if y else 0))
+        left *= 1 - sells
+    return round(total), sells, years
+
+
 class Advisor:
     def __init__(self, db: DB, scores):
         self.db, self.scores = db, scores
@@ -91,15 +102,15 @@ class Advisor:
                 score = self.scores.score(d, save=False).score
             taken = use.taken(d)
             wanted = rivals.wanted(score, len(taken or []))
-            sells = p["chance"] * wanted
-            renew = I._renewal(context(d))
-            year = sells * p["price"] * (1 - FEE)
-            years, left, income = YEARS if year > renew else 1, 1.0, 0.0
-            for y in range(years):
-                income += left * (year - (renew if y else 0))
-                left *= 1 - sells
-            out[d] = {"income": round(income), "cost": round(usual, 2), "wanted": wanted, "sells": round(sells, 5), "years": years, "counted": taken is not None}
+            total, sells, years = income(p["chance"], p["price"], wanted, I._renewal(context(d)))
+            out[d] = {"income": total, "cost": round(usual, 2), "wanted": wanted, "sells": round(sells, 5), "years": years, "counted": taken is not None}
         return out
+
+    def for_all(self) -> dict:
+        """What whole.py needs to work out the price and the likely profit of every name of a list, as `short` does."""
+        rivals = Rivals(self.db)
+        return {"sales": self.scores.sales(), "lessons": self.lessons, "factor": self.learned()["factor"],
+                "wanted": [rivals.wanted(s, 0) for s in range(101)], "cost": float(self.db.setting("spending")["usual_price"])}
 
     def learned(self) -> dict:
         """What your own sales say about the suggestions. They count from LEARN sales on, and more with each one."""

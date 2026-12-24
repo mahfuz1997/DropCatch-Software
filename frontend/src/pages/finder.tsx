@@ -2,12 +2,14 @@ import { ArrowLeft, Play, Upload } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { api, refresh } from "@/lib/api";
-import { cash } from "@/lib/util";
+import { cash, num } from "@/lib/util";
 import { Button, FileButton, Section, Textarea, Tick, useEnter } from "@/ui/controls";
 import { ConfigSheet, Found, NumFields, RunLine, useNames } from "@/ui/list";
 
 export const where = (x: any) => x.kind === "closeout" ? `${x.source === "dynadot" ? "Dynadot" : "GoDaddy"} closeout ${cash(x.price)}`
   : x.kind === "auction" ? `GoDaddy auction ${x.price ?? ""}${x.bids ? `, ${x.bids} bids` : ""}` : x.kind === "dropped" ? "Dropped" : x.kind === "expiring" ? "Expiring" : "Pasted";
+/** The price asked for an offer. A dropped or expiring name costs the registration alone, so it always fits. */
+export const paidUpTo = (x: any, max: number) => !max || !["closeout", "auction"].includes(x.kind) || (num(x.price) ?? 0) <= max;
 export const FIND_STATUS: [string, string][] = [["", "All"], ["available", "Free now"], ["dropping", "Dropping soon"], ["for sale", "Closeouts"], ["auction", "Auctions"], ["taken", "Taken"]];
 export const PASTE_STATUS: [string, string][] = [["", "All"], ["available", "Free now"], ["expired", "Expired"], ["redemption", "Redemption"], ["pending_delete", "Pending delete"], ["taken", "Taken"], ["not checked", "Not checked"]];
 

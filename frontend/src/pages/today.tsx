@@ -3,13 +3,12 @@ import { AnimatePresence, motion } from "motion/react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
-import { openScore, useUi } from "@/lib/store";
+import { openScore, usePrefs, useUi } from "@/lib/store";
 import { useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { ago, hms, longDay, until } from "@/lib/util";
 import { Button, Figure, Panel, Skeleton } from "@/ui/controls";
 import { DomainName, ScoreBadge } from "@/ui/domain";
-import { Guide } from "@/ui/guide";
 import { Price } from "@/ui/price";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
@@ -75,6 +74,9 @@ export default function Today() {
   const st = drops?.state ?? {}, rows: any[] = [...(st.rows ?? [])].sort((a, b) => b.score - a.score), free = rows.filter((r) => r.kind === "dropped" && r.status === "available"), soon = rows.filter((r) => r.kind === "expiring" && r.status === "pending_delete");
   const picks: Pick[] = (soon.length ? soon : free).slice(0, 5).map((r) => ({ domain: r.domain, score: r.score, verdict: r.verdict, drop: r.drop, free: !soon.length }));
   const jobs: Job[] = [[drops, "Daily drops"], [co, "Closeouts"], [geo, "City + service scan"], [words, "Dictionary scan"], [feed, "GoDaddy auctions"]].filter(([d]) => (d as any)?.config.enabled).map(([d, l]) => ({ hour: (d as any).config.hour_utc, label: l as string }));
+  const [, go] = useLocation(), { data: cheap } = useData(`/api/whole/godaddy_closeouts/counts?f=${encodeURIComponent('[{"min":70}]')}`, 60_000);
+  /** A page with only these filters on, so it shows what the tile counts. */
+  const open = (page: string, own: object) => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, [page]: { ...p.filters[page], q: "", day: "", tld: "", st: "", kind: "", sure: "", min: 0, mintld: 0, maxp: 0, minest: 0, ended: false, ...own } } }); go(`/${page}`); };
   const ready = (watches ?? []).filter((w) => w.status === "available"), stuck = s?.watches.needs_attention ?? 0, next = (win ?? []).find((w) => ["queued", "armed"].includes(w.status));
   const failed = [["Daily drops", "/drops", st], ["GoDaddy closeouts", "/closeouts", co?.state.godaddy], ["City + service", "/geo", geo?.state.find], ["Dictionary words", "/words", words?.state.find]].filter(([, , x]) => (x as any)?.finished && (x as any).ok === false) as [string, string, any][];
   const todo: { k: string; icon: typeof KeyRound; tone: string; text: ReactNode; to?: string; go?: string; act?: ReactNode }[] = [
@@ -103,13 +105,12 @@ export default function Today() {
         <Hero picks={picks} loading={!drops} onBuy={(d) => registerDrop(d, acct, label(acct))} />
         <Countdown windows={win ?? []} jobs={jobs} />
         <div className="grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-6 xl:col-span-1 xl:grid-cols-2 xl:grid-rows-[1.25fr_1fr_1fr]">
-          <Link href="/drops" className="col-span-2 grid"><Figure loud big loading={wait} label="Free to register now" value={free.length} className="transition-transform hover:scale-[1.015]" /></Link>
-          <Figure className={small} loading={wait} label="About to drop" value={soon.length} /><Figure className={small} loading={wait} label="Watching" value={watching} />
-          <Figure className={small} loading={!co} label="Closeouts" value={Object.values<any>(co?.state ?? {}).reduce((n, x) => n + (x.rows?.length ?? 0), 0)} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} />
+          <Figure loud big className="col-span-2" loading={wait} label="Free to register now" value={free.length} onClick={() => open("drops", { view: "free" })} />
+          <Figure className={small} loading={wait} label="About to drop" value={soon.length} onClick={() => open("drops", { view: "expiring" })} /><Figure className={small} loading={wait} label="Watching" value={watching} onClick={() => open("watch", { st: "queued,taken,expired,redemption,pending_delete,available,error" })} />
+          <Figure className={small} loading={!co} label="Closeouts 70+" value={cheap?.here ? cheap.counts[0] : (co?.state.godaddy?.rows ?? []).filter((r: any) => r.score >= 70).length} onClick={() => open("closeouts", { src: "godaddy", min: 70 })} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} onClick={() => open("schedule", {})} />
         </div>
       </div>
-      <Guide />
-      {todo.length > 0 && <Panel className="grid gap-x-12 px-6 py-2 sm:px-7 lg:grid-cols-2"><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
+      {todo.length > 0 && <Panel className={`grid gap-x-12 px-6 py-2 sm:px-7 ${todo.length > 1 ? "lg:grid-cols-2" : ""}`}><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-2">
         <List title="Free now" to="/drops" rows={free} loading={!drops} empty="No kept name is free right now." action={(r) => <Button size="sm" className="w-22" variant="primary" onClick={() => registerDrop(r.domain, acct, label(acct))}>Register</Button>} />
         <List title="Dropping next" to="/drops" rows={soon} loading={!drops} empty="No kept name is about to drop." action={(r) => <Button size="sm" className="w-22" onClick={() => watchDrops([r.domain], acct)}>Watch</Button>} />

@@ -119,6 +119,18 @@
 /* A name as large as its tile allows: --n is its length in characters. */
 @utility fit { container-type: inline-size; & > * { font-size: min(var(--max, 5.5rem), calc(100cqw / (var(--n) * 0.555))); } }
 
+/* A tile that opens its names: it lifts under the pointer, gives under the finger, and keeps a ring while its names are shown. */
+.tile-tap { cursor: pointer; transition: translate 0.18s cubic-bezier(0.16, 1, 0.3, 1), scale 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.15s, box-shadow 0.15s;
+  &:hover { translate: 0 -2px; &:not(.tile-pop) { border-color: color-mix(in srgb, var(--ink) 28%, transparent); } }
+  &:active { scale: 0.975; }
+  &:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; } }
+.tile-on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-text); }
+/* What you can do with a name lies over the end of its cell while you point at it, so the name itself has the whole width. */
+.name-acts { display: flex; align-items: center;
+  @media (hover: hover) { position: absolute; right: 0; border-radius: 0.5rem;
+    &:has([aria-pressed="true"]) { position: static; & > :not([aria-pressed="true"]) { display: none; } }
+    [class~="group/name"]:hover &, &:focus-within { position: absolute; background: var(--panel); & > * { display: grid; opacity: 1; } } } }
+
 /* A page's tiles glide into place one after the other. */
 @keyframes tile-in { from { opacity: 0; transform: translateY(1.75rem) scale(0.975); } }
 .page > *:not(.fixed, .sticky), .tiles > * { animation: tile-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) backwards; }

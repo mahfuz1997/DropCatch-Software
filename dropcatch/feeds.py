@@ -20,10 +20,12 @@ from .aside import in_order, politely
 from .db import DB, now_iso
 from .notify import Notifier
 from .shelf import Shelf
+from .whole import WholeLists
 
 log = logging.getLogger("dropcatch.feeds")
 
 GODADDY_URL = "https://inventory.auctions.godaddy.com/all_expiring_auctions.json.zip"
+LINK = "https://www.godaddy.com/domain-auctions/{name}-{item}?isc="  # {item}: the number of the listing
 DEFAULTS = {"enabled": False, "hour_utc": 6, "min_score": 75, "top": 100, "email": True,
             "auto_watch": False, "watch_registrar": "", "watch_every_min": 60}
 # GoDaddy field -> the metric the scoring factors read
@@ -134,7 +136,7 @@ def _num(v) -> float:
 
 class AuctionMetrics:
     """Every name's auction numbers, kept compactly (a million names fit in about 150 MB)."""
-    COLS = (*METRIC_FIELDS.values(), "auction_type", "end_ts")
+    COLS = (*METRIC_FIELDS.values(), "auction_type", "end_ts", "item")
 
     def __init__(self):
         self.index: dict[str, int] = {}
@@ -162,6 +164,9 @@ class AuctionMetrics:
             if len(self._ends) < 200_000:
                 self._ends[end] = at
         self.cols["end_ts"].append(at)
+        link = str(get("link") or "")
+        item = link[link.rfind("-") + 1:link.find("?") if "?" in link else None]
+        self.cols["item"].append(int(item) if item.isdigit() and len(item) < 16 else 0)
 
     def names(self) -> list[str]:
         return list(self.index)
@@ -184,6 +189,16 @@ class AuctionMetrics:
             out["days_seen"] = max(1, (datetime.fromtimestamp(now, timezone.utc).date()
                                        - datetime.fromisoformat(first).date()).days + 1)
         return out
+
+    def facts(self, names: list[str]) -> dict[str, list]:
+        """What the list says about these names, for whole.py."""
+        at = [self.index.get(d, -1) for d in names]
+
+        def col(k, none=False):  # none: the file writes 0 for "not known"
+            c = self.cols[k]
+            return [None if i < 0 or (none and not c[i]) else int(c[i]) if c[i] == int(c[i]) else c[i] for i in at]
+        return {"price": col("auction_price"), "sale": col("auction_type"), "bids": col("bids"), "value": col("appraisal", True), "ends": col("end_ts", True),
+                "tlds": [n and max(0, n - 1) for n in col("tld_count", True)], "age": col("listed_age", True), "item": col("item", True)}
 
     def for_part(self, now: float, memory: dict):
         return lambda part: {d: self.get(d, now, memory) for d in part}
@@ -268,7 +283,8 @@ class FeedService:
         self.progress = f"Scoring {len(met.index):,} names…"
         now = datetime.now(timezone.utc)
         res = self.scores.score_bulk(met.names(), keep=cfg["top"], min_score=cfg["min_score"],
-                                     metrics_for=met.for_part(now.timestamp(), memory))
+                                     metrics_for=met.for_part(now.timestamp(), memory),
+                                     whole=WholeLists.of(self.db).making("godaddy_auctions", met.facts, shop="godaddy", link=LINK + "json_expiring"))
         today = now.date().isoformat()
         bids = met.cols["bids"]
         self._remember(memory, {d: (bids[i], memory.get(d, (0, today))[1]) for d, i in met.index.items() if bids[i] > 0})

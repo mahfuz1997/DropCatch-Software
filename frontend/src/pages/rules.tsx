@@ -1,6 +1,7 @@
 import { RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ClearFilters } from "@/ui/list";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
@@ -18,9 +19,9 @@ function Weight({ f, save }: { f: any; save: (id: string, b: any) => Promise<voi
   );
 }
 export default function Rules() {
-  const { data } = useData("/api/score/factors"), all: any[] = data?.factors ?? [], [f, set] = useFilters("rules", { cat: "", kind: "", q: "", changed: "" }), [gen, bump] = useState(0);
+  const { data } = useData("/api/score/factors"), all: any[] = data?.factors ?? [], [f, set, filters] = useFilters("rules", { cat: "", kind: "", q: "", changed: "" }), [gen, bump] = useState(0);
   const cats = useMemo(() => [...new Set(all.map((x) => x.category))], [data]); // eslint-disable-line
-  const shown = useMemo(() => all.filter((x) => (!f.cat || x.category === f.cat) && (!f.kind || x.kind === f.kind) && (!f.changed || (f.changed === "2" ? x.learned && x.learned !== 1 : !x.enabled || x.weight !== x.default)) && (!f.q || `${x.name} ${x.description}`.toLowerCase().includes(f.q))), [data, f]); // eslint-disable-line
+  const shown = useMemo(() => all.filter((x) => (!f.cat || x.category === f.cat) && (!f.kind || x.kind === f.kind) && (!f.changed || (f.changed === "2" ? x.learned && x.learned !== 1 : x.scored && (!x.enabled || x.weight !== x.default))) && (!f.q || `${x.name} ${x.description}`.toLowerCase().includes(f.q))), [data, f]); // eslint-disable-line
   const save = async (id: string, body: any) => { await api(`/api/score/factors/${id}`, { method: "PUT", body }); setData("/api/score/factors", (o) => ({ ...o, factors: o.factors.map((x: any) => (x.id === id ? { ...x, ...body, ...(body.weight === undefined ? {} : { learned: null }) } : x)) })); };
   const cols: Col[] = [
     { id: "on", head: "Use", w: "76px", cell: (x) => x.scored ? <span className="flex"><Switch label={`Use ${x.name}`} checked={!!x.enabled} onChange={(enabled) => save(x.id, { enabled })} /></span> : null },
@@ -35,12 +36,12 @@ export default function Rules() {
       <PageHead title="Scoring rules" sub="Each parameter adds or removes points. The weight multiplies them: 0 turns one off, 2 doubles it. Changes apply everywhere, including the auto-buy limit.">
         <Button variant="danger" onClick={async () => { if (await confirm({ title: "Reset every weight to its default?", action: "Reset weights", danger: true })) { await api("/api/score/factors/reset", { method: "POST" }); await refresh("/api/score/factors"); bump(gen + 1); toast.success("Defaults restored"); } }}><RotateCcw className="size-4" />Reset all</Button>
       </PageHead>
-      <Stats loading={!data} items={[{ label: "Parameters", value: all.length }, ...Object.entries(KINDS).map(([k, label]) => ({ label, value: all.filter((x) => x.kind === k).length })), { label: "Changed by you", value: all.filter((x) => x.scored && (!x.enabled || x.weight !== x.default)).length, tone: "accent" as const }]} />
+      <Stats loading={!data} items={[{ label: "Parameters", value: all.length, ...filters.tile({}) }, ...Object.entries(KINDS).map(([k, label]) => ({ label, value: all.filter((x) => x.kind === k).length, ...filters.tile({ kind: k }) })), { label: "Changed by you", value: all.filter((x) => x.scored && (!x.enabled || x.weight !== x.default)).length, tone: "accent" as const, ...filters.tile({ changed: "1" }) }]} />
       <LearningPanel />
       <Panel className="flex h-0 min-h-[30rem] grow basis-0 flex-col overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4"><SearchBox value={f.q} onChange={(q) => set({ q })} placeholder="Search parameters" />
           <Select size="sm" prefix="Category" value={f.cat} onChange={(cat) => set({ cat })} options={[["", "All"], ...cats.map((c) => [c, c] as Opt)]} /><Select size="sm" prefix="Measured" value={f.kind} onChange={(kind) => set({ kind })} options={[["", "Any way"], ...Object.entries(KINDS)] as Opt[]} />
-          <Select size="sm" prefix="Show" value={f.changed} onChange={(changed) => set({ changed })} options={[["", "All"], ["1", "Changed by you"], ["2", "Changed by learning"]]} /><span className="num ml-auto text-ink-3">{shown.length} shown</span></div>
+          <Select size="sm" prefix="Show" value={f.changed} onChange={(changed) => set({ changed })} options={[["", "All"], ["1", "Changed by you"], ["2", "Changed by learning"]]} /><ClearFilters of={filters} /><span className="num ml-auto text-ink-3">{shown.length} shown</span></div>
         <DataTable loading={!data} id="rules" className="flex-1" rowH={58} cols={cols} rows={shown} rowKey={(x) => x.id} dimRow={(x) => x.scored && !x.enabled} empty={<Empty icon={SlidersHorizontal} title="No parameters match" />} />
       </Panel>
       <p className="text-xs text-ink-3">The name score weighs words and meaning 47%, extension 27%, length 13% and brandability 13%, and a weak extension scales down the rest. Company and brand fit adds up to 8, buyer demand up to 6, market signals up to 25, and risks subtract. A famous trademark caps the score at 10.</p>

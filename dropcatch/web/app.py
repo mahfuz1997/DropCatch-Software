@@ -54,7 +54,7 @@ from .. import words as WORDS
 from ..findnames import find_names
 from ..names import clean, normalize
 from .. import tldcount
-from .. import guide, report
+from .. import report
 from ..blocklist import Blocklist
 from ..buyers import Buyers
 from ..catchers import Catchers
@@ -65,13 +65,14 @@ from ..pastuse import PastUse
 from ..precheck import PreCheck
 from ..shortlist import Rejected, Shortlist, Taste
 from ..tidy import Tidy
-from .. import calendar as CAL, importer, quotes, vault
+from .. import books, calendar as CAL, importer, quotes, vault
 from ..confirm import Confirm
 from ..finder import KINDS as FILTER_KINDS, SHOW as FILTER_SHOW, Finder, clean_rules
 from ..namekinds import BrandService, ShortService
 from ..practice import Practice
 from ..twins import Twins
 from ..weekly import Weekly
+from ..whole import WholeLists
 from ..rehearsal import Rehearsal
 from ..rivals import Rivals, Use
 from ..scoring.service import ScoreService, extract_domains
@@ -142,6 +143,7 @@ class Services:
         self.finder = Finder(db, self.notifier, self.rejected, racing, self.advisor.strengths)
         for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist):
             s.hold = Hold(self.calm)
+        self.whole = WholeLists.of(db)
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
         self.tasks: list[asyncio.Task] = []
 
@@ -174,6 +176,19 @@ class Services:
             except Exception:  # noqa: BLE001 - the first price is then as slow as it was
                 log.exception("could not read the sales figures ahead of time")
             await asyncio.sleep(30)
+
+    async def price_lists(self) -> None:
+        """Work out what every name of a whole list would sell for, one list after the other, while no race is near."""
+        while True:
+            await asyncio.sleep(15)
+            for key in list(self.whole.files):
+                try:
+                    about = await asyncio.to_thread(self.whole.about, key)
+                    if about and not about["priced"] and not self.calm.busy():
+                        await asyncio.to_thread(lambda: self.whole.price_all(key, self.advisor.for_all(), self.calm.busy))
+                except Exception:  # noqa: BLE001 - tried again with the next list
+                    log.exception("the prices of a whole list couldn't be worked out")
+                    await asyncio.sleep(600)
 
     # ---------------------------------------------------------------- every daily list at once
     def daily(self) -> dict:
@@ -209,7 +224,7 @@ class Services:
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
                                                          self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy,
                                                          self.reports)] + [
-            warm, asyncio.create_task(self.offers.loop(self.notifier)), asyncio.create_task(self.reports.reminders())]
+            warm, asyncio.create_task(self.offers.loop(self.notifier)), asyncio.create_task(self.reports.reminders()), asyncio.create_task(self.price_lists())]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -620,8 +635,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if len(doms) > MAX_SCORE_LIST:
             raise HTTPException(400, f"{len(doms):,} names is too many at once; split the list (max {MAX_SCORE_LIST:,})")
         keep = max(1, min(int(body.get("limit", 2000)), 20_000))
-        res = svc.scores.score_bulk(doms, keep=keep)
-        return {**res, "settings": svc.scores.settings()}
+        whole = svc.whole.making("scored") if len(doms) > keep else None  # the others can be looked at too
+        res = svc.scores.score_bulk(doms, keep=keep, whole=whole)
+        return {**res, "whole": "scored" if whole else None, "settings": svc.scores.settings()}
 
     @app.post("/api/score/deep")
     async def score_deep(body: dict = Body(...)):
@@ -825,15 +841,6 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if len(got) < 12:
             add(svc.scores.best("domain, score", text, 12), "Scored")
         return sorted(got.values(), key=lambda x: (not x["domain"].startswith(text), x["in"] == ["Scored"], len(x["domain"])))[:12]
-
-    @app.get("/api/guide")
-    def guide_get():
-        return guide.steps(db, svc.notifier)
-
-    @app.put("/api/guide")
-    def guide_put(body: dict = Body(...)):
-        db.set_setting("guide_state", {"hidden": bool(body.get("hidden"))})
-        return {"ok": True}
 
     @app.get("/api/weekly")
     def weekly_get():
@@ -1053,8 +1060,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         }
 
     @app.get("/api/lookups")
-    def lookups(limit: int = 50):
-        rows = db.q("SELECT * FROM lookups ORDER BY id DESC LIMIT ?", (limit,))
+    def lookups(limit: int = 1000, stage: str = ""):
+        """stage: only the names that were found at it, each once."""
+        rows = db.q("SELECT * FROM lookups WHERE id IN (SELECT MAX(id) FROM lookups WHERE stage=? GROUP BY domain) ORDER BY id DESC LIMIT ?", (stage, limit)) if stage \
+            else db.q("SELECT * FROM lookups ORDER BY id DESC LIMIT ?", (limit,))
         c = lambda sql: db.one(sql)["n"]  # noqa: E731
         return {"rows": rows, "stats": {
             "lookups": c("SELECT COUNT(*) n FROM lookups"),
@@ -1141,6 +1150,19 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if key not in REGISTRARS or not rows:
             raise HTTPException(400, "choose at least one name")
         return importer.take(db, key, rows)
+
+    @app.post("/api/portfolio/atom")
+    def atom_file(body: dict = Body(...)):
+        """Atom's portfolio file. Without `domains` it only says what the file holds; with them, those names are taken in."""
+        text, names = str(body.get("text") or ""), body.get("domains")
+        try:
+            if names is None:
+                return _fast_json(books.look(db, text))
+            if not isinstance(names, list) or not names:
+                raise ValueError("choose at least one name")
+            return books.take(db, svc.scores, text, [str(d) for d in names])
+        except ValueError as e:
+            raise bad(e) from e
 
     @app.patch("/api/portfolio/{pid}")
     def portfolio_edit(pid: int, body: dict = Body(...)):
@@ -1617,6 +1639,61 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         await asyncio.sleep(0)
         return {"ok": True}
 
+    # ------------------------------------------------------------------ every name of a long list
+    def _filter(f: str, kind: type):
+        try:
+            got = json.loads(f or ("[]" if kind is list else "{}"))
+        except ValueError as e:
+            raise HTTPException(400, "the filter can't be read") from e
+        if not isinstance(got, kind) or (kind is list and not all(isinstance(x, dict) for x in got)):
+            raise HTTPException(400, "the filter can't be read")
+        return got
+
+    def _looked_up(key: str) -> dict[str, dict]:
+        """What was looked up about the best names of a list: it belongs to them in the whole list too."""
+        if key == "drops":
+            return {r["domain"]: r for r in svc.drops.state().get("rows") or []}
+        if key == "dynadot_closeouts":
+            return {r["domain"]: r for r in svc.closeouts.state("dynadot").get("rows") or []}
+        return {}
+
+    @app.get("/api/whole/{key}/counts")
+    def whole_counts(key: str, f: str = ""):
+        """How many names each filter shows, and what there is to filter by. {"here": false} until the list has run once."""
+        filters, hidden = _filter(f, list)[:20], svc.rejected.names()
+        about, counts = svc.whole.about(key), svc.whole.counts(key, filters, hidden)
+        if not about or counts is None:
+            return {"here": False}
+        return _fast_json({"here": True, "counts": counts, "total": about["total"], "made": about["made"], "priced": about["priced"],
+                           "tlds": [t for t, _ in about["tlds"]], "types": about["types"], "days": svc.whole.days(key)})
+
+    @app.get("/api/whole/{key}/names.csv")
+    def whole_csv(key: str, f: str = "", sort: str = "", down: bool = True):
+        what, hidden = _filter(f, dict), svc.rejected.names()
+        if not svc.whole.about(key):
+            raise HTTPException(404, "that list isn't here")
+        cols = ("domain", "score", "grade", "type", "words", "price", "auction", "bids", "value", "tlds", "age", "kind", "drop_day", "ends", "link", "verdict")
+
+        def lines_():
+            yield ",".join(cols) + "\r\n"
+            start, size = 0, 20_000
+            while got := svc.whole.find(key, what, sort, down, start, size, hidden):
+                buf = io.StringIO()
+                csv.writer(buf).writerows([" ".join(r["words"]) if c == "words" else r.get(c, "") for c in cols] for r in got["rows"])
+                yield buf.getvalue()
+                if not got["more"]:
+                    return
+                start += size
+        return StreamingResponse(lines_(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{key}.csv"'})
+
+    @app.get("/api/whole/{key}")
+    def whole_names(key: str, f: str = "", sort: str = "", down: bool = True, start: int = 0):
+        got = svc.whole.find(key, _filter(f, dict), sort, down, max(0, start), hidden=svc.rejected.names())
+        if got is None:
+            raise HTTPException(404, "that list isn't here")
+        known = _looked_up(key)
+        return _fast_json({**got, "rows": svc.mark([{**r, **known.get(r["domain"], {})} for r in got["rows"]])})
+
     # ------------------------------------------------------------------ expired closeouts (GoDaddy, Dynadot)
     @app.get("/api/closeouts")
     def closeouts_get(rows: bool = False):
@@ -1827,14 +1904,18 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     # ------------------------------------------------------------------ what the app decided, practice, before buying
     @app.get("/api/decisions")
-    def decisions_get(q: str = "", do: str = "", limit: int = 500, csv_file: bool = False):
+    def decisions_get(q: str = "", do: str = "", days: int = 0, limit: int = 5000, csv_file: bool = False):
         where, args = ["1"], []
         if text := "".join(ch for ch in q.strip().lower() if ch.isalnum() or ch in ".-"):
             where.append("instr(domain, ?) > 0")
             args.append(text)
         if do:
-            where.append("do = ?")
-            args.append(do)
+            some = do.split(",")
+            where.append(f"do IN ({','.join('?' * len(some))})")
+            args += some
+        if days > 0:
+            where.append("at >= ?")
+            args.append((utcnow() - timedelta(days=min(days, 3650))).isoformat())
         rows = db.q(f"SELECT * FROM decisions WHERE {' AND '.join(where)} ORDER BY at DESC, id DESC LIMIT ?",
                     (*args, 100_000 if csv_file else max(1, min(limit, 5000))))
         if csv_file:

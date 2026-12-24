@@ -24,7 +24,7 @@ const STAGES: Record<string, string> = {
 const VERDICT: Record<string, string> = { available: "Available", active: "Taken", grace: "Expired (grace)", redemption: "Redemption", pending_delete: "Pending delete", error: "Lookup failed", unknown: "Unknown" };
 
 export default function Check() {
-  const [q, setQ] = useState(""), [r, setR] = useState<any>(null), [busy, setBusy] = useState(false), { data: h } = useData("/api/lookups?limit=50"), [, go] = useLocation(), account = useAccount(), ui = useUi();
+  const [q, setQ] = useState(""), [r, setR] = useState<any>(null), [busy, setBusy] = useState(false), [stage, setStage] = useState(""), { data: h } = useData(`/api/lookups?stage=${stage}`), [, go] = useLocation(), account = useAccount(), ui = useUi();
   const look = async (name: string) => {
     const d = name.trim().toLowerCase(); if (!d) return;
     setQ(d); setBusy(true);
@@ -43,6 +43,7 @@ export default function Check() {
     { id: "act", head: "", w: "100px", right: true, cell: (x) => <Button size="sm" variant="ghost" onClick={() => look(x.domain)}>Again</Button> },
   ];
   const facts: [string, string][] | null = r && [["Registrar", r.registrar ? `${r.registrar}${r.registrar_iana_id ? ` (IANA ${r.registrar_iana_id})` : ""}` : "–"], ["Registered", dt(r.registered)], ["Expires", dt(r.expires)], ["Last changed", dt(r.last_changed)], ["Nameservers", (r.nameservers ?? []).join(", ") || "–"], ["DNSSEC", r.dnssec == null ? "–" : r.dnssec ? "Signed" : "Unsigned"], ["Answered by", `${r.server || "–"} (${String(r.source || "").toUpperCase()})`], ["Checked", `${dt(r.checked_at)} UTC`]];
+  const tile = (k: string) => ({ on: stage === k, onClick: () => setStage(stage === k ? "" : k) });
   return (
     <>
       <PageHead title="Availability checker" sub="Asks the registry over RDAP, then WHOIS. A failed lookup is shown as failed, never as available." />
@@ -68,7 +69,7 @@ export default function Check() {
               <div className="mt-5"><Fold title="Raw answer"><pre className="max-h-80 overflow-auto rounded-lg bg-sunk p-3 font-mono text-xs select-text">{typeof r.raw === "string" ? r.raw : JSON.stringify(r.raw, null, 2)}</pre></Fold></div></div>}
           </Panel></motion.div>}
       </AnimatePresence>
-      <Stats loading={!h} items={[{ label: "Lookups", value: h?.stats.lookups ?? 0 }, { label: "Available", value: h?.stats.available ?? 0, tone: "ok" }, { label: "Pending delete", value: h?.stats.dropping ?? 0, tone: "warn" }]} />
+      <Stats loading={!h} items={[{ label: "Lookups", value: h?.stats.lookups ?? 0, ...tile("") }, { label: "Available", value: h?.stats.available ?? 0, tone: "ok", ...tile("available") }, { label: "Pending delete", value: h?.stats.dropping ?? 0, tone: "warn", ...tile("pending_delete") }]} />
       <Panel className="flex h-0 min-h-[22rem] grow basis-0 flex-col overflow-hidden"><div className="flex items-center justify-between border-b border-line px-6 py-4"><h2 className="text-xl font-semibold tracking-[-0.03em]">Lookup history</h2><Button size="sm" variant="ghost" disabled={!h?.rows.length} onClick={async () => { if (await confirm({ title: "Clear the lookup history?", action: "Clear history", danger: true })) { await api("/api/lookups", { method: "DELETE" }); await refresh("/api/lookups"); } }}>Clear history</Button></div>
         <DataTable loading={!h} id="lookups" className="flex-1" cols={cols} rows={h?.rows ?? []} rowKey={(x) => String(x.id)} empty={<Empty icon={SearchCheck} title="No lookups yet">Type a name above to ask its registry.</Empty>} /></Panel>
     </>

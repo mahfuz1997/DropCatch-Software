@@ -103,6 +103,7 @@ function Report({ id, onClose }: { id: number | null; onClose: () => void }) {
     </Sheet>
   );
 }
+const toReports = () => document.getElementById("all-reports")?.scrollIntoView({ behavior: "smooth", block: "center" });
 export default function Sales() {
   const { data: s } = useData(PATH, (d) => (d?.doing ? 2000 : 15_000)), [open, setOpen] = useState<number | null>(null), t = s?.total, taught = s?.log[0]?.at;
   useEffect(() => { if (taught) forgetPrices(); }, [taught]);
@@ -120,11 +121,11 @@ export default function Sales() {
   return (
     <>
       <PageHead title="Sales reports" sub="Paste what sold on a day. DropCatch compares its price estimates with the real prices, and can learn from the difference." />
-      <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales added", value: t?.sales ?? 0 }, { label: "Days", value: t?.days ?? 0 }, { label: "Compared", value: t?.checked ?? 0 }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
+      <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales added", value: t?.sales ?? 0, onClick: toReports }, { label: "Days", value: t?.days ?? 0, onClick: toReports }, { label: "Compared", value: t?.checked ?? 0, onClick: toReports }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"><Add state={s} />{s && <div className="grid gap-4"><Reminder r={s.reminder} /><Learned s={s} /><Words words={s.words} /></div>}</div>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">
         <p className="border-b border-line px-6 py-4 text-ink-2">{t?.checked ? `A typical miss of ${off(t.miss)} means that half of the estimates were less than ${off(t.miss)} above or below the real price. The range beside an estimate is meant to hold about half of the prices.` : "Each sale is compared with what the estimate would have said before it was known."} Sales under $2,000 and auctions between investors are left out of the comparison.</p>
-        <DataTable loading={!s} id="reports" className="flex-1" cols={cols} rows={s?.reports ?? []} rowKey={(r) => String(r.id)} empty={<Empty icon={FileSpreadsheet} title="No sales reports yet">Paste the first one above.</Empty>} />
+        <div id="all-reports" className="contents" /><DataTable loading={!s} id="reports" className="flex-1" cols={cols} rows={s?.reports ?? []} rowKey={(r) => String(r.id)} empty={<Empty icon={FileSpreadsheet} title="No sales reports yet">Paste the first one above.</Empty>} />
       </Panel>
       <Report id={open} onClose={() => setOpen(null)} />
     </>

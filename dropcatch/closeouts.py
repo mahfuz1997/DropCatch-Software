@@ -23,11 +23,12 @@ from . import history
 from .db import DB, now_iso
 from . import ready
 from .proxy import route
-from .feeds import AuctionMetrics, other_tlds, read_metrics, read_records
+from .feeds import LINK, AuctionMetrics, other_tlds, read_metrics, read_records
 from .notify import Notifier
 from .pricedrops import CloseoutAlerts
 from .shelf import Shelf, load_rows, save_rows
 from .tldcount import count_rows
+from .whole import WholeLists
 
 log = logging.getLogger("dropcatch.closeouts")
 
@@ -112,6 +113,15 @@ def dynadot_metrics(by: dict[str, dict]):
     return part
 
 
+def dynadot_facts(by: dict[str, dict]):
+    """What Dynadot says about each name, for whole.py."""
+    def part(names):
+        rows = [by.get(d, {}) for d in names]
+        return {"price": [r.get("price") for r in rows], "sale": [3] * len(rows), "value": [r.get("value") for r in rows], "age": [r.get("age") for r in rows],
+                "ends": [int(datetime.fromisoformat(r["ends"]).timestamp()) if r.get("ends") else None for r in rows]}
+    return part
+
+
 class CloseoutService:
     def __init__(self, db: DB, scores, pool, notifier: Notifier, rdap, godaddy_url: str = GODADDY_URL):
         self.db, self.scores, self.pool, self.notifier, self.rdap = db, scores, pool, notifier, rdap
@@ -191,7 +201,8 @@ class CloseoutService:
         met = read_metrics(path)
         self.progress["godaddy"] = f"Scoring {len(met.index):,} names…"
         res = self.scores.score_bulk(met.names(), keep=cfg["top"], min_score=cfg["min_score"],
-                                     metrics_for=_closeout_metrics(met))
+                                     metrics_for=_closeout_metrics(met),
+                                     whole=WholeLists.of(self.db).making("godaddy_closeouts", met.facts, shop="godaddy", link=LINK + "json_closeouts"))
         del met
         waiting = self.alerts.waiting("godaddy")
         details = {r["domainName"]: r for r in read_records(path, {x["domain"] for x in res["rows"]} | waiting)}
@@ -270,7 +281,9 @@ class CloseoutService:
             by = {x["domain"]: x for x in recs}
             if recs:
                 self.alerts.refresh("dynadot", by)
-            res = self.scores.score_bulk(list(by), True, cfg["top"], cfg["min_score"], dynadot_metrics(by))
+            res = self.scores.score_bulk(list(by), True, cfg["top"], cfg["min_score"], dynadot_metrics(by),
+                                         WholeLists.of(self.db).making("dynadot_closeouts", dynadot_facts(by), shop="dynadot", currency=currency,
+                                                                       link=DYNADOT_PAGE_URL + "{name}"))
             return {**res, "rows": [{**r, **{k: v for k, v in by.get(r["domain"], {}).items() if k != "domain"}, "currency": currency}
                                     for r in res["rows"]]}
 

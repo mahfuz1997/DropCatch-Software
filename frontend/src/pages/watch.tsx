@@ -8,10 +8,10 @@ import { Link } from "wouter";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { openScore, useFilters, useUi } from "@/lib/store";
-import { ago, CLOSED, cn, dt, statusOf, until } from "@/lib/util";
+import { inSt, ago, CLOSED, cn, dt, statusOf, until } from "@/lib/util";
 import { Button, confirm, Empty, Field, Fold, Input, Panel, SearchBox, Section, Select, Stats, Textarea, Tick, Tip } from "@/ui/controls";
 import { Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
-import { AccountSelect, Found, PriceFilters, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
+import { ClearFilters, AccountSelect, Found, PriceFilters, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { ANY_ESTIMATE, Price, priceCol, usePriced } from "@/ui/price";
 import { sendToServer } from "./server";
@@ -24,13 +24,14 @@ export const register = (r: any, account: string) => async () => {
   if (x.ok) celebrate(r.domain, r.registrar, account); else toast.error(`${r.domain} was not registered`, { description: x.message });
   await refresh("/api/watches");
 };
+const WATCHING = ["queued", "taken", "expired", "redemption", "pending_delete", "error"];
 export default function Watch() {
   const { data: s } = useSummary(), { data } = useData<any[]>("/api/watches", 3000), { data: gate } = useData("/api/score/settings"), rows = data ?? [], label = useLabels(), hint = useCouponHint(), account = useAccount(), sel = useSelection();
-  const [f, set] = useFilters("watch", { st: "", q: "", every: 15 as number | "", reg: "", mode: "auto", max: "", coupon: "", minScore: "", win: true, ...ANY_ESTIMATE });
+  const [f, set, filters] = useFilters("watch", { st: "", q: "", every: 15 as number | "", reg: "", mode: "auto", max: "", coupon: "", minScore: "", win: true, ...ANY_ESTIMATE }, ["every", "reg", "mode", "max", "coupon", "minScore", "win"]);
   const [names, setNames] = useState(() => { const n = useUi.getState().watchNames; if (n) queueMicrotask(() => useUi.getState().set({ watchNames: "" })); return n; });
   const c = (...k: string[]) => rows.filter((r) => k.includes(r.status)).length, found = useNames(names), n = found.total, [priced, waiting] = usePriced(f, rows);
   const next = rows.filter((r) => !CLOSED.includes(r.status) && r.next_check).map((r) => r.next_check).sort()[0];
-  const ready = rows.filter((r) => ["available", "registering"].includes(r.status)), stuck = c("needs_attention"), shown = rows.filter((r) => priced(r) && (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
+  const ready = rows.filter((r) => ["available", "registering"].includes(r.status)), stuck = c("needs_attention"), shown = rows.filter((r) => priced(r) && inSt(f.st, r.status) && (!f.q || r.domain.includes(f.q)));
   const check = async (id: number) => { await api(`/api/watches/${id}/check`, { method: "POST" }); };
   const drop = async (list: any[]) => { for (const r of list) await api(`/api/watches/${r.id}`, { method: "DELETE" }); await refresh("/api/watches"); };
   const picked = rows.filter((r) => sel.sel.has(r.domain));
@@ -53,7 +54,7 @@ export default function Watch() {
     <>
       <PageHead title="Auto-register" sub="Watch names that are about to drop. DropCatch registers them, or alerts you, as soon as they are free."><ServiceSwitch k="watch_enabled" on={s?.switches.watch_enabled} label="Service" /></PageHead>
       {s && !s.switches.watch_enabled && <p className="text-warn">The service is off: names are not checked until you switch it on.</p>}
-      <Stats loading={!data} items={[{ label: "Watching", value: c("queued", "taken", "expired", "redemption", "pending_delete", "error") }, { label: "Free now", value: ready.length, tone: "ok" }, { label: "Registered", value: c("secured"), tone: "ok" }, { label: "Lost", value: c("lost"), tone: "bad" }, { label: "Needs attention", value: stuck, tone: "warn" }, { label: "Next check in", value: next ? until(next) : "–" }]} />
+      <Stats loading={!data} items={[{ label: "Watching", value: c(...WATCHING), ...filters.tile({ st: WATCHING.join() }, sel.clear) }, { label: "Free now", value: ready.length, tone: "ok", ...filters.tile({ st: "available,registering" }, sel.clear) }, { label: "Registered", value: c("secured"), tone: "ok", ...filters.tile({ st: "secured" }, sel.clear) }, { label: "Lost", value: c("lost"), tone: "bad", ...filters.tile({ st: "lost" }, sel.clear) }, { label: "Needs attention", value: stuck, tone: "warn", ...filters.tile({ st: "needs_attention" }, sel.clear) }, { label: "Next check in", value: next ? until(next) : "–" }]} />
       <AnimatePresence initial={false}>
         {stuck > 0 && <motion.div key="stuck" id="w-paused" initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="flex flex-wrap items-center gap-3 rounded-[1.75rem] border border-warn/35 bg-warn/8 px-5 py-3.5">
           <TriangleAlert className="size-5 shrink-0 text-warn" /><div className="min-w-0 flex-1 basis-56"><b className="font-semibold">{stuck} {stuck === 1 ? "name is" : "names are"} paused after five account errors.</b> <span className="text-ink-2">Check the account's credentials and balance, then add each name again to resume.</span></div>
@@ -89,8 +90,8 @@ export default function Watch() {
       </Section>
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
         <div id="w-filters" className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4"><SearchBox value={f.q} onChange={(q) => set({ q })} />
-          <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={[["", `All (${rows.length})`], ...STATES.filter((k) => c(k) || f.st === k).map((k) => [k, `${statusOf(k)[0]} (${c(k)})`] as [string, string])]} /><PriceFilters f={f} set={set} /></div>
-        <DataTable loading={!data || waiting} id="watch" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={ShieldCheck} title={rows.length ? "No names match" : "Nothing watched yet"} action={rows.length > 0 && <Button onClick={() => set({ st: "", q: "", ...ANY_ESTIMATE })}>Clear filters</Button>}>{rows.length ? "" : "Paste names above, or press Watch next to a name in any list."}</Empty>} />
+          <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={[["", `All (${rows.length})`], ...(f.st.includes(",") ? [[f.st, f.st.startsWith("available") ? "Free now" : "Watching"] as [string, string]] : []), ...STATES.filter((k) => c(k) || f.st === k).map((k) => [k, `${statusOf(k)[0]} (${c(k)})`] as [string, string])]} /><PriceFilters f={f} set={set} /><ClearFilters of={filters} then={sel.clear} /></div>
+        <DataTable loading={!data || waiting} id="watch" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={ShieldCheck} title={rows.length ? "No names match" : "Nothing watched yet"} action={rows.length > 0 && <Button onClick={filters.clear ?? undefined}>Clear filters</Button>}>{rows.length ? "" : "Paste names above, or press Watch next to a name in any list."}</Empty>} />
       </Panel>
       <SelectionBar selection={sel}>
         <Button size="sm" onClick={async () => { for (const r of picked) await check(r.id); await refresh("/api/watches"); }}>Check now</Button>

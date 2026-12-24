@@ -523,7 +523,8 @@ class GeoService:
         from .feeds import other_tlds, read_hits
         seen, out = [0], {}
         for r, m in read_hits(path, self.hit, seen):
-            out[r["domainName"]] = {"source": source, "kind": kind, "price": r.get("price"), "value": r.get("valuation"),
+            sold = r.get("auctionType") == "BuyNow"  # the auctions' file holds the closeouts too
+            out[r["domainName"]] = {"source": "godaddy_closeouts" if sold else source, "kind": "closeout" if sold else kind, "price": r.get("price"), "value": r.get("valuation"),
                                     "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
                                     "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m}
         return seen[0], out

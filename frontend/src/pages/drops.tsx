@@ -9,10 +9,11 @@ import { useFilters } from "@/lib/store";
 import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
 import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP, rank } from "@/ui/domain";
-import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useLabels } from "@/ui/list";
+import { AccountSelect, ClearFilters, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced, worthCol } from "@/ui/price";
-import { DateFilter, useDates } from "@/ui/dates";
+import { DateFilter, useDates, useDays } from "@/ui/dates";
+import { useWhole } from "@/ui/whole";
 import { Quote } from "@/ui/quote";
 import { MinimumGuide } from "@/ui/minimum";
 
@@ -32,16 +33,17 @@ export async function watchDrops(names: string[], registrar: string) {
 
 export default function Drops() {
   const { data } = useData(PATH, (d) => (d?.state.running ? 3000 : 60_000));
-  const [f, set] = useFilters("drops", { view: "free", day: "", min: 0, tld: "", mintld: 0, ...ANY_ESTIMATE, q: "", reg: "" });
+  const [f, set, filters] = useFilters("drops", { view: "free", day: "", min: 0, tld: "", mintld: 0, kind: "", ...ANY_ESTIMATE, q: "", reg: "" }, ["view", "reg"]);
   const [cfgOpen, setCfg] = useState(false), sel = useSelection(), label = useLabels();
   const c = data?.config, st = data?.state ?? {}, rows: any[] = st.rows ?? [];
   const free = rows.filter((r) => r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status)), soon = rows.filter((r) => r.kind === "expiring" && !r.hidden), left = free.filter((r) => r.left), hidden = rows.filter((r) => r.hidden);
   const dayAfter = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-  const base = ({ free, left, expiring: soon, hidden } as Record<string, any[]>)[f.view] ?? rows, now = f.view === "free" || f.view === "left", dropOf = (r: any) => day(r.drop_day || r.drop);
-  const today = new Date().toISOString().slice(0, 10), dates = useDates(now ? "" : f.day, base, dropOf), days = now ? [] : dates.days.filter(([d]) => d >= today); // free names have dropped already
-  const dayOpts: [string, string, number][] = [["", "All days", base.length], ...days.map(([d, n]) => [d, dropDay(d), n] as [string, string, number])];
-  const [priced, waiting] = usePriced(f, base);
-  const shown = useMemo(() => base.filter((r) => dates.test(r) && priced(r) && r.score >= f.min && (!f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f, dates, priced]); // eslint-disable-line
+  const all = useWhole(data ? "drops" : null, "drops", { ...f, mintld: 0, ended: true }, [{}]), every = f.view === "every", whole = every && all.ready; // every name on the lists, not only the best
+  const base = ({ free, left, expiring: soon, hidden, every: all.here ? rows : [] } as Record<string, any[]>)[f.view] ?? rows, now = f.view === "free" || f.view === "left", dropOf = (r: any) => day(r.drop_day || r.drop);
+  const today = new Date().toISOString().slice(0, 10), ownDates = useDates(now ? "" : f.day, base, dropOf), allDates = useDays(f.day, all.days, dropOf), dates = whole ? allDates : ownDates, days = now ? [] : dates.days.filter(([d]) => d >= today); // free names have dropped already
+  const dayOpts: [string, string, number][] = [["", "All days", whole ? all.total : base.length], ...days.map(([d, n]) => [d, dropDay(d), n] as [string, string, number])];
+  const [priced, waiting] = usePriced(whole ? ANY_ESTIMATE : f, base);
+  const own = useMemo(() => base.filter((r) => dates.test(r) && priced(r) && (!every || !f.kind || r.kind === f.kind) && r.score >= f.min && (every || !f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f, dates, priced]), shown = whole ? all.rows : own; // eslint-disable-line
   const reg = useAccount()(f.reg || c?.registrar);
   const recheck = async (domains: string[]) => {
     const out = await api<any[]>("/api/drops/recheck", { method: "POST", body: { domains: domains.slice(0, 300) } });
@@ -63,11 +65,11 @@ export default function Drops() {
     { id: "act", head: "", w: "168px", right: true, cell: (r) => (
       <span className="flex justify-end gap-1.5">
         {r.kind === "expiring" && DROPPING.concat("unknown", "not checked").includes(r.status) && <Button size="sm" onClick={() => watchDrops([r.domain], reg)}>Watch</Button>}
-        <Button size="sm" variant="ghost" className="opacity-0 max-sm:hidden group-hover/row:opacity-100 focus-visible:opacity-100" onClick={() => recheck([r.domain])}>Recheck</Button>
+        <Button size="sm" variant="ghost" className="opacity-0 max-sm:hidden group-hover/row:opacity-100 disabled:hidden focus-visible:opacity-100" disabled={!r.source} onClick={() => recheck([r.domain])}>Recheck</Button>
         {r.status === "available" && <Button size="sm" variant="primary" onClick={() => registerDrop(r.domain, reg, label(reg))}>Register</Button>}
       </span>) },
   ];
-  const view = now ? cols.filter((x) => !["drop", "rivals"].includes(x.id)) : cols.filter((x) => x.id !== "type"), sorted = useSorted("drops", cols, shown);
+  const view = now ? cols.filter((x) => !["drop", "rivals"].includes(x.id)) : cols.filter((x) => x.id !== "type"), sorted = useSorted("drops", cols, shown, whole);
   const run = async () => { await api("/api/drops/run", { method: "POST" }); toast("Downloading today's drop lists…"); await refresh("/api/drops"); };
   return (
     <>
@@ -75,26 +77,31 @@ export default function Drops() {
         <ConfigButton on={!!c?.enabled} onClick={() => setCfg(true)} />
         <Button variant="primary" busy={st.running} onClick={run}>{!st.running && <Play className="size-3.5 fill-current" />}{st.running ? "Running" : "Run now"}</Button>
       </PageHead>
-      <Stats loading={!data} items={[{ label: "Names on today's lists", value: st.total ?? 0 }, { label: c ? `Kept, score ${c.min_score}+` : "Kept", value: rows.length }, { label: "Free to register now", value: free.filter((r) => r.status === "available").length, tone: "ok" }, { label: "Expiring soon", value: soon.length }, { label: "Registered for you", value: st.bought ?? 0 }]} />
+      <Stats loading={!data} items={[
+        { label: "Names on today's lists", value: all.here ? all.tiles[0] ?? 0 : st.total ?? 0, ...filters.tile({ view: "every" }, sel.clear) },
+        { label: c ? `Best names, ${c.min_score}+` : "Best names", value: rows.length, tip: c ? `The best ${int(c.top)} of each drop day, looked up at the registry` : undefined, ...filters.tile({ view: "all" }, sel.clear) },
+        { label: "Free to register now", value: free.length, tone: "ok", ...filters.tile({ view: "free" }, sel.clear) }, { label: "Expiring soon", value: soon.length, ...filters.tile({ view: "expiring" }, sel.clear) },
+        { label: "Registered for you", value: st.bought ?? 0, to: "/portfolio" }]} />
       <ListPanel selection={sel} actions={<>
         <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], reg); sel.clear(); }}>Watch</Button>
         <Button size="sm" onClick={() => recheck([...sel.sel])}>Recheck</Button></>}
-        status={data && <RunLine daily st={st} errors={(st.sources ?? []).filter((x: any) => !x.ok)} working={st.progress || "Downloading the lists."} idle="No lists yet. Run now, or import a list under List settings." done={st.imported ? `Imported ${st.imported}.` : f.view === "free" ? "Anyone can take these at any moment, so recheck before you buy from an older list." : f.view === "left" ? (st.after ? `On ${dropDay(st.after.day)}, ${int(st.after.taken)} of ${int(st.after.asked)} names were taken at the drop and ${int(st.after.left)} were left at the normal price.` : `The registry is asked again once the .com run is over, at ${c?.after_hour ?? 14}:00 UTC.`) : f.view === "hidden" ? "These score too low for the list, but others already use them in two or more extensions." : ""} />}
+        status={data && <RunLine daily st={st} errors={(st.sources ?? []).filter((x: any) => !x.ok)} working={st.progress || "Downloading the lists."} idle="No lists yet. Run now, or import a list under List settings." done={st.imported ? `Imported ${st.imported}.` : f.view === "free" ? "Anyone can take these at any moment, so recheck before you buy from an older list." : f.view === "left" ? (st.after ? `On ${dropDay(st.after.day)}, ${int(st.after.taken)} of ${int(st.after.asked)} names were taken at the drop and ${int(st.after.left)} were left at the normal price.` : `The registry is asked again once the .com run is over, at ${c?.after_hour ?? 14}:00 UTC.`) : every && !all.here && st.total ? "Run the lists again to see every name on them." : every && !whole && all.here ? "The prices of the whole list are still being worked out. Until then this shows the best names." : f.view === "hidden" ? "These score too low for the list, but others already use them in two or more extensions." : ""} />}
         toolbar={<>
-          <Tabs value={f.view} onChange={(view) => { set({ view }); sel.clear(); }} options={[["free", "Free now", free.length], ["left", "Left after the drop", left.length], ["expiring", "Expiring soon", soon.length], ["hidden", "Used elsewhere", hidden.length], ["all", "Everything kept", rows.length]]} />
+          <Tabs value={f.view} onChange={(view) => { set({ view }); sel.clear(); }} options={[["free", "Free now", free.length], ["left", "Left after the drop", left.length], ["expiring", "Expiring soon", soon.length], ["hidden", "Used elsewhere", hidden.length], ["all", "Best names", rows.length], ["every", "Every name", all.here ? all.tiles[0] : undefined]]} />
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
           {!now && <DateFilter label="Drops" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />}
           <NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
           <PriceFilters f={f} set={set} />
-          <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} />
-          <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as [string, string])]} />
+          {every ? <Select size="sm" prefix="Kind" value={f.kind} onChange={(kind) => set({ kind })} options={[["", "All"], ["dropped", "Dropped"], ["expiring", "Expiring"]]} /> : <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} />}
+          <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...(whole ? all.tlds : uniq(rows.map((r) => tldOf(r.domain)))).map((t) => [t, "." + t] as [string, string])]} />
           <AccountSelect size="sm" prefix="Buy with" value={reg} onChange={(reg) => set({ reg })} />
-          <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span>
-            <Button size="sm" variant="ghost" className="h-8" disabled={!shown.length} onClick={() => recheck(sorted.map((r) => r.domain))}>Recheck shown</Button>
-            <CsvButton onClick={() => saveCsv("daily-drops.csv", ["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "place_in_run", "list", "verdict"], sorted.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop_day || r.drop, r.drop_order, r.source, r.verdict]))} /></div></>}>
+          <ClearFilters of={filters} then={sel.clear} />
+          <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(whole ? all.shown : shown.length)} shown</span>
+            {!whole && <Button size="sm" variant="ghost" className="h-8" disabled={!shown.length} onClick={() => recheck(sorted.map((r) => r.domain))}>Recheck shown</Button>}
+            <CsvButton onClick={() => whole ? all.csv() : saveCsv("daily-drops.csv", ["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "place_in_run", "list", "verdict"], sorted.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop_day || r.drop, r.drop_order, r.source, r.verdict]))} /></div></>}>
         {days.length > 1 && <div className="flex flex-wrap items-center gap-2.5 px-6 pt-4 pb-2"><span className="text-ink-3">Drops on</span><Tabs value={dates.value ? dates.one || "-" : ""} onChange={(day) => { set({ day }); sel.clear(); }} options={dayOpts} /></div>}
-        <DataTable loading={!data || waiting} id="drops" className="flex-1" cols={view} rows={shown} rowKey={(r) => r.domain} selection={sel}
-          empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, ...ANY_ESTIMATE, tld: "" })}>Clear filters</Button>) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
+        <DataTable loading={!data || waiting || (every && all.loading)} remote={whole ? all.remote : undefined} id="drops" className="flex-1" cols={view} rows={shown} rowKey={(r) => r.domain} selection={sel}
+          empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : every && !all.here ? <Button variant="primary" onClick={run}>Run now</Button> : filters.clear ? <Button onClick={filters.clear}>Clear filters</Button> : null) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
       </ListPanel>
       <DropConfig open={cfgOpen} onClose={() => setCfg(false)} cfg={c && { ...c, amin: data.auto_min }} />
     </>

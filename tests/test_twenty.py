@@ -1,5 +1,5 @@
 """The improvements of 0.13: the check before the drop, reasons for losses, pace, more lists, past use, blocklists, sales, taste,
-sale pages, price cuts, replies, reports, search, weekly summary, setup guide and quiet hours."""
+sale pages, price cuts, replies, reports, search, weekly summary and quiet hours."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -9,7 +9,7 @@ import respx
 from conftest import FakePool, FakeReg, NullNotifier
 from fastapi.testclient import TestClient
 
-from dropcatch import blocklist, guide, notify, pace, pastuse, precheck, report, weekly
+from dropcatch import blocklist, notify, pace, pastuse, precheck, report, weekly
 from dropcatch.advice import Advisor
 from dropcatch.avoid import Avoid
 from dropcatch.blocklist import Blocklist
@@ -389,17 +389,13 @@ def test_profit_report(db):
 
 
 # ------------------------------------------------------------------ 17-20
-def test_search_guide_and_pages(client):
+def test_search_and_pages(client):
     client.post("/api/shortlist", json={"domains": "bluefox.io"})
     client.post("/api/portfolio", json={"domains": "bluesky.com"})
     client.post("/api/score", json={"domains": "darkblue.com"})
     got = client.get("/api/search?q=blue").json()
     assert [x["domain"] for x in got] == ["bluefox.io", "bluesky.com", "darkblue.com"] or {x["domain"] for x in got} == {"bluefox.io", "bluesky.com", "darkblue.com"}
     assert client.get("/api/search?q=%25").json() == []
-    g = client.get("/api/guide").json()
-    assert g["total"] >= 6 and not g["hidden"] and not next(s for s in g["steps"] if s["key"] == "account")["done"]
-    client.put("/api/guide", json={"hidden": True})
-    assert client.get("/api/guide").json()["hidden"]
     for path in ("weekly", "precheck", "pace", "selling/places", "portfolio/report"):
         assert client.get(f"/api/{path}").status_code == 200, path
     assert client.get("/api/portfolio/report.csv?what=sales").text.startswith("domain,")
@@ -438,13 +434,6 @@ async def test_quiet_hours_hold_minor_alerts(db, monkeypatch):
     monkeypatch.setattr(n, "quiet", lambda: False)
     assert await n.flush() == 2 and sent[-1][0] == "2 alerts from the quiet hours" and "Plan\ny" in sent[-1][1] and n.held() == 0
     assert "precheck" in notify.URGENT
-
-
-def test_guide_counts(db):
-    n = SimpleNamespace(configured=lambda: True)
-    before = guide.steps(db, n)["done"]
-    db.save_account("porkbun", {"api_key": "k", "secret_key": "s"})
-    assert guide.steps(db, n)["done"] == before + 1
 
 
 def test_marking_a_long_list_reads_the_database_a_few_times_only(client, monkeypatch):

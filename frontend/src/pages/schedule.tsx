@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters, useUi } from "@/lib/store";
-import { clock, day, hms, int, until } from "@/lib/util";
+import { inSt, clock, day, hms, int, until } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, Section, Sheet, Stats, Switch, Tabs, Tip } from "@/ui/controls";
 import { Coupon, DomainName, Status, Tag } from "@/ui/domain";
 import { AccountSelect, useAccount, useCouponHint, useLabels } from "@/ui/list";
@@ -24,7 +24,7 @@ const hm = (d: Date) => `${d.toISOString().slice(11, 16)}:00`;
 export default function Schedule() {
   const { data: s } = useSummary(), { data } = useData<any[]>("/api/schedules", 1000), label = useLabels(), hint = useCouponHint(), account = useAccount(), now = useNow();
   const [all, setAll] = useState(false), { data: older } = useData<any[]>(all ? "/api/schedules?older=true" : null, 60_000), rows = useMemo(() => [...(data ?? []), ...(older ?? [])], [data, older]);
-  const [f, set] = useFilters("schedule", { st: "", reg: "" }), [log, setLog] = useState<any>(null), [show, setShow] = useState(""), ui = useUi();
+  const [f, set, filters] = useFilters("schedule", { st: "", reg: "" }, ["reg"]), [log, setLog] = useState<any>(null), [show, setShow] = useState(""), ui = useUi();
   const [w, setW] = useState({ domain: "", date: new Date().toISOString().slice(0, 10), start: "11:55:00", end: "13:00:00", interval_ms: 500 as number | "", coupon: "" });
   useEffect(() => {
     if (!ui.window) return;
@@ -34,7 +34,7 @@ export default function Schedule() {
   }, []); // eslint-disable-line
   // the list holds every window to come and the last ones that are over: how many there were in all is in the summary
   const have = (k: string) => rows.filter((r) => r.status === k).length, count = (...ks: string[]) => ks.reduce((n, k) => n + Math.max(have(k), ["caught", "missed", "practiced"].includes(k) ? (s?.schedules[k] ?? 0) : 0), 0);
-  const states = ["running", "armed", "queued", "paused", "caught", "missed", ...(s?.schedules.practiced ? ["practiced"] : [])], total = count(...states), more = total - rows.length, live = rows.filter((r) => r.status === "running"), shown = rows.filter((r) => !f.st || r.status === f.st);
+  const states = ["running", "armed", "queued", "paused", "caught", "missed", ...(s?.schedules.practiced ? ["practiced"] : [])], total = count(...states), more = total - rows.length, live = rows.filter((r) => r.status === "running"), shown = rows.filter((r) => inSt(f.st, r.status));
   const next = rows.filter((r) => ["queued", "armed"].includes(r.status))[0], { data: a } = useData(log ? `/api/attempts/schedule/${log.id}?limit=1` : null, 1000);
   const pause = (r: any) => async () => { await api(`/api/schedules/${r.id}/pause`, { method: "POST", body: { paused: r.status !== "paused" } }); await refresh("/api/schedules"); };
   const buttons = (r: any) => <span className="flex justify-end gap-1">
@@ -57,7 +57,7 @@ export default function Schedule() {
       <PageHead title="Scheduled windows" sub="DropCatch fires at the registrar through each window, with this screen open or closed."><ServiceSwitch k="schedule_enabled" on={s?.switches.schedule_enabled} label="Windows" /></PageHead>
       {s && !s.switches.schedule_enabled && <p className="text-warn">Windows are off, so nothing fires until you switch them on.</p>}
       <Panel className="p-6"><DayRail windows={rows} /></Panel>
-      <Stats loading={!data} items={[{ label: "Running", value: count("running"), tone: "accent" }, { label: "Scheduled", value: count("queued", "armed") }, { label: "Caught", value: count("caught"), tone: "ok" }, { label: "Missed", value: count("missed"), tone: "bad" }, { label: "Next window in", value: next ? until(next.start_at) : "–" }]} />
+      <Stats loading={!data} items={[{ label: "Running", value: count("running"), tone: "accent", ...filters.tile({ st: "running" }) }, { label: "Scheduled", value: count("queued", "armed"), ...filters.tile({ st: "queued,armed" }) }, { label: "Caught", value: count("caught"), tone: "ok", ...filters.tile({ st: "caught" }, () => { if (more > 0) setAll(true); }) }, { label: "Missed", value: count("missed"), tone: "bad", ...filters.tile({ st: "missed" }, () => { if (more > 0) setAll(true); }) }, { label: "Next window in", value: next ? until(next.start_at) : "–", ...(next ? filters.tile({ st: "queued,armed" }) : {}) }]} />
       <Section title="Add a drop window" sub="All times are UTC. Registries delete .com and .net from about 12:00.">
         <div className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Domain"><Input placeholder="example.com" value={w.domain} onChange={(e) => setW({ ...w, domain: e.target.value })} /></Field>

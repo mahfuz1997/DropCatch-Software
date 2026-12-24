@@ -23,7 +23,7 @@ function Spark({ v }: { v: number[] }) {
 }
 export default function Prices() {
   const { data: s } = useSummary(), { data: rowsD } = useData<any[]>("/api/prices", 5000), { data: alerts } = useData<any[]>("/api/alerts", 5000), { data: src } = useData<any[]>("/api/price-sources"), rows = rowsD ?? [];
-  const [f, set] = useFilters("prices", { st: "", source: "sedo", every: 60 as number | "", pct: 10 as number | "", dir: "both" }), [names, setNames] = useState(""), [chart, setChart] = useState<any>(null);
+  const [f, set, filters] = useFilters("prices", { st: "", source: "sedo", every: 60 as number | "", pct: 10 as number | "", dir: "both" }, ["source", "every", "pct", "dir"]), [names, setNames] = useState(""), [chart, setChart] = useState<any>(null);
   const { data: hist } = useData<any[]>(chart ? `/api/prices/${chart.id}/history` : null), c = (k: string) => rows.filter((r) => r.status === k).length, found = useNames(names), n = found.total;
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
@@ -43,7 +43,7 @@ export default function Prices() {
   return (
     <>
       <PageHead title="Price alerts" sub="Follow asking prices on the marketplaces. You're emailed about every change, and moves past your threshold are flagged."><ServiceSwitch k="price_enabled" on={s?.switches.price_enabled} label="Service" /></PageHead>
-      <Stats loading={!rowsD} items={[{ label: "Watching", value: rows.length }, { label: "Alerts", value: c("alert"), tone: "bad" }, { label: "Rising", value: c("rising"), tone: "ok" }, { label: "Falling", value: c("falling"), tone: "bad" }, { label: "Errors", value: c("error"), tone: "warn" }]} />
+      <Stats loading={!rowsD} items={[{ label: "Watching", value: rows.length, ...filters.tile({}) }, { label: "Alerts", value: c("alert"), tone: "bad", ...filters.tile({ st: "alert" }) }, { label: "Rising", value: c("rising"), tone: "ok", ...filters.tile({ st: "rising" }) }, { label: "Falling", value: c("falling"), tone: "bad", ...filters.tile({ st: "falling" }) }, { label: "Errors", value: c("error"), tone: "warn", ...filters.tile({ st: "error" }) }]} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Section title="Watch listings">
           <div className="grid gap-4 md:grid-cols-2"><div><Field label="Names"><Textarea className="min-h-32 flex-1" placeholder={"brandname.com\nanother.io"} value={names} onChange={(e) => setNames(e.target.value)} /></Field><Found of={found} /></div>

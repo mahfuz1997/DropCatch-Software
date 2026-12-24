@@ -53,7 +53,7 @@ export default function Race() {
         </Section>
       </div>
       {!f.run ? <Panel><Empty icon={Zap} title="No race yet">Start one and every answer from the registrars appears here live.</Empty></Panel> : s && <>
-        <Stats loud={s.catches ? "Caught" : "Requests sent"} items={[{ label: "Requests sent", value: s.sent }, { label: "Caught", value: s.catches, tone: "ok" }, { label: "Requests a second", value: (s.sent / Math.max(1, ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000)).toFixed(1) }, { label: "Elapsed", value: hms(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }]} />
+        <Stats loud={s.catches ? "Caught" : "Requests sent"} items={[{ label: "Requests sent", value: s.sent, on: !show, onClick: () => setShow("") }, { label: "Caught", value: s.catches, tone: "ok", on: show === "caught", onClick: () => setShow(show === "caught" ? "" : "caught") }, { label: "Requests a second", value: (s.sent / Math.max(1, ((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000)).toFixed(1) }, { label: "Elapsed", value: hms(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }]} />
         {live && <Panel className="overflow-hidden px-2 py-3"><RaceField key={r.id} id={r.id} domains={r.domains} registrars={r.registrars} label={label} live={live} /></Panel>}
         <Panel className="flex h-0 min-h-[30rem] grow basis-0 flex-col p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><h2 className="text-xl font-semibold tracking-[-0.03em]">Race {r.id}</h2><Status s={r.status} /><Coupon code={r.coupon} /></div>

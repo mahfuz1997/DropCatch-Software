@@ -8,7 +8,7 @@ const ICON: Record<string, [typeof CircleCheck, string]> = { ok: [CircleCheck, "
 /** Will tonight's purchases go through? Accounts, balance, limits and planned names. */
 export function PreCheck() {
   const [open, setOpen] = useState(false), { data: st } = useData("/api/precheck", 60_000), rows: any[] = st?.rows ?? [], bad = rows.filter((r) => r.level === "fail").length;
-  const run = async () => { await api("/api/precheck", { method: "POST" }); await refresh("/api/precheck", "/api/guide"); };
+  const run = async () => { await api("/api/precheck", { method: "POST" }); await refresh("/api/precheck"); };
   return (
     <>
       <Button variant={bad ? "danger" : "plain"} onClick={() => setOpen(true)}>{bad ? `${bad} to fix` : "Check before the drop"}</Button>

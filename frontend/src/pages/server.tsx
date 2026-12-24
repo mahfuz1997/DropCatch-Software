@@ -3,7 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
-import { ago, copyText, dt } from "@/lib/util";
+import { inSt, ago, copyText, dt } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, Section, Select, Skeleton, Stats, Textarea, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { Found, useLabels, useNames } from "@/ui/list";
@@ -42,7 +42,7 @@ function Join() {
   );
 }
 function Linked({ d }: { d: any }) {
-  const s = d.server, label = useLabels(), [text, setText] = useState(""), [mode, setMode] = useState("auto"), [min, setMin] = useState(""), found = useNames(text), w: any[] = s?.watches ?? [], c = (...k: string[]) => w.filter((r) => k.includes(r.status)).length;
+  const s = d.server, label = useLabels(), [text, setText] = useState(""), [mode, setMode] = useState("auto"), [min, setMin] = useState(""), found = useNames(text), w: any[] = s?.watches ?? [], c = (...k: string[]) => w.filter((r) => k.includes(r.status)).length, [st, setSt] = useState(""), tile = (k: string) => ({ on: st === k, onClick: () => setSt(st === k ? "" : k), value: c(...k.split(",")) });
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.5fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
     { id: "score", head: "Score", w: "80px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
@@ -55,12 +55,12 @@ function Linked({ d }: { d: any }) {
   return (
     <>
       {d.error && <p className="text-warn">{d.error[0].toUpperCase() + d.error.slice(1)}. {d.at ? `What you see is from ${ago(d.at)}.` : ""}</p>}
-      <Stats loading={!s && !d.error} items={[{ label: "Watching", value: c("queued", "taken", "expired", "redemption", "pending_delete", "available", "error") }, { label: "Registered", value: c("secured"), tone: "ok" }, { label: "Lost", value: c("lost"), tone: "bad" }, { label: "Bought today", value: s?.spending.day_names ?? 0 }, { label: "Spent today", value: `$${s?.spending.day ?? 0}` }]} />
+      <Stats loading={!s && !d.error} items={[{ label: "Watching", ...tile("queued,taken,expired,redemption,pending_delete,available,error") }, { label: "Registered", tone: "ok", ...tile("secured") }, { label: "Lost", tone: "bad", ...tile("lost") }, { label: "Bought today", value: s?.spending.day_names ?? 0 }, { label: "Spent today", value: `$${s?.spending.day ?? 0}` }]} />
       {s && <Section title={d.url.replace(/^https?:\/\//, "")} sub={<>DropCatch {s.version}, seen {ago(d.at)}. {s.accounts.length ? <>Buys through {s.accounts.map((a: any) => label(a.registrar)).join(", ")}.</> : <span className="text-warn">No registrar account is switched on there, so it can't buy names.</span>} {s.spending.stopped && <b className="text-bad">All buying is stopped there.</b>}</>}>
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]"><div><Field label="Names for the server"><Textarea value={text} onChange={(e) => setText(e.target.value)} /></Field><Found of={found} /></div>
           <div className="space-y-4"><Field label="When a name is free"><Select value={mode} onChange={setMode} options={[["auto", "Register it"], ["notify", "Only alert me"]]} /></Field>{mode === "auto" && <Field label="Minimum score" hint="Lower scores are not bought. Leave empty for the minimum set on this PC; 0 buys any."><Input type="number" min={0} max={100} value={min} onChange={(e) => setMin(e.target.value)} /></Field>}<Button variant="primary" disabled={!found.total || found.busy} onClick={async () => { if (await sendToServer(text, found.total, { mode, ...(min !== "" && { min_score: +min }) })) setText(""); }}>Move to server</Button></div></div></Section>}
       <SpeedPanel />
-      <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Watched by your server</h2><DataTable loading={!s && !d.error} id="server" className="flex-1" cols={cols} rows={w} rowKey={(r) => r.domain} empty={<Empty icon={ServerIcon} title="Nothing yet">Move names here from Auto-register, or paste them above.</Empty>} /></Panel>
+      <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden"><h2 className="px-6 pt-5 pb-3 text-xl font-semibold tracking-[-0.03em]">Watched by your server</h2><DataTable loading={!s && !d.error} id="server" className="flex-1" cols={cols} rows={w.filter((r) => inSt(st, r.status))} rowKey={(r) => r.domain} empty={<Empty icon={ServerIcon} title="Nothing yet">Move names here from Auto-register, or paste them above.</Empty>} /></Panel>
     </>
   );
 }

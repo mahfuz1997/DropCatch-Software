@@ -35,6 +35,7 @@ from .minimum import Minimum
 from .namebio import DROP_ORDER_URL
 from .notify import Notifier
 from .shelf import Shelf
+from .whole import WholeLists
 
 log = logging.getLogger("dropcatch.droplists")
 
@@ -391,9 +392,26 @@ class DropListService:
                     names[d] = (kind, title)
         return names, order
 
+    @staticmethod
+    def _facts(names: dict[str, tuple[str, str]], order: dict[str, tuple]):
+        """What the lists say about each name, for whole.py: dropped or about to, and when."""
+        moments: dict[str, int] = {}
+
+        def moment(d: str) -> int | None:
+            day, _, at = order.get(d, (None, None, None))
+            if names[d][0] != "expiring" or not (at or day):
+                return None
+            t = at or day
+            if t not in moments:
+                x = datetime.fromisoformat(t)
+                moments[t] = int((x if x.tzinfo else x.replace(tzinfo=timezone.utc)).timestamp())
+            return moments[t]
+        return lambda part: {"kind": [int(names[d][0] == "expiring") for d in part], "ends": [moment(d) for d in part]}
+
     def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple]) -> dict:
         """The best `top` names of each deletion day, and as many from the lists that carry no day."""
-        res = self.scores.score_bulk(list(names), keep=None if order else cfg["top"], min_score=cfg["min_score"])
+        res = self.scores.score_bulk(list(names), keep=None if order else cfg["top"], min_score=cfg["min_score"],
+                                     whole=WholeLists.of(self.db).making("drops", self._facts(names, order)))
         rows, kept, days, scores, wide = [], {}, {}, {}, []
         first = min((day for day, place, _ in order.values() if place), default=None)
         for day, *_ in order.values():

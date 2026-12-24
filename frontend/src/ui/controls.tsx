@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { Collapsible, Dialog, Popover as RPop, Select as RSelect, Slot, Switch as RSwitch } from "radix-ui";
 import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Link } from "wouter";
 import { create } from "zustand";
 import { cn, type Tone } from "@/lib/util";
 
@@ -176,7 +177,8 @@ export function Section({ title, sub, action, children, className }: { title: Re
 }
 const TEXT: Record<Tone, string> = { ok: "text-ok", warn: "text-warn", bad: "text-bad", info: "text-info", accent: "text-accent-text", neutral: "text-ink-2" };
 export const toneText = (t: Tone) => TEXT[t];
-export type StatItem = { label: string; value: number | string; tone?: Tone; tip?: string };
+/** `onClick`: a tap shows the names behind the number (`on` while it does). `to`: they are on another page. */
+export type StatItem = { label: string; value: number | string; tone?: Tone; tip?: string; onClick?: () => void; on?: boolean; to?: string };
 /** One tile a figure. Numbers roll to their new value; the first good one is the loud tile. */
 export function Stats({ items, className, loading, loud }: { items: StatItem[]; className?: string; loading?: boolean; loud?: string }) {
   const pop = loud ?? items.find((s) => s.tone === "ok" && s.value)?.label;
@@ -186,16 +188,19 @@ export function Stats({ items, className, loading, loud }: { items: StatItem[]; 
     </div>
   );
 }
-export function Figure({ label, value, tone, tip, loud, loading, className, big }: StatItem & { loud?: boolean; loading?: boolean; className?: string; big?: boolean }) {
+export function Figure({ label, value, tone, tip, loud, loading, className, big, onClick, on, to }: StatItem & { loud?: boolean; loading?: boolean; className?: string; big?: boolean }) {
   const chars = Math.max(3, (typeof value === "number" ? value.toLocaleString("en-US") : typeof value === "string" ? value : "").length); // long numbers shrink to fit narrow tiles
-  return (
-    <div title={tip} className={cn("min-w-0 flex-1 overflow-hidden rounded-[1.75rem] border px-6 py-4 shadow-panel sm:min-w-36", loud ? "tile-pop sm:flex-[1.35]" : "border-line bg-panel", className)}>
+  const look = cn("min-w-0 flex-1 overflow-hidden rounded-[1.75rem] border px-6 py-4 text-left shadow-panel sm:min-w-36", loud ? "tile-pop sm:flex-[1.35]" : "border-line bg-panel",
+    (onClick || to) && "tile-tap block", on && "tile-on", className);
+  const body = <>
       <div className={cn("truncate font-medium", loud ? "opacity-75" : "text-ink-2")}>{label}</div>
       <div className="@container"><div style={{ fontSize: `min(${big ? 4.25 : 2.5}rem, ${Math.floor(155 / chars)}cqw)` }} className={cn("num mt-0.5 truncate leading-[1.15] font-[650] tracking-[-0.05em]", big && "leading-[1.05]", !loud && tone && value ? TEXT[tone] : "")}>
         {loading ? <Skeleton className="my-2 h-7 w-20" /> : typeof value === "number" ? <NumberFlow value={value} locales="en-US" /> : <span className="inline-block py-[0.2em]">{value}</span>}
-      </div></div>
-    </div>
-  );
+      </div></div></>;
+  const said = loading ? label : `${label}: ${typeof value === "number" ? value.toLocaleString("en-US") : value}`; // or each rolling digit is read out by itself
+  if (to) return <Link href={to} aria-label={said} title={tip} className={look}>{body}</Link>;
+  if (onClick) return <button type="button" aria-label={said} title={tip} aria-pressed={on} onClick={onClick} className={look}>{body}</button>;
+  return <div title={tip} className={look}>{body}</div>;
 }
 export function Fold({ title, children, open }: { title: ReactNode; children: ReactNode; open?: boolean }) {
   return (

@@ -3,20 +3,21 @@ import { useState } from "react";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { day, int } from "@/lib/util";
+import { inSt, day, int } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Select, Sheet, Stats, Tabs, Textarea, Tip } from "@/ui/controls";
 import { DomainName, Status } from "@/ui/domain";
 import { BuyerSheet, Steps } from "@/ui/buyer";
 import { DraftSheet } from "@/ui/drafts";
-import { useDraft } from "@/ui/list";
+import { ClearFilters, useDraft } from "@/ui/list";
 import { type Col, DataTable } from "@/ui/table";
 import { priceCol } from "@/ui/price";
 
 const again = () => refresh("/api/offers", "/api/portfolio", "/api/summary"), usd = (v?: number | null) => (v == null ? "–" : `$${int(v)}`);
 const STATES: [string, string][] = [["open", "Needs an answer"], ["answered", "You answered"], ["accepted", "Agreed on a price"], ["paid", "Paid"], ["transferred", "Handed over"], ["declined", "Declined"], ["gone", "Went quiet"]];
 export default function Offers() {
-  const { data } = useData("/api/offers", 20_000), [f, set] = useFilters("offers", { st: "", q: "" }), [edit, setEdit] = useState<any>(null), [reply, setReply] = useState<any>(null), [openId, setOpenId] = useState<number | null>(null), rows: any[] = data?.rows ?? [], c = (k: string) => rows.filter((r) => r.status === k).length;
-  const shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || `${r.domain} ${r.who ?? ""}`.toLowerCase().includes(f.q.toLowerCase())));
+  const { data } = useData("/api/offers", 20_000), [f, set, filters] = useFilters("offers", { st: "", q: "" }), [edit, setEdit] = useState<any>(null), [reply, setReply] = useState<any>(null), [openId, setOpenId] = useState<number | null>(null), rows: any[] = data?.rows ?? [], c = (k: string) => rows.filter((r) => r.status === k).length;
+  const top = [...rows].filter((r) => r.offer).sort((a, b) => b.offer - a.offer)[0];
+  const shown = rows.filter((r) => inSt(f.st, r.status) && (!f.q || `${r.domain} ${r.who ?? ""}`.toLowerCase().includes(f.q.toLowerCase())));
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(210px,1.4fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
     priceCol,
@@ -30,9 +31,9 @@ export default function Offers() {
   return (
     <>
       <PageHead title="Offers" sub="Write down everyone who asks about a name, with or without an amount. Suggested prices and renewal advice use it. It stays on this computer."><Button variant="primary" onClick={() => setEdit({})}><Plus className="size-4" />Add an offer</Button></PageHead>
-      <Stats loading={!data} items={[{ label: "Needs an answer", value: data?.summary.open ?? 0, tone: "warn" }, { label: "All enquiries", value: data?.summary.total ?? 0 }, { label: "Sales under way", value: data?.summary.moving ?? 0, tone: "ok", tip: data?.summary.due ? `${usd(data.summary.due)} agreed` : "Agreed or paid, not handed over yet" }, { label: "Sold", value: c("transferred") }, { label: "Highest offer", value: usd(data?.summary.best) }]} />
+      <Stats loading={!data} items={[{ label: "Needs an answer", value: data?.summary.open ?? 0, tone: "warn", ...filters.tile({ st: "open" }) }, { label: "All enquiries", value: data?.summary.total ?? 0, ...filters.tile({}) }, { label: "Sales under way", value: data?.summary.moving ?? 0, tone: "ok", tip: data?.summary.due ? `${usd(data.summary.due)} agreed` : "Agreed or paid, not handed over yet", ...filters.tile({ st: "accepted,paid" }) }, { label: "Sold", value: c("transferred"), ...filters.tile({ st: "transferred" }) }, { label: "Highest offer", value: usd(data?.summary.best), ...(top ? filters.tile({ q: top.domain }) : {}) }]} />
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["", "All", rows.length], ["open", "Needs an answer", c("open")], ["answered", "Answered", c("answered")], ["accepted", "Agreed", c("accepted")], ["paid", "Paid", c("paid")]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} /></div>
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["", "All", rows.length], ["open", "Needs an answer", c("open")], ["answered", "Answered", c("answered")], ["accepted", "Agreed", c("accepted")], ["paid", "Paid", c("paid")]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} /><ClearFilters of={filters} /></div>
         <DataTable rowH={58} loading={!data} id="offers" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={MessageSquareText} title={rows.length ? "No offers match" : "No offers yet"}>{rows.length ? "" : "When someone writes to you about a name, add it here."}</Empty>} />
       </Panel>
       <BuyerSheet offer={rows.find((r) => r.id === openId) ?? null} onClose={() => setOpenId(null)} onReply={(r) => { setOpenId(null); setReply(r); }} onEdit={(r) => { setOpenId(null); setEdit(r); }} />

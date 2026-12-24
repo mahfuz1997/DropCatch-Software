@@ -18,8 +18,8 @@ export type Col<R = any> = {
 /** Column widths are written for the small type size of old; the text is larger now. */
 const wide = (w: string) => w.replace(/(\d+)px/g, (_, n) => `${Math.round(+n * 1.13)}px`);
 const blank = (v: unknown) => v === null || v === undefined || v === "";
-export function useSorted<R>(key: string, cols: Col<R>[], rows: R[]) {
-  const s = usePrefs((p) => p.sorts[key]), priced = s?.col === "suggest" || s?.col === "worth", prices = usePrices((p) => (priced ? p.by : null)), at = usePrices((p) => p.at);
+export function useSorted<R>(key: string, cols: Col<R>[], rows: R[], asIs = false) {
+  const s = usePrefs((p) => (asIs ? null : p.sorts[key])), priced = s?.col === "suggest" || s?.col === "worth", prices = usePrices((p) => (priced ? p.by : null)), at = usePrices((p) => p.at);
   useEffect(() => { if (priced) wantPrices(rows.map((r: any) => r.domain)); }, [priced, rows, at]);
   return useMemo(() => {
     const f = s && cols.find((c) => c.id === s.col)?.sort;
@@ -48,13 +48,19 @@ const Row = memo(function Row({ k, r, on, index, start, grid, rowH, cols, dim, a
   );
 });
 
+export type Remote = { more?: () => void; sorts: string[]; total: number; query: string };
 /** Every row is in the table, only those in view are drawn: thousands of names scroll and filter without a pause. */
-export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading }: {
+export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading, remote }: {
+  /** The rows come sorted, a page at a time: `more` gets the next one. Only the columns in `sorts` can sort. */
+  remote?: Remote;
   id: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; selection?: Selection; empty: ReactNode; rowH?: number; className?: string; dimRow?: (r: R) => boolean; loading?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), s = usePrefs((p) => p.sorts[id]);
-  const list = useSorted(id, cols, rows);
+  const list = useSorted(id, cols, rows, !!remote);
   const v = useVirtualizer({ count: list.length, getScrollElement: () => box.current, estimateSize: () => rowH, overscan: 8 });
+  const items = v.getVirtualItems(), end = items[items.length - 1]?.index ?? 0;
+  useEffect(() => { if (remote?.more && end >= list.length - 150) remote.more(); }, [end, list.length, remote?.more]);
+  useEffect(() => { box.current?.scrollTo({ top: 0 }); }, [remote?.query]);
   const grid = (selection ? "3rem " : "") + cols.map((c) => wide(c.w)).join(" ");
   const minWidth = (selection ? 72 : 24) + cols.reduce((n, c) => n + parseInt(wide(c.w).replace("minmax(", "")), 0);
   const sortBy = (c: Col<R>) => {
@@ -73,13 +79,13 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
   const act = useCallback((i: number, on: boolean, range: boolean) => pickNow.current(i, on, range), []); // one function for good, so rows needn't be drawn again
   const picked = selection ? list.reduce((n, r) => n + Number(selection.sel.has(rowKey(r))), 0) : 0;
   return (
-    <div ref={box} role="table" aria-rowcount={list.length} className={cn("relative overflow-auto overscroll-contain", className, "max-sm:h-[70vh] max-sm:flex-none")}>
+    <div ref={box} role="table" aria-rowcount={remote?.total ?? list.length} className={cn("relative overflow-auto overscroll-contain", className, "max-sm:h-[70vh] max-sm:flex-none")}>
       <div style={{ minWidth }}>
         <div role="row" style={{ gridTemplateColumns: grid }} className="sticky top-0 z-10 grid h-10 items-center border-b border-line bg-panel px-3 text-[0.8125rem] text-ink-3">
           {selection && <div className="px-3"><CheckMark label="Select all shown" checked={picked === 0 ? false : picked === list.length ? true : "indeterminate"} onChange={(on) => selection.setSel(on ? new Set(list.map(rowKey)) : new Set())} /></div>}
           {cols.map((c) => {
             const on = s?.col === c.id;
-            const head = c.sort ? (
+            const head = (remote ? remote.sorts.includes(c.id) : c.sort) ? (
               <button type="button" onClick={() => sortBy(c)} className={cn("group inline-flex items-center gap-1 rounded font-medium hover:text-ink", on && "text-ink")}>
                 {c.head}{on ? (s!.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />) : null}
               </button>
@@ -89,7 +95,7 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
         </div>
         {list.length ? (
           <div className="relative" style={{ height: v.getTotalSize() }}>
-            {v.getVirtualItems().map((it) => {
+            {items.map((it) => {
               const r = list[it.index], k = rowKey(r), on = selection?.sel.has(k);
               return <Row key={k} k={k} r={r} on={!!on} index={it.index} start={it.start} grid={grid} rowH={rowH} cols={cols} dim={!!dimRow?.(r)} act={selection ? act : undefined} />;
             })}

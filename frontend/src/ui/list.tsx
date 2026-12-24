@@ -1,4 +1,4 @@
-import { Download, Settings2 } from "lucide-react";
+import { Download, FilterX, Settings2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ago, cn, dt, utcMs } from "@/lib/util";
@@ -21,6 +21,8 @@ export const STRENGTHS: Opt[] = [["", "Any"], ["3", bars(3, "Strong only"), "30 
 export const PriceFilters = ({ f, set }: { f: Estimate; set: (p: Partial<Estimate>) => void }) => <>
   <NumFilter label="Est. price from $" value={f.minest} onChange={(minest) => set({ minest })} max={1e6} placeholder="any" />
   <Select size="sm" prefix="Estimate" value={f.sure} onChange={(sure) => set({ sure })} options={STRENGTHS} /></>;
+/** Shown while any filter is on. */
+export const ClearFilters = ({ of: { clear }, then }: { of: { clear: (() => void) | null }; then?: () => void }) => clear && <Button size="sm" variant="ghost" className="h-9" onClick={() => { clear(); then?.(); }}><FilterX className="size-3.5" />Clear filters</Button>;
 export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-9" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;
 export const ConfigButton = ({ onClick, on }: { onClick: () => void; on: boolean }) => <Button onClick={onClick}><Settings2 className="size-4" />List settings<span className={cn("size-1.5 rounded-full", on ? "bg-ok" : "bg-ink-3")} title={on ? "Runs every day" : "Daily run is off"} /></Button>;
 

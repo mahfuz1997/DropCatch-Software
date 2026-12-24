@@ -122,7 +122,7 @@ def test_filling_the_place_lists_writes_them_about_once(db, monkeypatch):
 
 
 def test_saving_the_scores_of_a_daily_list_writes_little(db, monkeypatch):
-    def at_once(names, w, en, sales, extra, on_batch, keep, min_score):
+    def at_once(names, w, en, sales, extra, on_batch, keep, min_score, piece=None):
         for i in range(0, len(names), 400):
             on_batch([(d, rnd.randrange(100), "C", "", "[]", "") for d in names[i:i + 400]])
         return {"total": len(names), "grades": {}, "rows": []}
