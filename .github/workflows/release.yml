@@ -27,8 +27,6 @@ jobs:
           name: window
           path: window*.png
           if-no-files-found: ignore
-      - name: Test
-        run: pytest -q --durations=12  # the slowest ones: something that suddenly takes longer here shows at once
       - name: Build DropCatch.exe and the portable zip
         run: python packaging/windows/build.py
       - name: Smoke-test the built programs
@@ -85,6 +83,8 @@ jobs:
             -and (Test-Path "$app\sales\mine.csv") -and -not (Test-Path "$app\portable.txt") -and -not (Test-Path "$app\_internal.old")
           Get-Process DropCatch -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:RUNNER_TEMP\*" } | Stop-Process -Force
           if (-not $ok) { Write-Error "the in-app update did not work"; exit 1 }
+      - name: Test  # after the programs: those take 5 minutes and show at once when the recipe is broken
+        run: pytest -q --durations=12  # the slowest ones: something that suddenly takes longer here shows at once
       - name: Daily list against GoDaddy's live file (informational)
         if: github.event_name != 'release'  # about 10 minutes, and only for information: test builds have it
         continue-on-error: true
