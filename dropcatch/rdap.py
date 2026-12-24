@@ -9,7 +9,9 @@ from datetime import datetime
 import httpx
 
 from . import whois
+from .dnscount import Lines
 from .lifecycle import DomainState, Stage, classify
+from .ready import OPEN
 
 IANA_BOOTSTRAP = "https://data.iana.org/rdap/dns.json"
 
@@ -37,6 +39,14 @@ class RdapError(Exception):
     pass
 
 
+class RateLimited(RdapError):
+    """The registry had enough questions for now. wait = the seconds it asked for, if it said so."""
+
+    def __init__(self, wait: str | None = None):
+        super().__init__("rate limited by RDAP server")
+        self.wait = float(wait) if (wait or "").strip().isdigit() else None
+
+
 def _parse_dt(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -45,14 +55,18 @@ def _parse_dt(value: str | None) -> datetime | None:
 
 class RdapClient:
     def __init__(self, client: httpx.AsyncClient | None = None, timeout: float = 10.0):
+        ctx = None if client else httpx.create_ssl_context()
         self._client = client or httpx.AsyncClient(
-            timeout=timeout, headers={"Accept": "application/rdap+json"}, follow_redirects=True
+            timeout=timeout, headers={"Accept": "application/rdap+json"}, follow_redirects=True, limits=OPEN, verify=ctx
         )
+        self.dns = Lines(ctx) if ctx else None
         self._servers: dict[str, str] = dict(FALLBACK_SERVERS)
         self._bootstrap_loaded_at = 0.0
         self._bootstrap_lock = asyncio.Lock()
 
     async def aclose(self) -> None:
+        if self.dns:
+            await self.dns.aclose()
         await self._client.aclose()
 
     async def _load_bootstrap(self) -> None:
@@ -96,7 +110,7 @@ class RdapClient:
         if r.status_code == 404:
             return DomainState(domain, Stage.AVAILABLE, note="not found in registry", raw={"status": 404})
         if r.status_code == 429:
-            raise RdapError("rate limited by RDAP server")
+            raise RateLimited(r.headers.get("retry-after"))
         if r.status_code >= 400:
             raise RdapError(f"RDAP HTTP {r.status_code}")
         try:

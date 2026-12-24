@@ -134,6 +134,7 @@ def cmd_watch(args):
 def cmd_daily(args):
     from .feeds import FeedService
     from .scoring.service import ScoreService
+    from .shelf import download
 
     db = DB(args.db)
     feed = FeedService(db, ScoreService(db), None, None)
@@ -148,7 +149,7 @@ def cmd_daily(args):
         fd, path = tempfile.mkstemp(prefix="dropcatch-godaddy-", suffix=".zip")
         os.close(fd)
         print("downloading GoDaddy's expired-auction list...", file=sys.stderr)
-        asyncio.run(feed._download(path))
+        asyncio.run(download(feed.url, path))
     try:
         res = feed._score(path, cfg)
     finally:

@@ -46,7 +46,7 @@ export default function Closeouts() {
       </PageHead>
       <Stats loading={!data} items={[{ label: "In the list", value: st.total ?? 0 }, { label: c ? `Kept, score ${c.min_score}+` : "Kept", value: rows.length }, { label: "Scoring 70+", value: rows.filter((x) => x.score >= 70).length, tone: "ok" }, { label: "Taken in 5+ other extensions", value: rows.filter((x) => (x.tlds ?? 0) >= 5).length }]} />
       <ListPanel selection={sel} status={missing ? <p className="text-warn">Add your Dynadot API key under <Link href="/accounts" className="underline">Registrar accounts</Link> to load this list.</p>
-        : data && <RunLine daily st={st} working={gd ? "Downloading about 19 MB and scoring about 270,000 names." : "Reading Dynadot's closeout list page by page and scoring it."} done={`Scored ${int(st.total)} names.`} idle="Not run yet." />}
+        : data && <RunLine daily st={st} working={st.progress || (gd ? "Downloading GoDaddy's list, about 25 MB." : "Reading Dynadot's closeout list.")} done={`Scored ${int(st.total)} names.`} idle="Not run yet." />}
         toolbar={<>
           <Tabs value={f.src} onChange={(src) => { set({ src }); sel.clear(); }} options={Object.entries<string>(data?.sources ?? { godaddy: "GoDaddy", dynadot: "Dynadot" }).map(([k, l]) => [k, l, k === f.src ? rows.length : data?.state[k]?.rows?.length])} />
           <SearchBox value={f.q} onChange={(q) => set({ q })} />

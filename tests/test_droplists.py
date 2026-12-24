@@ -147,7 +147,8 @@ async def test_a_broken_source_is_reported_and_the_rest_still_run(db):
     svc.save_config({"min_score": 0})
     assert (await svc.run())["ok"]
     st = svc.state()
-    assert [s["ok"] for s in st["sources"]] == [False, False, True, False] and "404" in st["sources"][0]["message"]
+    # each list in its own place: not there, fine, no upcoming day in it, no answer
+    assert [s["ok"] for s in st["sources"]] == [False, True, False, False] and "404" in st["sources"][0]["message"]
     assert st["rows"][0]["status"] == "unknown"  # a failed lookup never reads as free
 
 

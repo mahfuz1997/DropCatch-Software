@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import ssl
+import time
 
 import httpx
 
@@ -26,11 +28,56 @@ TOP_TLDS = (
 # The dozen where other people's use of a name shows most; asked for every kept name.
 QUICK_TLDS = ("net", "org", "info", "co", "io", "ai", "app", "de", "uk", "us", "shop", "online")
 RESOLVERS = ("https://cloudflare-dns.com/dns-query", "https://dns.google/resolve")
-CONCURRENCY = 16
+CONCURRENCY = 48  # questions at once, whoever asks
 NXDOMAIN, NOERROR = 3, 0
+SILENT = 20.0  # seconds without a question before the connections are closed
 
 
-async def _ask(client: httpx.AsyncClient, name: str) -> bool | None:
+class Lines:
+    """Connections to the resolvers, each asking one question after the other. A daily list asks 50 at once, and httpx goes
+    through all connections of a client several times for every request: with so many that took longer than the answers."""
+
+    def __init__(self, ctx: ssl.SSLContext):
+        self.ctx, self.free = ctx, []
+        self.sem = asyncio.Semaphore(CONCURRENCY)
+        self._used, self._closing = 0.0, None
+        self._opening = asyncio.Lock()
+
+    async def _open(self) -> httpx.AsyncClient:
+        async with self._opening:  # one after the other: 50 at the same moment would hold up everything else
+            await asyncio.sleep(0)
+            return httpx.AsyncClient(verify=self.ctx, limits=httpx.Limits(max_connections=2, keepalive_expiry=SILENT))
+
+    async def get(self, url: str, **kw) -> httpx.Response:
+        line = self.free.pop() if self.free else await self._open()
+        try:
+            return await line.get(url, **kw)
+        finally:
+            self.free.append(line)
+            self._used = time.monotonic()
+            if self._closing is None:
+                self._closing = asyncio.create_task(self._close())
+
+    async def _close(self) -> None:
+        while (left := self._used + SILENT - time.monotonic()) > 0:
+            await asyncio.sleep(left)
+        self._closing = None
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._closing:
+            self._closing.cancel()
+            self._closing = None
+        while self.free:
+            await self.free.pop().aclose()
+
+
+def asker(rdap) -> Lines | httpx.AsyncClient | None:
+    """What the resolvers are asked through."""
+    return getattr(rdap, "dns", None) or getattr(rdap, "_client", None)
+
+
+async def _ask(client: Lines | httpx.AsyncClient, name: str) -> bool | None:
     """True: the name exists in DNS (registered), False: it does not (NXDOMAIN), None: no clear answer."""
     for url in RESOLVERS:
         try:
@@ -51,9 +98,9 @@ async def _ask(client: httpx.AsyncClient, name: str) -> bool | None:
 class DnsCounter:
     """One run's DNS count: works out once which extensions answer every name, then counts rows."""
 
-    def __init__(self, client: httpx.AsyncClient, tlds: tuple[str, ...] = TOP_TLDS):
+    def __init__(self, client: Lines | httpx.AsyncClient, tlds: tuple[str, ...] = TOP_TLDS):
         self.client, self.tlds = client, tlds
-        self.sem = asyncio.Semaphore(CONCURRENCY)
+        self.sem = getattr(client, "sem", None) or asyncio.Semaphore(CONCURRENCY)
         self.wildcard: set[str] | None = None
 
     async def _q(self, name: str) -> bool | None:
@@ -79,7 +126,7 @@ class DnsCounter:
                 "dns_answered": [t for t, v in res.items() if v is not None]}
 
 
-async def quick_rows(client: httpx.AsyncClient | None, rows: list[dict]) -> int:
+async def quick_rows(client: Lines | httpx.AsyncClient | None, rows: list[dict]) -> int:
     """A first count over QUICK_TLDS for rows without any. Marked quick, so the precise count can still replace it."""
     from .tldcount import bonus
     todo = [r for r in rows if r.get("tlds") is None]
@@ -108,7 +155,7 @@ async def quick_rows(client: httpx.AsyncClient | None, rows: list[dict]) -> int:
 FIRST_TLDS = ("de", "net", "org")   # where most names used elsewhere show up
 
 
-async def overlooked(client: httpx.AsyncClient | None, rows: list[dict], least: int = 2, top: int = 100) -> list[dict]:
+async def overlooked(client: Lines | httpx.AsyncClient | None, rows: list[dict], least: int = 2, top: int = 100) -> list[dict]:
     """Names that score too low for the list but are registered in several extensions. Asks three first, the rest on a hit."""
     if not rows or client is None:
         return []
@@ -130,7 +177,7 @@ async def overlooked(client: httpx.AsyncClient | None, rows: list[dict], least: 
     return sorted(hits, key=lambda r: -(r["score"] + r["tld_bonus"]))[:top]
 
 
-async def count_rows(client: httpx.AsyncClient | None, rows: list[dict], limit: int) -> None:
+async def count_rows(client: Lines | httpx.AsyncClient | None, rows: list[dict], limit: int) -> None:
     """Fill dns_tlds / dns_list / dns_checked on the first `limit` rows that don't have them yet."""
     todo = [r for r in rows[:max(0, limit)] if r.get("dns_tlds") is None]
     if not todo or client is None:

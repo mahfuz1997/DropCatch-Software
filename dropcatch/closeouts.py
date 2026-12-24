@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
-import tempfile
-import time
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,9 +23,10 @@ from . import history
 from .db import DB, now_iso
 from . import ready
 from .proxy import route
-from .feeds import AuctionMetrics, download, other_tlds, read_metrics, read_records
+from .feeds import AuctionMetrics, other_tlds, read_metrics, read_records
 from .notify import Notifier
 from .pricedrops import CloseoutAlerts
+from .shelf import Shelf, load_rows, save_rows
 from .tldcount import count_rows
 
 log = logging.getLogger("dropcatch.closeouts")
@@ -118,33 +117,30 @@ class CloseoutService:
         self.db, self.scores, self.pool, self.notifier, self.rdap = db, scores, pool, notifier, rdap
         self.godaddy_url = godaddy_url
         self.running: set[str] = set()
+        self.progress: dict[str, str] = {}
+        self.making: dict[str, dict] = {}  # lists already scored, whose names are still being looked up
+        self.hold = lambda: False  # set by the app: a race is on or near, so the daily run waits a little
         self.alerts = CloseoutAlerts(db, notifier)
-        self.shared: dict[str, tuple[str, float]] = {}  # address -> (file, when): lists the finders share (geo.py)
         self._queue: asyncio.Lock | None = None
+        self._saving = threading.Lock()
 
     def queue(self) -> asyncio.Lock:
+        """The finders (geo.py) read the same long lists: one after the other."""
         if self._queue is None:
             self._queue = asyncio.Lock()
         return self._queue
-
-    def forget(self, url: str | None = None, older: float = 0) -> None:
-        """Delete shared list files: one, or all that are old."""
-        if self._queue and self._queue.locked() and url is None and older:
-            return  # one of them may be read right now
-        for k in [k for k, (_, at) in self.shared.items() if url in (None, k) and time.monotonic() - at >= older]:
-            Path(self.shared.pop(k)[0]).unlink(missing_ok=True)
 
     # ---------------------------------------------------------------- settings
     def config(self) -> dict:
         return {**DEFAULTS, **(self.db.setting("closeouts") or {})}
 
-    def state(self, source: str | None = None) -> dict:
-        st = self.db.setting("closeouts_state") or {}
+    def state(self, source: str | None = None, rows: bool = True) -> dict:
+        st = self.db.setting("closeouts_state", rows=rows) or {}
         for r in st.get("dynadot", {}).get("rows") or []:  # lists saved before the app added links
             r.setdefault("link", DYNADOT_PAGE_URL + r["domain"])
-        if source:
-            return {**st.get(source, {}), "running": source in self.running}
-        return {s: {**st.get(s, {}), "running": s in self.running} for s in SOURCES}
+        now = lambda s: {**st.get(s, {}), **self.making.get(s, {}), "running": s in self.running,  # noqa: E731
+                         "progress": self.progress.get(s, "")}
+        return now(source) if source else {s: now(s) for s in SOURCES}
 
     def save_config(self, body: dict) -> dict:
         cfg = self.config()
@@ -186,16 +182,14 @@ class CloseoutService:
         now = now or datetime.now(timezone.utc)
         if now.hour < cfg["hour_utc"]:
             return []
-        st = self.db.setting("closeouts_state") or {}
+        st = self.db.setting("closeouts_state", rows=False) or {}
         return [s for s in SOURCES if cfg[s] and s not in self.running
                 and st.get(s, {}).get("ran_on") != now.date().isoformat()]
 
     # ---------------------------------------------------------------- sources
-    async def _download(self, url: str, dest: str) -> int:
-        return await download(url, dest)
-
     def _score_godaddy(self, path: str, cfg: dict) -> dict:
         met = read_metrics(path)
+        self.progress["godaddy"] = f"Scoring {len(met.index):,} names…"
         res = self.scores.score_bulk(met.names(), keep=cfg["top"], min_score=cfg["min_score"],
                                      metrics_for=_closeout_metrics(met))
         del met
@@ -215,17 +209,10 @@ class CloseoutService:
         return {"total": res["total"], "grades": res["grades"], "rows": rows}
 
     async def _godaddy(self, cfg: dict) -> dict:
-        fd, path = tempfile.mkstemp(prefix="dropcatch-closeouts-", suffix=".zip")
-        os.close(fd)
-        try:
-            size = await self._download(self.godaddy_url, path)
-            res = await asyncio.to_thread(self._score_godaddy, path, cfg)
-            return {**res, "size": size}
-        finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+        self.progress["godaddy"] = "Downloading the list…"
+        async with Shelf.of(self.db).file(self.godaddy_url) as path:
+            self.progress["godaddy"] = "Reading the list…"
+            return {**await asyncio.to_thread(self._score_godaddy, str(path), cfg), "size": path.stat().st_size}
 
     async def fetch_dynadot(self, key: str, currency: str, client: httpx.AsyncClient | None = None) -> list[dict]:
         """The whole closeout list, read twice. Dynadot pages by position in a list that changes while it is read:
@@ -238,17 +225,17 @@ class CloseoutService:
             for _ in range(DYNADOT_PASSES):
                 prev: list[str] = []
                 for page in range(1, DYNADOT_MAX_PAGES + 1):
+                    self.progress["dynadot"] = f"Reading the list from Dynadot: {len(out):,} names so far…"
                     if out:
                         await asyncio.sleep(1)  # one request at a time on regular Dynadot accounts
                     r = await client.get(DYNADOT_API, params={"page": page, "page_size": DYNADOT_PAGE, "currency": currency},
                                          headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
                     try:
-                        data = r.json()
+                        recs, err = await asyncio.to_thread(lambda r=r: parse_dynadot(r.json()))
                     except ValueError:
                         raise RuntimeError(f"Dynadot answered HTTP {r.status_code} without JSON") from None
                     if r.status_code >= 500 and out:
                         break  # Dynadot answers a page past the end with a server error
-                    recs, err = parse_dynadot(data)
                     if err:
                         raise RuntimeError(f"Dynadot: {err}")
                     names = [x["domain"] for x in recs]
@@ -262,23 +249,44 @@ class CloseoutService:
                 await client.aclose()
         return list(out.values())
 
-    async def _dynadot(self, cfg: dict) -> dict:
+    async def dynadot_list(self, keep: float = 0) -> tuple[list[dict], str]:
+        """(Dynadot's whole closeout list, the currency of its prices). keep: a list read this many seconds ago will do."""
         key, currency = self.dynadot_key()
-        recs = await self.fetch_dynadot(key, currency)
-        by = {x["domain"]: x for x in recs}
-        if recs:
-            self.alerts.refresh("dynadot", by)
-        res = await asyncio.to_thread(self.scores.score_bulk, list(by), True, cfg["top"], cfg["min_score"],
-                                      dynadot_metrics(by))
-        rows = [{**r, **{k: v for k, v in by.get(r["domain"], {}).items() if k != "domain"}, "currency": currency}
-                for r in res["rows"]]
+
+        async def make(path: Path) -> None:
+            recs = await self.fetch_dynadot(key, currency)
+            await asyncio.to_thread(save_rows, path, recs)
+
+        try:
+            async with Shelf.of(self.db).file(DYNADOT_API, key=f"dynadot closeouts {currency}", keep=keep, make=make) as path:
+                return await asyncio.to_thread(load_rows, path), currency
+        finally:
+            self.progress.pop("dynadot", None)
+
+    async def _dynadot(self, cfg: dict) -> dict:
+        recs, currency = await self.dynadot_list()
+
+        def score():
+            by = {x["domain"]: x for x in recs}
+            if recs:
+                self.alerts.refresh("dynadot", by)
+            res = self.scores.score_bulk(list(by), True, cfg["top"], cfg["min_score"], dynadot_metrics(by))
+            return {**res, "rows": [{**r, **{k: v for k, v in by.get(r["domain"], {}).items() if k != "domain"}, "currency": currency}
+                                    for r in res["rows"]]}
+
+        self.progress["dynadot"] = f"Scoring {len(recs):,} names…"
+        res = await asyncio.to_thread(score)
+        rows = res["rows"]
+        # scored, so you can look at them now; the other extensions are counted meanwhile
+        self.making["dynadot"] = {**res, "kept": len(rows), "min_score": cfg["min_score"], "message": ""}
+        self.progress["dynadot"] = "Counting the other extensions of the best names…"
         await count_rows(self.rdap, rows, cfg["tld_top"])
         for r in rows:
             if r.get("tlds") is not None:
                 r["tld_source"] = "registry lookups"
-        history.record(self.db, "dynadot", [{"domain": r["domain"], "price": r.get("price"), "refs": r.get("links")}
-                                            for r in rows])
-        return {**res, "rows": rows}
+        await asyncio.to_thread(history.record, self.db, "dynadot", [{"domain": r["domain"], "price": r.get("price"), "refs": r.get("links")}
+                                                                     for r in rows])
+        return res
 
     # ---------------------------------------------------------------- run
     async def run(self, source: str) -> dict:
@@ -287,6 +295,14 @@ class CloseoutService:
         if source in self.running:
             return {"ok": False, "message": "already running"}
         self.running.add(source)
+        try:
+            return await self._run(source)
+        finally:
+            self.running.discard(source)
+            self.making.pop(source, None)
+            self.progress.pop(source, None)
+
+    async def _run(self, source: str) -> dict:
         cfg = self.config()
         state = {"ran_on": datetime.now(timezone.utc).date().isoformat(), "started": now_iso()}
         try:
@@ -297,15 +313,18 @@ class CloseoutService:
                 await self.notifier.send("daily_list", *self._email(source, res, cfg))
         except Exception as e:  # noqa: BLE001 - shown in the UI; the old list stays
             log.exception("%s failed", SOURCES[source])
-            old = (self.db.setting("closeouts_state") or {}).get(source, {})
-            state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__,
-                         rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"))
-        finally:
-            self.running.discard(source)
-        all_st = self.db.setting("closeouts_state") or {}
-        all_st[source] = state
-        self.db.set_setting("closeouts_state", all_st)
+            state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__)
+        await asyncio.to_thread(self._save, source, state)
         return {"ok": state["ok"], "message": state.get("message", "")}
+
+    def _save(self, source: str, state: dict) -> None:
+        with self._saving:  # both lists sit under one key and may finish at the same moment
+            all_st = self.db.setting("closeouts_state") or {}
+            if not state["ok"]:
+                old = all_st.get(source, {})
+                state.update(rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"))
+            all_st[source] = state
+            self.db.set_setting("closeouts_state", all_st)
 
     @staticmethod
     def _email(source: str, res: dict, cfg: dict) -> tuple[str, str]:
@@ -325,7 +344,8 @@ class CloseoutService:
         while True:
             try:
                 for s in self.due():
-                    await self.run(s)
+                    if not self.hold():
+                        await self.run(s)
             except Exception:  # noqa: BLE001
                 log.exception("closeouts loop failed")
             await asyncio.sleep(60)

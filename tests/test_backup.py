@@ -62,7 +62,7 @@ async def test_restore_swaps_the_database_at_the_next_start(tmp_path):
     db.set_setting("selling", {"email": "after@example.com"})
     b.restore(name)
     assert b.pending() and db.setting("selling")["email"] == "after@example.com"  # nothing changes yet
-    db.conn.close()
+    db.close()
     old = backup.apply_pending(str(path))
     assert DB(path).setting("selling")["email"] == "before@example.com"
     assert DB(old).setting("selling")["email"] == "after@example.com"  # what it replaced is kept

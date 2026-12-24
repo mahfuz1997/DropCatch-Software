@@ -132,17 +132,11 @@ class PriceService:
         raise PriceError(f"unknown source {source}")
 
     def add(self, domains: list[str], source: str, every_min: int, threshold_pct: float, direction: str) -> int:
-        n = 0
-        for d in domains:
-            d = d.strip().lower()
-            if not d or "." not in d:
-                continue
-            self.db.x("INSERT INTO price_watches(domain, source, every_min, threshold_pct, direction, next_check) "
-                      "VALUES (?,?,?,?,?,?) ON CONFLICT(domain, source) DO UPDATE SET every_min=excluded.every_min, "
-                      "threshold_pct=excluded.threshold_pct, direction=excluded.direction",
-                      (d, source, max(MIN_EVERY_MIN, int(every_min)), float(threshold_pct), direction, now_iso()))
-            n += 1
-        return n
+        names = [d for x in domains if "." in (d := x.strip().lower())]
+        return self.db.many("INSERT INTO price_watches(domain, source, every_min, threshold_pct, direction, next_check) "
+                            "VALUES (?,?,?,?,?,?) ON CONFLICT(domain, source) DO UPDATE SET every_min=excluded.every_min, "
+                            "threshold_pct=excluded.threshold_pct, direction=excluded.direction",
+                            [(d, source, max(MIN_EVERY_MIN, int(every_min)), float(threshold_pct), direction, now_iso()) for d in names], safe=True)
 
     async def check(self, pid: int) -> None:
         w = self.db.one("SELECT * FROM price_watches WHERE id=?", (pid,))
@@ -152,21 +146,23 @@ class PriceService:
         try:
             q = await self.quote(w["domain"], w["source"])
         except Exception as e:  # noqa: BLE001
-            self.db.update("price_watches", pid, status="error", error=str(e)[:300],
-                           last_checked=now_iso(), next_check=nxt)
+            with self.db.quick():
+                self.db.update("price_watches", pid, status="error", error=str(e)[:300],
+                               last_checked=now_iso(), next_check=nxt)
             return
 
         old = w["price"]
         new = q.price
         fields = dict(last_checked=now_iso(), next_check=nxt, error=q.note, currency=q.currency)
-        if new is None:
-            self.db.update("price_watches", pid, status="unlisted", **fields)
-            return
-        self.db.x("INSERT INTO price_history(watch_id, at, price) VALUES (?,?,?)", (pid, now_iso(), new))
-        if old is None or old == new:
-            self.db.update("price_watches", pid, status="stable", price=new,
-                           prev_price=old if old is not None else w["prev_price"], **fields)
-            return
+        with self.db.quick():
+            if new is None:
+                self.db.update("price_watches", pid, status="unlisted", **fields)
+                return
+            self.db.x("INSERT INTO price_history(watch_id, at, price) VALUES (?,?,?)", (pid, now_iso(), new))
+            if old is None or old == new:
+                self.db.update("price_watches", pid, status="stable", price=new,
+                               prev_price=old if old is not None else w["prev_price"], **fields)
+                return
 
         change = (new - old) / old * 100 if old else 0.0
         dir_ok = {"both": True, "up": change > 0, "down": change < 0}.get(w["direction"], True)

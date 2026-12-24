@@ -245,13 +245,11 @@ class Portfolio:
                 "profit": total(done, "profit"), "due": len(due), "due_cost": total(due, "renewal")}
 
     def add(self, names: list[str], registrar: str = "", cost: float | None = None) -> int:
-        n = 0
-        for d in names:
-            n += not self.db.one("SELECT 1 FROM portfolio WHERE domain=?", (d,))
-            score = self.db.one("SELECT score FROM domain_scores WHERE domain=?", (d,))
-            self.db.x("INSERT OR IGNORE INTO portfolio(domain, registrar, cost, renewal, score, source, status) "
-                      "VALUES (?,?,?,?,?, 'added', 'owned')", (d, registrar, cost, cost, score["score"] if score else None))
-        return n
+        have = {r["domain"] for r in self.db.q("SELECT domain FROM portfolio")}
+        new = [d for d in dict.fromkeys(names) if d not in have]
+        score = {r["domain"]: r["score"] for r in self.db.among("SELECT domain, score FROM domain_scores WHERE domain IN", new)}
+        return self.db.many("INSERT OR IGNORE INTO portfolio(domain, registrar, cost, renewal, score, source, status) "
+                            "VALUES (?,?,?,?,?, 'added', 'owned')", [(d, registrar, cost, cost, score.get(d)) for d in new], safe=True)
 
     def edit(self, pid: int, fields: dict) -> None:
         row = self.db.one("SELECT * FROM portfolio WHERE id=?", (pid,))

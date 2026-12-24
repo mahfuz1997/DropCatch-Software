@@ -24,9 +24,8 @@ from __future__ import annotations
 import asyncio
 import gzip
 import logging
-import os
 import re
-import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -37,10 +36,12 @@ from .findnames import find_names, tlds
 from .lifecycle import TLD_POLICIES
 from .scoring import lexicon as L
 from .scoring import text as T
+from .shelf import Shelf
 
 log = logging.getLogger("dropcatch.geo")
 
-SHARE = 2 * 3600  # seconds a downloaded list serves the other finders too: GoDaddy's is 70 MB
+KEEP_WORDS = 600  # seconds the word tables stay in memory after a scan
+SHARE = 6 * 3600  # seconds a downloaded list serves the finders when its server can't say whether there is a newer one
 
 SEED_VERSION = 2  # bump when the built-in lists change: missing entries are added, your edits are kept
 KINDS = ("city", "county", "state", "country", "destination")
@@ -130,32 +131,19 @@ def seed(db: DB, force: bool = False) -> dict:
     (Miami, Tampa) lose that mark."""
     if not force and (db.setting("geo_seed") or 0) >= SEED_VERSION:
         return {"places": 0, "services": 0}
-    places = builtin_places()  # read before taking the database: it takes a second or more
-    with db.lock:
-        db.conn.execute("BEGIN")
-        try:
-            a = db.conn.total_changes
-            db.conn.executemany("INSERT OR IGNORE INTO geo_places(name, kind, cc, pop, region, common) "
-                                "VALUES (?, ?, ?, ?, ?, ?)", places)
-            b = db.conn.total_changes
-            services = builtin_services()
-            db.conn.executemany("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)", services)
-            c = db.conn.total_changes
-            if not force and (db.setting("geo_seed") or 0) > 0:  # an upgrade of older built-in lists
-                db.conn.executemany("UPDATE geo_services SET category=? WHERE word=? AND custom=0",
-                                    [(cat, w) for w, cat in services])
-                db.conn.execute("CREATE TEMP TABLE IF NOT EXISTS _geo_keep(word TEXT PRIMARY KEY)")
-                db.conn.execute("DELETE FROM _geo_keep")
-                db.conn.executemany("INSERT OR IGNORE INTO _geo_keep VALUES (?)", [(w,) for w, _ in services])
-                db.conn.execute("DELETE FROM geo_services WHERE custom=0 AND word NOT IN (SELECT word FROM _geo_keep)")
-                db.conn.executemany("UPDATE geo_places SET common=0 WHERE name=? AND custom=0 AND common=1",
-                                    [(r[0],) for r in builtin_places() if not r[5]])
-            db.conn.execute("COMMIT")
-        except Exception:
-            db.conn.execute("ROLLBACK")
-            raise
+    places, services = builtin_places(), builtin_services()
+    known, words = {r["name"] for r in db.q("SELECT name FROM geo_places")}, {r["word"]: r for r in db.q("SELECT word, category, custom FROM geo_services")}
+    new, more = [r for r in places if r[0] not in known], [r for r in services if r[0] not in words]
+    db.many("INSERT OR IGNORE INTO geo_places(name, kind, cc, pop, region, common) VALUES (?, ?, ?, ?, ?, ?)", new)
+    db.many("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)", more)
+    if not force and (db.setting("geo_seed") or 0) > 0:  # an upgrade of older built-in lists
+        db.many("UPDATE geo_services SET category=? WHERE word=? AND custom=0",
+                [(cat, w) for w, cat in services if w in words and words[w]["category"] != cat])
+        now = {w for w, _ in services}
+        db.many("DELETE FROM geo_services WHERE custom=0 AND word=?", [(w,) for w, r in words.items() if not r["custom"] and w not in now])
+        db.many("UPDATE geo_places SET common=0 WHERE name=? AND custom=0 AND common=1", [(r[0],) for r in places if not r[5] and r[0] in known])
     db.set_setting("geo_seed", SEED_VERSION)
-    return {"places": b - a, "services": c - b}
+    return {"places": len(new), "services": len(more)}
 
 
 CATEGORY_VALUE = {"Legal": 25, "Health & medical": 22, "Travel & tours": 22, "Water & outdoor": 22,
@@ -293,7 +281,11 @@ class GeoService:
         self.drops, self.closeouts, self.feed = drops, closeouts, feed
         self.running: set[str] = set()
         self.progress: dict[str, str] = {}
+        self.making: dict[str, dict] = {}  # a scan whose names are scored already, but not all looked up yet
+        self.hold = lambda: False  # set by the app: a race is on or near, so the daily scan waits a little
+        self._saving = threading.Lock()
         self._index: Index | None = None
+        self._used: float | None = None  # when a scan last needed the word tables
 
     # ---------------------------------------------------------------- settings and state
     def config(self) -> dict:
@@ -318,19 +310,20 @@ class GeoService:
         return cfg
 
     def state(self, rows: bool = True) -> dict:
-        st = self.db.setting(self.STATE_KEY) or {}
+        st = self.db.setting(self.STATE_KEY, rows=rows) or {}
         out = {}
         for part in ("find", "paste"):
-            x = dict(st.get(part) or {})
+            x = {**(st.get(part) or {}), **self.making.get(part, {})}
             if not rows:
                 x.pop("rows", None)
             out[part] = {**x, "running": part in self.running, "progress": self.progress.get(part, "")}
         return out
 
     def _save(self, part: str, value: dict) -> None:
-        st = self.db.setting(self.STATE_KEY) or {}
-        st[part] = value
-        self.db.set_setting(self.STATE_KEY, st)
+        with self._saving:
+            st = self.db.setting(self.STATE_KEY) or {}
+            st[part] = value
+            self.db.set_setting(self.STATE_KEY, st)
 
     def index(self) -> Index:
         if self._index is None:
@@ -340,6 +333,18 @@ class GeoService:
 
     def changed(self) -> None:
         self._index = None
+
+    def rest(self) -> bool:
+        """The word tables take up to 120 MB and are made again in a second or two, so they go some time after a scan."""
+        if self.running or self._used is None or time.monotonic() - self._used < KEEP_WORDS:
+            return False
+        self._used = None
+        self.changed()
+        self._forget()
+        return True
+
+    def _forget(self) -> None:
+        """Another finder lets go of its own tables here."""
 
     # ---------------------------------------------------------------- the word lists
     _counts = None  # what lists_summary() says, until a list changes
@@ -395,7 +400,7 @@ class GeoService:
     def add_places(self, text: str, kind: str = "destination", cc: str = "") -> dict:
         """One place a line: "name", or "name, kind, country code, population"."""
         self._counts = None
-        added, updated, bad = 0, 0, []
+        rows, bad = {}, []
         for line in str(text).splitlines():
             parts = [p.strip() for p in line.replace("\t", ",").split(",")]
             if not parts or not parts[0]:
@@ -409,14 +414,14 @@ class GeoService:
                 pop = 0
             if len(name) < 3 or k not in KINDS:
                 bad.append(line.strip()[:60]); continue
-            had = self.db.one("SELECT name FROM geo_places WHERE name=?", (name,))
-            self.db.x("INSERT INTO geo_places(name, kind, cc, pop, region, common, enabled, custom) "
-                      "VALUES (?, ?, ?, ?, '', 0, 1, 1) ON CONFLICT(name) DO UPDATE SET kind=excluded.kind, "
-                      "cc=CASE WHEN excluded.cc != '' THEN excluded.cc ELSE cc END, "
-                      "pop=MAX(pop, excluded.pop), enabled=1", (name, k, c, pop))
-            updated += bool(had); added += not had
+            rows.setdefault(name, []).append((name, k, c, pop))
+        had = self.db.among("SELECT name FROM geo_places WHERE name IN", rows)
+        self.db.many("INSERT INTO geo_places(name, kind, cc, pop, region, common, enabled, custom) "
+                     "VALUES (?, ?, ?, ?, '', 0, 1, 1) ON CONFLICT(name) DO UPDATE SET kind=excluded.kind, "
+                     "cc=CASE WHEN excluded.cc != '' THEN excluded.cc ELSE cc END, "
+                     "pop=MAX(pop, excluded.pop), enabled=1", [r for same in rows.values() for r in same], safe=True)
         self.changed()
-        return {"added": added, "updated": updated, "bad": bad}
+        return {"added": len(rows) - len(had), "updated": len(had), "bad": bad}
 
     def set_place(self, name: str, enabled: bool | None = None, common: bool | None = None) -> None:
         self._counts = None
@@ -454,7 +459,7 @@ class GeoService:
     def add_services(self, text: str, category: str = "Business & local") -> dict:
         """One service a line: "word or phrase" or "phrase, category". Phrases are stored without spaces."""
         self._counts = None
-        added, bad = 0, []
+        rows, bad = [], []
         cats = set(G.SERVICES) | {r["category"] for r in self.db.q("SELECT DISTINCT category FROM geo_services")}
         for line in str(text).replace(";", "\n").splitlines():
             parts = [p.strip() for p in line.split(",")]
@@ -465,11 +470,11 @@ class GeoService:
                     bad.append(line.strip()[:60])
                 continue
             cat = next((c for c in cats if c.lower() == cat.lower()), cat.strip()[:40] or "Business & local")
-            self.db.x("INSERT INTO geo_services(word, category, enabled, custom) VALUES (?, ?, 1, 1) "
-                      "ON CONFLICT(word) DO UPDATE SET category=excluded.category, enabled=1", (word, cat))
-            added += 1
+            rows.append((word, cat))
+        self.db.many("INSERT INTO geo_services(word, category, enabled, custom) VALUES (?, ?, 1, 1) "
+                     "ON CONFLICT(word) DO UPDATE SET category=excluded.category, enabled=1", rows, safe=True)
         self.changed()
-        return {"added": added, "bad": bad}
+        return {"added": len(rows), "bad": bad}
 
     def set_service(self, word: str, enabled: bool) -> None:
         self._counts = None
@@ -514,27 +519,13 @@ class GeoService:
         return out
 
     def _scan_file(self, path: str, source: str, kind: str) -> tuple[int, dict[str, dict]]:
-        from .feeds import other_tlds, read_records
-        n, out = 0, {}
-        for r in read_records(path):
-            n += 1
-            d = r["domainName"]
-            m = self.hit(d)
-            if m:
-                out[d] = {"source": source, "kind": kind, "price": r.get("price"), "value": r.get("valuation"),
-                          "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
-                          "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m}
-        return n, out
-
-    async def _download_file(self, url: str) -> str:
-        fd, path = tempfile.mkstemp(prefix="dropcatch-geo-", suffix=".zip")
-        os.close(fd)
-        try:
-            await self.closeouts._download(url, path)
-        except Exception:
-            os.remove(path)
-            raise
-        return path
+        from .feeds import other_tlds, read_hits
+        seen, out = [0], {}
+        for r, m in read_hits(path, self.hit, seen):
+            out[r["domainName"]] = {"source": source, "kind": kind, "price": r.get("price"), "value": r.get("valuation"),
+                                    "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
+                                    "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m}
+        return seen[0], out
 
     async def run_find(self) -> dict:
         if "find" in self.running:
@@ -545,7 +536,9 @@ class GeoService:
             async with self.closeouts.queue():  # the finders read the same lists: one after the other
                 return await self._find()
         finally:
+            self._used = time.monotonic()
             self.running.discard("find")
+            self.making.pop("find", None)
             self.progress.pop("find", None)
 
     async def _find(self) -> dict:
@@ -583,51 +576,46 @@ class GeoService:
             self.progress["find"] = f"Scoring {len(found):,} names…"
             rows = await asyncio.to_thread(self._score, found, cfg["keep"])
             free_like = [r for r in rows if r["kind"] in ("dropped", "expiring")]
-            self.progress["find"] = f"Asking the registry about {min(len(free_like), cfg['check_top'])} names…"
-            await self.check(free_like, cfg["check_top"])
-            state.update(ok=True, finished=now_iso(), total=sum(r.get("names", 0) for r in report), found=len(found),
-                         rows=rows, sources=report, message="")
+            res = {"total": sum(r.get("names", 0) for r in report), "found": len(found), "rows": rows, "sources": report, "message": ""}
+            self.making["find"] = res  # scored, so you can look at them while the registry is asked
+            await self.check(free_like, cfg["check_top"], "find")
+            state.update(ok=True, finished=now_iso(), **res)
         except Exception as e:  # noqa: BLE001 - shown in the UI; the old list stays
             log.exception("%s scan failed", self.LABEL)
-            old = (self.db.setting(self.STATE_KEY) or {}).get("find") or {}
+            old = (await asyncio.to_thread(self.db.setting, self.STATE_KEY) or {}).get("find") or {}
             state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__,
                          rows=old.get("rows", []), sources=old.get("sources", []))
-        self._save("find", state)
+        await asyncio.to_thread(self._save, "find", state)
         return {"ok": state["ok"], "message": state.get("message", "")}
 
     async def _from_drops(self) -> tuple[int, dict]:
         from .droplists import parse_drop_order, parse_list
-        items: dict[str, dict] = {}
-        n = 0
-        for s in self.drops.config()["sources"]:
-            if not s.get("enabled", True):
-                continue
-            raw = await self.drops._download(s["url"])
-            order = await asyncio.to_thread(parse_drop_order, raw, datetime.now(timezone.utc))
-            got = order if order is not None else await asyncio.to_thread(parse_list, raw)
-            n += len(got)
-            for d in got:
-                if d not in items or s["kind"] == "dropped":
-                    items[d] = {"source": "drops", "kind": s["kind"], "list": s["name"]}
-                if order is not None and items[d]["kind"] == "expiring":  # deletions start at the registry's drop hour
-                    items[d]["drop"] = f"{order[d][0]}T{TLD_POLICIES['com'].drop_hour_utc:02d}:00:00Z"
-        return n, await asyncio.to_thread(self._match_all, items)
+
+        def read(raw: bytes) -> tuple[list[str], dict[str, str]]:
+            order = parse_drop_order(raw, datetime.now(timezone.utc))
+            if order is None:
+                return parse_list(raw), {}
+            return list(order), {d: x[0] for d, x in order.items()}
+
+        lists = [(s, await self.drops.read(s["url"], read, SHARE)) for s in self.drops.config()["sources"] if s.get("enabled", True)]
+
+        def merge() -> tuple[int, dict]:
+            items: dict[str, dict] = {}
+            for s, (got, day) in lists:
+                for d in politely(got, 2000):
+                    if d not in items or s["kind"] == "dropped":
+                        items[d] = {"source": "drops", "kind": s["kind"], "list": s["name"]}
+                    if day and items[d]["kind"] == "expiring":  # deletions start at the registry's drop hour
+                        items[d]["drop"] = f"{day[d]}T{TLD_POLICIES['com'].drop_hour_utc:02d}:00:00Z"
+            return sum(len(got) for _, (got, _) in lists), self._match_all(items)
+        return await asyncio.to_thread(merge)
 
     async def _from_godaddy(self, url: str, source: str, kind: str) -> tuple[int, dict]:
-        if (at := self.closeouts.shared.get(url)) and time.monotonic() - at[1] < SHARE and os.path.exists(at[0]):
-            return await asyncio.to_thread(self._scan_file, at[0], source, kind)  # another finder fetched it just now
-        self.closeouts.forget(url)
-        path = await self._download_file(url)
-        self.closeouts.shared[url] = (path, time.monotonic())
-        try:
-            return await asyncio.to_thread(self._scan_file, path, source, kind)
-        except Exception:
-            self.closeouts.forget(url)
-            raise
+        async with Shelf.of(self.db).file(url, keep=SHARE) as path:
+            return await asyncio.to_thread(self._scan_file, str(path), source, kind)
 
     async def _from_dynadot(self) -> tuple[int, dict]:
-        key, cur = self.closeouts.dynadot_key()
-        recs = await self.closeouts.fetch_dynadot(key, cur)
+        recs, cur = await self.closeouts.dynadot_list(keep=SHARE)
         items = {r["domain"]: {"source": "dynadot", "kind": "closeout", "price": r.get("price"),
                                "value": r.get("value"), "ends": r.get("ends"), "age": r.get("age"), "link": r["link"],
                                "currency": cur} for r in recs}
@@ -646,13 +634,16 @@ class GeoService:
         rows.sort(key=lambda r: (-r.get(self.VALUE, 0), -r["score"]))
         return rows[:keep]
 
-    async def check(self, rows: list[dict], limit: int) -> None:
+    async def check(self, rows: list[dict], limit: int, part: str = "") -> None:
         from .droplists import STAGE_STATUS
         sem = asyncio.Semaphore(6)
-        done = [0]
+        rows, done = rows[:max(0, limit)], 0
 
         async def one(r):
+            nonlocal done
             async with sem:
+                if part:
+                    self.progress[part] = f"Asking the registry about the best {len(rows):,} names: {done:,} done…"
                 try:
                     st = await self.rdap.lookup_any(r["domain"])
                     r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
@@ -663,9 +654,9 @@ class GeoService:
                 except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
                     r["status"] = "unknown"
                     r["note"] = f"lookup failed: {e}"[:120]
-                done[0] += 1
+                done += 1
 
-        await asyncio.gather(*(one(r) for r in rows[:max(0, limit)]))
+        await asyncio.gather(*(one(r) for r in rows))
 
     # ---------------------------------------------------------------- paste: evaluate your own list
     async def run_paste(self, text: str, check: bool = True) -> dict:
@@ -686,16 +677,20 @@ class GeoService:
             self.progress["paste"] = f"Scoring {len(names):,} names…"
             rows = await asyncio.to_thread(self._score_paste, names, found)
             top = [r for r in rows if r.get(self.HIT)] if check else []
-            self.progress["paste"] = f"Asking the registry about {min(len(top), cfg['check_top'])} names…"
-            await self.check(top, cfg["check_top"])
-            state.update(ok=True, finished=now_iso(), total=len(names), found=len(found), rows=rows, message="")
+            res = {"total": len(names), "found": len(found), "rows": rows, "message": ""}
+            self.making["paste"] = {**state, **res}
+            await self.check(top, cfg["check_top"], "paste")
+            state.update(ok=True, finished=now_iso(), **res)
         except Exception as e:  # noqa: BLE001 - shown in the UI
             log.exception("%s paste failed", self.LABEL)
             state.update(ok=False, finished=now_iso(), message=f"{e}"[:300] or type(e).__name__, rows=[])
         finally:
+            if state.get("finished"):  # not when the app is closing
+                await asyncio.to_thread(self._save, "paste", state)
+            self._used = time.monotonic()
             self.running.discard("paste")
+            self.making.pop("paste", None)
             self.progress.pop("paste", None)
-        self._save("paste", state)
         return {"ok": state["ok"], "message": state.get("message", "")}
 
     def _score_paste(self, names: list[str], found: dict[str, dict]) -> list[dict]:
@@ -713,15 +708,15 @@ class GeoService:
         if not cfg["enabled"]:
             return False
         now = now or datetime.now(timezone.utc)
-        last = ((self.db.setting(self.STATE_KEY) or {}).get("find") or {}).get("started", "")
+        last = ((self.db.setting(self.STATE_KEY, rows=False) or {}).get("find") or {}).get("started", "")
         return now.hour >= cfg["hour_utc"] and not last.startswith(now.date().isoformat())
 
     async def loop(self) -> None:
         while True:
             try:
-                if self.due():
+                if self.due() and not self.hold():
                     await self.run_find()
-                self.closeouts.forget(older=SHARE)
+                self.rest()
             except Exception:  # noqa: BLE001
                 log.exception("%s loop failed", self.LABEL)
             await asyncio.sleep(60)

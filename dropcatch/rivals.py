@@ -62,11 +62,10 @@ class Use:
 
     def save(self, rows: list[dict]) -> None:
         at = now_iso()
-        with self.db.lock:
-            self.db.conn.executemany("INSERT INTO tld_use(domain, taken, at) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET "
-                                     "taken=excluded.taken, at=excluded.at",
-                                     [(r["domain"], json.dumps(taken(r)), at) for r in rows if taken(r) is not None])
-        self.db.x("DELETE FROM tld_use WHERE at < ?", ((utcnow() - timedelta(days=365)).isoformat(),))
+        self.db.many("INSERT INTO tld_use(domain, taken, at) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET taken=excluded.taken, at=excluded.at",
+                     [(r["domain"], json.dumps(taken(r)), at) for r in rows if taken(r) is not None])
+        with self.db.quick():
+            self.db.x("DELETE FROM tld_use WHERE at < ?", ((utcnow() - timedelta(days=365)).isoformat(),))
 
     def taken(self, domain: str) -> list[str] | None:
         r = self.db.one("SELECT taken FROM tld_use WHERE domain=?", (domain,))

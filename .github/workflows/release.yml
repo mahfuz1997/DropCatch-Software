@@ -18,7 +18,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install ".[dev,desktop]" pyinstaller
+          pip install ".[dev,desktop]" "pyinstaller==6.22.3"  # the spec relies on how this one starts a program
       - name: Use the real window with the mouse
         run: python packaging/windows/check_window.py window.png
       - uses: actions/upload-artifact@v4

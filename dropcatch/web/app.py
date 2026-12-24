@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, auth, backup, link, proxy, selling
-from ..aside import Answering
+from ..aside import Answering, to_json
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
 from ..engine import RegistrarPool, utcnow
@@ -33,7 +33,7 @@ from ..droplists import DropListService
 from ..namebio import NameBioService
 from ..advice import Advisor
 from ..avoid import TOPICS, clean_settings as avoid_ok
-from ..calm import Calm
+from ..calm import Calm, Hold
 from ..clock import Clock
 from ..droptimes import DropTimes
 from ..learning import Learning
@@ -63,6 +63,7 @@ from ..pace import Pace
 from ..pastuse import PastUse
 from ..precheck import PreCheck
 from ..shortlist import Rejected, Shortlist, Taste
+from ..tidy import Tidy
 from .. import calendar as CAL, importer, quotes, vault
 from ..confirm import Confirm
 from ..finder import KINDS as FILTER_KINDS, SHOW as FILTER_SHOW, Finder, clean_rules
@@ -79,6 +80,7 @@ log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
+OVER = 200  # finished windows on the Schedule page until you ask for the older ones
 PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
 
 
@@ -116,7 +118,7 @@ class Services:
         racing = lambda: bool(self.races.racers or self.scheduler.racers)  # noqa: E731
         self.speed = Speed(db, busy=racing)
         self.calm = Calm(db, racing)
-        self.learning = Learning(db, self.scores, self.rdap, self.times, busy=racing)
+        self.learning = Learning(db, self.scores, self.rdap, self.times, busy=Hold(self.calm))
         self.plan = Planner(db, self.scores, self.notifier, self.advisor, self.times, self.trademarks,
                             busy=lambda: self.drops.running or self.drops.due())
         self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
@@ -124,6 +126,7 @@ class Services:
         self.buyers = Buyers(db, self.extensions)
         self.rehearsal = Rehearsal(db, self.plan, self.times, self.speed, self.clock, self.rdap, self.notifier)
         self.pace = Pace(db, self.pool, busy=racing)
+        self.tidy = Tidy(db, self.calm, self.backups)
         self.precheck = PreCheck(db, self.pool, self.notifier, self.clock)
         self.catchers = Catchers(db, busy=racing)
         self.blocklist = db._blocklist = Blocklist(db)  # Avoid reads it too
@@ -134,6 +137,8 @@ class Services:
         self.practice, self.confirm = Practice(db, self.rdap), Confirm(db, self.pool, self.rdap, self.notifier)
         self.rejected = Rejected(db)
         self.finder = Finder(db, self.notifier, self.rejected, racing)
+        for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist):
+            s.hold = Hold(self.calm)
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
         self.tasks: list[asyncio.Task] = []
 
@@ -198,7 +203,7 @@ class Services:
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
-                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm)] + [
+                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy)] + [
             warm, asyncio.create_task(self.offers.loop(self.notifier))]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
@@ -211,7 +216,6 @@ class Services:
         for t in self.tasks:
             t.cancel()
         self.races.close()
-        self.closeouts.forget()
         for r in self.scheduler.racers.values():
             r.stop()
         await self.trademarks.aclose()
@@ -247,7 +251,7 @@ def parse_window(date: str, start: str, end: str) -> tuple[datetime, datetime]:
 def _fast_json(payload) -> Response:
     """Big row lists (tens of thousands of fields) skip FastAPI's per-field encoder:
     the data is already plain JSON from the database, and this is ~10x quicker."""
-    return Response(json.dumps(payload, separators=(",", ":"), default=str), media_type="application/json")
+    return Response(to_json(payload), media_type="application/json")
 
 def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> FastAPI:
     backup.apply_pending(db_path)
@@ -317,18 +321,17 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/summary")
     def summary():
         c = lambda sql, a=(): db.one(sql, a)["n"]  # noqa: E731
+        by = lambda table, *all_: {**dict.fromkeys(all_, 0), **{r["status"]: r["n"] for r in  # noqa: E731
+                                                                db.q(f"SELECT status, COUNT(*) n FROM {table} GROUP BY status") if r["status"] in all_}}
         return {
             "utc": utcnow().isoformat(),
             "active_runs": len(svc.races.racers) + len(svc.scheduler.racers),
             "races_running": len(svc.races.racers),
-            "schedules": {s: c("SELECT COUNT(*) n FROM schedules WHERE status=?", (s,))
-                          for s in ("queued", "armed", "running", "caught", "missed", "paused")},
-            "watches": {s: c("SELECT COUNT(*) n FROM watches WHERE status=?", (s,))
-                        for s in ("queued", "taken", "expired", "redemption", "pending_delete", "available",
-                                  "registering", "secured", "lost", "needs_attention", "error", "practiced")},
+            "schedules": by("schedules", "queued", "armed", "running", "caught", "missed", "paused", "practiced"),
+            "watches": by("watches", "queued", "taken", "expired", "redemption", "pending_delete", "available",
+                          "registering", "secured", "lost", "needs_attention", "error", "practiced"),
             "practice": bool(db.setting("practice")["on"]),
-            "prices": {s: c("SELECT COUNT(*) n FROM price_watches WHERE status=?", (s,))
-                       for s in ("queued", "alert", "rising", "falling", "stable", "unlisted", "error")},
+            "prices": by("price_watches", "queued", "alert", "rising", "falling", "stable", "unlisted", "error"),
             "alerts_24h": c("SELECT COUNT(*) n FROM alerts WHERE at >= ?",
                             ((utcnow() - timedelta(days=1)).isoformat(),)),
             "accounts": len(db.accounts(enabled_only=True)),
@@ -488,10 +491,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/races")
     def list_races():
         rows = db.q("SELECT * FROM races ORDER BY id DESC LIMIT 25")
+        stats = db.runs_stats("race", [r["id"] for r in rows])
         for r in rows:
             r["domains"], r["registrars"] = json.loads(r["domains"]), json.loads(r["registrars"])
-            r["stats"] = db.attempt_stats("race", r["id"])
-        return rows
+            r["stats"] = stats[r["id"]]
+        return _fast_json(rows)
 
     @app.get("/api/races/{rid}")
     def get_race(rid: int, status: str | None = None, limit: int = 300, order: str = "newest"):
@@ -501,7 +505,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         r["domains"], r["registrars"] = json.loads(r["domains"]), json.loads(r["registrars"])
         r["stats"] = db.attempt_stats("race", rid)
         r["results"] = db.attempts("race", rid, limit, status, oldest_first=order == "oldest")
-        return r
+        return _fast_json(r)
 
     @app.post("/api/races/{rid}/stop")
     async def stop_race(rid: int):
@@ -521,23 +525,26 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/attempts/{kind}/{ref_id}")
     def attempts_json(kind: str, ref_id: int, limit: int = 200, status: str | None = None, order: str = "newest"):
-        return {"stats": db.attempt_stats(kind, ref_id),
-                "results": db.attempts(kind, ref_id, limit, status, oldest_first=order == "oldest")}
+        return _fast_json({"stats": db.attempt_stats(kind, ref_id),
+                           "results": db.attempts(kind, ref_id, limit, status, oldest_first=order == "oldest")})
 
     # ------------------------------------------------------------------ scheduled windows
     @app.get("/api/schedules")
-    def list_schedules():
-        rows = db.q("SELECT * FROM schedules ORDER BY start_at")
+    def list_schedules(older: bool = False):
+        """The windows still to come, then the last ones that are over. older=true: the ones before those."""
+        over = "status IN ('caught', 'missed', 'practiced')"
+        rows = [] if older else db.q(f"SELECT * FROM schedules WHERE NOT {over} ORDER BY start_at, id")
+        rows += db.q(f"SELECT * FROM schedules WHERE {over} ORDER BY start_at DESC, id DESC LIMIT ? OFFSET ?", (-1, OVER) if older else (OVER, 0))
+        stats = db.runs_stats("schedule", [r["id"] for r in rows])
         for r in rows:
-            st = db.attempt_stats("schedule", r["id"])
-            r["attempts"] = st["sent"]
+            r["attempts"] = stats[r["id"]]["sent"]
             racer = svc.scheduler.racers.get(r["id"])
             r["live"] = bool(racer)
             r["expect"] = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in x.items()} \
-                if r["status"] not in ("caught", "missed") and (x := svc.scheduler.expect(r)) else None
+                if r["status"] not in ("caught", "missed", "practiced") and (x := svc.scheduler.expect(r)) else None
             r["accounts"] = [g.key for g in racer.registrars] if racer else []
             r["sharing"] = max((Lane.of(g).names() for g in racer.registrars if Lane.limited(g)), default=0) if racer else 0
-        return rows
+        return _fast_json(rows)
 
     @app.post("/api/schedules")
     def add_schedule(body: dict = Body(...)):
@@ -744,8 +751,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                            ("SELECT domain, NULL score FROM shortlist", "Shortlist"), ("SELECT domain, NULL score FROM offers", "Offers"),
                            ("SELECT domain, NULL score FROM schedules", "Scheduled windows"), ("SELECT domain, score FROM backorders", "Backorders"),
                            ("SELECT domain, score FROM domain_scores", "Scored")):
+            best = "ORDER BY score DESC " if where == "Scored" else ""  # a year of lists: its index is sorted that way
             for op in (f"{text}%", f"%{text}%"):
-                for r in db.q(f"{sql} WHERE domain LIKE ? LIMIT 12", (op,)):
+                for r in db.q(f"{sql} WHERE domain LIKE ? {best}LIMIT 12", (op,)):
                     x = got.setdefault(r["domain"], {"domain": r["domain"], "score": r["score"], "in": []})
                     x["score"] = x["score"] if x["score"] is not None else r["score"]
                     if where not in x["in"]:
@@ -1267,7 +1275,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/backup")
     def backup_get():
-        return svc.backups.state()
+        return {**svc.backups.state(), "tidied": db.setting("tidy_state") or {}}
 
     @app.post("/api/backup")
     async def backup_now():
@@ -1307,7 +1315,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         try:
             if body.get("place"):
                 return {"placed": await svc.backorders.place(names)}
-            return {"added": svc.backorders.add(names, str(body.get("service") or "")), "skipped": skipped}
+            return {"added": await asyncio.to_thread(svc.backorders.add, names, str(body.get("service") or "")), "skipped": skipped}
         except (KeyError, ValueError) as e:
             raise bad(e) from e
 
@@ -1523,9 +1531,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ daily list (GoDaddy expired auctions)
     @app.get("/api/feed")
     def feed_get(rows: bool = False):
-        st = svc.feed.state()
+        st = svc.feed.state(rows=rows)
         if not rows:
-            st = {k: v for k, v in st.items() if k != "rows"}
+            st.pop("rows", None)
         elif st.get("rows"):
             st = {**st, "rows": svc.mark(st["rows"])}
         return _fast_json({"config": svc.feed.config(), "state": st})
@@ -1548,7 +1556,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ expired closeouts (GoDaddy, Dynadot)
     @app.get("/api/closeouts")
     def closeouts_get(rows: bool = False):
-        st = svc.closeouts.state()
+        st = svc.closeouts.state(rows=rows)
         if not rows:
             st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
         else:
@@ -1872,9 +1880,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ daily drops (hand-register lists)
     @app.get("/api/drops")
     def drops_get(rows: bool = False):
-        st = svc.drops.state()
+        st = svc.drops.state(rows=rows)
         if not rows:
-            st = {k: v for k, v in st.items() if k != "rows"}
+            st.pop("rows", None)
         elif st.get("rows"):
             rivals = Rivals(db)
             st = {**st, "rows": [{**r, "rivals": rivals.chance(r["domain"], r["score"], r.get("tlds"))} if r.get("status") == "pending_delete"

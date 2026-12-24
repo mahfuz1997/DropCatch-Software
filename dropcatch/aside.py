@@ -6,6 +6,7 @@ is being made, and sleeps until it is out. With nothing to answer it runs at ful
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 from contextvars import ContextVar
@@ -55,3 +56,30 @@ def politely(items, every: int = 50):
         if not i % every:
             step_aside()
         yield x
+
+
+def _text(x) -> str:
+    return json.dumps(x, separators=(",", ":"), default=str)
+
+
+def to_json(x, some: int = 50) -> str:
+    """The same as json.dumps, in small pieces. Python runs nothing else while it writes one text, so a page of a thousand
+    names made in one go would hold up the next request of a race."""
+    out: list[str] = []
+
+    def write(x) -> None:
+        if isinstance(x, dict) and any(isinstance(v, (dict, list)) for v in x.values()) and all(type(k) is str for k in x):
+            start = "{"
+            for k, v in x.items():
+                out.append(f"{start}{_text(k)}:")
+                write(v)
+                start = ","
+            out.append("}")
+        elif isinstance(x, list) and len(x) > some:
+            for i in range(0, len(x), some):
+                out.append(("," if i else "[") + _text(x[i:i + some])[1:-1])
+            out.append("]")
+        else:
+            out.append(_text(x))
+    write(x)
+    return "".join(out)

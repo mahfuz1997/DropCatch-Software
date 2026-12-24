@@ -106,12 +106,7 @@ class SalesStats:
                     data.append((kw, TREND, _f(r["1y_sale_count"]), _f(r["5y_sale_count"]), 0.0, 0.0))
             if not data:
                 raise ValueError("no keyword sales columns found (expected e.g. start_sale_count, start_price_avg)")
-            with db.lock:
-                db.conn.execute("BEGIN")
-                db.conn.execute("DELETE FROM sales_keywords")
-                db.conn.executemany("INSERT OR REPLACE INTO sales_keywords(keyword, position, n, avg, mx, sd) "
-                                       "VALUES (?,?,?,?,?,?)", data)
-                db.conn.execute("COMMIT")
+            db.refill("sales_keywords", "keyword, position, n, avg, mx, sd", data)
             return {"kind": "keywords", "rows": len({d[0] for d in data})}
         if "extension" in head or "tld" in head:
             data = []
@@ -123,12 +118,7 @@ class SalesStats:
                     data.append((t, _f(r.get("1y_sale_count")), _f(r.get("1y_price_avg")), _f(r.get("all_sale_count")),
                                  _f(r.get("all_retail_price_avg")), _f(r.get("all_wholesale_price_avg")),
                                  json.dumps(full)))
-            with db.lock:
-                db.conn.execute("BEGIN")
-                db.conn.execute("DELETE FROM sales_tlds")
-                db.conn.executemany("INSERT OR REPLACE INTO sales_tlds(tld, n_1y, avg_1y, n_all, retail_avg, wholesale_avg, "
-                                       "data) VALUES (?,?,?,?,?,?,?)", data)
-                db.conn.execute("COMMIT")
+            db.refill("sales_tlds", "tld, n_1y, avg_1y, n_all, retail_avg, wholesale_avg, data", data)
             return {"kind": "extensions", "rows": len(data)}
         raise ValueError("unrecognised file: expected a 'keyword' or an 'extension' column")
 

@@ -262,7 +262,7 @@ class Registrar(ABC):
                 config[f.name] = f.default
         self.config = config
         self.client = client or (ready.client(self.via, timeout, self.lanes(config)) if self.hangs_up else None) or httpx.AsyncClient(
-            timeout=timeout, proxy=self.via, limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30))
+            timeout=timeout, proxy=self.via, limits=ready.OPEN)
         self._warmed = -1e9
         self._refused_coupons: set[str] = set()
         self.contact = {k: v.strip() if isinstance(v, str) else v for k, v in self.contact.items()}
@@ -305,6 +305,16 @@ class Registrar(ABC):
         except Exception as e:  # noqa: BLE001 - only a head start: the race itself says what is wrong
             log.info("%s: no early connection: %s", self.key, type(e).__name__)
             return False
+
+    async def prepare(self, domain: str) -> None:
+        """Ask what an order for this name needs to know, such as the price it must quote, before the race and not in it."""
+        try:
+            await asyncio.wait_for(self._prepare(domain), 10)
+        except Exception as e:  # noqa: BLE001 - then the first request asks
+            log.info("%s: not prepared for %s: %s", self.key, domain, type(e).__name__)
+
+    async def _prepare(self, domain: str) -> None:
+        """Nothing, for most."""
 
     def lanes(self, config: dict) -> int:
         """Requests it may have open at once."""

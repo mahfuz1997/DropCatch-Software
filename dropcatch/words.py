@@ -340,6 +340,10 @@ class WordService(GeoService):
         m = self.index().match(domain.partition(".")[0])
         return {**m, "wv": word_value(m, domain)} if m else None
 
+    def _forget(self) -> None:
+        _lexicon.cache_clear()
+        _pair.cache_clear()
+
     _counts = None
 
     def lists_summary(self) -> dict:

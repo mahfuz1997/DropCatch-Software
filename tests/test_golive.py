@@ -198,6 +198,53 @@ async def test_godaddy_v1_never_orders_without_the_agreements():
     assert not buy.called
 
 
+@respx.mock
+@pytest.mark.asyncio
+async def test_godaddy_v1_asks_for_the_agreements_before_the_race_and_again_when_they_changed():
+    ask = respx.get("https://api.godaddy.com/v1/domains/agreements").mock(
+        return_value=httpx.Response(200, json=[{"agreementKey": "DNRA", "title": "T"}]))
+    buy = respx.post("https://api.godaddy.com/v1/domains/purchase").mock(
+        return_value=httpx.Response(422, json={"code": "UNAVAILABLE_DOMAIN", "message": "domain not available"}))
+    reg = make("godaddy", api_key="k", api_secret="s", client_ip="1.2.3.4")
+    await reg.prepare("a.com")
+    assert ask.call_count == 1 and not buy.called  # asking is free, and nothing is ordered by it
+    for _ in range(3):
+        assert (await reg.register("a.com")).status == TAKEN
+    assert ask.call_count == 1 and buy.call_count == 3
+    assert json.loads(buy.calls.last.request.content)["consent"]["agreementKeys"] == ["DNRA"]
+    await reg.prepare("b.net")
+    assert ask.call_count == 2  # another extension has its own
+    buy.mock(return_value=httpx.Response(422, json={"code": "INVALID_BODY", "message": "consent.agreementKeys: missing HNDS"}))
+    await reg.register("a.com")
+    ask.mock(return_value=httpx.Response(200, json=[{"agreementKey": "DNRA", "title": "T"}, {"agreementKey": "HNDS", "title": "H"}]))
+    await reg.register("a.com")
+    assert ask.call_count == 3
+    assert json.loads(buy.calls.last.request.content)["consent"]["agreementKeys"] == ["DNRA", "HNDS"]
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_porkbuns_price_is_asked_before_the_race_and_not_in_it():
+    base = "https://api.porkbun.com/api/json/v3/domain"
+    ask = respx.post(url__startswith=f"{base}/checkDomain/").mock(return_value=httpx.Response(200, json={
+        "status": "SUCCESS", "response": {"avail": "no", "price": "11.08", "minDuration": 1}}))
+    buy = respx.post(f"{base}/create/a.com").mock(return_value=httpx.Response(400, json={"status": "ERROR", "message": "domain not available"}))
+    reg = make("porkbun", api_key="k", secret_key="s")
+    await reg.prepare("a.com")
+    await reg.prepare("other.com")  # the same extension: the same price
+    assert ask.call_count == 1 and not buy.called
+    await reg.register("a.com")
+    assert ask.call_count == 1 and json.loads(buy.calls.last.request.content)["cost"] == 1108
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_a_registrar_that_does_not_answer_beforehand_is_no_problem():
+    respx.post(url__startswith="https://api.porkbun.com/").mock(side_effect=httpx.ConnectTimeout("slow"))
+    await make("porkbun", api_key="k", secret_key="s").prepare("a.com")
+    await make("dynadot", api_key="k").prepare("a.com")  # most have nothing to ask
+
+
 # ------------------------------------------------------------------ one check per registrar fix
 
 @respx.mock

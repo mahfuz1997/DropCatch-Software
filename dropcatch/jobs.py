@@ -216,9 +216,11 @@ class Scheduler:
         if not name:
             raise ValueError(f"not a domain name: {domain}")
         pick(self.db, self.pool, registrar, name)  # validate now, not at drop time
+        # The requests of a deleted window stay on record under its number, so that isn't given out again.
         return self.db.x(
-            "INSERT INTO schedules(domain, start_at, end_at, interval_ms, registrar, status, created_at, source, coupon) "
-            "VALUES (?,?,?,?,?, 'queued', ?, ?, ?)",
+            "INSERT INTO schedules(id, domain, start_at, end_at, interval_ms, registrar, status, created_at, source, coupon) "
+            "VALUES (1 + MAX((SELECT COALESCE(MAX(id), 0) FROM schedules), (SELECT COALESCE(MAX(ref_id), 0) FROM attempts WHERE kind='schedule'), "
+            "(SELECT COALESCE(MAX(ref_id), 0) FROM request_totals WHERE kind='schedule')), ?,?,?,?,?, 'queued', ?, ?, ?)",
             (name, start_at.isoformat(), end_at.isoformat(), int(interval_ms), registrar,
              now_iso(), source, (coupon or "").strip()))
 
@@ -326,6 +328,7 @@ class Scheduler:
             for reg in pick_all(self.db, self.pool, row["registrar"], row["domain"], known_scores(self.db, [row["domain"]]).get(row["domain"])):
                 if is_real(reg):
                     await reg.warm()
+                    await reg.prepare(row["domain"])
         except (KeyError, ValueError):
             pass  # the window itself says so
 
@@ -395,24 +398,21 @@ class Watcher:
             auto_window: bool = True, max_price: float | None = None, coupon: str | None = None,
             min_score: float | None = None) -> int:
         pick(self.db, self.pool, registrar)
-        n = 0
+        rows = []
         for d in clean(domains)[0]:
             try:
                 score = self.scorer.score(d).score
             except Exception:  # noqa: BLE001 - scoring is advisory; never block a watch on it
                 score = None
-            self.db.x(
-                "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check, coupon, "
-                "min_score, score) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET "
-                "every_min=excluded.every_min, registrar=excluded.registrar, mode=excluded.mode, "
-                "auto_window=excluded.auto_window, max_price=excluded.max_price, coupon=excluded.coupon, "
-                "min_score=excluded.min_score, score=excluded.score, "
-                "rejections=CASE WHEN status='needs_attention' THEN 0 ELSE rejections END, "
-                "status=CASE WHEN status IN ('needs_attention', 'practiced') THEN 'queued' ELSE status END",
-                (d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso(),
-                 (coupon or "").strip(), min_score, score))
-            n += 1
-        return n
+            rows.append((d, max(1, int(every_min)), registrar, mode, int(auto_window), max_price, now_iso(), (coupon or "").strip(), min_score, score))
+        return self.db.many(
+            "INSERT INTO watches(domain, every_min, registrar, mode, auto_window, max_price, next_check, coupon, "
+            "min_score, score) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET "
+            "every_min=excluded.every_min, registrar=excluded.registrar, mode=excluded.mode, "
+            "auto_window=excluded.auto_window, max_price=excluded.max_price, coupon=excluded.coupon, "
+            "min_score=excluded.min_score, score=excluded.score, "
+            "rejections=CASE WHEN status='needs_attention' THEN 0 ELSE rejections END, "
+            "status=CASE WHEN status IN ('needs_attention', 'practiced') THEN 'queued' ELSE status END", rows, safe=True)
 
     def below_gate(self, w: dict) -> str | None:
         """Why an auto watch must not buy this name, or None. Uses your current weights."""
@@ -424,7 +424,8 @@ class Watcher:
         except Exception:  # noqa: BLE001
             return None
         if score != w.get("score"):
-            self.db.update("watches", w["id"], score=score)
+            with self.db.quick():
+                self.db.update("watches", w["id"], score=score)
         extra = Use(self.db).bonus(w["domain"]) if score < limit else 0
         if score + extra < limit:
             return f"score {score}{f' + {extra:g} bonus' if extra else ''} is below your minimum {limit:g}: not auto-registered"
@@ -448,9 +449,10 @@ class Watcher:
         try:
             st = await self.rdap.lookup_any(w["domain"])
         except Exception as e:  # noqa: BLE001 - a failed lookup is never treated as available
-            self.db.update("watches", wid, checks=w["checks"] + 1, last_checked=now_iso(), next_check=nxt,
-                           note=f"lookup failed, will retry: {e}"[:300],
-                           status="error" if w["status"] == "queued" else w["status"])
+            with self.db.quick():
+                self.db.update("watches", wid, checks=w["checks"] + 1, last_checked=now_iso(), next_check=nxt,
+                               note=f"lookup failed, will retry: {e}"[:300],
+                               status="error" if w["status"] == "queued" else w["status"])
             return
 
         status = STAGE_TO_STATUS.get(st.stage, "taken")
@@ -475,7 +477,7 @@ class Watcher:
             fields["note"] = gate
             self.db.decide(w["domain"], "skipped", gate.removeprefix("not auto-registered: "), w["score"])
         if w["mode"] == "auto" and self.on_out and w["status"] in ("queued", "pending_delete", "expired", "redemption", "error") and (gate or status == "taken"):
-            self.on_out(w["domain"], (gate or "the owner renewed it").removeprefix("not auto-registered: "))
+            await asyncio.to_thread(self.on_out, w["domain"], (gate or "the owner renewed it").removeprefix("not auto-registered: "))
         if status == "pending_delete" and w["auto_window"] and auto and st.estimated_drop:
             self._arm_window(w, st.estimated_drop)
 
@@ -488,7 +490,8 @@ class Watcher:
         if status == "available":
             fields["available_since"] = w["available_since"] or now_iso()
             fields["next_check"] = (now + timedelta(seconds=RETRY_FREE_SECONDS)).isoformat()
-            self.db.update("watches", wid, **fields)
+            with self.db.quick():
+                self.db.update("watches", wid, **fields)
             if auto:
                 await self.register_now(wid, manual)
             elif not w["notified"]:
@@ -497,7 +500,8 @@ class Watcher:
                                          f"{w['domain']} is free to register right now. "
                                          "Open DropCatch and press Register now to buy it.", buttons=buttons_for(w))
             return
-        self.db.update("watches", wid, **fields)
+        with self.db.quick():  # hundreds of these in an hour, and the next one finds the same again
+            self.db.update("watches", wid, **fields)
 
     def _arm_window(self, w: dict, drop: datetime) -> None:
         drop = (self.scheduler.times.exact(w["domain"]) if self.scheduler.times else None) or drop

@@ -17,9 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import random
-import tempfile
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -31,6 +29,7 @@ from .lifecycle import Stage
 from .scoring import FACTORS, learn
 from .scoring.bulk import POOL, workers
 from .scoring.factors import default_weight
+from .shelf import Shelf
 
 log = logging.getLogger("dropcatch.learning")
 
@@ -73,14 +72,7 @@ class Learning:
         return t is not None and time.monotonic() - t < minutes * 60
 
     def _add(self, rows: list[tuple]) -> None:
-        with self.db.lock:
-            self.db.conn.execute("BEGIN")
-            try:
-                self.db.conn.executemany("INSERT OR IGNORE INTO learn_names(domain, day, source, score, state) VALUES (?,?,?,?,?)", rows)
-                self.db.conn.execute("COMMIT")
-            except Exception:
-                self.db.conn.execute("ROLLBACK")
-                raise
+        self.db.many("INSERT OR IGNORE INTO learn_names(domain, day, source, score, state) VALUES (?,?,?,?,?)", rows)
 
     # ---------------------------------------------------------------- 1. names of today's run
     def _draw(self, day: str) -> list[tuple[str, int]]:
@@ -102,7 +94,7 @@ class Learning:
             return 0
         self.doing = "choosing names from today's drops"
         rows = await asyncio.to_thread(self._draw, day)
-        self._add([(d, day, "drops", s, "waiting") for d, s in rows])
+        await asyncio.to_thread(self._add, [(d, day, "drops", s, "waiting") for d, s in rows])
         return len(rows)
 
     # ---------------------------------------------------------------- 2. what became of them
@@ -143,8 +135,9 @@ class Learning:
         await asyncio.gather(*(one(r) for r in rows))
         if failed:
             self._failed["outcomes"] = time.monotonic()
-        self.db.x("DELETE FROM learn_names WHERE state='waiting' AND day<?", (_day(now - timedelta(days=GIVE_UP)),))
-        self.db.x("DELETE FROM learn_names WHERE day<?", (_day(now - timedelta(days=KEEP_DAYS)),))
+        with self.db.quick():
+            self.db.x("DELETE FROM learn_names WHERE state='waiting' AND day<?", (_day(now - timedelta(days=GIVE_UP)),))
+            self.db.x("DELETE FROM learn_names WHERE day<?", (_day(now - timedelta(days=KEEP_DAYS)),))
         return done
 
     # ---------------------------------------------------------------- 3. auctions
@@ -180,21 +173,13 @@ class Learning:
             return 0
         self._failed["auctions"] = time.monotonic()
         self.doing = "reading today's auction bids"
-        fd, path = tempfile.mkstemp(prefix="dropcatch-learn-", suffix=".zip")
-        os.close(fd)
-        try:
-            await feeds.download(self.url, path)
-            found = await asyncio.to_thread(self._auctions, path)
-        finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+        async with Shelf.of(self.db).file(self.url) as path:
+            found = await asyncio.to_thread(self._auctions, str(path))
         if sum(k == "caught" for _, k in found) < 30:
             return 0  # not a normal day's file
         score = {r["domain"]: r["score"] for r in (await asyncio.to_thread(
             lambda: self.scores.score_bulk([d for d, _ in found], save=False, keep=None)))["rows"]}
-        self._add([(d, _day(now), "bids", score[d], k) for d, k in found if d in score])
+        await asyncio.to_thread(self._add, [(d, _day(now), "bids", score[d], k) for d, k in found if d in score])
         return len(found)
 
     # ---------------------------------------------------------------- 4. the lesson

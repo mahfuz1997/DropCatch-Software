@@ -43,6 +43,9 @@ def band_name(i: int) -> str:
     return f"{lo}+" if i == 0 else f"under {hi}" if i == len(BANDS) - 1 else f"{lo}-{hi - 1}"
 
 
+REAL = "day > ? AND registrar NOT IN ('dryrun', '-') AND error_code != 'LIMIT'"  # requests that really went out since that day
+
+
 class Results:
     def __init__(self, db: DB, rdap, scores):
         self.db, self.rdap, self.scores = db, rdap, scores
@@ -53,7 +56,8 @@ class Results:
         """Remember some of the names on today's list that weren't bought, evenly across the score bands."""
         have = {r["domain"] for r in self.db.q("SELECT domain FROM outcomes UNION SELECT domain FROM portfolio")}
         took: dict[int, int] = defaultdict(int)
-        now, n = utcnow(), 0
+        now = utcnow()
+        new = []
         for r in rows:
             b = band_of(r.get("score"))
             if r.get("left") or took[b] >= (TOP_BAND if BANDS[b][0] >= 80 else PER_BAND) or r["domain"] in have or r.get("status") not in ("available", "pending_delete"):
@@ -63,31 +67,22 @@ class Results:
             final = (start + LATER).isoformat()
             look = (start + timedelta(days=1)).isoformat() if r.get("drop_day") else final  # the day after the drop, then in three weeks
             plan = self.times.moment(r["drop_day"], r["drop_order"]) if self.times and r.get("drop_day") and r.get("drop_order") else None
-            self.db.x("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at, final_at, tlds, expected_at) VALUES "
-                      "(?,?,?,'skipped',?,?,?,?)", (r["domain"], now.isoformat(), r.get("score"), look, final, r.get("tlds"),
-                                                   plan.isoformat() if plan else None))
-            n += 1
-        return n
+            new.append((r["domain"], now.isoformat(), r.get("score"), look, final, r.get("tlds"), plan.isoformat() if plan else None))
+        return self.db.many("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at, final_at, tlds, expected_at) VALUES "
+                            "(?,?,?,'skipped',?,?,?,?)", new)
 
     def note_lost(self) -> int:
         """Names requested in the last month without success, once the requests have stopped."""
-        now, n = utcnow(), 0
-        for r in self.db.q(
-                "SELECT domain, MIN(at) first, MAX(at) last, COUNT(*) tries, SUM(status='caught') won FROM attempts "
-                "WHERE at > ? AND registrar NOT IN ('dryrun', '-') AND COALESCE(error_code, '') != 'LIMIT' "
-                "GROUP BY domain HAVING won = 0 AND last < ?",
-                ((now - timedelta(days=30)).isoformat(), (now - timedelta(minutes=20)).isoformat())):
-            old = self.db.one("SELECT reason FROM outcomes WHERE domain=?", (r["domain"],))
-            if old and old["reason"] == "lost":
-                continue
-            score = self.db.one("SELECT score FROM domain_scores WHERE domain=?", (r["domain"],))
-            check = max(now, parse_dt(r["last"]) + SOON).isoformat()
-            self.db.x("INSERT INTO outcomes(domain, added_at, score, reason, tries, check_at) VALUES (?,?,?,'lost',?,?) "
-                      "ON CONFLICT(domain) DO UPDATE SET added_at=excluded.added_at, reason='lost', tries=excluded.tries, "
-                      "check_at=excluded.check_at, checks=0, result=NULL",
-                      (r["domain"], r["first"], score["score"] if score else None, r["tries"], check))
-            n += 1
-        return n
+        now = utcnow()
+        lost = self.db.q(f"SELECT domain, MIN(first) first, MAX(last) last, SUM(n) tries, SUM((status='caught') * n) won FROM requests WHERE {REAL} "
+                         "GROUP BY domain HAVING won = 0 AND last < ?", ((now - timedelta(days=30)).date().isoformat(), (now - timedelta(minutes=20)).isoformat()))
+        known = {r["domain"] for r in self.db.q("SELECT domain FROM outcomes WHERE reason='lost'")}
+        new = [r for r in lost if r["domain"] not in known]
+        score = {r["domain"]: r["score"] for r in self.db.among("SELECT domain, score FROM domain_scores WHERE domain IN", [r["domain"] for r in new])}
+        return self.db.many("INSERT INTO outcomes(domain, added_at, score, reason, tries, check_at) VALUES (?,?,?,'lost',?,?) "
+                            "ON CONFLICT(domain) DO UPDATE SET added_at=excluded.added_at, reason='lost', tries=excluded.tries, "
+                            "check_at=excluded.check_at, checks=0, result=NULL",
+                            [(r["domain"], r["first"], score.get(r["domain"]), r["tries"], max(now, parse_dt(r["last"]) + SOON).isoformat()) for r in new])
 
     # ---------------------------------------------------------------- looking them up
     def _gap(self, domain: str, created: datetime) -> float | None:
@@ -124,8 +119,7 @@ class Results:
             st = await self.rdap.lookup_any(row["domain"])
         except Exception:  # noqa: BLE001 - tomorrow, then give up; never counted
             new["check_at"] = (now + timedelta(days=1)).isoformat() if checks < 5 else None
-            self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), row["domain"]))
-            return
+            return self._found(row["domain"], new)
         began = parse_dt(row["added_at"]) - timedelta(days=5)
         if self.db.one("SELECT 1 FROM portfolio WHERE domain=?", (row["domain"],)):
             new["result"] = "ours"
@@ -149,10 +143,14 @@ class Results:
         final = row.get("final_at") if row["reason"] == "skipped" else None
         if final and final > now.isoformat() and new.get("result") in ("free", "taken"):
             new["check_at"] = final
-        self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), row["domain"]))
+        self._found(row["domain"], new)
+
+    def _found(self, domain: str, new: dict) -> None:
+        with self.db.quick():
+            self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), domain))
 
     async def run(self, limit: int = 60) -> int:
-        self.note_lost()
+        await asyncio.to_thread(self.note_lost)
         rows = self.db.q("SELECT * FROM outcomes WHERE check_at IS NOT NULL AND check_at <= ? ORDER BY reason, check_at "
                          "LIMIT ?", (utcnow().isoformat(), limit))
         sem = asyncio.Semaphore(3)
@@ -164,10 +162,11 @@ class Results:
         return len(rows)
 
     async def loop(self) -> None:
+        await asyncio.to_thread(Choice.of(self.db).refresh)  # so that the first race after a start doesn't have to
         while True:
             await asyncio.sleep(120)
             try:
-                Choice.of(self.db).refresh()
+                await asyncio.to_thread(Choice.of(self.db).refresh)
                 await self.run()
             except Exception:  # noqa: BLE001
                 log.exception("results loop failed")
@@ -175,15 +174,14 @@ class Results:
 
     # ---------------------------------------------------------------- the report
     def registrars(self, days: int) -> list[dict]:
-        since = (utcnow() - timedelta(days=days)).isoformat()
-        where = "at > ? AND registrar NOT IN ('dryrun', '-') AND COALESCE(error_code, '') != 'LIMIT'"
+        since = (utcnow() - timedelta(days=days)).date().isoformat()
         out = self.db.q(
-            f"SELECT registrar, COUNT(*) requests, COUNT(DISTINCT domain) names, SUM(status='caught') caught, "
-            f"SUM(status='taken') taken, SUM(status='rate_limited') rate_limited, SUM(status='error') errors, "
-            f"SUM(status='timeout') timeouts, AVG(ms) ms FROM attempts WHERE {where} GROUP BY registrar "
-            f"ORDER BY caught DESC, names DESC", (since,))
+            "SELECT registrar, SUM(n) requests, COUNT(DISTINCT domain) names, SUM((status='caught') * n) caught, "
+            "SUM((status='taken') * n) taken, SUM((status='rate_limited') * n) rate_limited, SUM((status='error') * n) errors, "
+            f"SUM((status='timeout') * n) timeouts, 1.0 * SUM(ms) / SUM(timed) ms FROM requests WHERE {REAL} GROUP BY registrar "
+            "ORDER BY caught DESC, names DESC", (since,))
         why = defaultdict(list)
-        for r in self.db.q(f"SELECT registrar, status, MAX(message) message, COUNT(*) n FROM attempts WHERE {where} "
+        for r in self.db.q(f"SELECT registrar, status, MAX(message) message, SUM(n) n FROM requests WHERE {REAL} "
                            "AND status IN ('error', 'rate_limited', 'timeout') GROUP BY registrar, status, error_code "
                            "ORDER BY n DESC", (since,)):
             if len(why[r["registrar"]]) < 3:
@@ -281,8 +279,7 @@ class Results:
         r = self.db.one("SELECT * FROM outcomes WHERE domain=? AND reason='lost'", (domain,))
         if not r:
             return None
-        sent = self.db.q("SELECT at, ms, registrar, status, message FROM attempts WHERE domain=? AND registrar NOT IN ('dryrun', '-') AND "
-                         "COALESCE(error_code, '') != 'LIMIT' ORDER BY id", (domain,))
+        sent = [a for a in self.db.lines_of(domain) if a["registrar"] not in ("dryrun", "-") and a["error_code"] != "LIMIT"]
         by: dict[str, dict] = {}
         for a in sent:
             x = by.setdefault(a["registrar"], {"registrar": a["registrar"], "sent": 0, "refused": 0, "ms": [], "message": ""})
@@ -342,8 +339,8 @@ class Results:
         since = (utcnow() - timedelta(days=days)).isoformat()
         pairs = [(r["e"], r["r"]) for r in self.db.q(
             "SELECT expected_at e, registered_at r FROM outcomes WHERE expected_at IS NOT NULL AND reason='lost' AND result='taken' AND "
-            "registered_at > ? UNION ALL SELECT s.expected_at, a.at FROM schedules s JOIN attempts a ON a.kind='schedule' AND "
-            "a.ref_id=s.id AND a.status='caught' AND a.registrar != 'dryrun' WHERE s.expected_at IS NOT NULL AND a.at > ?",
+            "registered_at > ? UNION ALL SELECT s.expected_at, a.first FROM requests a JOIN schedules s ON s.id=a.ref_id WHERE "
+            "a.kind='schedule' AND a.status='caught' AND a.registrar != 'dryrun' AND s.expected_at IS NOT NULL AND a.first > ?",
             (since, since))]
         off = [(parse_dt(r) - parse_dt(e)).total_seconds() for e, r in pairs]
         off = [o for o in off if abs(o) < 7200]  # hours apart: someone registered it long after it dropped

@@ -283,14 +283,14 @@ def test_keys_are_encrypted_in_the_file_and_read_back(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "crypt", None)  # on Windows too: start with a file of an older version
     db = DB(p)
     db.save_account("porkbun", {"api_key": "plainkey123", "secret_key": "plainsecret456"}, True)
-    db.conn.close()
+    db.close()
     turn = lambda data, decrypt: bytes(x ^ 90 for x in data)  # noqa: E731
     monkeypatch.setattr(vault, "crypt", turn)
     db = DB(p)  # an update meets keys stored by an older version
     assert db.account("porkbun")["config"]["api_key"] == "plainkey123"
     raw = b"".join(f.read_bytes() for f in tmp_path.iterdir())
     assert b"plainkey123" not in raw and b"plainsecret456" not in raw and vault.MARK.encode() in raw and not db.lost_keys()
-    db.conn.close()
+    db.close()
 
     def refuse(data, decrypt):
         raise OSError("another PC")

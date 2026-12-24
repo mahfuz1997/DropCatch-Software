@@ -185,10 +185,9 @@ class Server:
         return {**res, "held": sorted(held)}
 
     def _let_go(self, names: list[str]) -> None:
-        for d in names:
-            self.db.x("DELETE FROM watches WHERE domain=? AND status != 'secured'", (d,))
-            for r in self.db.q("SELECT id FROM schedules WHERE domain=? AND status NOT IN ('caught','missed')", (d,)):
-                self.scheduler.delete(r["id"])  # stops one that is running, too
+        self.db.many("DELETE FROM watches WHERE domain=? AND status != 'secured'", [(d,) for d in names], safe=True)
+        for r in self.db.among("SELECT id FROM schedules WHERE status NOT IN ('caught','missed') AND domain IN", names):
+            self.scheduler.delete(r["id"])  # stops one that is running, too
 
     async def drop(self, domain: str) -> None:
         await self.call("DELETE", f"watches/{quote(domain, safe='.-')}")

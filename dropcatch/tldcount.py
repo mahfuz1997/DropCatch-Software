@@ -1,13 +1,17 @@
 """How many other extensions of the same name are registered (.com, .net, .org, .io, .ai, ...).
 
 Investors read a high count as demand: other people already paid for the same word. GoDaddy's own files carry
-this number (exactMatchTlds); for every other list the app asks each extension's registry (free RDAP lookups).
+this number (exactMatchTlds); for every other list the app asks each extension's registry (free RDAP lookups), and the name
+servers where the registry allows only a few questions (STRICT).
 A lookup that fails is left out of the count, never counted as free or taken, and the row says how many
 extensions answered.
 """
 from __future__ import annotations
 
 import asyncio
+import time
+
+import httpx
 
 from .scoring import lexicon as L
 from .scoring.engine import split_domain
@@ -27,42 +31,90 @@ def bonus(taken: list[str]) -> float:
     return min(BONUS_MOST, sum(BONUS_POINTS.get(t, 0) for t in taken))
 
 
-RETRY_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds before asking a rate-limited registry again (a per-minute quota)
-PER_SERVER = 2                 # lookups at once per registry server (.ai and .info share one, and it limits hard)
-_server_sems: dict[tuple[int, str], asyncio.Semaphore] = {}  # per event loop and server
+# These share a registry server that refuses after some 160 to 230 questions and then asks to be left alone for a day (24
+# Dec 2026). One daily list used that up, and the names you watch there couldn't be looked up either. So the name servers
+# are asked first: they agreed with this registry in 759 of 760 cases. A name registered without name servers reads as free.
+STRICT = ("ai", "info", "io")
+PER_SERVER = 2                 # lookups at once per registry server
+RETRY_WAITS = (2.0, 4.0, 8.0, 16.0, 30.0)  # seconds a registry is left alone each time it refuses again
+GIVEN_UP = 900.0               # and how long when that didn't help, or when it asks for more than a minute
+PATIENCE = 180.0               # seconds a list waits for the slowest registry
+MISSES, AWAY = 5, 60.0         # not reached so many times in a row: left out for so many seconds
 
 
-async def _server_sem(rdap, name: str) -> asyncio.Semaphore:
+class Door:
+    """One registry's server. When it refuses, nobody asks it until the pause is over: asking on only makes that longer.
+    When it can't be reached, a long list doesn't try that again for every name: each try takes up to 20 seconds."""
+
+    def __init__(self):
+        self.sem, self.until, self.refused, self.missed = asyncio.Semaphore(PER_SERVER), 0.0, 0, 0
+
+    @property
+    def shut(self) -> bool:
+        if self.refused > len(RETRY_WAITS) and time.monotonic() >= self.until:
+            self.refused = 0  # see whether it answers again
+        return self.refused > len(RETRY_WAITS)
+
+    async def turn(self, end: float = float("inf")) -> bool:
+        """Wait until a question may be asked. False when the registry isn't answering for now, or not before the end."""
+        while not self.shut and max(self.until, time.monotonic()) < end:
+            if (left := self.until - time.monotonic()) <= 0:
+                return True
+            await asyncio.sleep(left)
+        return False
+
+    def refuse(self, wait: float | None) -> None:
+        now = time.monotonic()
+        if now < self.until:
+            return  # the lookup beside it was refused too: one pause for both
+        waits = (*RETRY_WAITS, GIVEN_UP)
+        self.refused = len(waits) if (wait or 0) > 60 else self.refused + 1
+        self.until = now + max(waits[self.refused - 1], min(wait or 0, 60))
+
+    def miss(self) -> None:
+        self.missed += 1
+        if self.missed >= MISSES:
+            self.refused, self.until = len(RETRY_WAITS) + 1, time.monotonic() + AWAY
+
+
+_doors: dict[tuple[int, str], Door] = {}  # per event loop and server
+
+
+async def _door(rdap, name: str) -> Door:
     try:
         key = await rdap.server_for(name)
     except Exception:  # noqa: BLE001 - no known server: the lookup itself will say so
         key = name.rsplit(".", 1)[-1]
-    key = (id(asyncio.get_running_loop()), key)
-    sem = _server_sems.get(key)
-    if sem is None:
-        sem = _server_sems[key] = asyncio.Semaphore(PER_SERVER)
-    return sem
+    return _doors.setdefault((id(asyncio.get_running_loop()), key), Door())
 
 
-async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None) -> dict:
+async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None, end: float = float("inf"), seen=None) -> dict:
+    """seen() gives what the name servers say, extension -> taken. The STRICT ones are only asked for what it leaves out."""
     sld, tld = split_domain(domain)
     others = [t for t in L.CHECK_TLDS if t != tld]
     sem = sem or asyncio.Semaphore(4)
 
     async def one(t):
+        if t in STRICT and seen and (said := (await seen()).get(t)) is not None:
+            return t, said
         name = f"{sld}.{t}"
-        per = await _server_sem(rdap, name) if hasattr(rdap, "server_for") else None
-        for wait in (*RETRY_WAITS, None):
-            async with sem:
-                try:
-                    if per is None:
-                        return t, (await rdap.lookup(name)).stage.value != "available"
-                    async with per:
-                        return t, (await rdap.lookup(name)).stage.value != "available"
-                except Exception as e:  # noqa: BLE001 - unknown, not free and not taken
-                    if wait is None or "rate limited" not in str(e):
+        door = await _door(rdap, name) if hasattr(rdap, "server_for") else Door()
+        while True:
+            async with door.sem:  # the registry's own queue first: waiting for a busy one doesn't keep the others idle
+                if not await door.turn(end):
+                    return t, None
+                async with sem:
+                    try:
+                        free = (await rdap.lookup(name)).stage.value == "available"
+                        door.refused = door.missed = 0
+                        return t, not free
+                    except httpx.TransportError:
+                        door.miss()
                         return t, None
-            await asyncio.sleep(wait)  # outside the slots, so other lookups go on meanwhile
+                    except Exception as e:  # noqa: BLE001 - unknown, not free and not taken
+                        if "rate limited" not in str(e):
+                            return t, None
+                        door.refuse(getattr(e, "wait", None))
 
     res = dict(await asyncio.gather(*(one(t) for t in others)))
     taken = sorted(t for t, v in res.items() if v)
@@ -70,19 +122,23 @@ async def count_tlds(rdap, domain: str, sem: asyncio.Semaphore | None = None) ->
             "tld_of": len(others), "tld_bonus": bonus(taken), "tld_answered": sorted(t for t, v in res.items() if v is not None)}
 
 
-async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 8) -> None:
+async def count_rows(rdap, rows: list[dict], limit: int, concurrency: int = 16) -> None:
     """Fill tlds / tld_list / tld_checked on the first `limit` rows that don't have a count yet, and the quick DNS
     count over the top 50 extensions (dns_tlds / dns_list, see dnscount.py)."""
-    sem = asyncio.Semaphore(concurrency)
+    sem, end = asyncio.Semaphore(concurrency), time.monotonic() + PATIENCE
     todo = [r for r in rows[:max(0, limit)] if r.get("tlds") is None or r.get("quick")]
 
+    from . import dnscount  # the quick count over the top 50 extensions runs alongside the precise one
+    dns = asyncio.create_task(dnscount.count_rows(dnscount.asker(rdap), rows, limit))
+
     async def one(r):
-        r.update(await count_tlds(rdap, r["domain"], sem))
+        async def seen():
+            await dns
+            return {t: t in r["dns_list"] for t in r.get("dns_answered") or ()}
+        r.update(await count_tlds(rdap, r["domain"], sem, end, seen))
         r.pop("quick", None)
 
-    from . import dnscount  # the quick count over the top 50 extensions runs alongside the precise one
-    await asyncio.gather(asyncio.gather(*(one(r) for r in todo)),
-                         dnscount.count_rows(getattr(rdap, "_client", None), rows, limit))
+    await asyncio.gather(dns, *(one(r) for r in todo))
     for r in rows[:max(0, limit)]:
         merge(r)
 

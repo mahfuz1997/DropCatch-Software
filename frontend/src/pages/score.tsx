@@ -80,10 +80,10 @@ function Feed({ onShow }: { onShow: () => Promise<void> }) {
   if (!d) return null;
   const save = async (x: any = {}) => { await api("/api/feed", { method: "PUT", body: { ...d, ...x, watch_registrar: account(d.watch_registrar) } }); await refresh("/api/feed"); };
   return (
-    <Section title="GoDaddy expired auctions" sub="Downloads GoDaddy's public list of about 1.1 million auctions, scores it and keeps the best. No account needed."
+    <Section title="GoDaddy expired auctions" sub="Downloads GoDaddy's public list of more than a million auctions, scores it and keeps the best. No account needed."
       action={<div className="flex gap-2"><Button disabled={!st.kept} onClick={onShow}>Show today's list</Button><Button variant="primary" busy={st.running} onClick={async () => { await save(); await api("/api/feed/run", { method: "POST" }); toast("Downloading today's list…"); await refresh("/api/feed"); }}>{!st.running && <Play className="size-3.5 fill-current" />}{st.running ? "Running" : "Run now"}</Button></div>}>
       <div className="space-y-5">
-        <RunLine daily st={st} working="Downloading about 70 MB and scoring a million names. This takes a minute or two." idle="Not run yet." done={<>Scored {int(st.total)} names, {int(st.kept)} at {c.min_score}+{st.watched ? `, ${st.watched} added to Auto-register` : ""}.</>} />
+        <RunLine daily st={st} working={st.progress || "Downloading GoDaddy's list, about 85 MB."} idle="Not run yet." done={<>Scored {int(st.total)} names, {int(st.kept)} at {c.min_score}+{st.watched ? `, ${st.watched} added to Auto-register` : ""}.</>} />
         <SwitchRow title="Run every day" checked={d.enabled} onChange={async (enabled) => { await save({ enabled }); set({ enabled }); }}>{d.enabled ? `Runs at ${String(d.hour_utc).padStart(2, "0")}:00 UTC` : "Off"}</SwitchRow>
         <div className="grid gap-4 md:grid-cols-2"><NumFields d={d} set={set} rows={[{ k: "hour_utc", label: "Run at (UTC hour)", max: 23 }, { k: "min_score", label: "Keep names scoring from" }, { k: "top", label: "Keep at most", min: 1, max: 5000 }]} />
           <div className="flex flex-col gap-3 md:pt-6"><Tick checked={d.email} onChange={(email) => set({ email })}>Email me the list</Tick><Tick checked={d.auto_watch} onChange={(auto_watch) => set({ auto_watch })}>Add them to Auto-register, in case they go unsold and drop</Tick>

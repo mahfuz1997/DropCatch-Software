@@ -60,22 +60,23 @@ class Backorders:
             r["link"] = SERVICES[r["service"]]["link"].format(d=r["domain"]) if r["service"] in SERVICES else ""
         return rows
 
-    def _drop_of(self, domain: str) -> str | None:
-        w = self.db.one("SELECT estimated_drop FROM watches WHERE domain=?", (domain,))
-        if w and w["estimated_drop"]:
-            return w["estimated_drop"]
+    def _drops(self, names: list[str]) -> dict[str, str]:
+        """When these names should drop, as far as your watches and the daily list know."""
+        got: dict[str, str] = {}
         for r in (self.db.setting("droplists_state") or {}).get("rows") or []:
-            if r["domain"] == domain and (r.get("drop") or r.get("drop_day")):
-                return r.get("drop") or f"{r['drop_day']}T18:00:00+00:00"
-        return None
+            if r["domain"] in names and (r.get("drop") or r.get("drop_day")):
+                got.setdefault(r["domain"], r.get("drop") or f"{r['drop_day']}T18:00:00+00:00")
+        got.update((r["domain"], r["estimated_drop"]) for r in self.db.among("SELECT domain, estimated_drop FROM watches WHERE estimated_drop != '' AND domain IN", names))
+        return got
 
-    def add(self, names: list[str], service: str, via: str = "you", price: float | None = None) -> int:
+    def add(self, names: list[str], service: str, via: str = "you", price: float | None = None, drops: dict | None = None) -> int:
         """Keep track of an order. Placing it is up to you, or to place()."""
         if service not in SERVICES:
             raise ValueError("unknown backorder service")
-        n = 0
-        for d in clean(names)[0]:
-            drop = self._drop_of(d)
+        n, names = 0, clean(names)[0]
+        drops = self._drops(names) if drops is None else drops
+        for d in names:
+            drop = drops.get(d)
             score = self.db.one("SELECT score FROM domain_scores WHERE domain=?", (d,)) \
                 or self.db.one("SELECT score FROM watches WHERE domain=?", (d,))
             self.db.x("INSERT INTO backorders(domain, service, status, via, score, placed_at, drop_at, check_at, price) "
@@ -124,14 +125,15 @@ class Backorders:
             raise ValueError("all buying is stopped: resume it to place backorders")
         if not self.api_ready():
             raise ValueError("add your Dynadot account first")
-        reg, out = self.pool.get("dynadot"), []
-        for d in clean(names)[0]:
-            if held := spending.why_not_order(d, self._drop_of(d)):
+        reg, out, names = self.pool.get("dynadot"), [], clean(names)[0]
+        drops = await asyncio.to_thread(self._drops, names)
+        for d in names:
+            if held := spending.why_not_order(d, drops.get(d)):
                 out.append({"domain": d, "ok": False, "message": held})
                 continue
             ok, why = await reg.backorder(d)
             if ok:
-                self.add([d], "dynadot", via="api")
+                self.add([d], "dynadot", via="api", drops=drops)
             out.append({"domain": d, "ok": ok, "message": why})
         return out
 
@@ -153,8 +155,9 @@ class Backorders:
         got = await self.pool.get("dynadot").backorders()
         have = {r["domain"]: r for r in self.db.q("SELECT * FROM backorders WHERE service='dynadot'")}
         new = [g for g in got if g["domain"] not in have or have[g["domain"]]["status"] == "cancelled"]
+        drops = await asyncio.to_thread(self._drops, [g["domain"] for g in new])
         for g in new:
-            self.add([g["domain"]], "dynadot", via="api")
+            self.add([g["domain"]], "dynadot", via="api", drops=drops)
             if g["cutoff"]:
                 self.db.x("UPDATE backorders SET drop_at=COALESCE(drop_at, ?) WHERE domain=? AND service='dynadot'",
                           (g["cutoff"], g["domain"]))

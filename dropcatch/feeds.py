@@ -8,59 +8,23 @@ and, if you switch it on, adds them to Auto-register so the app tries to catch a
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-import os
 import re
-import tempfile
 import zipfile
 from array import array
-from datetime import datetime, timedelta, timezone
-
-import httpx
+from datetime import datetime, timezone
 
 from .aside import politely
 from .db import DB, now_iso
 from .notify import Notifier
+from .shelf import Shelf
 
 log = logging.getLogger("dropcatch.feeds")
-
-
-# Waits (seconds) before each retry of a refused or broken download. Big list files are sometimes
-# refused for a moment (403/429/5xx) while the host refreshes them; one refusal shouldn't cost a day.
-RETRY_WAITS = (5, 20, 60)
-_RETRY_STATUS = {403, 408, 425, 429, 500, 502, 503, 504}
-
-
-async def download(url: str, dest: str, waits=None) -> int:
-    """Stream `url` into `dest`, retrying temporary refusals and dropped connections."""
-    waits = RETRY_WAITS if waits is None else waits
-    for attempt in range(len(waits) + 1):
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
-                async with c.stream("GET", url, headers={"User-Agent": "DropCatch"}) as r:
-                    r.raise_for_status()
-                    n = 0
-                    with open(dest, "wb") as f:
-                        async for chunk in r.aiter_bytes(1 << 20):
-                            f.write(chunk)
-                            n += len(chunk)
-            return n
-        except (httpx.HTTPStatusError, httpx.TransportError) as e:
-            temporary = (not isinstance(e, httpx.HTTPStatusError)
-                         or e.response.status_code in _RETRY_STATUS)
-            if not temporary or attempt >= len(waits):
-                raise
-            log.warning("download %s failed (%s); retrying in %ss", url, e, waits[attempt])
-            await asyncio.sleep(waits[attempt])
-    raise AssertionError("unreachable")
 
 GODADDY_URL = "https://inventory.auctions.godaddy.com/all_expiring_auctions.json.zip"
 DEFAULTS = {"enabled": False, "hour_utc": 6, "min_score": 75, "top": 100, "email": True,
             "auto_watch": False, "watch_registrar": "", "watch_every_min": 60}
-_FIELD = re.compile(r'^\s*"(\w+)"\s*:\s*(.*?),?\s*$')
-KEEP = ("domainName", "link", "auctionType", "auctionEndTime", "price", "numberOfBids", "valuation", "domainAge",
-        "pageviews", "majesticTf", "majesticBacklinks", "majesticReferringDomains", "exactMatchTlds",
-        "semrushSearchVolume", "semrushCpc", "semrushAs", "keywordRegistrations", "developedTlds")
 # GoDaddy field -> the metric the scoring factors read
 METRIC_FIELDS = {"numberOfBids": "bids", "price": "auction_price", "valuation": "appraisal", "pageviews": "pageviews",
                  "majesticTf": "trust_flow", "majesticBacklinks": "backlinks",
@@ -81,42 +45,81 @@ def other_tlds(n) -> dict:
     return {"tlds": max(0, n - 1), "tlds_all": n, "tld_source": "estibot"}
 
 
-def _value(raw: str):
-    raw = raw.strip()
-    if raw.startswith('"'):
-        return raw[1:-1] if raw.endswith('"') else raw[1:]
-    try:
-        return int(raw)
-    except ValueError:
-        try:
-            return float(raw)
-        except ValueError:
-            return raw
+# GoDaddy's file is one JSON text of over a gigabyte: a heading, then "data": a million records with a comma in between.
+# Reading it line by line took a minute. Now it comes in pieces of some 80 records, which Python's own JSON reader takes
+# in one step each; and where only a few names matter, just those records are opened.
+_PIECE = 1 << 16
+_NEXT = re.compile(rb"\}\s*,\s*(?=\{)")  # from the end of one record to the start of the next
+_NAME = re.compile(rb'"domainName"\s*:\s*"([^"]*)"')
 
 
-def read_records(path: str, wanted: set[str] | None = None):
-    """Stream the records of the zipped JSON file without loading it whole.
-
-    Yields dicts with the KEEP fields; with `wanted`, only records whose name is in it."""
+def _pieces(path: str):
+    """The records of the zipped file as text, many at a time, without the commas at either end."""
     with zipfile.ZipFile(path) as z:
         member = next(i for i in z.infolist() if i.filename.lower().endswith(".json"))
         with z.open(member) as raw:
-            rec: dict = {}
-            for line in (b.decode("utf-8", "replace") for b in politely(raw, 500)):
-                s = line.strip()
-                if s.startswith("}"):
-                    name = str(rec.get("domainName", "")).lower()
-                    if name and (wanted is None or name in wanted):
-                        rec["domainName"] = name
-                        yield rec
-                    rec = {}
-                    continue
-                m = _FIELD.match(line)
-                if m and m.group(1) in KEEP:
-                    if m.group(1) == "domainName" and wanted is not None and m.group(2).strip('"').lower() not in wanted:
-                        rec["domainName"] = ""  # skip the rest of this record cheaply
-                        continue
-                    rec[m.group(1)] = _value(m.group(2))
+            buf = b""
+            while (at := re.search(rb'"data"\s*:\s*\[', buf)) is None:
+                if not (part := raw.read(_PIECE)):
+                    raise ValueError("the file has no list of names in it")
+                buf += part
+            buf = buf[at.end():]
+            while part := raw.read(_PIECE):
+                buf += part
+                cut = None
+                for cut in _NEXT.finditer(buf, max(0, len(buf) - 5000)):  # the last one
+                    pass
+                if cut:
+                    yield buf[:cut.start() + 1]
+                    buf = buf[cut.end():]
+            if (end := buf.rfind(b"}", 0, buf.rfind(b"]"))) > 0:
+                yield buf[:end + 1]
+
+
+def _records(text: bytes) -> list[dict]:
+    try:
+        return json.loads(b"[" + text + b"]")
+    except ValueError:  # one damaged record must not cost the other million
+        out = []
+        for part in _NEXT.sub(b"}\0", text).split(b"\0"):
+            try:
+                out.append(json.loads(part))
+            except ValueError:
+                pass
+        return out
+
+
+def _named(recs: list[dict]):
+    for r in recs:
+        if name := str(r.get("domainName") or "").lower():
+            r["domainName"] = name
+            yield r
+
+
+def read_records(path: str, wanted: set[str] | None = None):
+    """The records of the zipped JSON file, or only those whose name is in `wanted`, without loading it whole."""
+    if wanted is not None:
+        yield from (r for r, _ in read_hits(path, lambda d: d in wanted))
+        return
+    for text in politely(_pieces(path), 4):
+        yield from _named(_records(text))
+
+
+def read_hits(path: str, hit, count: list | None = None):
+    """(record, what hit(name) says) for every name it says something about. count[0] grows by the names looked at."""
+    for text in politely(_pieces(path), 2):
+        said = {}
+        names = _NAME.findall(text)
+        for raw in names:
+            name = raw.decode("utf-8", "replace").lower()
+            if h := hit(name):
+                said[name] = h
+        if count is not None:
+            count[0] += len(names)
+        if said:
+            for r in _named(_records(text)):
+                if (h := said.get(r["domainName"])) is not None:
+                    yield r, h
 
 
 def _num(v) -> float:
@@ -135,21 +138,29 @@ class AuctionMetrics:
     def __init__(self):
         self.index: dict[str, int] = {}
         self.cols = {k: array("d") for k in self.COLS}
+        self._put = [(f, self.cols[k].append) for f, k in METRIC_FIELDS.items()]
+        self._ends: dict[str, float] = {"": 0.0}  # many auctions end at the same moment
 
     def add(self, rec: dict) -> None:
         name = rec.get("domainName")
         if not name or name in self.index:
             return
         self.index[name] = len(self.index)
-        for f, k in METRIC_FIELDS.items():
-            self.cols[k].append(_num(rec.get(f, 0)))
-        self.cols["auction_type"].append(_TYPE.get(str(rec.get("auctionType", "")).lower().replace(" ", ""), 0))
-        end = 0.0
-        try:
-            end = datetime.fromisoformat(str(rec.get("auctionEndTime", "")).replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            pass
-        self.cols["end_ts"].append(end)
+        get = rec.get
+        for f, put in self._put:
+            v = get(f, 0)
+            put(v if type(v) is int or type(v) is float else _num(v))
+        self.cols["auction_type"].append(_TYPE.get(str(get("auctionType", "")).lower().replace(" ", ""), 0))
+        end = str(get("auctionEndTime") or "")
+        at = self._ends.get(end)
+        if at is None:
+            try:
+                at = datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                at = 0.0
+            if len(self._ends) < 200_000:
+                self._ends[end] = at
+        self.cols["end_ts"].append(at)
 
     def names(self) -> list[str]:
         return list(self.index)
@@ -185,16 +196,7 @@ def read_metrics(path: str) -> AuctionMetrics:
 
 
 def read_names(path: str) -> list[str]:
-    out = []
-    with zipfile.ZipFile(path) as z:
-        member = next(i for i in z.infolist() if i.filename.lower().endswith(".json"))
-        with z.open(member) as raw:
-            for b in raw:
-                if b'"domainName"' in b:
-                    m = _FIELD.match(b.decode("utf-8", "replace"))
-                    if m:
-                        out.append(str(_value(m.group(2))).lower())
-    return out
+    return [m.decode("utf-8", "replace").lower() for text in politely(_pieces(path), 4) for m in _NAME.findall(text)]
 
 
 class FeedService:
@@ -203,13 +205,15 @@ class FeedService:
     def __init__(self, db: DB, scores, watcher, notifier: Notifier, url: str = GODADDY_URL):
         self.db, self.scores, self.watcher, self.notifier, self.url = db, scores, watcher, notifier, url
         self.running = False
+        self.progress = ""
+        self.hold = lambda: False  # set by the app: a race is on or near, so the daily run waits a little
 
     def config(self) -> dict:
         return {**DEFAULTS, **(self.db.setting("feed_godaddy") or {})}
 
-    def state(self) -> dict:
-        st = self.db.setting("feed_godaddy_state") or {}
-        return {**st, "running": self.running}
+    def state(self, rows: bool = True) -> dict:
+        st = self.db.setting("feed_godaddy_state", rows=rows) or {}
+        return {**st, "running": self.running, "progress": self.progress}
 
     def save_config(self, body: dict) -> dict:
         cfg = self.config()
@@ -240,23 +244,33 @@ class FeedService:
         if not cfg["enabled"] or self.running:
             return False
         now = now or datetime.now(timezone.utc)
-        last = (self.db.setting("feed_godaddy_state") or {}).get("ran_on")
+        last = (self.db.setting("feed_godaddy_state", rows=False) or {}).get("ran_on")
         return now.hour >= cfg["hour_utc"] and last != now.date().isoformat()
 
-    async def _download(self, dest: str) -> int:
-        return await download(self.url, dest)
+    def _bids(self) -> dict[str, tuple[float, str]]:
+        """Names that had bids in the last list -> (how many, the day they were first seen with one)."""
+        if old := self.db.setting("feed_godaddy_bids"):  # where versions before 0.16 kept them, as one long text
+            self.db.many("INSERT OR IGNORE INTO auction_bids(domain, bids, first) VALUES (?,?,?)", [(d, *v) for d, v in old.items()])
+            self.db.x("DELETE FROM settings WHERE key='feed_godaddy_bids'")
+        return {r["domain"]: (r["bids"], r["first"]) for r in self.db.q("SELECT domain, bids, first FROM auction_bids")}
+
+    def _remember(self, was: dict, now: dict) -> None:
+        self.db.many("INSERT INTO auction_bids(domain, bids, first) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET bids=excluded.bids, first=excluded.first",
+                     [(d, *v) for d, v in now.items() if was.get(d) != v])
+        self.db.many("DELETE FROM auction_bids WHERE domain=?", [(d,) for d in was if d not in now])
 
     def _score(self, path: str, cfg: dict) -> dict:
         """Score every name with its auction numbers (bids, price, GoDaddy value, traffic, Majestic, age)."""
+        self.progress = "Reading the list…"
         met = read_metrics(path)
-        memory = self.db.setting("feed_godaddy_bids") or {}
+        memory = self._bids()
+        self.progress = f"Scoring {len(met.index):,} names…"
         now = datetime.now(timezone.utc)
         res = self.scores.score_bulk(met.names(), keep=cfg["top"], min_score=cfg["min_score"],
                                      metrics_for=met.for_part(now.timestamp(), memory))
         today = now.date().isoformat()
         bids = met.cols["bids"]
-        self.db.set_setting("feed_godaddy_bids", {d: [bids[i], memory.get(d, [0, today])[1]]
-                                                  for d, i in met.index.items() if bids[i] > 0})
+        self._remember(memory, {d: (bids[i], memory.get(d, (0, today))[1]) for d, i in met.index.items() if bids[i] > 0})
         del met
         details = {r["domainName"]: r for r in read_records(path, {x["domain"] for x in res["rows"]})}
         rows = []
@@ -277,17 +291,24 @@ class FeedService:
         if self.running:
             return {"ok": False, "message": "already running"}
         self.running = True
+        try:
+            return await self._run()
+        finally:
+            self.running, self.progress = False, ""
+
+    async def _run(self) -> dict:
         cfg, started = self.config(), now_iso()
         state = {"ran_on": datetime.now(timezone.utc).date().isoformat(), "started": started}
-        fd, path = tempfile.mkstemp(prefix="dropcatch-godaddy-", suffix=".zip")
-        os.close(fd)
         try:
-            size = await self._download(path)
-            res = await asyncio.to_thread(self._score, path, cfg)
+            self.progress = "Downloading the list…"
+            async with Shelf.of(self.db).file(self.url) as path:
+                size = path.stat().st_size
+                res = await asyncio.to_thread(self._score, str(path), cfg)
             added = 0
             if cfg["auto_watch"] and res["rows"]:
-                added = self.watcher.add([r["domain"] for r in res["rows"]], cfg["watch_every_min"],
-                                         cfg["watch_registrar"] or "dryrun", mode="auto")
+                self.progress = "Adding the best to Auto-register…"
+                added = await asyncio.to_thread(self.watcher.add, [r["domain"] for r in res["rows"]], cfg["watch_every_min"],
+                                                cfg["watch_registrar"] or "dryrun", "auto")
             state.update(ok=True, finished=now_iso(), size=size, total=res["total"], grades=res["grades"],
                          kept=len(res["rows"]), watched=added, rows=res["rows"], message="")
             if cfg["email"]:
@@ -295,16 +316,10 @@ class FeedService:
             log.info("daily list: scored %s names, kept %s at %s+", res["total"], len(res["rows"]), cfg["min_score"])
         except Exception as e:  # noqa: BLE001 - report it in the UI, retry tomorrow or on Run now
             log.exception("daily list failed")
-            old = self.db.setting("feed_godaddy_state") or {}
+            old = await asyncio.to_thread(self.db.setting, "feed_godaddy_state")
             state.update(ok=False, finished=now_iso(), message=f"{type(e).__name__}: {e}"[:300],
                          rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"))
-        finally:
-            self.running = False
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        self.db.set_setting("feed_godaddy_state", state)
+        await asyncio.to_thread(self.db.set_setting, "feed_godaddy_state", state)
         return {"ok": state["ok"], "message": state.get("message", "")}
 
     @staticmethod
@@ -325,7 +340,7 @@ class FeedService:
     async def loop(self) -> None:
         while True:
             try:
-                if self.due():
+                if self.due() and not self.hold():
                     await self.run()
             except Exception:  # noqa: BLE001
                 log.exception("daily list loop failed")

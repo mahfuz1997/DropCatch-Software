@@ -12,8 +12,8 @@ import os
 import tempfile
 from datetime import datetime, timedelta, timezone
 
-from . import feeds
 from .db import DB, now_iso
+from .shelf import download
 
 log = logging.getLogger("dropcatch.namebio")
 
@@ -28,6 +28,7 @@ class NameBioService:
         self.db = db
         self.scores = scores
         self.running = False
+        self.hold = lambda: False  # set by the app: a race is on or near, so the daily update waits a little
 
     def state(self) -> dict:
         return {**(self.db.setting("namebio_state") or {}), "running": self.running,
@@ -57,7 +58,7 @@ class NameBioService:
             with tempfile.TemporaryDirectory() as tmp:
                 for kind, url in FILES:
                     path = os.path.join(tmp, kind + ".csv")
-                    await feeds.download(url, path)
+                    await download(url, path)
                     with open(path, encoding="utf-8-sig", errors="replace") as f:
                         text = f.read()
                     head = text.partition("\n")[0].lower()
@@ -76,7 +77,7 @@ class NameBioService:
     async def loop(self) -> None:
         while True:
             try:
-                if self.due():
+                if self.due() and not self.hold():
                     await self.update()
             except Exception:  # noqa: BLE001
                 log.exception("NameBio loop failed")

@@ -12,7 +12,7 @@ def steps(db: DB, notifier) -> dict:
     contact, spend = db.setting("contact"), db.setting("spending")
     check = {r["key"]: r["level"] for r in (db.setting("precheck_state") or {}).get("rows") or [] if r.get("kind") == "account"}
     proven = db.one("SELECT COUNT(*) n FROM purchases")["n"]
-    lists = db.setting("droplists_state") or {}
+    lists = db.setting("droplists_state", rows=False) or {}
     auto = db.one("SELECT COUNT(*) n FROM watches WHERE mode='auto'")["n"] + db.one("SELECT COUNT(*) n FROM schedules")["n"]
     rows = [
         ("lists", "Get today's drop lists", "Press Run now once. After that they come every day.", bool(lists.get("ok")), "drops", True),

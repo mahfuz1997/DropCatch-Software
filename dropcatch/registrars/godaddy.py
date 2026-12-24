@@ -7,6 +7,7 @@ COMPLETED or FAILED. Prices come in the currency's minor unit (cents for USD).
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -15,6 +16,7 @@ from .base import owned_rows, CAUGHT, ERROR, TAKEN, CheckResult, Field, Note, Re
 PROD = "https://api.godaddy.com"
 OTE = "https://api.ote-godaddy.com"
 POLL_EVERY = 1.5     # seconds between operation polls (v3)
+AGREED_FOR = 7200.0  # seconds an extension's list of agreements is reused (v1): longer than a drop window
 
 
 def godaddy_contact(c) -> dict:
@@ -90,6 +92,7 @@ class GoDaddyRegistrar(Registrar):
             raise ValueError("GoDaddy: enter a personal access token (v3), or an API key and secret (v1)")
         if not self.config["pat"] and not self.config["client_ip"]:
             raise ValueError("GoDaddy: the v1 API needs your public IP for its consent record")
+        self._agreements: dict[str, tuple[float, list[dict]]] = {}  # v1: extension -> (when, what it asks you to accept)
 
     @property
     def v3(self) -> bool:
@@ -262,15 +265,30 @@ class GoDaddyRegistrar(Registrar):
         return CheckResult(bool(d.get("available")), price / 1_000_000 if price else None,
                            d.get("currency", "USD"))
 
-    async def _register_v1(self, domain, years):
-        tld = domain.rsplit(".", 1)[-1]
+    async def _asks(self, tld: str) -> list[dict] | RegisterResult:
+        """The agreements for an extension, or why GoDaddy didn't say."""
+        at, known = self._agreements.get(tld, (0.0, []))
+        if known and time.monotonic() - at < AGREED_FOR:
+            return known
         ag = await self.client.get(f"{self.base}/v1/domains/agreements", headers=self.headers,
                                    params={"tlds": tld, "privacy": "false"})
         listed = json_or_text(ag)
         if ag.status_code != 200 or not listed.get("_list"):
             return self.fail(f"couldn't get GoDaddy's agreements: {listed.get('message') or f'HTTP {ag.status_code}'}",
                              str(listed.get("code") or ""), ag.status_code)
-        agreements = [a for a in listed["_list"] if a.get("agreementKey")]
+        got = [a for a in listed["_list"] if a.get("agreementKey")]
+        self._agreements[tld] = (time.monotonic(), got)
+        return got
+
+    async def _prepare(self, domain):
+        if not self.v3:
+            await self._asks(domain.rsplit(".", 1)[-1])
+
+    async def _register_v1(self, domain, years):
+        tld = domain.rsplit(".", 1)[-1]
+        agreements = await self._asks(tld)
+        if isinstance(agreements, RegisterResult):
+            return agreements
         if not self.accepts:
             return self._not_accepted([(a.get("title") or a["agreementKey"], a.get("url")) for a in agreements])
         keys = [a["agreementKey"] for a in agreements]
@@ -286,4 +304,6 @@ class GoDaddyRegistrar(Registrar):
         if r.status_code == 200 and d.get("orderId"):
             return RegisterResult(CAUGHT, "registered; accepted " + ", ".join(a.get("title") or a["agreementKey"]
                                   for a in agreements), "", 200, (number(d.get("total")) or 0) / 1_000_000 or None)
+        if "agree" in str(d).lower() or "consent" in str(d).lower():
+            self._agreements.pop(tld, None)  # they changed: read them again
         return self.fail(d.get("message", d.get("_text", "")), d.get("code", ""), r.status_code)

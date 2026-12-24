@@ -236,13 +236,10 @@ class ScoreService:
     # ---- metrics ----
     def import_metrics(self, text: str) -> int:
         data = parse_metrics(text)
-        for d, vals in data.items():
-            old = self.db.one("SELECT data FROM domain_metrics WHERE domain=?", (d,))
-            merged = {**(json.loads(old["data"]) if old else {}), **vals}
-            self.db.x("INSERT INTO domain_metrics(domain, data, updated_at) VALUES (?,?,?) "
-                      "ON CONFLICT(domain) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
-                      (d, json.dumps(merged), now_iso()))
-        return len(data)
+        old = self._all_metrics(list(data))
+        return self.db.many("INSERT INTO domain_metrics(domain, data, updated_at) VALUES (?,?,?) "
+                            "ON CONFLICT(domain) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+                            [(d, json.dumps({**old.get(d, {}), **vals}), now_iso()) for d, vals in data.items()], safe=True)
 
     def metrics(self, domain: str) -> dict:
         r = self.db.one("SELECT data FROM domain_metrics WHERE domain=?", (domain,))
@@ -261,22 +258,11 @@ class ScoreService:
                 json.dumps(lookup) if lookup else None, now_iso())
 
     def _lookups(self, domains: list[str]) -> dict[str, dict]:
-        out = {}
-        for i in range(0, len(domains), 500):
-            part = domains[i:i + 500]
-            marks = ",".join("?" * len(part))
-            for r in self.db.q(f"SELECT domain, lookup FROM domain_scores WHERE lookup IS NOT NULL AND domain IN ({marks})", part):
-                out[r["domain"]] = json.loads(r["lookup"])
-        return out
+        rows = self.db.among("SELECT domain, lookup FROM domain_scores WHERE lookup IS NOT NULL AND domain IN", domains)
+        return {r["domain"]: json.loads(r["lookup"]) for r in rows}
 
     def _all_metrics(self, domains: list[str]) -> dict[str, dict]:
-        out = {}
-        for i in range(0, len(domains), 500):
-            part = domains[i:i + 500]
-            marks = ",".join("?" * len(part))
-            for r in self.db.q(f"SELECT domain, data FROM domain_metrics WHERE domain IN ({marks})", part):
-                out[r["domain"]] = json.loads(r["data"])
-        return out
+        return {r["domain"]: json.loads(r["data"]) for r in self.db.among("SELECT domain, data FROM domain_metrics WHERE domain IN", domains)}
 
     def score(self, domain: str, lookup: dict | None = None, save: bool = True) -> Score:
         w, en = self.weights()
@@ -288,7 +274,8 @@ class ScoreService:
         s = score_domain(d, weights=w, enabled=en, lookup=lookup,
                          metrics={**history.enrich(self.db, [d]).get(d, {}), **self.metrics(d)}, sales=self.sales())
         if save:
-            self.db.x(self._UPSERT, self._row(s, lookup))
+            with self.db.quick():
+                self.db.x(self._UPSERT, self._row(s, lookup))
         return s
 
     _UPSERT_SHORT = ("INSERT INTO domain_scores(domain, score, grade, type, words, verdict, breakdown, scored_at) "
@@ -306,12 +293,12 @@ class ScoreService:
         Saved history keeps the short result; the breakdown is rebuilt when a name is opened."""
         from .bulk import score_many
         w, en = self.weights()
-        names = []
+        once = {}
         for x in dict.fromkeys(x.strip().lower() for x in domains):
             if valid(x):
                 sld, tld = split_domain(x)
-                names.append(f"{sld}.{tld}")
-        names = list(dict.fromkeys(names))
+                once[f"{sld}.{tld}"] = None
+        names = list(once)
         save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
         stamp = now_iso()
 
@@ -335,17 +322,7 @@ class ScoreService:
         def on_batch(rows):
             if not save:
                 return
-            keep_rows = [(*r, stamp) for r in rows if r[1] >= save_min]
-            if not keep_rows:
-                return
-            with self.db.lock:
-                self.db.conn.execute("BEGIN")
-                try:
-                    self.db.conn.executemany(self._UPSERT_SHORT, keep_rows)
-                    self.db.conn.execute("COMMIT")
-                except Exception:
-                    self.db.conn.execute("ROLLBACK")
-                    raise
+            self.db.many(self._UPSERT_SHORT, [(*r, stamp) for r in rows if r[1] >= save_min])
 
         return score_many(names, w, en, self.sales(), extra, on_batch, keep, min_score)
 

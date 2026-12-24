@@ -77,7 +77,7 @@ class NullNotifier:
 @pytest.fixture(autouse=True)
 def _no_download_waits(monkeypatch):
     """Downloads retry temporary refusals after a wait; tests don't wait."""
-    monkeypatch.setattr("dropcatch.feeds.RETRY_WAITS", (0, 0, 0))
+    monkeypatch.setattr("dropcatch.shelf.RETRY_WAITS", (0, 0, 0))
 
 
 @pytest.fixture(autouse=True)

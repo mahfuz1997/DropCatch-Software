@@ -114,3 +114,36 @@ def test_added_languages_do_not_turn_random_letters_into_words(idx):
     r = random.Random(3)
     junk = ["".join(r.choice("bcdfgklmnprstvz") + r.choice("aeiou") for _ in range(4)) for _ in range(3000)]
     assert sum(bool(idx.match(x)) for x in junk) / len(junk) < 0.03
+
+
+def test_word_tables_go_some_time_after_a_scan_and_come_back_the_same(tmp_path, monkeypatch):
+    """They take up to 120 MB. Nothing may be found differently after they were made again."""
+    import asyncio
+
+    from fastapi.testclient import TestClient
+
+    from dropcatch import geo, namekinds
+    from dropcatch.web.app import create_app
+    clock = [1000.0]
+    monkeypatch.setattr(geo.time, "monotonic", lambda: clock[0])
+    app = create_app(str(tmp_path / "w.db"), start_services=False)
+    with TestClient(app):
+        svc = app.state.svc
+        text = "Harbor.com\nzqxv.com\nbluefox.com\ngardens.com\nKuwaitDiving.com\nCaymanCarRental.com"
+        for finder in (svc.geo, svc.words):
+            found = lambda: finder.state()["paste"]["rows"]  # noqa: B023, E731 - used in this round only
+            assert not finder.rest()                      # nothing was scanned yet
+            asyncio.run(finder.run_paste(text, check=False))
+            before = found()
+            clock[0] += geo.KEEP_WORDS - 1
+            assert not finder.rest()                      # you may well paste another list
+            clock[0] += 2
+            finder.running.add("find")
+            assert not finder.rest()                      # not under a scan
+            finder.running.clear()
+            assert finder.rest() and not finder.rest() and finder._index is None
+            asyncio.run(finder.run_paste(text, check=False))
+            assert found() == before and any(r.get("word") or r.get("place") for r in before)
+        namekinds._taken_words()
+        svc.brands._used = 0.0
+        assert svc.brands.rest() and not W._lexicon.cache_info().currsize and not namekinds._taken_words.cache_info().currsize

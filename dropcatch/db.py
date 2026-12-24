@@ -1,12 +1,20 @@
 """SQLite storage. Every job (races, scheduled windows, registry watches, price
-checks) lives here, so a restart picks up exactly where it left off."""
+checks) lives here, so a restart picks up exactly where it left off.
+
+One connection writes, a little at a time. Background threads read through connections of their own, so a long report
+or a list being saved never holds up the requests of a race."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
+import time
+import zlib
+from asyncio import _get_running_loop
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +25,8 @@ from .clock import utcnow
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS setting_rows (               -- the long lists inside a setting, in pieces (DB.set_setting)
+    key TEXT NOT NULL, part TEXT NOT NULL, n INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(key, part, n));
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw_hash TEXT NOT NULL, created_at TEXT);
@@ -62,6 +72,16 @@ CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref_id INTEGER, at TEXT NOT NULL, domain TEXT NOT NULL,
     registrar TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, http_status INTEGER, message TEXT);
 CREATE INDEX IF NOT EXISTS attempts_ref ON attempts(kind, ref_id, id);
+-- The same lines added up by day, run, name, account and answer (DB.fold).
+CREATE TABLE IF NOT EXISTS request_totals (
+    day TEXT NOT NULL, kind TEXT NOT NULL, ref_id INTEGER NOT NULL, domain TEXT NOT NULL, registrar TEXT NOT NULL,
+    status TEXT NOT NULL, error_code TEXT NOT NULL, n INTEGER NOT NULL, ms INTEGER, timed INTEGER NOT NULL, message TEXT NOT NULL,
+    first TEXT NOT NULL, last TEXT NOT NULL, PRIMARY KEY(day, kind, ref_id, domain, registrar, status, error_code)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS request_totals_ref ON request_totals(kind, ref_id);
+CREATE TABLE IF NOT EXISTS old_requests (               -- lines over three months old, a run at a time, packed (DB.pack)
+    kind TEXT NOT NULL, ref_id INTEGER NOT NULL, upto INTEGER NOT NULL, lines BLOB NOT NULL, PRIMARY KEY(kind, ref_id, upto));
+CREATE TABLE IF NOT EXISTS request_fold (upto INTEGER NOT NULL);  -- the last line that is in the totals
+INSERT INTO request_fold SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM request_fold);
 
 -- Every purchase the app made (never edited away: the spending limits count them) and the names you own.
 CREATE TABLE IF NOT EXISTS purchases (
@@ -112,6 +132,8 @@ CREATE TABLE IF NOT EXISTS lookups (
 CREATE TABLE IF NOT EXISTS score_factors (
     id TEXT PRIMARY KEY, weight REAL NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1);
 -- Daily learning (learning.py): names followed and what became of them, and every change it made.
+CREATE TABLE IF NOT EXISTS auction_bids (               -- names with bids in GoDaddy's last list, for the momentum (feeds.py)
+    domain TEXT PRIMARY KEY, bids REAL NOT NULL, first TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS learn_names (
     domain TEXT NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL,   -- drops|bids
     score INTEGER, state TEXT NOT NULL DEFAULT 'waiting',            -- waiting|caught|free|kept
@@ -123,7 +145,8 @@ CREATE TABLE IF NOT EXISTS learn_log (
 CREATE TABLE IF NOT EXISTS domain_scores (
     domain TEXT PRIMARY KEY, score INTEGER NOT NULL, grade TEXT, type TEXT, words TEXT, verdict TEXT,
     breakdown TEXT, lookup TEXT, scored_at TEXT);
-CREATE INDEX IF NOT EXISTS domain_scores_score ON domain_scores(score);
+DROP INDEX IF EXISTS domain_scores_score;
+CREATE INDEX IF NOT EXISTS domain_scores_best ON domain_scores(score, domain);  -- answers the search without opening the rows
 CREATE TABLE IF NOT EXISTS domain_metrics (domain TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
 -- Sales statistics you import (e.g. NameBio keyword / extension stats). Never shipped with the app.
 CREATE TABLE IF NOT EXISTS sales_keywords (
@@ -163,6 +186,23 @@ CREATE TABLE IF NOT EXISTS geo_services (
     word TEXT PRIMARY KEY, category TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
     custom INTEGER NOT NULL DEFAULT 0);
 """
+
+# Made once the columns added later are there. "requests" is every request ever sent: the totals, and the lines not in them
+# yet (NOT INDEXED: found by their number, or a question about one name would go through all its old lines).
+AFTER = """
+CREATE INDEX IF NOT EXISTS attempts_domain ON attempts(domain, at);
+CREATE INDEX IF NOT EXISTS schedules_status ON schedules(status, start_at);
+DROP VIEW IF EXISTS requests;
+CREATE VIEW requests AS
+    SELECT day, kind, ref_id, domain, registrar, status, error_code, n, ms, timed, message, first, last FROM request_totals
+    UNION ALL SELECT substr(at, 1, 10), kind, COALESCE(ref_id, 0), domain, registrar, status, COALESCE(error_code, ''), 1, ms, ms IS NOT NULL,
+    COALESCE(message, ''), at, at FROM attempts NOT INDEXED WHERE id > (SELECT upto FROM request_fold);
+"""
+FOLD = """INSERT INTO request_totals(day, kind, ref_id, domain, registrar, status, error_code, n, ms, timed, message, first, last)
+    VALUES (:day, :kind, :ref_id, :domain, :registrar, :status, :error_code, :n, :ms, :timed, :message, :first, :last)
+    ON CONFLICT(day, kind, ref_id, domain, registrar, status, error_code) DO UPDATE SET n=n + excluded.n,
+    ms=CASE WHEN ms IS NULL THEN excluded.ms ELSE ms + COALESCE(excluded.ms, 0) END, timed=timed + excluded.timed,
+    message=MAX(message, excluded.message), first=MIN(first, excluded.first), last=MAX(last, excluded.last)"""
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "schedule_enabled": True,
@@ -211,7 +251,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "namebio_state": {},
     "feed_godaddy": {},
     "feed_godaddy_state": {},
-    "feed_godaddy_bids": {},  # names that had bids in the last file: [bids, first seen] for momentum
 }
 
 SECRET_KEYS = {"secret", "tfa", "reg_password", "password", "pat", "api_key", "secret_key", "api_secret", "api_token", "token", "sign_key",
@@ -222,11 +261,31 @@ def now_iso() -> str:
     return utcnow().isoformat(timespec="milliseconds")
 
 
+LONG_LIST, PIECE = 100, 50  # a list longer than this is stored apart, so many rows to a piece
+
+
+def _apart(value) -> tuple[Any, dict[str, list]]:
+    """(the value without its long lists of rows, where each one belongs -> its rows). They sit in "rows", or one level down."""
+    if not isinstance(value, dict):
+        return value, {}
+    long = lambda v: isinstance(v, list) and len(v) > LONG_LIST  # noqa: E731
+    cut = {"": value["rows"]} if long(value.get("rows")) else {}
+    cut.update((k, v["rows"]) for k, v in value.items() if k and isinstance(v, dict) and long(v.get("rows")))
+    if not cut:
+        return value, {}
+    rest = {k: {x: y for x, y in v.items() if x != "rows"} if k in cut else v for k, v in value.items() if k != "rows" or "" not in cut}
+    return rest, cut
+
+
 def parse_dt(s: str | None) -> datetime | None:
     if not s:
         return None
     d = datetime.fromisoformat(s)
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+APART = "\0apart"  # marks a setting whose long lists are in setting_rows
+LINE = ("id", "at", "domain", "registrar", "status", "error_code", "http_status", "message", "ms")  # a request line as it is packed
 
 
 class DB:
@@ -236,9 +295,15 @@ class DB:
         self.conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA wal_autocheckpoint=8000")  # checkpoint() does it sooner, where nobody waits for it
         self.conn.executescript(SCHEMA)
         self._migrate()
+        self.conn.executescript(AFTER)
         self.lock = threading.RLock()
+        self._quick = False
+        self._readers: deque[sqlite3.Connection] | None = None if self.path == ":memory:" else deque()  # not in use now
+        self._emptied = self.conn.total_changes
+        self._folding = threading.Lock()
         self.stamps: dict[str, int] = {}  # setting -> times it was saved since the start: a cheap "did it change"
         self._seal_keys()
         if new and self.path != ":memory:":
@@ -277,8 +342,38 @@ class DB:
 
     # ---- generic helpers ----
     def q(self, sql: str, args: tuple | list = ()) -> list[dict]:
-        with self.lock:
-            return [dict(r) for r in self.conn.execute(sql, args)]
+        # A background thread reads through its own connection: it sees everything saved so far, waits for nobody and
+        # nobody waits for it. Not in the middle of its own writing, and not on the thread that runs the races.
+        if self._readers is None or _get_running_loop() is not None or self.lock._is_owned() or sql.lstrip()[:6].upper() != "SELECT":
+            with self.lock:
+                return [dict(r) for r in self.conn.execute(sql, args)]
+        c = self._reader()
+        try:
+            return [dict(r) for r in c.execute(sql, args)]
+        finally:
+            self._readers.append(c)
+
+    def _reader(self) -> sqlite3.Connection:
+        try:
+            return self._readers.pop()
+        except IndexError:
+            c = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA query_only=1")
+            return c
+
+    def close(self) -> None:
+        while self._readers:
+            self._readers.pop().close()
+        self.conn.close()
+
+    def among(self, sql: str, names) -> list[dict]:
+        """Rows of the names in a long list. sql ends in "IN"."""
+        names, out = list(names), []
+        for i in range(0, len(names), 500):
+            part = names[i:i + 500]
+            out += self.q(f"{sql} ({','.join('?' * len(part))})", part)
+        return out
 
     def one(self, sql: str, args: tuple | list = ()) -> dict | None:
         rows = self.q(sql, args)
@@ -294,12 +389,68 @@ class DB:
         """Writes in here don't wait for the disk. A race writes a line per request, and each wait would hold up every
         other request. Only a power cut can lose the last few lines; nothing about money belongs in here."""
         with self.lock:
+            on = on and not self._quick and not self.conn.in_transaction  # the outermost one decides
             if on:
                 self.conn.execute("PRAGMA synchronous=NORMAL")
+                self._quick = True
             try:
                 yield
             finally:
-                self.conn.execute("PRAGMA synchronous=FULL")
+                if on:
+                    self._quick = False
+                    self.conn.execute("PRAGMA synchronous=FULL")
+
+    @contextmanager
+    def together(self):
+        """The writes in here are one: a single trip to the disk, and all of them or none. Keep it short."""
+        with self.lock:
+            if self.conn.in_transaction:  # part of a larger one
+                yield
+                return
+            self.conn.execute("BEGIN")
+            try:
+                yield
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
+
+    def many(self, sql: str, rows: list, size: int = 400, safe: bool = False) -> int:
+        """Write a long list in pieces, each a single transaction. In between everybody else gets a turn, so that a race
+        never waits for a list. safe=True is for what you typed or pasted: it is on the disk when this returns."""
+        rest = _get_running_loop() is None
+        for i in range(0, len(rows), size):
+            with self.quick(not safe or i + size < len(rows)), self.together():  # the last trip to the disk covers them all
+                self.conn.executemany(sql, rows[i:i + size])
+            if rest and i + size < len(rows):
+                time.sleep(0.001)  # without it the next piece takes the lock again before anyone who waits for it
+        return len(rows)
+
+    def refill(self, table: str, columns: str, rows: list) -> None:
+        """Replace everything in a table. The new rows go into a second one, in pieces, and then take its place at once."""
+        new = f"{table}_new"
+        with self.lock:
+            made = self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0]
+            self.conn.execute(f"DROP TABLE IF EXISTS {new}")
+            self.conn.execute(re.sub(rf'^CREATE TABLE\s+"?{table}"?', f"CREATE TABLE {new}", made, count=1))
+        self.many(f"INSERT OR REPLACE INTO {new}({columns}) VALUES ({', '.join('?' * len(columns.split(',')))})", rows)
+        with self.quick(), self.together():
+            self.conn.execute(f"DROP TABLE {table}")
+            self.conn.execute(f"ALTER TABLE {new} RENAME TO {table}")
+
+    def checkpoint(self) -> bool:
+        """Move what the log holds into the database file, through another connection. Left to SQLite, one of the request
+        lines of a race would do it, and wait for the disk. Call it from a background thread."""
+        done = self.conn.total_changes
+        if self._readers is None or done == self._emptied:
+            return False
+        c = self._reader()
+        try:
+            c.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+        finally:
+            self._readers.append(c)
+        self._emptied = done
+        return True
 
     def update(self, table: str, row_id: int, **fields) -> None:
         if not fields:
@@ -308,27 +459,59 @@ class DB:
         self.x(f"UPDATE {table} SET {cols} WHERE id=?", [*fields.values(), row_id])
 
     # ---- settings ----
-    def setting(self, key: str):
+    def setting(self, key: str, rows: bool = True):
+        """What is stored under a key. rows=False leaves out the long lists: a look at a list's state costs nothing then."""
         row = self.one("SELECT value FROM settings WHERE key=?", (key,))
         default = DEFAULT_SETTINGS.get(key)
         if not row:
             return json.loads(json.dumps(default))
         val = json.loads(row["value"])
         if isinstance(val, dict):
+            if val.pop(APART, None) and rows:
+                val = self._joined(key)
+            elif not rows:  # stored in one piece by an older version, or too short to cut
+                val = _apart(val)[0]
             val = vault.unseal_all(val)
             if isinstance(default, dict):
                 return {**default, **val}
+        return val
+
+    def _joined(self, key: str) -> dict:
+        """A setting with its long lists back in place. Asked in one go, so nobody can change it in between."""
+        val, lists = {}, {}
+        for r in self.q("SELECT '' part, -1 n, value data FROM settings WHERE key=? UNION ALL "
+                        "SELECT part, n, data FROM setting_rows WHERE key=? ORDER BY part, n", (key, key)):
+            if r["n"] < 0:
+                val = json.loads(r["data"])
+            else:
+                lists.setdefault(r["part"], []).extend(json.loads(r["data"]))
+        val.pop(APART, None)
+        for part, got in lists.items():
+            (val.setdefault(part, {}) if part else val)["rows"] = got
         return val
 
     def set_setting(self, key: str, value) -> None:
         self.stamps[key] = self.stamps.get(key, 0) + 1
         if isinstance(value, dict) and not SECRET_KEYS.isdisjoint(value):
             value = vault.seal_all(value, SECRET_KEYS)
-        self.x("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-               (key, json.dumps(value)))
+        save = "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        value, lists = _apart(value)
+        if not lists and not (isinstance(value, dict) and ("rows" in value or any(isinstance(v, dict) and "rows" in v for v in value.values()))):
+            self.x(save, (key, json.dumps(value)))
+            return
+        # A list of names. Python makes one text of 800 KB without letting anyone else run, so it is made in pieces, and
+        # only the pieces that differ are written.
+        new = {(part, i // PIECE): json.dumps(rows[i:i + PIECE]) for part, rows in lists.items() for i in range(0, len(rows), PIECE)}
+        text = json.dumps({**value, APART: 1} if lists else value)
+        with self.quick(), self.together():
+            old = {(r["part"], r["n"]): r["data"] for r in self.q("SELECT part, n, data FROM setting_rows WHERE key=?", (key,))}
+            self.x(save, (key, text))
+            self.conn.executemany("INSERT INTO setting_rows(key, part, n, data) VALUES (?,?,?,?) ON CONFLICT(key, part, n) DO UPDATE SET data=excluded.data",
+                                  [(key, *k, v) for k, v in new.items() if old.get(k) != v])
+            self.conn.executemany("DELETE FROM setting_rows WHERE key=? AND part=? AND n=?", [(key, *k) for k in old.keys() - new.keys()])
 
     def all_settings(self) -> dict:
-        return {k: self.setting(k) for k in DEFAULT_SETTINGS}
+        return {k: self.setting(k, rows=False) for k in DEFAULT_SETTINGS}
 
     # ---- accounts ----
     def accounts(self, enabled_only: bool = False) -> list[dict]:
@@ -402,17 +585,81 @@ class DB:
                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
                    (kind, ref_id, now_iso(), domain, registrar, status, error_code, http_status, message[:500], ms))
 
+    def fold(self, piece: int = 10_000) -> int:
+        """Add the new request lines to the totals, so that no page has to count a million lines. Counted on a reading
+        connection; only the few sums are written. Call it from a background thread."""
+        with self._folding:
+            last, end = self.one("SELECT upto FROM request_fold")["upto"], self.one("SELECT COALESCE(MAX(id), 0) n FROM attempts")["n"]
+            for a in range(last, end, piece):
+                to = min(a + piece, end)
+                sums = self.q("SELECT substr(at, 1, 10) day, kind, COALESCE(ref_id, 0) ref_id, domain, registrar, status, COALESCE(error_code, '') error_code, "
+                              "COUNT(*) n, SUM(ms) ms, COUNT(ms) timed, MAX(COALESCE(message, '')) message, MIN(at) first, MAX(at) last FROM attempts "
+                              "WHERE id > ? AND id <= ? GROUP BY 1, 2, 3, 4, 5, 6, 7", (a, to))
+                with self.quick(), self.together():
+                    self.conn.executemany(FOLD, sums)
+                    self.conn.execute("UPDATE request_fold SET upto=?", (to,))
+                if _get_running_loop() is None:
+                    time.sleep(0.001)
+            return max(0, end - last)
+
+    def runs_stats(self, kind: str, runs: list[int]) -> dict[int, dict]:
+        """How the requests of these races or windows were answered: run -> numbers."""
+        got: dict[int, dict[str, int]] = {i: {} for i in runs}
+        for i in range(0, len(runs), 500):
+            part = runs[i:i + 500]
+            for r in self.q(f"SELECT ref_id, status, SUM(n) n FROM requests WHERE kind=? AND ref_id IN ({','.join('?' * len(part))}) "
+                            "GROUP BY ref_id, status", (kind, *part)):
+                got[r["ref_id"]][r["status"]] = r["n"]
+        return {k: _stats(s) for k, s in got.items()}
+
     def attempt_stats(self, kind: str, ref_id: int) -> dict:
-        rows = self.q("SELECT status, COUNT(*) AS n FROM attempts WHERE kind=? AND ref_id=? GROUP BY status",
-                      (kind, ref_id))
-        s = {r["status"]: r["n"] for r in rows}
-        return {"sent": sum(s.values()), "catches": s.get("caught", 0), "taken": s.get("taken", 0),
-                "rate_limited": s.get("rate_limited", 0), "errors": s.get("error", 0),
-                "timeouts": s.get("timeout", 0)}
+        return self.runs_stats(kind, [ref_id])[ref_id]
+
+    def pack(self, kind: str, ref_id: int, upto: int) -> int:
+        """Put the lines of one run, up to a line, into one compressed piece: a tenth of the room, and still there to look
+        at (attempts, lines_of). They are only deleted once that piece is stored. The lines of catches stay as well, and so
+        does the newest line of all: SQLite would give its number to the next request, and fold() has counted that one."""
+        last = self.one("SELECT COALESCE(MAX(upto), 0) n FROM old_requests WHERE kind=? AND ref_id=?", (kind, ref_id))["n"]
+        z, out, n = zlib.compressobj(), [], 0
+        while rows := self.q(f"SELECT {', '.join(LINE)} FROM attempts WHERE kind=? AND ref_id=? AND id > ? AND id <= ? ORDER BY id LIMIT 200",
+                             (kind, ref_id, last, upto)):
+            last, n = rows[-1]["id"], n + len(rows)
+            out.append(z.compress(json.dumps([[r[k] for k in LINE] for r in rows]).encode() + b"\n"))
+        if n:
+            self.x("INSERT INTO old_requests(kind, ref_id, upto, lines) VALUES (?,?,?,?)", (kind, ref_id, last, b"".join([*out, z.flush()])))
+        self.many("DELETE FROM attempts WHERE id=?", [(r["id"],) for r in self.q(
+            "SELECT id FROM attempts WHERE kind=? AND ref_id=? AND id <= ? AND status != 'caught' AND id < (SELECT MAX(id) FROM attempts)",
+            (kind, ref_id, last))], 100)
+        return n
+
+    def _packed(self, kind: str, ref_id: int) -> list[dict]:
+        got = self.q("SELECT lines FROM old_requests WHERE kind=? AND ref_id=? ORDER BY upto", (kind, ref_id))
+        return [{**dict(zip(LINE, x)), "kind": kind, "ref_id": ref_id} for r in got for part in zlib.decompress(r["lines"]).splitlines()
+                for x in json.loads(part)]
+
+    def lines_of(self, domain: str) -> list[dict]:
+        """Every request for a name, oldest first."""
+        old = {r["id"]: r for run in self.q("SELECT DISTINCT t.kind, t.ref_id FROM request_totals t JOIN old_requests o ON o.kind=t.kind AND "
+                                            "o.ref_id=t.ref_id WHERE t.domain=?", (domain,)) for r in self._packed(**run) if r["domain"] == domain}
+        return [*old.values(), *(r for r in self.q("SELECT * FROM attempts WHERE domain=? ORDER BY id", (domain,)) if r["id"] not in old)]
+
+    def shrink(self) -> bool:
+        """Give the room of deleted rows back to the disk, when that is worth it. Everything waits a second or two for it."""
+        free, pages, size = (next(iter(self.one(f"PRAGMA {k}").values())) for k in ("freelist_count", "page_count", "page_size"))
+        if free * size < 50e6 or free * 4 < pages:
+            return False
+        with self.lock:
+            self.conn.execute("VACUUM")
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return True
 
     def attempts(self, kind: str, ref_id: int, limit: int = 500, status: str | None = None,
                  oldest_first: bool = False) -> list[dict]:
         """Attempts for one run, each with `n`: its 1-based number within that run."""
+        if old := self._packed(kind, ref_id):
+            rows = old + self.q("SELECT * FROM attempts WHERE kind=? AND ref_id=? AND id > ? ORDER BY id", (kind, ref_id, old[-1]["id"]))
+            rows = [{**r, "n": i} for i, r in enumerate(rows, 1) if not status or r["status"] == status]
+            return (rows if oldest_first else rows[::-1])[:limit]
         sql = ("SELECT * FROM (SELECT *, ROW_NUMBER() OVER (ORDER BY id) AS n FROM attempts "
                "WHERE kind=? AND ref_id=?)")
         args: list = [kind, ref_id]
@@ -421,6 +668,12 @@ class DB:
             args.append(status)
         order = "ASC" if oldest_first else "DESC"
         return self.q(sql + f" ORDER BY id {order} LIMIT ?", [*args, limit])
+
+
+def _stats(s: dict[str, int]) -> dict:
+    return {"sent": sum(s.values()), "catches": s.get("caught", 0), "taken": s.get("taken", 0),
+            "rate_limited": s.get("rate_limited", 0), "errors": s.get("error", 0),
+            "timeouts": s.get("timeout", 0)}
 
 
 def mask(config: dict) -> dict:

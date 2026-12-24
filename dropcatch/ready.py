@@ -20,6 +20,9 @@ log = logging.getLogger("dropcatch.ready")
 
 FRESH = 20.0  # seconds a waiting connection is trusted: Dynadot hangs up on a silent one after about 34
 KEEP = 60.0  # seconds after the last request during which one is kept waiting
+# httpx hangs up after an answer when more connections are open than it keeps, in use or not. Its usual 20 is passed by a few
+# names racing at once or by the checks of a daily list: from there on every request had to open a new connection.
+OPEN = httpx.Limits(max_connections=100, max_keepalive_connections=100, keepalive_expiry=30)
 
 
 class Opened(httpcore.AsyncNetworkStream):
@@ -191,10 +194,9 @@ class Transport(httpx.AsyncHTTPTransport):
 
 def client(proxy: str | None, timeout: float, spares: int = 1) -> httpx.AsyncClient:
     """A client for a registrar that hangs up after every answer."""
-    limits = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=30)
     if not proxy and getproxies().keys() & {"https", "all"}:
-        return httpx.AsyncClient(timeout=timeout, limits=limits)  # the computer has a proxy of its own: leave the way to httpx
-    return httpx.AsyncClient(timeout=timeout, transport=Transport(proxy, limits, max(1, min(3, spares))))
+        return httpx.AsyncClient(timeout=timeout, limits=OPEN)  # the computer has a proxy of its own: leave the way to httpx
+    return httpx.AsyncClient(timeout=timeout, transport=Transport(proxy, OPEN, max(1, min(3, spares))))
 
 
 def ahead(c: httpx.AsyncClient) -> Ahead | None:

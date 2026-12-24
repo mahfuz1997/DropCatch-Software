@@ -3,7 +3,7 @@ import gc
 from datetime import timedelta
 
 from dropcatch import calm
-from dropcatch.calm import Calm
+from dropcatch.calm import Calm, Hold
 from dropcatch.clock import utcnow
 
 
@@ -64,3 +64,24 @@ def test_what_was_set_aside_is_freed_once_it_is_no_longer_used(db):
     assert ref() is not None  # set aside: not looked at
     c.tidy()
     assert ref() is None
+
+
+def test_list_runs_wait_for_a_race_that_is_close_but_not_for_ever(db, monkeypatch):
+    clock, racing = [1000.0], []
+    monkeypatch.setattr(calm.time, "monotonic", lambda: clock[0])
+    hold = Hold(Calm(db, lambda: bool(racing)))
+    assert not hold()                       # nothing planned
+    window(db, calm.NEAR - 30, calm.NEAR + 600)
+    assert hold() and not hold.calm.busy()  # close enough to wait, long before the race itself
+    clock[0] += calm.LATEST - 1
+    assert hold()
+    clock[0] += 2
+    assert not hold()                       # it has waited long enough: the list comes first now
+    clock[0] += 60
+    assert hold()                           # the next list waits again
+    db.x("DELETE FROM schedules")
+    assert not hold()
+    racing.append(1)
+    assert hold()
+    clock[0] += 24 * 3600                   # tomorrow's list has not been waiting since today
+    assert hold()

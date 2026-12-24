@@ -144,6 +144,18 @@ class _Pool:
 POOL = _Pool()
 
 
+class _Out:
+    """A file, and the checksum of what was written to it. Pickling the sales figures in one go would hold up a race
+    for 0.1 s; written away bit by bit, others get their turn in between."""
+
+    def __init__(self, f):
+        self.f, self.sum = f, hashlib.sha256()
+
+    def write(self, b) -> int:
+        self.sum.update(b)
+        return self.f.write(b)
+
+
 def workers() -> int:
     n = os.cpu_count() or 1
     env = os.environ.get("DROPCATCH_WORKERS", "")
@@ -194,10 +206,10 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
         pool, broken, pending, path = None, False, deque(), ""
         try:
             fd, path = tempfile.mkstemp(prefix="dropcatch-", suffix=".settings")
-            data = pickle.dumps((weights, enabled, sales), pickle.HIGHEST_PROTOCOL)
             with os.fdopen(fd, "wb") as f:
-                f.write(data)
-            settings = hashlib.sha256(data).hexdigest(), path
+                data = _Out(f)
+                pickle.dump((weights, enabled, sales), data, pickle.HIGHEST_PROTOCOL)
+            settings = data.sum.hexdigest(), path
             pool = POOL.open(n)
             for b in batches():
                 pending.append(pool.submit(_worker_batch, settings, *b))

@@ -61,6 +61,7 @@ class Blocklist:
         self.file = None if db.path == ":memory:" else Path(db.path).resolve().parent / "blocklist.bin"
         self._keys: array | None = None
         self.error, self._turn = "", 1
+        self.hold = lambda: False  # set by the app: a race is on or near, so the download waits a little
 
     def config(self) -> dict:
         return self.db.setting("blocklist")
@@ -143,7 +144,7 @@ class Blocklist:
         await asyncio.sleep(45)
         while True:
             try:
-                if self.due():
+                if self.due() and not self.hold():
                     await self.fetch()
                     self.error = ""
             except Exception as e:  # noqa: BLE001

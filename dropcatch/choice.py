@@ -77,13 +77,17 @@ class Choice:
 
     def refresh(self) -> None:
         """Read the record of the last three months. Done in the background, so a drop never waits for it."""
-        since = (utcnow() - timedelta(days=DAYS)).isoformat()
+        since = (utcnow() - timedelta(days=DAYS)).date().isoformat()
         got: dict[tuple[str, str], dict] = {}
+        newest: dict[str, str] = {}
+        sent: dict[str, int] = {}
         for r in self.db.q(
-                "SELECT registrar, substr(domain, instr(domain, '.') + 1) tld, COUNT(*) n, COUNT(DISTINCT domain) names, "
-                "COUNT(DISTINCT CASE WHEN status='caught' THEN domain END) caught, SUM(status='error') bad, "
-                "AVG(ms) ms FROM attempts WHERE at > ? AND registrar NOT IN ('dryrun', '-') "
-                "AND COALESCE(error_code, '') != 'LIMIT' GROUP BY registrar, tld", (since,)):
+                "SELECT registrar, substr(domain, instr(domain, '.') + 1) tld, SUM(n) n, COUNT(DISTINCT domain) names, "
+                "COUNT(DISTINCT CASE WHEN status='caught' THEN domain END) caught, SUM((status='error') * n) bad, "
+                "1.0 * SUM(ms) / SUM(timed) ms, MAX(last) last FROM requests WHERE day > ? AND registrar NOT IN ('dryrun', '-') "
+                "AND error_code != 'LIMIT' GROUP BY registrar, tld", (since,)):
+            newest[r["registrar"]] = max(newest.get(r["registrar"], ""), r["last"])
+            sent[r["registrar"]] = sent.get(r["registrar"], 0) + r["n"]
             for key in ((r["registrar"], r["tld"]), (r["registrar"], "")):
                 s = got.setdefault(key, {"n": 0, "names": 0, "caught": 0, "bad": 0, "ms": 0.0, "timed": 0})
                 for k in ("n", "names", "caught", "bad"):
@@ -93,10 +97,10 @@ class Choice:
                     s["timed"] += r["n"]
         day = (utcnow() - timedelta(days=1)).isoformat()
         failing = set()
-        for reg in {k for k, t in got if not t}:
+        for reg in (k for k, at in newest.items() if at > day and sent[k] >= STREAK):  # one not asked since can't be refusing now
             last = self.db.q("SELECT status, at FROM attempts WHERE registrar=? AND COALESCE(error_code, '') != 'LIMIT' "
                              "ORDER BY id DESC LIMIT ?", (reg, STREAK))
-            if len(last) == STREAK and last[0]["at"] > day and all(x["status"] == "error" for x in last):
+            if len(last) == STREAK and all(x["status"] == "error" for x in last):
                 failing.add(reg)
         self.stats, self.failing, self.at = got, failing, time.monotonic()
 

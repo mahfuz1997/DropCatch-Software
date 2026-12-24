@@ -164,10 +164,7 @@ class Finder:
         """Returns the ones that are new."""
         known = {r["domain"] for r in self.db.q("SELECT domain FROM filter_hits WHERE filter_id=?", (fid,))}
         new, at = [d for d in names if d not in known], now_iso()
-        with self.db.lock, self.db.quick():
-            self.db.conn.execute("BEGIN")
-            self.db.conn.executemany("INSERT OR IGNORE INTO filter_hits(filter_id, domain, at) VALUES (?,?,?)", [(fid, d, at) for d in new])
-            self.db.conn.execute("COMMIT")
+        self.db.many("INSERT OR IGNORE INTO filter_hits(filter_id, domain, at) VALUES (?,?,?)", [(fid, d, at) for d in new])
         return new
 
     def new_names(self) -> dict[int, list[dict]]:

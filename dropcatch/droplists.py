@@ -17,16 +17,16 @@ import io
 import json
 import logging
 import re
+import threading
 import zipfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-
-import httpx
+from functools import wraps
 
 from .aside import politely
 from .avoid import Avoid
 from .db import DB, now_iso
-from .dnscount import overlooked, quick_rows
+from .dnscount import asker, overlooked, quick_rows
 from .rivals import Use
 from .tldcount import carry, count_rows, spread
 from .names import clean
@@ -34,6 +34,7 @@ from .lifecycle import TLD_POLICIES
 from .minimum import Minimum
 from .namebio import DROP_ORDER_URL
 from .notify import Notifier
+from .shelf import Shelf
 
 log = logging.getLogger("dropcatch.droplists")
 
@@ -154,12 +155,26 @@ def _bonus_note(r: dict) -> str:
     return f"   +{b:g} bonus: also taken in .{', .'.join(r.get('tld_list') or [])}" if b else ""
 
 
+def one_at_a_time(f):
+    """The names chosen for the next drop are counted against a number a day, from more than one thread."""
+    @wraps(f)
+    def only(self, *a, **k):
+        with self._choosing:
+            return f(self, *a, **k)
+    return only
+
+
 class DropListService:
     """Runs at the hour you choose (UTC), when you press Run now, or when you import a list."""
 
     def __init__(self, db: DB, scores, watcher, notifier: Notifier, rdap):
         self.db, self.scores, self.watcher, self.notifier, self.rdap = db, scores, watcher, notifier, rdap
         self.running = self.sweeping = False
+        self.progress = ""
+        self.making: dict = {}  # today's list, scored but not all looked up yet: you see it, nothing acts on it
+        self._clicked: dict[str, str] = {}  # what you bought or tried meanwhile
+        self._saving, self._choosing = threading.Lock(), threading.RLock()  # one at a time, whichever thread it comes from
+        self.hold = lambda: False  # set by the app: a race is on or near
         self.times = None    # set by the app: keeps the drop file to find names in later (droptimes.py)
         self.results = None  # set by the app: remembers names that weren't bought (results.py)
         self._daily_from_now_on()
@@ -199,9 +214,11 @@ class DropListService:
         cfg["sources"] = cfg.get("sources") or [dict(s) for s in DEFAULT_SOURCES]
         return cfg
 
-    def state(self) -> dict:
-        st = self.db.setting("droplists_state") or {}
-        return {**st, "running": self.running, "sweeping": self.sweeping}
+    def state(self, rows: bool = True) -> dict:
+        st = {**(self.db.setting("droplists_state", rows=rows) or {}), **self.making}
+        if still := st.pop("still", None):
+            st["rows"] = st["rows"] + still
+        return {**st, "running": self.running, "sweeping": self.sweeping, "progress": self.progress}
 
     def auto_min(self) -> float:
         return float(self.scores.settings()["min_score"])
@@ -242,6 +259,7 @@ class DropListService:
             self._stop_dropping()
         return cfg
 
+    @one_at_a_time
     def _stop_dropping(self) -> None:
         """Switched off: names this switch added are only watched from now on, and their planned windows go."""
         for d in self.db.setting("droplists_buying") or {}:
@@ -252,6 +270,7 @@ class DropListService:
                     self.watcher.scheduler.delete(s["id"])
         self.db.set_setting("droplists_buying", {})
 
+    @one_at_a_time
     def _buy_dropping(self, rows: list[dict], cfg: dict, reg: str) -> int:
         """Put the best names of the next run on Auto-register: at your minimum, and wanted by others already."""
         first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
@@ -283,6 +302,7 @@ class DropListService:
         self.db.set_setting("droplists_buying", {d: day for d, day in mine.items() if day >= keep})
         return n
 
+    @one_at_a_time
     def fell_out(self, domain: str, why: str) -> list[str]:
         """A name the app had chosen won't be bought: the owner renewed it, or your rules hold it back. The next best one
         of that day takes its place. After the drop "taken" means something else: then nothing happens here."""
@@ -320,7 +340,7 @@ class DropListService:
         if not cfg["enabled"] or self.running:
             return False
         now = now or datetime.now(timezone.utc)
-        st = self.db.setting("droplists_state") or {}
+        st = self.db.setting("droplists_state", rows=False) or {}
         if now.hour < cfg["hour_utc"]:
             return False
         if st.get("ran_on") != now.date().isoformat():
@@ -337,17 +357,39 @@ class DropListService:
         ny = (now or datetime.now(timezone.utc)) - timedelta(hours=5)
         return url.replace("{day}", "tomorrow" if ny.hour >= 20 else "today")
 
-    async def _download(self, url: str) -> bytes:
-        url = self._address(url)
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=120), follow_redirects=True) as c:
-            async with c.stream("GET", url, headers={"User-Agent": "DropCatch"}) as r:
-                r.raise_for_status()
-                buf = bytearray()
-                async for chunk in r.aiter_bytes(1 << 20):
-                    buf += chunk
-                    if len(buf) > MAX_BYTES:
-                        raise ValueError("the list is over 200 MB")
-        return bytes(buf)
+    async def read(self, url: str, parse, keep: float | None = None):
+        """What `parse` makes of a list. keep: for the finders, which are fine with the copy the daily run downloaded."""
+        now = datetime.now(timezone.utc)
+        dated = "{day}" in url  # one download a day is welcome there, and "tomorrow" is the same list as "today" some hours later
+        day = now - timedelta(hours=5) + timedelta(hours=4)  # New York, where from 20:00 on the next day's list counts (_address)
+        async with Shelf.of(self.db).file(self._address(url, now), key=url.replace("{day}", day.date().isoformat()), fixed=dated, keep=keep or 0,
+                                          strict=keep is None, waits=(), most=MAX_BYTES) as path:
+            return await asyncio.to_thread(lambda: parse(path.read_bytes()))
+
+    def _parse(self, raw: bytes) -> tuple[list[str], dict[str, tuple[str, int | None, str | None]]]:
+        """(the names, what the list says about when they drop: day, place in that day's run, exact moment)"""
+        now = datetime.now(timezone.utc)
+        if (found := parse_drop_order(raw, now)) is not None:
+            if self.times:
+                self.times.keep(raw)
+            return clean(list(found))[0], {d: (day, place, None) for d, (day, place) in found.items()}
+        if (dated := parse_dated(raw, now)) is not None:
+            return clean(list(dated))[0], {d: (day, None, at) for d, (day, at) in dated.items()}
+        return parse_list(raw), {}
+
+    @staticmethod
+    def _merge(lists: list[tuple[str, str, tuple]]) -> tuple[dict[str, tuple[str, str]], dict[str, tuple]]:
+        """({name: (kind, list)}, {name: (day, place in the run, exact moment)}) of all lists together."""
+        names: dict[str, tuple[str, str]] = {}
+        order: dict[str, tuple[str, int | None, str | None]] = {}
+        for title, kind, (got, when) in lists:
+            for d, x in politely(when.items(), 2000):
+                if x[1] or d not in order:  # the registry's own order says most
+                    order[d] = x
+            for d in politely(got, 2000):
+                if d not in names or kind == "dropped":  # a name in both lists has dropped already
+                    names[d] = (kind, title)
+        return names, order
 
     def _score(self, names: dict[str, tuple[str, str]], cfg: dict, order: dict[str, tuple]) -> dict:
         """The best `top` names of each deletion day, and as many from the lists that carry no day."""
@@ -380,12 +422,16 @@ class DropListService:
         first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
         return sorted(rows, key=lambda r: (max(r.get("drop_day") or "", first), -r["score"]))
 
-    async def check(self, rows: list[dict], limit: int) -> None:
+    async def check(self, rows: list[dict], limit: int, say: bool = False) -> None:
         """Ask the registry about the best `limit` rows, a few at a time."""
-        sem = asyncio.Semaphore(4)
+        sem, rows, done = asyncio.Semaphore(4), rows[:limit], 0
 
         async def one(r):
+            nonlocal done
             async with sem:
+                if say:
+                    self.progress = f"Asking the registry about the best {len(rows):,} names: {done:,} done…"
+                done += 1
                 try:
                     st = await self.rdap.lookup_any(r["domain"])
                     r["status"] = STAGE_STATUS.get(st.stage.value, "unknown")
@@ -396,18 +442,18 @@ class DropListService:
                     r["note"] = f"lookup failed: {e}"[:120]
                 r["checked"] = now_iso()
 
-        await asyncio.gather(*(one(r) for r in rows[:limit]))
+        await asyncio.gather(*(one(r) for r in rows))
         # remember what the registry said about dropped names: how long they lie free, and how often a kind of
         # name is caught, feed later scores (history.enrich)
         from . import history
-        history.record(self.db, "drops", [{"domain": r["domain"], "status": r["status"]} for r in rows[:limit]
-                                          if r.get("kind") == "dropped" and r["status"] in ("available", "taken")])
+        await asyncio.to_thread(history.record, self.db, "drops", [{"domain": r["domain"], "status": r["status"]} for r in rows
+                                                                   if r.get("kind") == "dropped" and r["status"] in ("available", "taken")])
 
     async def follow_up(self, limit: int = 150) -> int:
         """Ask the registry again about names that were free 3-14 days ago: were they caught? This is what the
         'catch rate of names like it' parameter learns from. A failed lookup is skipped, never counted."""
         from . import history
-        names = history.followup_due(self.db, limit=limit)
+        names = await asyncio.to_thread(history.followup_due, self.db, limit=limit)
         sem = asyncio.Semaphore(4)
         got: list[dict] = []
 
@@ -422,7 +468,7 @@ class DropListService:
                     got.append({"domain": d, "status": status})
 
         await asyncio.gather(*(one(d) for d in names))
-        history.record(self.db, history.FOLLOWUP, got)
+        await asyncio.to_thread(history.record, self.db, history.FOLLOWUP, got)
         return len(got)
 
     async def _buy_free(self, rows: list[dict], cfg: dict) -> int:
@@ -445,7 +491,7 @@ class DropListService:
         """Auto-register free names at or above the minimum; watch the best expiring ones."""
         reg, bought, watched = cfg["registrar"] or "dryrun", await self._buy_free(rows, cfg), 0
         if cfg["buy_dropping"]:
-            watched += self._buy_dropping(rows, cfg, reg)
+            watched += await asyncio.to_thread(self._buy_dropping, rows, cfg, reg)
         if cfg["watch_expiring"]:
             # names of later days wait for their own day's run, so the watcher only follows what drops next
             first = min((r["drop_day"] for r in rows if r.get("drop_day")), default="")
@@ -455,7 +501,7 @@ class DropListService:
             have = {w["domain"] for w in self.db.q("SELECT domain FROM watches")}
             names = [d for d in names if d not in have]  # never change a watch you set up yourself
             if names:
-                watched += self.watcher.add(names, 60, reg, mode="notify")
+                watched += await asyncio.to_thread(self.watcher.add, names, 60, reg, "notify")
         return bought, watched
 
     async def register(self, domain: str, registrar: str, min_score: float | None = 0,
@@ -469,116 +515,142 @@ class DropListService:
             return {"ok": False, "status": "unknown", "message": "not a domain name"}
         await self.watcher.check(w["id"], manual)
         w = self.db.one("SELECT status, note FROM watches WHERE id=?", (w["id"],))
-        self._mark(domain, w["status"])
+        await asyncio.to_thread(self._mark, domain, w["status"])
         return {"ok": w["status"] == "secured", "status": w["status"], "message": w["note"] or ""}
 
     def _mark(self, domain: str, status: str) -> None:
-        st = self.db.setting("droplists_state") or {}
-        for r in st.get("rows", []):
+        if self.running:
+            self._clicked[domain] = status
+        for r in self.making.get("rows") or []:
             if r["domain"] == domain:
                 r["status"] = status
-        self.db.set_setting("droplists_state", st)
+        self._update({domain: {"status": status}})
+
+    def _edit(self, change) -> None:
+        """Change the saved list. Somebody else may have done so since you read it, so it is read again here."""
+        with self._saving:
+            st = self.db.setting("droplists_state") or {}
+            if change(st) is not False:
+                self.db.set_setting("droplists_state", st)
+
+    def _update(self, by: dict[str, dict]) -> None:
+        def change(st):
+            hit = [r for r in st.get("rows") or [] if r["domain"] in by]
+            for r in hit:
+                r.update(by[r["domain"]])
+            return bool(hit)
+        self._edit(change)
 
     async def recheck(self, domains: list[str]) -> list[dict]:
-        st = self.db.setting("droplists_state") or {}
-        want = set(domains)
-        rows = [r for r in st.get("rows", []) if r["domain"] in want]
+        want, making = set(domains), self.making.get("rows")
+        rows = [r for r in making or (await asyncio.to_thread(self.db.setting, "droplists_state") or {}).get("rows") or [] if r["domain"] in want]
         await self.check(rows, len(rows))
-        self.db.set_setting("droplists_state", st)
+        await asyncio.to_thread(self._update, {r["domain"]: r for r in rows})
         return rows
 
     async def run(self, imported: tuple[bytes, str, str] | None = None) -> dict:
-        """Download every enabled list (or use the imported one), score, check, act, report."""
+        """Download every enabled list (or use the imported one), score, show, check, act, report."""
         if self.running or self.sweeping:
             return {"ok": False, "message": "already running"}
         self.running = True
+        try:
+            return await self._run(imported)
+        finally:
+            self.running, self.progress, self.making, self._clicked = False, "", {}, {}
+
+    async def _read_all(self, cfg: dict, imported: tuple[bytes, str, str] | None) -> tuple[list, list[dict]]:
+        """([(list, kind, what it holds)], what to report about each list)"""
+        if imported:
+            raw, kind, title = imported
+            todo, got = [(title, kind)], [await asyncio.to_thread(self._parse, raw)]
+        else:
+            use = [s for s in cfg["sources"] if s.get("enabled", True)]
+            self.progress = f"Downloading and reading {len(use)} lists…"
+            todo = [(s["name"], s["kind"]) for s in use]
+            got = await asyncio.gather(*(self.read(s["url"], self._parse) for s in use), return_exceptions=True)
+        lists, report = [], []
+        for (title, kind), x in zip(todo, got):
+            if isinstance(x, Exception):  # one broken source must not stop the others
+                report.append({"name": title, "ok": False, "message": f"{type(x).__name__}: {x}"[:200]})
+            elif isinstance(x, BaseException):
+                raise x
+            else:
+                lists.append((title, kind, x))
+                report.append({"name": title, "ok": True, "names": len(x[0]), "kind": kind})
+        return lists, report
+
+    async def _count(self, rows: list[dict], wide: list[dict], cfg: dict) -> list[dict]:
+        """Count the other extensions the names are registered in. Returns names that score too low for the list, but
+        that others use. Side by side: the precise count waits for slow registries, the other two only ask name servers."""
+        client, best = asker(self.rdap), spread(rows)[:cfg["tld_top"]]  # the best of every drop day, not only the next
+        precise = {r["domain"] for r in best}
+        self.progress = "Counting the other extensions these names are registered in…"
+        _, _, hidden = await asyncio.gather(count_rows(self.rdap, best, len(best)),
+                                            quick_rows(client, [r for r in rows if r["domain"] not in precise]),  # a quick look at all the others
+                                            overlooked(client, wide))
+        return hidden
+
+    async def _run(self, imported: tuple[bytes, str, str] | None) -> dict:
         cfg = self.config()
-        before = self.db.setting("droplists_state") or {}
+        before = await asyncio.to_thread(self.db.setting, "droplists_state") or {}
         today = datetime.now(timezone.utc).date().isoformat()
         again = before.get("ran_on") == today
         state = {"ran_on": today, "started": now_iso(), "tries": before.get("tries", 1) + 1 if again else 1}
         if imported:  # a file you import is not the day's download
             state.update(ran_on=before.get("ran_on"), tries=before.get("tries", 1))
         try:
-            names: dict[str, tuple[str, str]] = {}
-            report = []
-            lists = [(imported[0], imported[1], imported[2])] if imported else None
-            if lists is None:
-                lists = []
-                for s in cfg["sources"]:
-                    if not s.get("enabled", True):
-                        continue
-                    try:
-                        lists.append((await self._download(s["url"]), s["kind"], s["name"]))
-                    except Exception as e:  # noqa: BLE001 - one broken source must not stop the others
-                        report.append({"name": s["name"], "ok": False, "message": f"{type(e).__name__}: {e}"[:200]})
-            order: dict[str, tuple[str, int | None, str | None]] = {}  # name -> (day, place in the run, exact moment)
-            for raw, kind, name in lists:
-                try:
-                    found = await asyncio.to_thread(parse_drop_order, raw, datetime.now(timezone.utc))
-                    dated = await asyncio.to_thread(parse_dated, raw, datetime.now(timezone.utc)) if found is None else None
-                    if dated is not None:
-                        for d, (day, at) in dated.items():
-                            order.setdefault(d, (day, None, at))
-                        got, _ = await asyncio.to_thread(clean, list(dated))
-                    elif found is None:
-                        got = await asyncio.to_thread(parse_list, raw)
-                    else:
-                        if self.times:
-                            await asyncio.to_thread(self.times.keep, raw)
-                        order.update({d: (day, place, None) for d, (day, place) in found.items()})
-                        got, _ = await asyncio.to_thread(clean, list(found))
-                except Exception as e:  # noqa: BLE001 - one broken list must not stop the others
-                    if imported:
-                        raise
-                    report.append({"name": name, "ok": False, "message": f"{type(e).__name__}: {e}"[:200]})
-                    continue
-                for d in got:
-                    if d not in names or kind == "dropped":  # a name in both lists has dropped already
-                        names[d] = (kind, name)
-                report.append({"name": name, "ok": True, "names": len(got), "kind": kind})
+            lists, report = await self._read_all(cfg, imported)
+            names, order = await asyncio.to_thread(self._merge, lists)
             if not names:
                 raise ValueError("no names in any list" + ("" if imported else ": check the sources"))
+            self.progress = f"Scoring {len(names):,} names…"
             res = await asyncio.to_thread(self._score, names, cfg, order)
             rows = res["rows"]
-            if self.times:
-                await asyncio.to_thread(self.times.note, {d: x[2] for d, x in order.items() if x[2]}, {r["domain"] for r in rows})
-            soonest = self._soonest(rows)
-            await self.check(soonest, cfg["check_top"])
-            # other extensions of the same name: free and expiring names only, the rest are someone else's
             carry(before.get("rows") or [], rows)
-            mine = [r for r in soonest if r["status"] not in ("taken", "unknown")]
+            # You see the names from here on. The app itself buys, watches and reports only when all is known about them.
+            result = {"total": res["total"], "grades": res["grades"], "days": res["days"], "sources": report, "rows": rows,
+                      "imported": imported[2] if imported else None, "auto_min": self.auto_min(), "message": ""}
+            have = {r["domain"] for r in rows}
+            self.making = {**result, "still": [] if imported else [r for r in self._left(before) if r["domain"] not in have]}
+            if self.times:
+                await asyncio.to_thread(lambda: self.times.note({d: x[2] for d, x in politely(order.items(), 5000) if x[2]}, have))
+            soonest = self._soonest(rows)
+            await self.check(soonest, cfg["check_top"], say=True)
+            # other extensions of the same name: free and expiring names only, the rest are someone else's
             if cfg["tld_top"]:
-                await count_rows(self.rdap, spread(mine), cfg["tld_top"])  # the best of every drop day, not only the next
-                await quick_rows(getattr(self.rdap, "_client", None), mine)  # and a quick look at all the others
-                hidden = await overlooked(getattr(self.rdap, "_client", None), res["wide"])
-                rows += [{**r, "hidden": True} for r in hidden]
-            Use(self.db).save(rows)
+                mine = [r for r in soonest if r["status"] not in ("taken", "unknown")]
+                rows += [{**r, "hidden": True} for r in await self._count(mine, res["wide"], cfg)]
+            await asyncio.to_thread(Use(self.db).save, rows)
             if not imported:
                 rows += await self._still_left(before, rows)
+                self.making["still"] = []
+            for r in rows:  # what you bought while this was going on
+                if self._clicked.get(r["domain"]) == "secured":
+                    r["status"] = "secured"
+            self.progress = "Finishing…"
             bought, watched = await self._act(rows, cfg)
             followed = await self.follow_up()
             if not imported:
-                Minimum(self.db).record(today, rows, cfg["min_score"], res["scores"])
-            if self.results and not imported:
-                self.results.note_skipped(rows)
+                await asyncio.to_thread(Minimum(self.db).record, today, rows, cfg["min_score"], res["scores"])
+                if self.results:
+                    await asyncio.to_thread(self.results.note_skipped, rows)
             free = [r for r in rows if r["kind"] == "dropped" and r["status"] == "available"]
-            state.update(ok=True, finished=now_iso(), total=res["total"], grades=res["grades"], kept=len(rows),
-                         free=len(free), bought=bought, watched=watched, followed=followed, rows=rows, sources=report,
-                         days=res["days"], imported=imported[2] if imported else None, auto_min=self.auto_min(), message="")
+            state.update(ok=True, finished=now_iso(), **result, kept=len(rows), free=len(free), bought=bought, watched=watched, followed=followed)
             if cfg["email"] and rows and (imported or not again or not before.get("ok")):  # a retry does not mail twice
                 await self.notifier.send("daily_list", *self._email(state, cfg))
             log.info("daily drops: scored %s names, kept %s, %s free to register", res["total"], len(rows), len(free))
         except Exception as e:  # noqa: BLE001 - shown in the app; tomorrow's run or Run now tries again
             log.exception("daily drops failed")
-            old = self.db.setting("droplists_state") or {}
+            old = await asyncio.to_thread(self.db.setting, "droplists_state") or {}
             state.update(ok=False, finished=now_iso(), message=f"{type(e).__name__}: {e}"[:300],
                          rows=old.get("rows", []), total=old.get("total"), grades=old.get("grades"),
                          days=old.get("days"))
-        finally:
-            self.running = False
-        self.db.set_setting("droplists_state", state)
+        await asyncio.to_thread(self._replace, state)
         return {"ok": state["ok"], "message": state.get("message", "")}
+
+    def _replace(self, state: dict) -> None:
+        with self._saving:
+            self.db.set_setting("droplists_state", state)
 
     @staticmethod
     def _email(state: dict, cfg: dict) -> tuple[str, str]:
@@ -605,11 +677,16 @@ class DropListService:
         return f"Daily drops: {len(free)} good names free to register", "\n".join(lines)
 
     # ---------------------------------------------------------------- after the drop
+    @staticmethod
+    def _left(before: dict) -> list[dict]:
+        since = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
+        return [r for r in before.get("rows") or [] if r.get("left") and (r.get("dropped_on") or "") >= since
+                and r["status"] in ("available", "unknown")]
+
     async def _still_left(self, before: dict, rows: list[dict]) -> list[dict]:
         """Good names found free after the last few drops stay on the list for three days, if they still are."""
         since = (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat()
-        old = {r["domain"]: r for r in before.get("rows") or [] if r.get("left") and (r.get("dropped_on") or "") >= since
-               and r["status"] in ("available", "unknown")}
+        old = {r["domain"]: r for r in self._left(before)}
         for r in rows:  # a second run on the same day has them in the registry's list again
             if o := old.pop(r["domain"], None):
                 r.pop("drop_day", None)
@@ -629,10 +706,10 @@ class DropListService:
         """The day's .com run is over and nobody has looked at what it left."""
         cfg, now = self.config(), now or datetime.now(timezone.utc)
         day = now.date().isoformat()
+        if not cfg["after_drop"] or not cfg["enabled"] or self.running or self.sweeping or now.hour < cfg["after_hour"] or self.db.setting("droplists_after") == day:
+            return False
         st = self.db.setting("droplists_state") or {}
-        return bool(cfg["after_drop"] and cfg["enabled"] and not self.running and not self.sweeping and now.hour >= cfg["after_hour"]
-                    and st.get("after_on") != day and self.db.setting("droplists_after") != day
-                    and any(r.get("drop_day") == day for r in st.get("rows") or []))
+        return st.get("after_on") != day and any(r.get("drop_day") == day for r in st.get("rows") or [])
 
     async def after_drop(self, now: datetime | None = None) -> dict:
         """Ask the registry about today's best names once the run is over. The free ones cost the normal price, no race."""
@@ -642,7 +719,7 @@ class DropListService:
         try:
             day = (now or datetime.now(timezone.utc)).date().isoformat()
             cfg, use = self.config(), Use(self.db)
-            st = self.db.setting("droplists_state") or {}
+            st = await asyncio.to_thread(self.db.setting, "droplists_state") or {}
             until = ((now or datetime.now(timezone.utc)) - timedelta(minutes=10)).isoformat()
             rows = sorted((r for r in st.get("rows") or [] if r.get("drop_day") == day and (r.get("drop_at") or "") <= until and r["status"] not in ("taken", "secured", "available")),
                           key=lambda r: -use.total(r))
@@ -652,14 +729,13 @@ class DropListService:
             left = [r for r in rows if r["status"] == "available"]
             for r in left:
                 r.update(kind="dropped", left=True, dropped_on=r.pop("drop_day"))
-            fresh, done = self.db.setting("droplists_state") or {}, {r["domain"]: r for r in rows}  # you may have clicked meanwhile
-            fresh["rows"] = [done[r["domain"]] if r["domain"] in done and r["status"] != "secured" else r for r in fresh.get("rows") or []]
-            self.db.set_setting("droplists_state", fresh)
+            done = {r["domain"]: r for r in rows}  # you may have clicked meanwhile
+            await asyncio.to_thread(self._edit, lambda st: st.update(
+                rows=[done[r["domain"]] if r["domain"] in done and r["status"] != "secured" else r for r in st.get("rows") or []]))
             bought = await self._buy_free(left, cfg)
-            st = self.db.setting("droplists_state") or {}
-            st.update(after={"day": day, "at": now_iso(), "asked": len(rows), "left": len(left), "bought": bought,
-                             "taken": sum(r["status"] == "taken" for r in rows)})
-            self.db.set_setting("droplists_state", st)
+            after = {"day": day, "at": now_iso(), "asked": len(rows), "left": len(left), "bought": bought,
+                     "taken": sum(r["status"] == "taken" for r in rows)}
+            await asyncio.to_thread(self._edit, lambda st: st.update(after=after))
             self.db.set_setting("droplists_after", day)
             good = [r for r in left if r["status"] == "available" and (use.total(r) >= cfg["after_min"] or r.get("hidden"))]
             if good:
@@ -682,9 +758,10 @@ class DropListService:
     async def loop(self) -> None:
         while True:
             try:
-                if self.due():
+                # names on the list may drop at noon, so in the hours before that it never waits for a race
+                if self.due() and (9 <= datetime.now(timezone.utc).hour <= 12 or not self.hold()):
                     await self.run()
-                if self.due_after():
+                if await asyncio.to_thread(self.due_after):
                     await self.after_drop()
             except Exception:  # noqa: BLE001
                 log.exception("daily drops loop failed")

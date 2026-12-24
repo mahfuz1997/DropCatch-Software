@@ -82,15 +82,15 @@ class CloseoutAlerts:
 
     def refresh(self, source: str, rows: dict[str, dict]) -> int:
         """rows: what the shop's new, complete list says about the waiting names. A name it no longer has is gone."""
-        gone = 0
+        gone, moved = [], []
         for r in self.db.q("SELECT * FROM closeout_alerts WHERE source=? AND status='waiting'", (source,)):
             now = rows.get(r["domain"])
             if now is None:
-                self.db.x("UPDATE closeout_alerts SET status='gone' WHERE domain=? AND source=?", (r["domain"], source))
-                gone += 1
+                gone.append((r["domain"], source))
             elif times := self._times(source, r["target"], now.get("price"), now.get("ends")):
-                self.db.x("UPDATE closeout_alerts SET due_at=?, ends=? WHERE domain=? AND source=?", (*times, r["domain"], source))
-        return gone
+                moved.append((*times, r["domain"], source))
+        self.db.many("UPDATE closeout_alerts SET due_at=?, ends=? WHERE domain=? AND source=?", moved)
+        return self.db.many("UPDATE closeout_alerts SET status='gone' WHERE domain=? AND source=?", gone)
 
     async def tick(self) -> int:
         now, sent = utcnow(), 0

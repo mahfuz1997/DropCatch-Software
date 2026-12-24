@@ -20,6 +20,8 @@ FIRST = 45         # the lists and word tables are loaded by then
 AHEAD = 120        # seconds before a planned window that count as busy
 ROUNDS = 10        # small looks since the last full one that make another worthwhile (Python's own number)
 AT_MOST = 500      # Python looks by itself after this many, however busy it is, so that memory can't run out
+NEAR = 600         # a list run that starts by itself waits when a race is this close
+LATEST = 2 * 3600  # and starts anyway after this long
 
 
 class Calm:
@@ -27,11 +29,11 @@ class Calm:
         self.db, self.racing = db, racing
         self.last = None
 
-    def busy(self) -> bool:
+    def busy(self, ahead: float = AHEAD) -> bool:
         if self.racing():
             return True
         now = utcnow()
-        return any(parse_dt(r["start_at"]) - timedelta(seconds=AHEAD) <= now < parse_dt(r["end_at"]) for r in
+        return any(parse_dt(r["start_at"]) - timedelta(seconds=ahead) <= now < parse_dt(r["end_at"]) for r in
                    self.db.q("SELECT start_at, end_at FROM schedules WHERE status IN ('queued','armed','running')"))
 
     def tidy(self) -> float:
@@ -63,3 +65,23 @@ class Calm:
         finally:
             gc.set_threshold(*before)
             gc.unfreeze()
+
+
+class Hold:
+    """Whether work that starts by itself should wait, because a race is on or close. Never longer than LATEST: windows
+    that follow each other all day must not keep a list away. What you start yourself never asks."""
+
+    def __init__(self, calm: Calm):
+        self.calm = calm
+        self.since: float | None = None
+        self.asked = 0.0
+
+    def __call__(self) -> bool:
+        now = time.monotonic()
+        if self.since is None or now - self.asked > LATEST:  # that was another run
+            self.since = now
+        self.asked = now
+        if self.calm.busy(NEAR) and now - self.since < LATEST:
+            return True
+        self.since = None
+        return False

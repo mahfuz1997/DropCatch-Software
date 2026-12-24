@@ -71,12 +71,8 @@ class Comps:
 
     def add(self, raw: bytes) -> int:
         rows = [(d, p, t, v, " ".join(["", *context(d).words, ""])) for d, p, t, v in parse(raw)]
-        with self.db.lock:
-            self.db.conn.execute("BEGIN")
-            self.db.conn.executemany("INSERT INTO comps(domain, price, sold_at, venue, words) VALUES (?,?,?,?,?) ON CONFLICT(domain, price) DO UPDATE "
-                                     "SET sold_at=COALESCE(excluded.sold_at, sold_at), venue=excluded.venue, words=excluded.words", rows)
-            self.db.conn.execute("COMMIT")
-        return len(rows)
+        return self.db.many("INSERT INTO comps(domain, price, sold_at, venue, words) VALUES (?,?,?,?,?) ON CONFLICT(domain, price) DO UPDATE "
+                            "SET sold_at=COALESCE(excluded.sold_at, sold_at), venue=excluded.venue, words=excluded.words", rows, safe=True)
 
     def clear(self) -> None:
         self.db.x("DELETE FROM comps")

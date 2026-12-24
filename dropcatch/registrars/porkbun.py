@@ -7,7 +7,7 @@ import time
 from .base import (owned_rows, CAUGHT, ERROR, CheckResult, Field, Note, Registrar, RegisterResult, json_or_text, number)
 
 API = "https://api.porkbun.com/api/json/v3"
-PRICE_FOR = 1800.0  # seconds a price is reused before asking again
+PRICE_FOR = 7200.0  # seconds a price is reused before asking again: longer than a drop window
 
 
 class PorkbunRegistrar(Registrar):
@@ -42,6 +42,10 @@ class PorkbunRegistrar(Registrar):
         return CheckResult(resp.get("avail") == "yes", price, premium=premium,
                            message="already in your account" if resp.get("inYourAccount") else "",
                            renewal=number(((resp.get("additional") or {}).get("renewal") or {}).get("price")))
+
+    async def _prepare(self, domain):
+        if time.monotonic() - self._costs.get(self.split(domain)[1], (-1e9, 0))[0] > PRICE_FOR / 4:
+            await self._check(domain)
 
     async def _register(self, domain, years, coupon=""):
         # Checks are far more limited than registrations, so the TLD's price is asked once and reused.

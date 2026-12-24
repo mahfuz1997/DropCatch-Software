@@ -191,6 +191,11 @@ class BrandService(KindService):
     LABEL = "brand name"
     OPTIONS = {"coined": "Invented", "blend": "Built on a word"}
 
+    def _forget(self) -> None:
+        from .words import WordService
+        _taken_words.cache_clear()
+        WordService._forget(self)
+
     def match(self, sld, tld):
         if not 4 <= len(sld) <= 10 or not (got := brand_value(sld)):
             return None

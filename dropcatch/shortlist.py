@@ -22,19 +22,15 @@ class Shortlist:
         self.db, self.scores = db, scores
 
     def add(self, domains: list[str], note: str | None = None) -> int:
-        n = 0
-        for d in domains:
-            if name := normalize(d):
-                n += not self.db.one("SELECT 1 FROM shortlist WHERE domain=?", (name,))
-                self.db.x("INSERT OR IGNORE INTO shortlist(domain, added_at, note) VALUES (?,?,?)", (name, now_iso(), (note or "")[:2000]))
-        return n
+        have = set(self.names())
+        new = dict.fromkeys(n for d in domains if (n := normalize(d)) and n not in have)
+        return self.db.many("INSERT OR IGNORE INTO shortlist(domain, added_at, note) VALUES (?,?,?)", [(n, now_iso(), (note or "")[:2000]) for n in new], safe=True)
 
     def note(self, domain: str, text: str) -> None:
         self.db.x("UPDATE shortlist SET note=? WHERE domain=?", (str(text or "")[:2000], domain))
 
     def remove(self, domains: list[str]) -> None:
-        for d in domains:
-            self.db.x("DELETE FROM shortlist WHERE domain=?", (str(d).lower(),))
+        self.db.many("DELETE FROM shortlist WHERE domain=?", [(str(d).lower(),) for d in domains], safe=True)
 
     def names(self) -> list[str]:
         return [r["domain"] for r in self.db.q("SELECT domain FROM shortlist")]
@@ -76,15 +72,13 @@ class Rejected:
 
     def add(self, domains: list[str]) -> int:
         got = [n for d in domains if (n := normalize(d))]
-        for d in got:
-            self.db.x("INSERT OR IGNORE INTO rejected(domain, at) VALUES (?,?)", (d, now_iso()))
-            self.db.x("DELETE FROM shortlist WHERE domain=?", (d,))
+        self.db.many("DELETE FROM shortlist WHERE domain=?", [(d,) for d in got])
+        self.db.many("INSERT OR IGNORE INTO rejected(domain, at) VALUES (?,?)", [(d, now_iso()) for d in got], safe=True)
         self._names = None
         return len(got)
 
     def remove(self, domains: list[str]) -> None:
-        for d in domains:
-            self.db.x("DELETE FROM rejected WHERE domain=?", (str(d).lower(),))
+        self.db.many("DELETE FROM rejected WHERE domain=?", [(str(d).lower(),) for d in domains], safe=True)
         self._names = None
 
     def rows(self) -> list[dict]:

@@ -42,9 +42,9 @@ class Planner:
         out: dict[str, tuple[int, int]] = {"": (0, 0)}
         for r in self.db.q(
                 "SELECT substr(domain, instr(domain, '.') + 1) tld, COUNT(DISTINCT domain) n, COUNT(DISTINCT CASE WHEN "
-                "status='caught' THEN domain END) won FROM attempts WHERE at > ? AND kind IN ('schedule', 'race') AND "
-                "registrar NOT IN ('dryrun', '-') AND COALESCE(error_code, '') != 'LIMIT' GROUP BY tld",
-                ((utcnow() - timedelta(days=DAYS)).isoformat(),)):
+                "status='caught' THEN domain END) won FROM requests WHERE day > ? AND kind IN ('schedule', 'race') AND "
+                "registrar NOT IN ('dryrun', '-') AND error_code != 'LIMIT' GROUP BY tld",
+                ((utcnow() - timedelta(days=DAYS)).date().isoformat(),)):
             out[r["tld"]] = (r["won"], r["n"])
             out[""] = (out[""][0] + r["won"], out[""][1] + r["n"])
         return out

@@ -109,7 +109,7 @@ export function TldCount({ r }: { r: any }) {
     tip = <>A quick look at 12 common extensions over DNS. Taken in {n}{n ? <>: <b>.{r.all_list.join(", .")}</b></> : ""}. The best names get an exact count.</>;
   } else if (Array.isArray(r.all_list)) { // registries where they answer (exact), DNS for the rest of the top 50
     of = r.all_checked;
-    tip = <>Taken in {n} of the {r.all_checked} extensions that answered{r.all_list.length ? <>: <b>.{r.all_list.join(", .")}</b></> : ""}. The major ones are asked at their registries (exact), the rest of the top 50 over DNS (a name registered without nameservers reads as free).{r.all_checked < r.all_of ? ` ${r.all_of - r.all_checked} didn't answer.` : ""}</>;
+    tip = <>Taken in {n} of the {r.all_checked} extensions that answered{r.all_list.length ? <>: <b>.{r.all_list.join(", .")}</b></> : ""}. The major ones are asked at their registries (exact), .ai, .info, .io and the rest of the top 50 over DNS (a name registered without nameservers reads as free).{r.all_checked < r.all_of ? ` ${r.all_of - r.all_checked} didn't answer.` : ""}</>;
   } else if (r.tld_list) {
     of = r.tld_checked < r.tld_of ? r.tld_checked : undefined;
     tip = <>Other extensions taken: <b>{r.tld_list.join(", ") || "none"}</b>{r.tld_checked < r.tld_of ? ` (${r.tld_of - r.tld_checked} registries didn't answer)` : ""}{bonus ? `. Bonus +${bonus} beside the score.` : ""}</>;

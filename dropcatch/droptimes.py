@@ -18,11 +18,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import feeds
 from .aside import politely
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
 from .namebio import DROP_ORDER_URL
+from .shelf import Shelf
 
 log = logging.getLogger("dropcatch.droptimes")
 
@@ -104,14 +104,11 @@ class DropTimes:
         old = not self.file.exists() or time.time() - self.file.stat().st_mtime > 20 * 3600
         if old and not self.busy() and (not self._tried or time.monotonic() - self._tried > 3600):
             self._tried = time.monotonic()
-            tmp = self.file.with_suffix(".download")
             try:
-                await feeds.download(DROP_ORDER_URL, str(tmp))
-                await asyncio.to_thread(lambda: self.keep(tmp.read_bytes()))
+                async with Shelf.of(self.db).file(DROP_ORDER_URL) as path:
+                    await asyncio.to_thread(lambda: self.keep(path.read_bytes()))
             except Exception as e:  # noqa: BLE001 - the windows then run at full speed all the way
                 log.warning("the drop order couldn't be downloaded: %s", e)
-            finally:
-                tmp.unlink(missing_ok=True)
 
     async def place(self) -> int:
         """Find the places of the names you want. Reads the file only when either has changed."""
@@ -126,9 +123,7 @@ class DropTimes:
             return 0
         found = await asyncio.to_thread(self._find, want)
         self._scanned = state
-        for x in found:
-            self.db.x("INSERT INTO drop_places(domain, day, place) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET "
-                      "day=excluded.day, place=excluded.place", x)
+        self.db.many("INSERT INTO drop_places(domain, day, place) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET day=excluded.day, place=excluded.place", found)
         self.db.x("DELETE FROM drop_places WHERE day < ?", ((utcnow() - timedelta(days=30)).date().isoformat(),))
         return len(found)
 
@@ -138,9 +133,9 @@ class DropTimes:
         mine = {r["domain"] for r in self.db.q("SELECT domain FROM watches UNION SELECT domain FROM schedules WHERE status IN "
                                                "('queued','armed','running','paused')")}
         rows = [(d, t) for d, t in at.items() if d in keep or d in mine]
-        with self.db.lock:
-            self.db.conn.executemany("INSERT INTO drop_moments(domain, at) VALUES (?,?) ON CONFLICT(domain) DO UPDATE SET at=excluded.at", rows)
-        self.db.x("DELETE FROM drop_moments WHERE at < ?", ((utcnow() - timedelta(days=30)).isoformat(),))
+        self.db.many("INSERT INTO drop_moments(domain, at) VALUES (?,?) ON CONFLICT(domain) DO UPDATE SET at=excluded.at", rows)
+        with self.db.quick():
+            self.db.x("DELETE FROM drop_moments WHERE at < ?", ((utcnow() - timedelta(days=30)).isoformat(),))
         return len(rows)
 
     def exact(self, domain: str) -> datetime | None:

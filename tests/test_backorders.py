@@ -44,6 +44,21 @@ def test_the_best_names_about_to_drop_are_offered_once(db, bo):
     assert r["link"] == "https://www.dropcatch.com/domain/best.com" and r["drop_at"].startswith(today)
 
 
+async def test_when_a_name_drops_is_looked_up_once_for_all_orders(db, bo, monkeypatch):
+    soon, day = (utcnow() + timedelta(days=2)).isoformat(), (utcnow() + timedelta(days=3)).date().isoformat()
+    db.set_setting("droplists_state", {"rows": [{"domain": "listed.com", "drop_day": day}, {"domain": "timed.com", "drop": soon, "drop_day": day},
+                                                {"domain": "both.com", "drop_day": day}, {"domain": "other.com", "drop_day": day}, {"domain": "none.com"}]})
+    db.x("INSERT INTO watches(domain, registrar, estimated_drop) VALUES ('both.com', 'dryrun', ?)", (soon,))
+    names = ["listed.com", "timed.com", "both.com", "none.com", "unknown.com"]
+    want = {"listed.com": f"{day}T18:00:00+00:00", "timed.com": soon, "both.com": soon}  # your own watch knows better than the list
+    assert bo._drops(names) == want
+    look, asked = bo._drops, []
+    monkeypatch.setattr(bo, "_drops", lambda n: asked.append(list(n)) or look(n))
+    bo.add(names, "dropcatch")
+    assert asked == [names]  # the long list is read once, not for every name
+    assert {r["domain"]: r["drop_at"] for r in db.q("SELECT * FROM backorders") if r["drop_at"]} == want
+
+
 async def test_after_the_drop_the_registry_says_which_service_got_it(db, bo):
     bo.add(["a.com"], "dropcatch")
     bo.add(["a.com"], "snapnames")
