@@ -45,6 +45,9 @@ differ five times, and no tool knows which one is which. So use a price as a sta
 Under Research, Sales reports, you paste what sold on a day. Names and prices are enough; the venue and anything else around
 them is ignored, and several days in one paste are fine. The 100 highest sales of each day are kept, on your PC only.
 
+- **The reminder.** Every day at the time you choose, 19:00 by your PC's clock at first, the app asks for the sales of the
+  day before: a note in the corner, a number in the menu, a line on Today and, if you use them, one message by Telegram or
+  email. In the app it stays until the sales are in, for a week at most. A day without a report can be skipped.
 - **The check.** For every sale the app works out what it would have estimated had this sale been unknown, and shows how far
   off it was, sale by sale, day by day and overall. Auctions between investors and sales under $2,000 don't count: the
   estimate is about someone who wants to use the name.
@@ -53,8 +56,9 @@ them is ignored, and several days in one paste are fine. The 100 highest sales o
   only if they price the newest days better, which it hasn't seen. One correction never more than halves or doubles a price,
   newer sales count more, and what it learned is dropped again once it no longer helps. Plain statistics, no AI service. The
   same sales then also count in the score's own daily learning.
-- **The switch.** Each source has one: "Learn from these sales". It is off for NameBio and Domain Name Wire, whose terms ask
-  for written permission before a tool learns from their sales. The check works without it.
+- **The switch.** Each source has one: "Learn from these sales". It is off at first for NameBio, whose terms ask for its
+  written permission before anything learns from its sales, and for Domain Name Wire, whose terms ask for it before a program
+  uses its site. The check works without it.
 
 Tried on made-up reports of 100 sales a day: with prices that hadn't changed it changed nothing in 48 lessons. With all prices
 28% lower it was off by a quarter of that after 16 days. A change in one kind of name only takes longer to show, because a day

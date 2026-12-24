@@ -218,7 +218,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "sedo": {"partner_id": "", "sign_key": "", "username": "", "password": ""},
     "godaddy_auctions": {"api_key": ""},
     "notify": {"caught": True, "available": True, "price_change": True, "lost": True, "daily_list": True, "renewal": True,
-               "update": True, "backorder": True, "plan": True, "precheck": True, "weekly": True, "offer": True, "filter": True},
+               "update": True, "backorder": True, "plan": True, "precheck": True, "weekly": True, "offer": True, "filter": True, "report": True},
     "quiet": {"enabled": False, "from": 23, "to": 7},  # this PC's own time; urgent alerts still come through
     "practice": {"on": False},      # automatic buying only writes down what it would have done (practice.py)
     "precheck": {"enabled": True},  # half an hour before the drop (precheck.py)
@@ -249,6 +249,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "learning": {"enabled": True},  # the scoring corrects its own weights a little each day
     "learned": {"weights": {}},     # parameter -> multiplier learned so far
     "report_sources": {},           # where sales reports come from -> may the app learn from them (salesreport.py)
+    "report_reminder": {"on": True, "time": "19:00"},  # when a report comes out, on this PC's own clock; it covers the day before
+    "report_reminder_state": {"sent": "", "skipped": []},
     "price_lessons": {"weights": {}, "log": []},  # what the reports taught the price estimates
     "droplists": {},
     "droplists_state": {},

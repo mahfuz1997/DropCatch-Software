@@ -50,6 +50,7 @@ function App() {
   return <Shell><Switch>{Object.entries(PAGES).map(([p, C]) => <Route key={p} path={p}><C /></Route>)}<Route><Redirect to="/" replace /></Route></Switch></Shell>;
 }
 
+const NOTE_BUTTON = { height: "1.75rem", padding: "0 0.75rem", borderRadius: "999px", fontWeight: 600 };
 applyTheme();
 installCopy();
 createRoot(document.getElementById("root")!).render(
@@ -58,7 +59,8 @@ createRoot(document.getElementById("root")!).render(
       <App />
       <ConfirmHost />
       <WindowFrame />
-      <Toaster position="bottom-right" offset={20} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
+      <Toaster position="bottom-right" offset={20} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" },
+        actionButtonStyle: { ...NOTE_BUTTON, background: "var(--ink)", color: "var(--bg)" }, cancelButtonStyle: { ...NOTE_BUTTON, background: "transparent", color: "var(--ink-2)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
     </MotionConfig>
   </QueryClientProvider>,
 );

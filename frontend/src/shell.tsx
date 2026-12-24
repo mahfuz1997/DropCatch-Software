@@ -18,6 +18,7 @@ import { ScoreSheet } from "@/ui/score-sheet";
 import { CompareHost } from "@/ui/compare";
 import { loadStars } from "@/ui/star";
 import { stopBuying } from "@/ui/spending";
+import { useReportReminder } from "@/ui/reports";
 import { UpdateHost, UpdatePill } from "@/ui/update";
 
 type Item = { to: string; label: string; icon: typeof Zap; badge?: (s: any) => number; live?: (s: any) => boolean };
@@ -43,7 +44,7 @@ const NAV: [string, Item[]][] = [
     { to: "/score", label: "Domain scoring", icon: Gauge },
     { to: "/rules", label: "Scoring rules", icon: SlidersHorizontal },
     { to: "/check", label: "Availability checker", icon: SearchCheck },
-    { to: "/sales", label: "Sales reports", icon: FileSpreadsheet },
+    { to: "/sales", label: "Sales reports", icon: FileSpreadsheet, badge: (s) => s.reports.days.length },
     { to: "/prices", label: "Price alerts", icon: BellRing, badge: (s) => s.alerts_24h }]],
   ["Your names", [
     { to: "/portfolio", label: "Portfolio", icon: BriefcaseBusiness, badge: (s) => s.renewals },
@@ -212,6 +213,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [at] = useLocation(), ui = useUi(), { data: s } = useSummary(), qc = useQueryClient();
   const page = PAGES.find((p) => p.to === at);
   useCatches(s, useLabels());
+  useReportReminder(s?.reports);
   useEffect(() => { loadStars().catch(() => {}); }, []);
   useEffect(() => { document.title = page ? `${page.label} · DropCatch` : "DropCatch"; }, [page]);
   useEffect(() => { // Load the big lists in the background, so the first visit to each page is instant.

@@ -82,7 +82,7 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
 OVER = 200  # finished windows on the Schedule page until you ask for the older ones
-PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn", "report_sources", "price_lessons")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn", "report_", "price_lessons")  # settings with their own routes
 
 
 class Services:
@@ -132,7 +132,7 @@ class Services:
         self.catchers = Catchers(db, busy=racing)
         self.blocklist = db._blocklist = Blocklist(db)  # Avoid reads it too
         self.pastuse, self.comps = PastUse(db), Comps(db)
-        self.reports = SalesReports(db, self.scores, self.advisor, busy=Hold(self.calm))
+        self.reports = SalesReports(db, self.scores, self.advisor, busy=Hold(self.calm), notifier=self.notifier)
         self.learning.sold = self.reports.sold
         self.shortlist, self.taste = Shortlist(db, self.scores), Taste(db)
         self.weekly = Weekly(db, self.notifier, self.results, busy=racing)
@@ -209,7 +209,7 @@ class Services:
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
                                                          self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy,
                                                          self.reports)] + [
-            warm, asyncio.create_task(self.offers.loop(self.notifier))]
+            warm, asyncio.create_task(self.offers.loop(self.notifier)), asyncio.create_task(self.reports.reminders())]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
         """The big switch, here and on a linked server. Returns what the server said if it didn't work."""
@@ -347,6 +347,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             "renewals": c("SELECT COUNT(*) n FROM portfolio WHERE status='owned' AND expires <= ?",
                           ((utcnow() + timedelta(days=30)).isoformat(),)),
             "backorders": c("SELECT COUNT(*) n FROM backorders WHERE status='caught'"),
+            "reports": svc.reports.wanted(),
             "backup": {k: v for k, v in db.setting("backup_state").items() if k in ("ok", "at", "last_ok", "message")},
             "server": {"linked": svc.server.linked(), "error": svc.server.error},
             "update": {k: v for k, v in svc.updates.state().items() if k not in ("notes", "asset")},
@@ -716,6 +717,23 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.put("/api/reports/source")
     async def reports_source(body: dict = Body(...)):
         svc.reports.allow(str(body.get("source") or ""), bool(body.get("learns")))
+        return svc.reports.state()
+
+    @app.put("/api/reports/reminder")
+    def reports_reminder(body: dict = Body(...)):
+        try:
+            svc.reports.remind_at(bool(body.get("on")), str(body.get("time") or ""))
+        except ValueError as e:
+            raise HTTPException(400, "the time must look like 19:00") from e
+        return svc.reports.state()
+
+    @app.post("/api/reports/skip")
+    def reports_skip(body: dict = Body(...)):
+        """A day without a report. {"day", "skip": false to ask for it again}"""
+        try:
+            svc.reports.skip(str(body.get("day") or ""), body.get("skip", True) is not False)
+        except ValueError as e:
+            raise HTTPException(400, "which day?") from e
         return svc.reports.state()
 
     @app.post("/api/reports/forget")

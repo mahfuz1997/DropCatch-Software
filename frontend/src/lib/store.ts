@@ -17,10 +17,11 @@ export const COLOURS: Record<string, [name: string, a: string, b: string, c: str
 interface Prefs {
   theme: Theme; accent: string; 
   filters: Record<string, any>; sorts: Record<string, Sort | null>;
+  reminded: string; // the last day whose sales report the app has asked for in the corner
   set: (p: Partial<Prefs>) => void;
 }
 export const usePrefs = create<Prefs>()(persist(
-  (set) => ({ theme: "dark", accent: "sunset", filters: {}, sorts: {}, set }),
+  (set) => ({ theme: "dark", accent: "sunset", filters: {}, sorts: {}, reminded: "", set }),
   { name: "dropcatch-ui", version: 2, migrate: (p: any) => ({ ...p, accent: "sunset", collapsed: undefined, scene: undefined }) },
 ));
 

@@ -4,10 +4,12 @@ Every report in here is made up."""
 import json
 import math
 import random
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from conftest import NullNotifier
+from dropcatch import salesreport
 from dropcatch.advice import Advisor
 from dropcatch.comps import Comps
 from dropcatch.learning import DAYS, Learning
@@ -210,6 +212,96 @@ def test_sold_names_join_the_daily_learning_of_the_score():
     old = list(free)
     lr._add_sold(old, [])
     assert old == free  # too few days
+
+
+def at(monkeypatch, day, hour, minute=0, zone=6):
+    """The PC's clock shows this, in a zone some hours ahead of UTC."""
+    monkeypatch.setattr(salesreport, "here", lambda: datetime(2026, 12, day, hour, minute, tzinfo=timezone(timedelta(hours=zone))))
+
+
+def test_the_report_that_comes_out_in_the_evening_is_about_the_day_before(svc, monkeypatch):
+    for zone in (-8, 0, 6, 12):  # by this PC's own clock, wherever it stands
+        at(monkeypatch, 24, 19, zone=zone)
+        assert svc.newest() == date(2026, 12, 23) and svc.missing() == ["2026-12-23"], zone
+        at(monkeypatch, 24, 18, 59, zone)
+        assert svc.newest() == date(2026, 12, 22)
+        at(monkeypatch, 25, 8, zone=zone)  # the next morning it is still the latest one
+        assert svc.newest() == date(2026, 12, 23)
+    svc.remind_at(True, "07:30")
+    at(monkeypatch, 24, 7, 29)
+    assert svc.newest() == date(2026, 12, 22)
+    at(monkeypatch, 24, 7, 30)
+    assert svc.newest() == date(2026, 12, 23)
+    assert svc.preview("redfox.com $5,000")["day"] == "2026-12-23"  # the text names no day
+    assert svc.preview("Sales on December 20th\nredfox.com $5,000")["day"] == "2026-12-20"
+    for bad in ("", "25:00", "seven"):
+        with pytest.raises(ValueError):
+            svc.remind_at(True, bad)
+
+
+async def test_you_are_reminded_once_for_each_report_until_its_sales_are_in(svc, monkeypatch):
+    n = svc.notifier = NullNotifier()
+    n.configured = lambda: False
+    at(monkeypatch, 22, 19)
+    assert not await svc.remind() and svc.wanted() == {"days": ["2026-12-21"], "latest": "2026-12-21", "source": "NameBio"}  # no channel: only in the app
+    n.configured = lambda: True
+    assert await svc.remind() and not await svc.remind()
+    svc.add(TABLE, "2026-12-21", "NameBio")
+    assert svc.wanted()["days"] == []
+    at(monkeypatch, 23, 18, 59)
+    assert not await svc.remind()
+    at(monkeypatch, 23, 19)
+    assert await svc.remind() and not await svc.remind()  # nothing is pasted
+    at(monkeypatch, 24, 21, 40)  # the PC was off at 19:00
+    subject, text = svc.message()
+    assert subject == "Paste NameBio's sales for 23 December" and "Also still to paste: 22 December." in text
+    assert "https://namebio.com/blog/category/daily-market-report/" in text and "Sales reports" in text
+    assert await svc.remind() and n.sent == [("report", f"Paste NameBio's sales for {d} December") for d in (21, 22, 23)]
+    svc.add(TABLE, "2026-12-23", "NameBio")
+    assert svc.wanted()["days"] == ["2026-12-22"] and svc.wanted()["latest"] == ""
+    at(monkeypatch, 25, 19)
+    svc.add(TABLE, "2026-12-24", "NameBio")
+    assert not await svc.remind() and svc.wanted()["days"] == ["2026-12-22"]  # today's is in: the older one only shows in the app
+    at(monkeypatch, 31, 19)
+    assert "2026-12-22" not in svc.missing() and svc.missing()[0] == "2026-12-25"  # a week is enough
+
+
+async def test_a_day_can_be_left_out_and_the_reminder_switched_off(svc, monkeypatch):
+    n = svc.notifier = NullNotifier()
+    n.configured = lambda: True
+    at(monkeypatch, 24, 20)
+    svc.add(TABLE, "2026-12-20", "My own list")
+    assert svc.missing() == ["2026-12-21", "2026-12-22", "2026-12-23"]
+    assert svc.message()[0] == "Paste My own list's sales for 23 December" and "http" not in svc.message()[1]
+    svc.skip("2026-12-22")
+    svc.skip("2026-12-23")
+    assert svc.missing() == ["2026-12-21"] and not await svc.remind()
+    assert svc.preview("redfox.com $5,000")["day"] == "2026-12-21"  # the one that is still to come
+    svc.skip("2026-12-23", False)
+    svc.remind_at(False, "19:00")
+    assert svc.missing() == ["2026-12-21", "2026-12-23"] and svc.wanted()["days"] == [] and not await svc.remind() and n.sent == []
+    svc.remind_at(True, "19:00")
+    assert await svc.remind()
+    with pytest.raises(ValueError):
+        svc.skip("yesterday")
+
+
+def test_the_page_asks_for_the_missing_day(client):  # noqa: F811
+    login(client)
+    want = client.get("/api/summary").json()["reports"]
+    st = client.get("/api/reports").json()
+    assert want == {"days": st["missing"], "latest": st["missing"][0], "source": "NameBio"} and len(want["days"]) == 1 and st["reminder"] == {"on": True, "time": "19:00", "sends": False}
+    assert client.put("/api/reports/reminder", json={"on": True, "time": "7pm"}, headers=H).status_code == 400
+    assert client.post("/api/reports/skip", json={"day": "soon"}, headers=H).status_code == 400
+    st = client.put("/api/reports/reminder", json={"on": True, "time": "00:00"}, headers=H).json()
+    day = st["missing"][0]
+    assert st["reminder"]["time"] == "00:00" and day >= want["days"][0]
+    assert client.post("/api/reports/skip", json={"day": day}, headers=H).json()["missing"] == []
+    assert client.get("/api/summary").json()["reports"]["days"] == []
+    assert client.post("/api/reports/skip", json={"day": day, "skip": False}, headers=H).json()["missing"] == [day]
+    assert client.post("/api/reports", json={"text": TABLE, "day": day, "source": "NameBio"}, headers=H).status_code == 200
+    assert client.get("/api/summary").json()["reports"]["days"] == []
+    assert "report_reminder" not in json.dumps(client.get("/api/settings").json())
 
 
 def test_the_page(client):  # noqa: F811

@@ -1,4 +1,4 @@
-import { ArrowRight, BellRing, CalendarClock, CircleCheck, Clock, Download, Hourglass, KeyRound, OctagonX, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowRight, BellRing, CalendarClock, CircleCheck, Clock, Download, FileSpreadsheet, Hourglass, KeyRound, OctagonX, ShieldCheck, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { Price } from "@/ui/price";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
 import { atLimit, stopBuying } from "@/ui/spending";
+import { asked } from "@/ui/reports";
 import { dismissResult, openUpdate } from "@/ui/update";
 import { registerDrop, watchDrops } from "./drops";
 import { register } from "./watch";
@@ -87,6 +88,7 @@ export default function Today() {
     ...(s?.backup.ok === false ? [{ k: "bak", icon: TriangleAlert, tone: "text-warn", text: `Backup problem: ${s.backup.message}`, to: "/settings", go: "Settings" }] : []),
     ...(s?.server.error ? [{ k: "srv", icon: TriangleAlert, tone: "text-warn", text: `My server: ${s.server.error}`, to: "/server", go: "Open" }] : []),
     ...(s?.renewals ? [{ k: "renew", icon: CalendarClock, tone: "text-warn", text: `${s.renewals} of your ${s.renewals === 1 ? "names expires" : "names expire"} within 30 days`, to: "/portfolio", go: "Review" }] : []),
+    ...(s?.reports.days.length ? [{ k: "report", icon: FileSpreadsheet, tone: "text-info", text: asked(s.reports), to: "/sales", go: "Paste them" }] : []),
     ...(stuck ? [{ k: "stuck", icon: TriangleAlert, tone: "text-warn", text: `${stuck} watched ${stuck === 1 ? "name is" : "names are"} paused after account errors`, to: "/watch", go: "Review" }] : []),
     ...(acc.loaded && !acc.real ? [{ k: "acc", icon: KeyRound, tone: "text-warn", text: "Add a registrar account to register names for real", to: "/accounts", go: "Add account" }] : []),
     ...(s && !s.switches.watch_enabled ? [{ k: "off", icon: TriangleAlert, tone: "text-warn", text: "Auto-register is switched off", to: "/watch", go: "Open" }] : []),

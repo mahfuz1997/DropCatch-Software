@@ -4,6 +4,8 @@
 2. Each one is an exam: what did the price estimate say before it knew the price?
 3. From sources you allow it, the estimates (scoring/lessons.py) and the score (learning.py) learn a little from them.
 
+Once a day, at the time the reports come out, it reminds you of the one that is still missing.
+
 A name and a price are all a report needs. DropCatch opens no sales site by itself: they ask programs to stay away unless
 their owner has agreed in writing, and some, NameBio among them, ask the same before anything learns from their sales.
 """
@@ -16,7 +18,7 @@ import logging
 import math
 import re
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from .advice import nice
 from .clock import utcnow
@@ -35,6 +37,7 @@ log = logging.getLogger("dropcatch.salesreport")
 MOST = 100                 # sales kept of one day
 LONGEST = 3_000_000        # characters of one paste
 USUAL_SOURCE = "NameBio"
+PAGES = {"namebio": "https://namebio.com/blog/category/daily-market-report/"}  # for you to open; DropCatch never does
 ASK_FIRST = {"namebio": "NameBio's terms ask for its written permission before anything learns from its sales.",
              "domain name wire": "Domain Name Wire's terms ask for written permission before a program uses its site."}
 
@@ -220,9 +223,19 @@ def _number(day: str) -> int:
     return date.fromisoformat(day).toordinal()
 
 
+def here() -> datetime:
+    """Now, on this PC's own clock."""
+    return utcnow().astimezone()
+
+
+def _said(day: str) -> str:
+    d = date.fromisoformat(day)
+    return f"{d.day} {d:%B}"
+
+
 class SalesReports:
-    def __init__(self, db: DB, scores, advisor, busy=lambda: False):
-        self.db, self.scores, self.advisor, self.busy = db, scores, advisor, busy
+    def __init__(self, db: DB, scores, advisor, busy=lambda: False, notifier=None):
+        self.db, self.scores, self.advisor, self.busy, self.notifier = db, scores, advisor, busy, notifier
         self.doing = False
         self._turn = 0  # goes up when something that was learned from is taken away
         self._new, self._loop = asyncio.Event(), None
@@ -261,7 +274,7 @@ class SalesReports:
         try:
             day = date.fromisoformat(day or got["day"] or "").isoformat()
         except ValueError:
-            day = (today - timedelta(days=1)).isoformat()
+            day = self._likely_day()
         if day > (today + timedelta(days=1)).isoformat():
             raise ValueError("this day is still to come")
         if not got["sales"]:
@@ -396,17 +409,82 @@ class SalesReports:
             except Exception as e:  # noqa: BLE001 - tried again with the next report
                 log.warning("sales reports, lesson: %s: %s", type(e).__name__, e)
 
+    # ---------------------------------------------------------------- the daily reminder
+    def newest(self) -> date:
+        """The day the latest report is about. It comes out at the time you set and covers the day before."""
+        now = here()
+        return now.date() - timedelta(days=1 if now.time() >= time.fromisoformat(self.db.setting("report_reminder")["time"]) else 2)
+
+    def missing(self) -> list[str]:
+        """The days of the last week whose sales are still to be pasted, the oldest first. Before your first report only the latest one."""
+        last = [(self.newest() - timedelta(days=n)).isoformat() for n in range(7)]
+        first = self.db.one("SELECT MIN(day) d FROM reports")["d"] or last[0]
+        have = {r["day"] for r in self.db.q("SELECT DISTINCT day FROM reports WHERE day>=?", (last[-1],))}
+        return sorted({d for d in last if d >= first} - have - set(self.db.setting("report_reminder_state")["skipped"]))
+
+    def _likely_day(self) -> str:
+        """The day of a report that doesn't say it: the latest one you still have to paste."""
+        return (self.missing() or [self.newest().isoformat()])[-1]
+
+    def usual(self) -> str:
+        """Where your reports come from: the source of the last one you added."""
+        return (self.db.one("SELECT source FROM reports WHERE source != '' ORDER BY at DESC, id DESC LIMIT 1") or {}).get("source") or USUAL_SOURCE
+
+    def wanted(self) -> dict:
+        """What the menu and the start page remind you of. latest: the newest report, when it is one of them."""
+        days, newest = self.missing() if self.db.setting("report_reminder")["on"] else [], self.newest().isoformat()
+        return {"days": days, "latest": newest if newest in days else "", "source": self.usual()}
+
+    def remind_at(self, on: bool, at: str) -> None:
+        self.db.set_setting("report_reminder", {"on": on, "time": f"{time.fromisoformat(at):%H:%M}"})
+
+    def skip(self, day: str, on: bool = True) -> None:
+        """There is no report for this day, or you don't want it: it is not asked for any more."""
+        state, day = self.db.setting("report_reminder_state"), date.fromisoformat(day).isoformat()
+        self.db.set_setting("report_reminder_state", {**state, "skipped": sorted({*state["skipped"], day} if on else {*state["skipped"]} - {day})[-30:]})
+
+    def _can_send(self) -> bool:
+        return bool(self.notifier and self.notifier.configured())
+
+    def message(self) -> tuple[str, str]:
+        *older, day = self.missing()
+        source = self.usual()
+        page = PAGES.get(source.lower())
+        lines = [f"The report should be out now: {page}" if page else "The report should be out now.",
+                 "Copy its table and paste it in DropCatch under Research, Sales reports."]
+        if older:
+            lines += ["", f"Also still to paste: {', '.join(map(_said, older))}."]
+        return f"Paste {source}'s sales for {_said(day)}", "\n".join([*lines, "", "The time and the switch for this reminder are on that page."])
+
+    async def remind(self) -> bool:
+        """One message for each report, once it should be out, unless its sales are here already."""
+        state, day = self.db.setting("report_reminder_state"), self.wanted()["latest"] if self._can_send() else ""
+        if day <= state["sent"]:
+            return False
+        self.db.set_setting("report_reminder_state", {**state, "sent": day})
+        await self.notifier.send("report", *self.message())
+        return True
+
+    async def reminders(self) -> None:
+        await asyncio.sleep(75)
+        while True:
+            try:
+                await self.remind()
+            except Exception:  # noqa: BLE001 - the menu and the start page show it too
+                log.exception("the reminder of a sales report failed")
+            await asyncio.sleep(20)
+
     # ---------------------------------------------------------------- for the page
     def preview(self, text: str) -> dict:
         """What would be kept of a text; nothing is saved."""
-        got, today = read(text), utcnow().date()
+        got = read(text)
         by: dict[str, list] = defaultdict(list)
         for s in got["sales"]:
             by[s["day"] or got["day"] or ""].append(s)
         days = [{"day": d or None, "sales": len(v), "kept": min(MOST, len(v)), "low": min(s["price"] for s in v), "high": max(s["price"] for s in v)}
                 for d, v in sorted(by.items())]
-        source = got["source"] or (self.db.one("SELECT source FROM reports WHERE source != '' ORDER BY at DESC LIMIT 1") or {}).get("source") or USUAL_SOURCE
-        return {"day": got["day"] or (today - timedelta(days=1)).isoformat(), "dated": bool(got["day"]), "source": source, "days": days,
+        source = got["source"] or self.usual()
+        return {"day": got["day"] or self._likely_day(), "dated": bool(got["day"]), "source": source, "days": days,
                 "found": len(got["sales"]), "auctions": sum(s["auction"] for s in got["sales"]), "most": MOST,
                 "first": sorted(({k: s[k] for k in ("domain", "price")} for s in got["sales"]), key=lambda s: -s["price"])[:12],
                 "learns": self.learns(source), "note": ASK_FIRST.get(source.lower())}
@@ -423,12 +501,10 @@ class SalesReports:
                         "top": max(v, key=lambda x: x["price"])["domain"] if v else None, "learns": self.learns(r["source"]), **self.marks(v)})
         names = {r["source"].lower(): r["source"] for r in out}
         taught = self.db.setting("price_lessons")
-        have, today = {r["day"] for r in out}, utcnow().date()
-        last = [(today - timedelta(days=n)).isoformat() for n in range(1, 8)]
         days = {r["day"] for r in out if r["learns"]}
-        return {"reports": out, "total": self.marks(list(once.values())) | {"sales": len(once), "days": len(have)},
-                "missing": sorted(d for d in last if d not in have and d > min(have)) if have else [], "doing": self.doing,
-                "ask": ASK_FIRST, "allowed": self.db.setting("report_sources"), "usual": next((r["source"] for r in out if r["source"]), USUAL_SOURCE),
+        return {"reports": out, "total": self.marks(list(once.values())) | {"sales": len(once), "days": len({r["day"] for r in out})},
+                "missing": self.missing(), "reminder": {**self.db.setting("report_reminder"), "sends": self._can_send()}, "doing": self.doing,
+                "ask": ASK_FIRST, "allowed": self.db.setting("report_sources"), "usual": self.usual(),
                 "sources": [{"name": n, "learns": self.learns(n), "note": ASK_FIRST.get(k)} for k, n in sorted(names.items())],
                 "stats": bool(self.scores.sales().keywords), "need": {"days": lessons.DAYS, "sales": lessons.SALES}, "learn_days": len(days),
                 "lessons": [{"text": lessons.words(k), "share": round(math.exp(v) - 1, 3)} for k, v in
