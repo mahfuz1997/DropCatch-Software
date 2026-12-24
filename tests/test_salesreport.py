@@ -76,6 +76,40 @@ def test_the_day_is_found():
     assert r["day"] == "2026-12-23" and {s["domain"]: s["day"] for s in r["sales"]}["greenmill.com"] == "2026-12-22"
 
 
+BY_DAY = {"2026-12-22": FULL, "2026-12-21": [("greenmill.com", 19000), ("tinyowl.com", 7777)], "2026-12-20": [("rivergarden.com", 3100)]}
+EACH = {(d, n, p) for d, v in BY_DAY.items() for n, p in v}
+
+
+def days_of(text):
+    return {(s["day"], s["domain"], s["price"]) for s in read(text, TODAY)["sales"]}
+
+
+def said(day, form):
+    return date.fromisoformat(day).strftime(form).replace(" 0", " ")
+
+
+@pytest.mark.parametrize("form", ["%d %B\t%Y", "%d %B%Y", "%d %b", "%A, %B %d, %Y", "%Y-%m-%d", "%m/%d/%Y", "%d %B %Y (3 sales)", "%d %b: $34.7k total",
+                                  "Sales on %B %d", "%d %B\n%Y"])
+@pytest.mark.parametrize("row", ["{}\t${:,}", "{}\n${:,}", "{}\n${:,}\nSedo"])
+def test_a_line_with_a_day_begins_that_day(form, row):
+    text = "\n".join("\n".join([said(d, form), *(row.format(*x) for x in v)]) for d, v in BY_DAY.items())
+    assert days_of(text) == EACH == days_of(text + "\n24 December 2026")  # the page's own date at the foot
+    if "Sales" not in form:
+        assert days_of("Report 20 December to 22 December 2026\nDomain\tPrice\n" + text) == EACH
+
+
+def test_a_day_after_each_sale_or_under_a_headline_begins_nothing():
+    rows = [f"{n}\n${p:,}\nSedo\n{d}" for d, n, p in sorted(EACH)]
+    assert days_of("\n".join(rows)) == EACH == days_of("December 24, 2026\n" + "\n".join(rows))
+    def post(day, sales):  # a blog names the day it was published under the title  # noqa: E306
+        return (f"$34.7k in Sales on {said(day, '%B %d')} - Daily Market Report\nDecember 24, 2026\nDomain\tPrice\tVenue\n"
+                + "".join(f"{n}\t${p:,}\tSedo\n" for n, p in sales))
+    assert days_of(post("2026-12-22", FULL) + "Related\nDecember 21, 2026\nDecember 20, 2026") == {x for x in EACH if x[0] == "2026-12-22"}
+    assert days_of("\n".join(post(d, v) for d, v in BY_DAY.items())) == EACH
+    r = read("Up from sales on December 21st\n" + TABLE, TODAY)  # a sentence
+    assert r["day"] == "2026-12-21" and {s["day"] for s in r["sales"]} == {None}
+
+
 # ---------------------------------------------------------------- keeping them
 @pytest.fixture
 def svc(db, monkeypatch):

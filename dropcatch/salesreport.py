@@ -17,6 +17,7 @@ import html
 import logging
 import math
 import re
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 
@@ -57,6 +58,8 @@ _DATE = re.compile(rf"\b(20\d\d)-(\d\d)-(\d\d)\b|\b(\d\d?)/(\d\d?)/(20\d\d)\b"
                    rf"|\b(\d\d?)(?:st|nd|rd|th)?\.?[\s-]+(?:of\s)?({_MONTH})\b\.?,?(?:[\s-]+(20\d\d)\b)?", re.I)
 _TITLE = re.compile(r"\b(?:sales|sold|report)\b[^\n]{0,40}?\b(?:on|for|of|from)[\s-]+", re.I)
 _HEADLINE = re.compile(r"\breport\b|^\W*[\d.,]+\s?[km]?\b.{0,12}\bsales on\b", re.I)  # "$582k in Sales on November 11th - ...": a new day begins
+_BESIDE = re.compile(r"\b(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|sales?|sold|domains?|names?|daily|market|report|top|total"
+                     r"|day|date|price|venue|on|of|for|from|the|in|and|usd|million)\b|[\d\W_]+(?:[km]\b)?", re.I)  # what else a line with a day may say
 _AUCTION = re.compile(r"godaddy|dropcatch|name\s?jet|snap\s?names|dynadot|namecheap|name\s?silo|gname|catched|park\.io|\bpool\b|\bsav\b"
                       r"|porkbun|nameliquidate|name\s?bright|expired|auction", re.I)  # where investors buy from each other
 _SOURCES = (("namebio", "NameBio"), ("daily market report", "NameBio"), ("domainnamewire", "Domain Name Wire"), ("domain name wire", "Domain Name Wire"),
@@ -83,6 +86,22 @@ def _dates(text: str, today: date) -> list[date]:
             continue
         if today - timedelta(days=1100) <= day <= today + timedelta(days=1):
             out.append(day)
+    return out
+
+
+def _day_lines(rows: list[str], today: date) -> dict[int, date]:
+    """The lines that hold a day and nothing else of interest ("22 December 2026", "Tue 22 Dec, 20 sales"): line number -> day."""
+    out = {}
+    for n, line in enumerate(rows):
+        if not 4 < len(line) <= 60:
+            continue
+        line = re.sub(r"(?<=[a-z])(?=20\d\d\b)", " ", line)  # "22 December2026"
+        m = _DATE.search(line)
+        if not m or re.search(r"\w", _BESIDE.sub(" ", line[:m.start()] + " " + line[m.end():])):
+            continue
+        year = next((x for x in rows[n + 1:n + 3] if x), "")  # maybe on a line of its own
+        if d := _dates(m.group() + (f" {year}" if re.fullmatch(r"20\d\d", year) else ""), today):
+            out[n] = d[0]
     return out
 
 
@@ -189,7 +208,7 @@ def _by_line(rows: list[str]) -> list[tuple[str, float, str, bool, int]]:
 def read(text: str, today: date | None = None) -> dict:
     """What a pasted report holds: {"day" or None, "source", "sales": [{"domain", "price", "day" or None, "auction"}]}, each name once.
 
-    A sale has a day of its own when its row or the headline above it names one."""
+    A sale has a day of its own when its row, the headline or the line with a day above it, or the one below it names one."""
     today = today or utcnow().date()
     text = text[:LONGEST]
     rows = _tidy(text)
@@ -205,11 +224,27 @@ def read(text: str, today: date | None = None) -> dict:
         name, price, table = x[0], x[1], x[3]
         if 10 <= price < 1e9 and len(prices[name]) < 3 and (name not in best or (table, price) > (best[name][3], best[name][1])):
             best[name] = x  # a name with three prices is where names were sold
+    lines, places = _day_lines(rows, today), sorted(x[4] for x in best.values())
+    starts = [*lines, len(rows)]
+    under = [bisect_left(places, b) - bisect_left(places, a) for a, b in zip(starts, starts[1:])]  # sales from one such line to the next
+    # each sale followed by its day? (a day above them all may be the page's own)
+    after = bool(under) and not under[-1] and all(n == 1 for n in under[:-1]) and (places[:1] < starts[:1] or len(under) > 2)
+
+    def above(heads: list[tuple[int, date]], n: int) -> date | None:
+        return next((d for at, d in reversed(heads) if at <= n), None)
+
+    def count(heads: list[tuple[int, date]]) -> int:
+        return len({above(heads, n) for n in places} - {None})
+    # under a headline a line with a day says when it was published, unless there is one headline over many days
+    plain = bool(lines) and not after and (not heads or count(heads) < 2 <= count(list(lines.items())))
+    if plain:
+        heads = list(lines.items())
     days: dict[str, date] = {}
     for name, (_, _, around, _, n) in best.items():
-        above = next((d for at, d in reversed(heads) if at <= n), None)
-        if d := _dates(around, today) or ([above] if above else None):
-            days[name] = d[0]
+        own = _dates(rows[n] if plain and n + 1 in lines else around, today)  # the line below begins the next day
+        below = next((lines[k] for k in range(n + 1, n + 4) if k in lines), None) if after else None
+        if d := own[0] if own else below or above(heads, n):
+            days[name] = d
     usual = Counter(days.values()).most_common(1)
     title = next((d for m in _TITLE.finditer(text[:20_000]) if (d := _dates(text[m.end():m.end() + 24], today))), None)
     day = usual[0][0] if usual and len(days) > len(best) / 2 else title[0] if title else next(iter(_dates(text[:20_000], today)), None)

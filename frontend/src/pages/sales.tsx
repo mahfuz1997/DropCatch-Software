@@ -35,7 +35,7 @@ function Add({ state }: { state: any }) {
     toast.success(r.added ? `${sales(r.added)} added for ${r.days.length > 1 ? `${r.days.length} days` : date(r.days[0])}` : "These sales were already here");
   };
   return (
-    <Section title="Add a day" sub="Copy the table from the report and paste it here. Only the names and prices are needed, the rest is ignored."
+    <Section title="Add a day" sub="Copy the table from the report and paste it here. Names and prices are enough. If the venues are in it too, auctions between investors are left out of the comparison."
       action={<a href={REPORTS} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-hover px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap hover:bg-line-strong"><ExternalLink className="size-3.5" />NameBio's reports</a>}>
       {state && <Missing days={state.missing} day={day} onPick={choose} />}
       <Textarea aria-label="Sales report" className="min-h-44" placeholder={"Domain            Price\nblueharbor.com    $21,500\nsolarkite.io      $9,000"} value={text} onChange={(e) => setText(e.target.value)} />

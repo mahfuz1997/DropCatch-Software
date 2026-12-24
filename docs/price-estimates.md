@@ -42,14 +42,16 @@ differ five times, and no tool knows which one is which. So use a price as a sta
 
 ## Checking and correcting it with sales reports
 
-Under Research, Sales reports, you paste what sold on a day. Names and prices are enough; the venue and anything else around
-them is ignored, and several days in one paste are fine. The 100 highest sales of each day are kept, on your PC only.
+Under Research, Sales reports, you paste what sold on a day. Names and prices are enough, and several days in one paste are
+fine. If the venues are in it too, the app can tell which sales were auctions between investors. The 100 highest sales of
+each day are kept, on your PC only.
 
 - **The reminder.** Every day at the time you choose, 19:00 by your PC's clock at first, the app asks for the sales of the
   day before: a note in the corner, a number in the menu, a line on Today and, if you use them, one message by Telegram or
   email. In the app it stays until the sales are in, for a week at most. A day without a report can be skipped.
-- **The day.** A date in the text decides. A table without one is taken for the latest day that is still missing; click another
-  day under "Still to paste" if it is about that one. The app also says when the same sales are already here.
+- **The day.** A date in the text decides, and with several days a line with the date above each day's names is enough. A
+  table without a date is taken for the latest day that is still missing; click another day under "Still to paste" if it is
+  about that one. The app also says when the same sales are already here.
 - **The check.** For every sale the app works out what it would have estimated had this sale been unknown, and shows how far
   off it was, sale by sale, day by day and overall. Auctions between investors and sales under $2,000 don't count: the
   estimate is about someone who wants to use the name.
