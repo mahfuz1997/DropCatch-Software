@@ -8,7 +8,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 HERE = Path(SPECPATH)
 ICON = str(HERE / "dropcatch.ico")
 # Brought in by httpx's command line, by cffi's build helpers and by Python's help(); and pictures the app never opens.
-UNUSED = ["tkinter", "httpx._main", "pygments", "setuptools", "pkg_resources", "distutils", "_distutils_hack",
+# (distutils goes with setuptools: PyInstaller makes it another name for setuptools' copy, and stops if it is on this list.)
+UNUSED = ["tkinter", "httpx._main", "pygments", "setuptools", "pkg_resources", "_distutils_hack",
           "pydoc", "pydoc_data", "PIL._avif", "PIL._webp", "PIL._imagingft", "PIL._imagingcms", "PIL._imagingtk"]
 
 a = Analysis(
