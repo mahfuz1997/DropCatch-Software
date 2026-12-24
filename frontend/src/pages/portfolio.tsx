@@ -7,14 +7,14 @@ import { useFilters } from "@/lib/store";
 import { cn, csvOf, day } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Section, Select, Sheet, Stats, Tabs, Textarea, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status } from "@/ui/domain";
-import { CsvButton, Found, useDraft, useLabels, useNames } from "@/ui/list";
+import { CsvButton, Found, PriceFilters, useDraft, useLabels, useNames } from "@/ui/list";
 import { BulkPrice } from "@/ui/bulkprice";
 import { ImportSheet } from "@/ui/importer";
 import { Selling } from "@/ui/selling";
 import { Meters, stopBuying } from "@/ui/spending";
 import { type Col, DataTable } from "@/ui/table";
 import { BuyersPanel } from "@/ui/buyers";
-import { PriceBox, priceCol } from "@/ui/price";
+import { ANY_ESTIMATE, PriceBox, priceCol, usePriced } from "@/ui/price";
 import { ReportSheet } from "@/ui/report";
 import { SalePanel } from "@/ui/sale";
 
@@ -24,9 +24,9 @@ const ADVICE: Record<string, [string, string, number]> = { drop: ["Let go", "tex
 const SEEN: Record<string, [string, string]> = { yes: ["Seen in your registrar account after the purchase", "text-ok"], registry: ["The registry shows it at your registrar", "text-ok"], no: ["Bought, but not seen in your account. Ask the registrar", "text-bad"] };
 export default function Portfolio() {
   const { data } = useData("/api/portfolio", 10_000), { data: sum } = useSummary(), rows: any[] = data?.rows ?? [], s = data?.summary, label = useLabels();
-  const [f, set] = useFilters("portfolio", { q: "", st: "owned" }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false), [report, setReport] = useState(false), [pricing, setPricing] = useState(false), [reading, setReading] = useState(false), cuts = rows.filter((r) => r.cut);
+  const [f, set] = useFilters("portfolio", { q: "", st: "owned", ...ANY_ESTIMATE }), [edit, setEdit] = useState<any>(null), [adding, setAdding] = useState(false), [selling, setSelling] = useState(false), [report, setReport] = useState(false), [pricing, setPricing] = useState(false), [reading, setReading] = useState(false), cuts = rows.filter((r) => r.cut);
   const lower = async (r: any) => { if (!(await confirm({ title: `Lower ${r.domain} to ${usd(r.cut.price)}?`, body: `${r.cut.why}. ${r.listed || r.sale_page ? "Change the price where it is listed too." : ""}`, action: `Ask ${usd(r.cut.price)}` }))) return; await api(`/api/portfolio/${r.id}`, { method: "PATCH", body: { asking: r.cut.price } }); await refresh("/api/portfolio", "/api/summary"); toast.success(`Asking price is now ${usd(r.cut.price)}`); };
-  const c = (k: string) => rows.filter((r) => r.status === k).length, shown = rows.filter((r) => (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
+  const c = (k: string) => rows.filter((r) => r.status === k).length, [priced, waiting] = usePriced(f, rows), shown = rows.filter((r) => priced(r) && (!f.st || r.status === f.st) && (!f.q || r.domain.includes(f.q)));
   const hide = f.st === "owned" ? ["status", "profit"] : f.st ? ["status", "advice"] : [], cols: Col[] = ([
     { id: "domain", head: "Domain", w: "minmax(190px,1.6fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.asked > 0 && <Tip text={`${r.asked} ${r.asked === 1 ? "person" : "people"} asked about it${r.offer ? `, best offer ${usd(r.offer)}` : ""}`}><span className="ml-2 inline-flex align-middle text-info" aria-label={r.offer ? `Offer ${usd(r.offer)}` : "Someone asked"}><MessageSquareText className="size-4" /></span></Tip>}{r.registry && r.status === "owned" && <Tip text={r.registry[0].toUpperCase() + r.registry.slice(1)}><span className="ml-2 inline-flex align-middle text-warn" aria-label={r.registry}><TriangleAlert className="size-4" /></span></Tip>}{SEEN[r.confirmed] && <Tip text={SEEN[r.confirmed][0]}><span className={cn("ml-2 inline-flex align-middle", SEEN[r.confirmed][1])} aria-label={SEEN[r.confirmed][0]}>{r.confirmed === "no" ? <TriangleAlert className="size-4" /> : <BadgeCheck className="size-4" />}</span></Tip>}</DomainName> },
     { id: "score", head: "Score", w: "76px", first: -1, sort: (r) => r.score, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} /> },
@@ -52,8 +52,8 @@ export default function Portfolio() {
       {data?.learned.sales > 0 && <p className="px-1 text-ink-3">{data.learned.factor ? `Suggested prices are adjusted to ${Math.round(data.learned.factor * 100)}% from your own ${data.learned.sales} sales.` : `${data.learned.sales} of ${data.learned.need} sales recorded. From ${data.learned.need} on, your own prices correct the suggestions.`}</p>}
       {cuts.length > 0 && <p className="px-1 text-ink-2">{cuts.length} {cuts.length === 1 ? "name has" : "names have"} had no offer for half a year or more. Press the suggested price beside the asking price to lower it.</p>}
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["owned", "Owned", c("owned")], ["sold", "Sold", c("sold")], ["gone", "Let go", c("gone")], ["", "All", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} /><span className="ml-auto"><CsvButton onClick={() => csvOf("portfolio.csv", ["domain", "status", "registrar", "registered_at", "expires", "cost", "renewals", "renewal", "asking", "sold_price", "sold_at", "profit", "score", "notes"], shown)} /></span></div>
-        <DataTable loading={!data} id="portfolio" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={BriefcaseBusiness} title={rows.length ? "No names match" : "No names yet"} action={!rows.length && <Button onClick={() => setAdding(true)}>Add names you own</Button>}>{rows.length ? "" : "Names appear here when DropCatch registers them. You can also add the ones you already have."}</Empty>} />
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.st} onChange={(st) => set({ st })} options={[["owned", "Owned", c("owned")], ["sold", "Sold", c("sold")], ["gone", "Let go", c("gone")], ["", "All", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} /><PriceFilters f={f} set={set} /><span className="ml-auto"><CsvButton onClick={() => csvOf("portfolio.csv", ["domain", "status", "registrar", "registered_at", "expires", "cost", "renewals", "renewal", "asking", "sold_price", "sold_at", "profit", "score", "notes"], shown)} /></span></div>
+        <DataTable loading={!data || waiting} id="portfolio" className="flex-1" cols={cols} rows={shown} rowKey={(r) => String(r.id)} empty={<Empty icon={BriefcaseBusiness} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? <Button onClick={() => set({ q: "", st: "", ...ANY_ESTIMATE })}>Clear filters</Button> : <Button onClick={() => setAdding(true)}>Add names you own</Button>}>{rows.length ? "" : "Names appear here when DropCatch registers them. You can also add the ones you already have."}</Empty>} />
       </Panel>
       <Sheet open={!!edit} onClose={() => setEdit(null)} title={edit?.domain}>{edit && <Edit key={edit.id} r={edit} close={() => setEdit(null)} />}</Sheet>
       <BulkPrice open={pricing} onClose={() => setPricing(false)} />

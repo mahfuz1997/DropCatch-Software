@@ -8,18 +8,18 @@ import { useFilters } from "@/lib/store";
 import { clock, dropDay, int } from "@/lib/util";
 import { Button, confirm, Empty, Panel, SearchBox, Stats, Tabs, Tip } from "@/ui/controls";
 import { DomainName, Rivals, RIVALS_TIP, ScoreBadge, Tag, rank } from "@/ui/domain";
-import { useAccount, useLabels } from "@/ui/list";
+import { PriceFilters, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
-import { priceCol, profitOf, usePrices, wantPrices, worthCol } from "@/ui/price";
+import { ANY_ESTIMATE, priceCol, profitOf, usePriced, usePrices, wantPrices, worthCol } from "@/ui/price";
 import { PreCheck } from "@/ui/precheck";
 import { Rehearse } from "@/ui/rehearsal";
 import { Order, type Service } from "./backorders";
 
 const DO: Record<string, [string, string, number]> = { both: ["Race and backorder", "text-ok", 0], race: ["Race it yourself", "text-ok", 1], backorder: ["Backorder it", "text-warn", 2], skip: ["Skip", "text-ink-3", 3] };
 export default function Plan() {
-  const { data } = useData("/api/plan", 20_000), { data: bo } = useData("/api/backorders?min_score=75", 60_000), [f, set] = useFilters("plan", { tab: "good", q: "" }), sel = useSelection(), label = useLabels(), account = useAccount();
+  const { data } = useData("/api/plan", 20_000), { data: bo } = useData("/api/backorders?min_score=75", 60_000), [f, set] = useFilters("plan", { tab: "good", q: "", ...ANY_ESTIMATE }), sel = useSelection(), label = useLabels(), account = useAccount();
   const rows: any[] = data?.rows ?? [], good = rows.filter((r) => r.do !== "skip"), services: Service[] = bo?.services ?? [], room = data?.room, rec = data?.record;
-  const shown = (f.tab === "good" ? good : rows).filter((r) => !f.q || r.domain.includes(f.q));
+  const [priced, waiting] = usePriced(f, rows), fits = (r: any) => priced(r) && (!f.q || r.domain.includes(f.q)), tab = f.tab === "good" ? good : rows, shown = tab.filter(fits);
   const race = async (list: any[]) => {
     const low = list.filter((r) => r.score < data.minimum).length, what = list.length === 1 ? list[0].domain : `${list.length} names`;
     if (!(await confirm({ title: `Race for ${what}?`, body: `DropCatch sends registration requests around the drop and buys ${list.length === 1 ? "it" : "them"} if it gets there first, inside your spending limits.${low ? ` ${low === 1 ? "One scores" : `${low} score`} under your minimum of ${data.minimum} and would be bought anyway.` : ""}`, action: "Race" }))) return;
@@ -29,7 +29,7 @@ export default function Plan() {
   };
   useEffect(() => wantPrices(rows.map((r) => r.domain)), [data]); // eslint-disable-line
   const pick = () => { // the likely profit decides, inside what your limits leave for that day
-    const best = good.filter((r) => !r.racing && (profitOf(r.domain) ?? -1) > 0).sort((a, b) => profitOf(b.domain)! - profitOf(a.domain)!);
+    const best = good.filter((r) => fits(r) && !r.racing && (profitOf(r.domain) ?? -1) > 0).sort((a, b) => profitOf(b.domain)! - profitOf(a.domain)!);
     const n = Math.min(room?.names ?? 10, room?.money != null ? Math.floor(room.money / (usePrices.getState().by[best[0]?.domain]?.[6] || 12)) : 1e9);
     if (!best.length || n < 1) { toast(best.length ? "Your limits leave no room for that day" : "No name here is likely to earn back what it costs"); return; }
     sel.setSel(new Set(best.slice(0, n).map((r) => r.domain)));
@@ -50,8 +50,8 @@ export default function Plan() {
       {room?.stopped && <p className="text-bad">All buying is stopped, so nothing will be bought.</p>}
       <Stats loading={!data} loud="Worth a try" items={[{ label: "Next drop", value: data?.day ? dropDay(data.day) : "–" }, { label: "Worth a try", value: good.length }, { label: "Already set up", value: rows.filter((r) => r.racing || r.ordered).length, tone: "ok" }, { label: "Room in limits", value: room?.names ?? "–", tip: room?.money != null ? `Names you can still buy that day, for up to $${int(room.money)}` : "Names you can still buy that day" }, { label: "Caught, 90 days", value: rec?.tried ? `${rec.caught} of ${rec.tried}` : "–", tip: "Of the names you raced for yourself. After 10 names with an extension, the suggestions use it." }]} />
       <Panel className="flex h-0 min-h-[28rem] grow basis-0 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.tab} onChange={(tab) => { sel.clear(); set({ tab }); }} options={[["good", "Worth a try", good.length], ["all", "All", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} />{good.length > 0 && <Button className="ml-auto" onClick={pick}>Pick for my budget</Button>}</div>
-        <DataTable rowH={62} loading={!data} id="plan" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={ClipboardList} title={rows.length ? "Nothing worth a try" : "No plan yet"}>{rows.length ? `No name in the next drop scores ${data.minimum} or more. See them all under All.` : <>The plan appears once <Link className="underline" href="/drops">Daily drops</Link> has read the pending-delete list.</>}</Empty>} />
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4"><Tabs className="inline-flex" value={f.tab} onChange={(tab) => { sel.clear(); set({ tab }); }} options={[["good", "Worth a try", good.length], ["all", "All", rows.length]]} /><SearchBox value={f.q} onChange={(q) => set({ q })} /><PriceFilters f={f} set={set} />{good.length > 0 && <Button className="ml-auto" onClick={pick}>Pick for my budget</Button>}</div>
+        <DataTable rowH={62} loading={!data || waiting} id="plan" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={tab.length ? <Empty icon={ClipboardList} title="No names match" action={<Button onClick={() => set({ q: "", ...ANY_ESTIMATE })}>Clear filters</Button>}>Loosen the filters to see more.</Empty> : <Empty icon={ClipboardList} title={rows.length ? "Nothing worth a try" : "No plan yet"}>{rows.length ? `No name in the next drop scores ${data.minimum} or more. See them all under All.` : <>The plan appears once <Link className="underline" href="/drops">Daily drops</Link> has read the pending-delete list.</>}</Empty>} />
       </Panel>
       <SelectionBar selection={sel}><Button size="sm" variant="primary" onClick={() => race(rows.filter((r) => sel.sel.has(r.domain) && !r.racing))}>Race</Button></SelectionBar>
     </>

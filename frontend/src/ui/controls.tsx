@@ -84,7 +84,8 @@ export function SearchBox({ value, onChange, placeholder = "Filter names", class
 }
 export const Kbd = ({ children, className }: { children: ReactNode; className?: string }) => <kbd className={cn("rounded border border-line-strong px-1 font-sans text-2xs leading-4 text-ink-3", className)}>{children}</kbd>;
 
-export type Opt = [value: string, label: ReactNode];
+/** `note`: a few words beside the option, seen only while the menu is open. */
+export type Opt = [value: string, label: ReactNode, note?: string];
 const NONE = "__all";
 export function Select({ value, onChange, options, className, label, prefix, size = "md", plain }: { plain?: boolean; value: string; onChange: (v: string) => void; options: Opt[]; className?: string; label?: string; prefix?: string; size?: "sm" | "md" }) {
   return (
@@ -96,9 +97,9 @@ export function Select({ value, onChange, options, className, label, prefix, siz
       <RSelect.Portal>
         <RSelect.Content position="popper" sideOffset={6} className="a-pop z-[70] max-h-[min(22rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-2xl border border-line-strong bg-raised p-1.5 shadow-pop">
           <RSelect.Viewport>
-            {options.map(([v, l]) => (
+            {options.map(([v, l, note]) => (
               <RSelect.Item key={v} value={v || NONE} className="flex h-9 cursor-pointer items-center justify-between gap-4 rounded-[0.625rem] px-2.5 outline-none select-none data-[highlighted]:bg-hover data-[state=checked]:font-medium">
-                <RSelect.ItemText>{l}</RSelect.ItemText>
+                <span className="flex items-center gap-3 whitespace-nowrap"><RSelect.ItemText>{l}</RSelect.ItemText>{note && <span className="text-xs font-normal text-ink-3">{note}</span>}</span>
                 <RSelect.ItemIndicator><Check className="size-3.5 text-accent-text" /></RSelect.ItemIndicator>
               </RSelect.Item>
             ))}

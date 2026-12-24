@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ago, cn, dt, utcMs } from "@/lib/util";
 import { Button, confirm, Field, Input, Panel, Select, Sheet, SwitchRow, Working, type Opt } from "./controls";
 import { api, refresh, useData } from "@/lib/api";
+import { type Estimate, Strength } from "./price";
 import { SelectionBar, type useSelection } from "./table";
 
 export function NumFilter({ label, value, onChange, max = 100, placeholder = "0", tip }: { label: string; value: number; onChange: (n: number) => void; max?: number; placeholder?: string; tip?: string }) {
@@ -14,6 +15,12 @@ export function NumFilter({ label, value, onChange, max = 100, placeholder = "0"
     </label>
   );
 }
+const bars = (n: number, text: string) => <span className="inline-flex items-center gap-2"><span aria-hidden className="inline-flex"><Strength n={n} /></span>{text}</span>;
+export const STRENGTHS: Opt[] = [["", "Any"], ["3", bars(3, "Strong only"), "30 or more sales of each word"], ["2", bars(2, "Fair or strong"), "10 or more"]];
+/** The filters on the estimated price: how high it is, and how many sales it rests on. */
+export const PriceFilters = ({ f, set }: { f: Estimate; set: (p: Partial<Estimate>) => void }) => <>
+  <NumFilter label="Est. price from $" value={f.minest} onChange={(minest) => set({ minest })} max={1e6} placeholder="any" />
+  <Select size="sm" prefix="Estimate" value={f.sure} onChange={(sure) => set({ sure })} options={STRENGTHS} /></>;
 export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-9" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;
 export const ConfigButton = ({ onClick, on }: { onClick: () => void; on: boolean }) => <Button onClick={onClick}><Settings2 className="size-4" />List settings<span className={cn("size-1.5 rounded-full", on ? "bg-ok" : "bg-ink-3")} title={on ? "Runs every day" : "Daily run is off"} /></Button>;
 

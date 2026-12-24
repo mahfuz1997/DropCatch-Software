@@ -5,16 +5,16 @@ import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
 import { cn, csvOf, day, dropDay, int } from "@/lib/util";
-import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Skeleton, Tick } from "@/ui/controls";
+import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Select, Skeleton, Tick } from "@/ui/controls";
 import { DomainName, Ends, ScoreBadge, TldCount, rank } from "@/ui/domain";
-import { CsvButton, ListPanel, useAccount, useDraft } from "@/ui/list";
+import { CsvButton, ListPanel, STRENGTHS, useAccount, useDraft } from "@/ui/list";
 import { priceCol, worthCol } from "@/ui/price";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { watchDrops } from "./drops";
 
-const NEW = { name: "", notify: true, rules: { tlds: ["com"], words: [2], min_len: null, max_len: 12, min_score: 80, max_price: null, kinds: [], contains: [], starts: "", ends: "", min_tlds: null, hyphens: false, digits: false, avoid: true } };
+const NEW = { name: "", notify: true, rules: { tlds: ["com"], words: [2], min_len: null, max_len: 12, min_score: 80, max_price: null, kinds: [], contains: [], starts: "", ends: "", min_tlds: null, hyphens: false, digits: false, avoid: true, strength: 0 } };
 const WORDS: [number, string][] = [[1, "One word"], [2, "Two words"], [3, "Three or more"], [0, "Not words"]];
-const say = (r: any) => [r.tlds.length ? r.tlds.map((t: string) => "." + t).join(" ") : "", r.words.length ? WORDS.filter(([k]) => r.words.includes(k)).map(([, l]) => l.toLowerCase()).join(" or ") : "", r.min_len ? `from ${r.min_len} letters` : "", r.max_len ? `up to ${r.max_len} letters` : "", r.min_score ? `${r.min_score}+` : "", r.contains.length ? `with ${r.contains.slice(0, 3).join(", ")}` : "", r.max_price ? `up to $${r.max_price}` : ""].filter(Boolean).join(", ") || "Every name";
+const say = (r: any) => [r.tlds.length ? r.tlds.map((t: string) => "." + t).join(" ") : "", r.words.length ? WORDS.filter(([k]) => r.words.includes(k)).map(([, l]) => l.toLowerCase()).join(" or ") : "", r.min_len ? `from ${r.min_len} letters` : "", r.max_len ? `up to ${r.max_len} letters` : "", r.min_score ? `${r.min_score}+` : "", r.contains.length ? `with ${r.contains.slice(0, 3).join(", ")}` : "", r.max_price ? `up to $${r.max_price}` : "", ["", "", "a fair or strong estimate", "a strong estimate"][r.strength]].filter(Boolean).join(", ") || "Every name";
 export default function Filters() {
   const { data } = useData("/api/filters", 60_000), [f, set] = useFilters("filters", { id: 0, q: "" }), [draft, setDraft] = useState<any>(null), rows: any[] = data?.rows ?? [], on = draft ? null : rows.find((r) => r.id === f.id) ?? rows[0], acct = useAccount()("");
   const flip = async (r: any) => { await api(`/api/filters/${r.id}`, { method: "PUT", body: { ...r, notify: !r.notify } }); await refresh("/api/filters"); toast.success(r.notify ? `No more messages for ${r.name}` : `You get a message when a new name fits ${r.name}`); };
@@ -52,7 +52,7 @@ function Editor({ f, kinds, acct, q, setQ, done, cancel }: { f: any; kinds: Reco
   return (
     <>
       <Panel className="space-y-5 p-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6"><Field label="Name of the filter"><Input placeholder="Two-word .com" value={d.name} onChange={(e) => set({ name: e.target.value })} /></Field>{text("tlds", "Extensions", undefined, true)}{num("min_score", "Score from")}{num("min_len", "Letters from", 63)}{num("max_len", "Letters up to", 63)}{num("max_price", "Costs up to ($)", 1e6)}{text("contains", "Has one of these", undefined, true)}{text("starts", "Starts with")}{text("ends", "Ends with")}{num("min_tlds", "Taken in other extensions, from", 50)}</div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6"><Field label="Name of the filter"><Input placeholder="Two-word .com" value={d.name} onChange={(e) => set({ name: e.target.value })} /></Field>{text("tlds", "Extensions", undefined, true)}{num("min_score", "Score from")}{num("min_len", "Letters from", 63)}{num("max_len", "Letters up to", 63)}{num("max_price", "Costs up to ($)", 1e6)}<Field label="Estimate"><Select value={r.strength ? String(r.strength) : ""} onChange={(v) => rule({ strength: +v })} options={STRENGTHS} /></Field>{text("contains", "Has one of these", undefined, true)}{text("starts", "Starts with")}{text("ends", "Ends with")}{num("min_tlds", "Taken in other extensions, from", 50)}</div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3"><span className="text-ink-3">Words</span>{WORDS.map(([k, l]) => <Tick key={k} checked={r.words.includes(k)} onChange={() => pick("words", k)}>{l}</Tick>)}<span className="text-ink-3 sm:ml-4">Lists</span>{Object.entries(kinds).map(([k, l]) => <Tick key={k} checked={r.kinds.includes(k)} onChange={() => pick("kinds", k)}>{l}</Tick>)}</div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3"><Tick checked={r.hyphens} onChange={(hyphens) => rule({ hyphens })}>Hyphens allowed</Tick><Tick checked={r.digits} onChange={(digits) => rule({ digits })}>Digits allowed</Tick><Tick checked={r.avoid} onChange={(avoid) => rule({ avoid })}>Leave out names on my never-buy list</Tick><Tick checked={d.notify} onChange={(notify) => set({ notify })}>Tell me about new names</Tick>
           <span className="ml-auto flex gap-2">{f.id && <Button variant="ghost" onClick={async () => { if (await confirm({ title: `Delete ${f.name}?`, action: "Delete", danger: true })) { await api(`/api/filters/${f.id}`, { method: "DELETE" }); await done(); } }}><Trash2 className="size-4" />Delete</Button>}{cancel && <Button onClick={cancel}>Cancel</Button>}<Button variant="primary" disabled={!d.name.trim() || (!!f.id && !dirty)} onClick={save}>{f.id ? "Save changes" : "Save filter"}</Button></span></div>

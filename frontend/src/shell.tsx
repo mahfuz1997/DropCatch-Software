@@ -1,4 +1,4 @@
-import { PriceSheet } from "@/ui/price";
+import { ANY_ESTIMATE, PriceSheet } from "@/ui/price";
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
@@ -170,7 +170,7 @@ function Palette() {
   const row = "flex h-11 cursor-pointer items-center gap-3 rounded-[0.875rem] px-3.5 data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-ink-3 data-[selected=true]:[&_svg]:text-accent-text";
   const group = "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-ink-3";
   const mine = found.filter((r) => r.in.some((w: string) => w !== "Scored")), scored = found.filter((r) => !mine.includes(r)).slice(0, 6);
-  const hits = (heading: string, list: any[]) => list.length > 0 && <Command.Group heading={heading} forceMount className={group}>{list.map((r) => <Command.Item forceMount key={r.domain} value={`found ${r.domain}`} className={row} onSelect={pick(() => { const to = r.in.map((w: string) => PLACE[w]).find(Boolean); if (!to) return openScore(r.domain); usePrefs.getState().set({ filters: { ...usePrefs.getState().filters, [to.slice(1)]: { ...usePrefs.getState().filters[to.slice(1)], q: r.domain, ...(to === "/portfolio" && { st: "" }), ...(to === "/offers" && { st: "" }) } } }); go(to); })}><Gauge /><span className="min-w-0 flex-1 truncate">{r.domain}</span><span className="text-xs text-ink-3">{r.in.join(", ")}</span><b className="num w-7 text-right font-semibold">{r.score ?? ""}</b></Command.Item>)}</Command.Group>;
+  const hits = (heading: string, list: any[]) => list.length > 0 && <Command.Group heading={heading} forceMount className={group}>{list.map((r) => <Command.Item forceMount key={r.domain} value={`found ${r.domain}`} className={row} onSelect={pick(() => { const to = r.in.map((w: string) => PLACE[w]).find(Boolean); if (!to) return openScore(r.domain); usePrefs.getState().set({ filters: { ...usePrefs.getState().filters, [to.slice(1)]: { ...usePrefs.getState().filters[to.slice(1)], q: r.domain, st: "", tab: "stars", ...ANY_ESTIMATE } } }); go(to); })}><Gauge /><span className="min-w-0 flex-1 truncate">{r.domain}</span><span className="text-xs text-ink-3">{r.in.join(", ")}</span><b className="num w-7 text-right font-semibold">{r.score ?? ""}</b></Command.Item>)}</Command.Group>;
   return (
     <Dialog.Root open={open} onOpenChange={(o) => (o ? set({ palette: true }) : close())}>
       <Dialog.Portal>

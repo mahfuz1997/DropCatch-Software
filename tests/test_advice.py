@@ -6,6 +6,7 @@ from conftest import NullNotifier
 from dropcatch.advice import Advisor, nice
 from dropcatch.clock import utcnow
 from dropcatch.money import Portfolio
+from dropcatch.offers import Offers
 from dropcatch.scoring.service import ScoreService
 from test_web import H, client, login  # noqa: F401 - fixture
 
@@ -65,6 +66,16 @@ def test_short_prices_for_lists(adv):
     full = adv.price("solarhome.com")
     assert got == {"solarhome.com": [full["price"], full["low"], full["high"], full["chance"], full["strength"], *got["solarhome.com"][5:]], "xqzvk.com": None}
     assert len(got["solarhome.com"]) == 7 and got["solarhome.com"][6] == 12  # likely income and cost
+
+
+def test_how_strong_an_estimate_is_for_filters(adv, db):
+    names = ["solarhome.com", "zebralamp.com", "xqzvk.com"]
+    assert adv.strengths(names) == {"solarhome.com": 3, "zebralamp.com": 1, "xqzvk.com": 0}
+    assert {d: p[4] if p else 0 for d, p in adv.short(names).items()} == adv.strengths(names)  # what the lists show
+    adv.offers = Offers(db)
+    for d in names[1:]:
+        adv.offers.add({"domain": d, "who": "Ann", "amount": 900})
+    assert adv.strengths(names) == {"solarhome.com": 3, "zebralamp.com": 1, "xqzvk.com": 3}  # the last price is the offer itself
 
 
 def test_prices_for_any_name(client):  # noqa: F811

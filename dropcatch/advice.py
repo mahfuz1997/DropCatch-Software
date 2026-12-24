@@ -66,6 +66,12 @@ class Advisor:
             out[d] = [p["price"], p["low"], p["high"], p["chance"], p["strength"], w and w["income"], w and w["cost"]] if p else None
         return out
 
+    def strengths(self, domains: list[str]) -> dict[str, int]:
+        """For filters: 3 for a strong estimate, 2 fair, 1 weak, 0 with too little to go on. The same as the lists show."""
+        offers = self.offers.by_name() if self.offers else {}
+        got = ((d, self.with_offer(self._raw(d), (offers.get(d) or {}).get("offer"))) for d in domains)
+        return {d: p["strength"] if p else 0 for d, p in got}
+
     def worths(self, domains: list[str]) -> dict[str, dict]:
         """What a name is likely to bring in on average, before what you pay for it.
 
@@ -110,11 +116,12 @@ class Advisor:
         sales = self.scores.sales()
         if self._of is not sales:
             self._cache, self._of, self._usual = {}, sales, self._places(sales)
-        if domain not in self._cache:
-            if len(self._cache) > 50_000:
-                self._cache.clear()
-            self._cache[domain] = self._price(domain, sales)
-        return self._cache[domain]
+        cache = self._cache
+        if len(cache) > 50_000:
+            cache = self._cache = {}  # a new one: other threads may be reading the old
+        if domain not in cache:
+            cache[domain] = self._price(domain, sales)
+        return cache[domain]
 
     @staticmethod
     def _places(sales) -> dict[str, float]:

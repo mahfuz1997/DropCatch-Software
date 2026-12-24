@@ -8,9 +8,9 @@ import { useFilters, usePrefs, useUi } from "@/lib/store";
 import { fileB64, gradeOf, int, saveCsv, tldOf, uniq } from "@/lib/util";
 import { Button, confirm, Empty, Field, FileButton, Input, SearchBox, Section, Select, Stats, SwitchRow, Tabs, Textarea, Tick, useEnter, type Opt } from "@/ui/controls";
 import { DomainName, Ends, ScoreBadge, TldCount, Why, rank } from "@/ui/domain";
-import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, RunLine, useAccount, useDraft } from "@/ui/list";
+import { AccountSelect, CsvButton, Found, useNames, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useDraft } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
-import { priceCol, usePriced } from "@/ui/price";
+import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 import { EndedTick, useLive } from "@/ui/dates";
 import { MinimumGuide } from "@/ui/minimum";
 import { RACE } from "./race";
@@ -18,8 +18,8 @@ import { RACE } from "./race";
 const wordsOf = (r: any): string[] => (Array.isArray(r.words) ? r.words : String(r.words || "").split(" ").filter(Boolean));
 export default function ScorePage() {
   const { data: cfg } = useData("/api/score/settings"), { scored, set: ui } = useUi(), [, go] = useLocation(), sel = useSelection();
-  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "", minest: 0, ended: false }), [text, setText] = useState(""), found = useNames(text);
-  const [rows, over] = useLive<any>(scored.rows, f.ended), priced = usePriced(f.minest, rows), grades = useMemo(() => scored.grades ?? rows.reduce<Record<string, number>>((o, r) => { const g = r.grade || gradeOf(r.score); o[g] = (o[g] || 0) + 1; return o; }, {}), [scored]); // eslint-disable-line
+  const [f, set] = useFilters("score", { view: "score", min: 50, type: "", tld: "", q: "", ...ANY_ESTIMATE, ended: false }), [text, setText] = useState(""), found = useNames(text);
+  const [rows, over] = useLive<any>(scored.rows, f.ended), [priced, waiting] = usePriced(f, rows), grades = useMemo(() => scored.grades ?? rows.reduce<Record<string, number>>((o, r) => { const g = r.grade || gradeOf(r.score); o[g] = (o[g] || 0) + 1; return o; }, {}), [scored]); // eslint-disable-line
   const show = (r: any) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null } }); sel.clear(); };
   const shown = useMemo(() => rows.filter((r) => priced(r) && r.score >= f.min && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [rows, f, priced]); // eslint-disable-line
   const auction = rows.some((r) => r.bids !== undefined), tlds = rows.some((r) => r.tlds !== undefined && r.tlds !== null), names = () => [...sel.sel];
@@ -63,13 +63,13 @@ export default function ScorePage() {
             ui({ scored: { ...scored, rows: scored.rows.map((r) => (by[r.domain] ? { ...r, ...by[r.domain] } : r)).sort((a, b) => b.score - a.score) } }); toast.success(`Deep-checked ${out.length} ${out.length === 1 ? "name" : "names"}`);
           }}>Deep check</Button></>}
           toolbar={<>
-            <SearchBox value={f.q} onChange={(q) => set({ q })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><NumFilter label="Est. price from $" value={f.minest} onChange={(minest) => set({ minest })} max={1e6} placeholder="any" />
+            <SearchBox value={f.q} onChange={(q) => set({ q })} /><NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} /><PriceFilters f={f} set={set} />
             <Select size="sm" prefix="Type" value={f.type} onChange={(type) => set({ type })} options={[["", "All"], ...uniq(rows.map((r) => r.type)).map((t) => [t, t] as Opt)]} />
             <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as Opt)]} />
             <EndedTick n={over} on={f.ended} set={(ended) => set({ ended })} />
             <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown{scored.total > scored.rows.length ? `, best ${int(scored.rows.length)} listed` : ""}</span>
               <CsvButton onClick={() => saveCsv("scored-domains.csv", ["domain", "score", "grade", "type", "words", "verdict", "auction", "price", "bids", "ends", "value", "link"], sorted.map((r) => [r.domain, r.score, r.grade || gradeOf(r.score), r.type, wordsOf(r).join(" "), r.verdict, r.auction, r.price, r.bids, r.ends, r.value, r.link]))} /></div></>}>
-          <DataTable id="score" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Gauge} title={rows.length ? "No names at this score" : "No names scored yet"} action={rows.length > 0 && <Button onClick={() => set({ min: 0, minest: 0, type: "", tld: "", q: "" })}>Clear filters</Button>}>{rows.length ? "" : "Score a list, or show today's GoDaddy auctions."}</Empty>} />
+          <DataTable loading={waiting} id="score" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Gauge} title={rows.length ? "No names at this score" : "No names scored yet"} action={rows.length > 0 && <Button onClick={() => set({ min: 0, ...ANY_ESTIMATE, type: "", tld: "", q: "" })}>Clear filters</Button>}>{rows.length ? "" : "Score a list, or show today's GoDaddy auctions."}</Empty>} />
         </ListPanel></>}
     </>
   );

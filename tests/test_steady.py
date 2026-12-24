@@ -182,6 +182,23 @@ def test_filter_rules():
     assert not (ok(tlds=["ai"]) or ok(words=[1]) or ok(max_len=6) or ok(min_score=86) or ok(ends="cat") or ok(max_price=10) or ok(min_tlds=5))
 
 
+async def test_a_filter_can_ask_for_a_strong_estimate(db):
+    assert [clean_rules({"strength": v})["strength"] for v in (3, "3", 2, "2", 1, "", None, "x", 9)] == [3, 3, 2, 2, 0, 0, 0, 0, 0]
+    known, asked = {"bluefox.com": 3, "redfox.com": 2, "oldfox.com": 1, "greenfox.com": 3}, []
+    n = NullNotifier()
+    f = Finder(db, n, strengths=lambda names: asked.append(names) or known)  # nothing is known about oddfox.com
+    lists = lambda *names: db.set_setting("droplists_state", {"rows": [{"domain": d, "score": 90, "words": ["a", "b"], "kind": "expiring"} for d in names]})  # noqa: E731
+    lists("bluefox.com", "redfox.com", "oldfox.com", "oddfox.com")
+    found = lambda v: {r["domain"] for r in f.matches(clean_rules({"strength": v}))}  # noqa: E731
+    assert found(3) == {"bluefox.com"} and found(2) == {"bluefox.com", "redfox.com"} and len(asked) == 2
+    assert len(found(0)) == 4 and len(asked) == 2  # no estimates are worked out for a filter without this rule
+    f.save({"name": "Sure ones", "rules": {"min_score": 80, "strength": 3}})
+    await f.check()
+    lists("bluefox.com", "redfox.com", "oldfox.com", "oddfox.com", "greenfox.com", "newfox.com")
+    await f.check()
+    assert n.sent == [("filter", "1 new name for Sure ones")]
+
+
 async def test_a_new_name_that_fits_is_told_once_and_hidden_ones_never(db):
     n, rej = NullNotifier(), Rejected(db)
     f = Finder(db, n, rej)

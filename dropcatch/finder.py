@@ -20,7 +20,7 @@ LISTS = {"droplists_state": ("Daily drops", None), "closeouts_state": ("Expired 
          "brands_state": ("Brand names", ("find",)), "geo_state": ("City + service", ("find",))}
 KINDS = {"expiring": "Dropping soon", "dropped": "Free now", "closeout": "Closeouts", "auction": "Auctions"}
 DEFAULTS = {"tlds": [], "words": [], "min_len": None, "max_len": None, "min_score": 80, "max_price": None, "kinds": [], "contains": [],
-            "starts": "", "ends": "", "min_tlds": None, "hyphens": False, "digits": False, "avoid": True}
+            "starts": "", "ends": "", "min_tlds": None, "hyphens": False, "digits": False, "avoid": True, "strength": 0}
 SHOW = 2000
 KEEP_POOL = 300  # seconds the merged list stays in memory after the last use
 MOST = 50
@@ -51,6 +51,7 @@ def clean_rules(v: dict) -> dict:
         raise ValueError("the shortest length is longer than the longest")
     for k in ("hyphens", "digits", "avoid"):
         out[k] = bool(v.get(k, DEFAULTS[k]))
+    out["strength"] = {"2": 2, "3": 3}.get(str(v.get("strength")), 0)  # of the estimated price: 2 fair or strong, 3 strong only
     return out
 
 
@@ -83,8 +84,8 @@ def fits(rules: dict, r: dict) -> bool:
 
 
 class Finder:
-    def __init__(self, db: DB, notifier, rejected=None, busy=lambda: False):
-        self.db, self.notifier, self.rejected, self.busy = db, notifier, rejected, busy
+    def __init__(self, db: DB, notifier, rejected=None, busy=lambda: False, strengths=lambda domains: {}):
+        self.db, self.notifier, self.rejected, self.busy, self.strengths = db, notifier, rejected, busy, strengths
         self._pool: tuple[tuple, list[dict]] | None = None
         self._used = 0.0
         self._seen: tuple | None = None
@@ -130,6 +131,9 @@ class Finder:
             except ValueError:
                 pass
             out.append(r)
+        if rules["strength"] and out:
+            known = self.strengths([r["domain"] for r in out])
+            out = [r for r in out if known.get(r["domain"], 0) >= rules["strength"]]
         if rules["avoid"] and out:
             held = Avoid(self.db).flags([r["domain"] for r in out[:SHOW * 2]])
             out = [r for r in out if r["domain"] not in held]

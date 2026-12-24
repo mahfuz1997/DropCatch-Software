@@ -7,8 +7,8 @@ import { useFilters } from "@/lib/store";
 import { ago, int, dropDay, day, statusOf } from "@/lib/util";
 import { Tabs, Button, Empty, Field, Panel, SearchBox, Section, Sheet, Textarea } from "@/ui/controls";
 import { DomainName, rank, ScoreBadge, Tag } from "@/ui/domain";
-import { Found, useAccount, useNames } from "@/ui/list";
-import { priceCol, worthCol } from "@/ui/price";
+import { Found, PriceFilters, useAccount, useNames } from "@/ui/list";
+import { ANY_ESTIMATE, priceCol, usePriced, worthCol } from "@/ui/price";
 import { showNames } from "@/ui/hide";
 import { loadStars, star } from "@/ui/star";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
@@ -16,8 +16,8 @@ import { watchDrops } from "./drops";
 
 const where = (r: any) => r.owned ? ["owned", statusOf(r.owned)[0]] : r.ordered ? ["ordered", "Backordered"] : r.watch ? ["watch", r.mode === "auto" ? "On auto-register" : "Watching"] : r.listed ? ["list", statusOf(r.listed)[0]] : ["", "–"];
 export default function Shortlist() {
-  const { data } = useData("/api/shortlist", 60_000), [f, set] = useFilters("shortlist", { q: "", tab: "stars" }), sel = useSelection(), acct = useAccount()("auto"), [note, setNote] = useState<any>(null), [adding, setAdding] = useState(false);
-  const rows: any[] = data?.rows ?? [], q = f.q.toLowerCase(), shown = useMemo(() => rows.filter((r) => !q || `${r.domain} ${r.note}`.toLowerCase().includes(q)), [data, q]), t = data?.taste; // eslint-disable-line
+  const { data } = useData("/api/shortlist", 60_000), [f, set] = useFilters("shortlist", { q: "", tab: "stars", ...ANY_ESTIMATE }), sel = useSelection(), acct = useAccount()("auto"), [note, setNote] = useState<any>(null), [adding, setAdding] = useState(false);
+  const rows: any[] = data?.rows ?? [], [priced, waiting] = usePriced(f, rows), q = f.q.toLowerCase(), shown = useMemo(() => rows.filter((r) => priced(r) && (!q || `${r.domain} ${r.note}`.toLowerCase().includes(q))), [data, q, priced]), t = data?.taste; // eslint-disable-line
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(220px,1.4fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} /> },
     { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
@@ -39,8 +39,8 @@ export default function Shortlist() {
       <PageHead title="Shortlist" sub="The names you starred on any list. Tick two to five of them to compare."><Button onClick={() => setAdding(true)}><Plus className="size-4" />Add names</Button></PageHead>
       {t?.likes.length > 0 && <Section title="What you go for" sub="Names like the ones you starred or bought get a small mark beside their score. It only adds, and automatic buying doesn't count it."><div className="flex flex-wrap gap-2">{t.likes.map((l: any) => <Tag key={l.what}>{l.what} <span className="num ml-1.5 text-ok">+{l.points}</span></Tag>)}</div></Section>}
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4">{tabs}<SearchBox value={f.q} onChange={(q) => set({ q })} placeholder="Filter names and notes" />{t && t.on && t.names < t.need && <span className="text-ink-3">Star {t.need - t.names} more and DropCatch starts to mark names like them.</span>}</div>
-        <DataTable loading={!data} id="shortlist" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Star} title={rows.length ? "No names match" : "Nothing starred yet"}>{rows.length ? "" : "Point at a name on any list and press the star beside it."}</Empty>} />
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4">{tabs}<SearchBox value={f.q} onChange={(q) => set({ q })} placeholder="Filter names and notes" /><PriceFilters f={f} set={set} />{t && t.on && t.names < t.need && <span className="text-ink-3">Star {t.need - t.names} more and DropCatch starts to mark names like them.</span>}</div>
+        <DataTable loading={!data || waiting} id="shortlist" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={Star} title={rows.length ? "No names match" : "Nothing starred yet"} action={rows.length > 0 && <Button onClick={() => set({ q: "", ...ANY_ESTIMATE })}>Clear filters</Button>}>{rows.length ? "" : "Point at a name on any list and press the star beside it."}</Empty>} />
       </Panel>
       <SelectionBar selection={sel}><Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); await refresh("/api/shortlist"); }}>Watch</Button><Button size="sm" onClick={async () => { await star([...sel.sel], false); sel.clear(); }}>Remove</Button></SelectionBar>
       <Sheet open={!!note} onClose={() => setNote(null)} title={note?.domain}>{note && <Note key={note.domain} r={note} close={() => setNote(null)} />}</Sheet>

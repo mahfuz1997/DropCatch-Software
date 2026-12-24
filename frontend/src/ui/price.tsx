@@ -24,7 +24,11 @@ export function wantPrices(names: string[]) {
     const all = [...waiting]; waiting.clear(); timer = 0;
     for (let i = 0; i < all.length; i += 1000) {
       const part = all.slice(i, i + 1000);
-      try { const got = await api<Record<string, Short>>("/api/estimates", { method: "POST", body: { domains: part } }); usePrices.setState((s) => ({ by: { ...s.by, ...got } })); }
+      try {
+        const got = await api<Record<string, Short>>("/api/estimates", { method: "POST", body: { domains: part } });
+        for (const n of part) got[n] ??= null; // not a name it can price
+        usePrices.setState((s) => ({ by: { ...s.by, ...got } }));
+      }
       catch { part.forEach((n) => asked.delete(n)); } // asked again at the next refresh
     }
   }, 30);
@@ -33,11 +37,15 @@ const useOpen = create<{ domain: string; open: boolean }>(() => ({ domain: "", o
 /** Opens the side screen with the suggested price of a name and the sales behind it. */
 export const openPrice = (domain: string) => useOpen.setState({ domain, open: true });
 
-/** The "Est. price from" filter: asks for every price in the list, and holds a name back until its price is known. */
-export function usePriced(min: number, rows: any[]) {
-  const by = usePrices((s) => (min ? s.by : null)), at = usePrices((s) => s.at);
-  useEffect(() => { if (min) wantPrices(rows.map((r) => r.domain)); }, [!!min, rows, at]); // eslint-disable-line
-  return useMemo(() => (r: any) => !min || (by?.[r.domain]?.[0] ?? 0) >= min, [min, by]);
+/** What the two filters on the estimated price are set to: at least this much, and at least this strong ("" for any). */
+export type Estimate = { minest: number; sure: string };
+export const ANY_ESTIMATE: Estimate = { minest: 0, sure: "" };
+/** Those filters: asks for every price in the list, and holds a name back until its price is known. Says whether some are still to come. */
+export function usePriced({ minest, sure }: Estimate, rows: any[]): [fits: (r: any) => boolean, waiting: boolean] {
+  const on = !!minest || !!sure, by = usePrices((s) => (on ? s.by : null)), at = usePrices((s) => s.at);
+  useEffect(() => { if (on) wantPrices(rows.map((r) => r.domain)); }, [on, rows, at]); // eslint-disable-line
+  const fits = useMemo(() => (r: any) => { if (!on) return true; const p = by?.[r.domain]; return !!p && p[0] >= minest && p[4] >= +sure; }, [minest, sure, by]); // eslint-disable-line
+  return [fits, on && rows.some((r) => by?.[r.domain] === undefined)];
 }
 const STRENGTH = ["", "Weak", "Fair", "Strong"];
 /** Three bars: how many sales an estimate rests on. */

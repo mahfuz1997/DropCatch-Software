@@ -136,7 +136,7 @@ class Services:
         self.watcher.on_out = self.drops.fell_out
         self.practice, self.confirm = Practice(db, self.rdap), Confirm(db, self.pool, self.rdap, self.notifier)
         self.rejected = Rejected(db)
-        self.finder = Finder(db, self.notifier, self.rejected, racing)
+        self.finder = Finder(db, self.notifier, self.rejected, racing, self.advisor.strengths)
         for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist):
             s.hold = Hold(self.calm)
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name

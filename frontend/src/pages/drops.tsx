@@ -9,9 +9,9 @@ import { useFilters } from "@/lib/store";
 import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
 import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP, rank } from "@/ui/domain";
-import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, RunLine, useAccount, useLabels } from "@/ui/list";
+import { AccountSelect, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useLabels } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
-import { priceCol, usePriced, worthCol } from "@/ui/price";
+import { ANY_ESTIMATE, priceCol, usePriced, worthCol } from "@/ui/price";
 import { DateFilter, useDates } from "@/ui/dates";
 import { Quote } from "@/ui/quote";
 import { MinimumGuide } from "@/ui/minimum";
@@ -32,7 +32,7 @@ export async function watchDrops(names: string[], registrar: string) {
 
 export default function Drops() {
   const { data } = useData(PATH, (d) => (d?.state.running ? 3000 : 60_000));
-  const [f, set] = useFilters("drops", { view: "free", day: "", min: 0, tld: "", mintld: 0, minest: 0, q: "", reg: "" });
+  const [f, set] = useFilters("drops", { view: "free", day: "", min: 0, tld: "", mintld: 0, ...ANY_ESTIMATE, q: "", reg: "" });
   const [cfgOpen, setCfg] = useState(false), sel = useSelection(), label = useLabels();
   const c = data?.config, st = data?.state ?? {}, rows: any[] = st.rows ?? [];
   const free = rows.filter((r) => r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status)), soon = rows.filter((r) => r.kind === "expiring" && !r.hidden), left = free.filter((r) => r.left), hidden = rows.filter((r) => r.hidden);
@@ -40,7 +40,7 @@ export default function Drops() {
   const base = ({ free, left, expiring: soon, hidden } as Record<string, any[]>)[f.view] ?? rows, now = f.view === "free" || f.view === "left", dropOf = (r: any) => day(r.drop_day || r.drop);
   const today = new Date().toISOString().slice(0, 10), dates = useDates(now ? "" : f.day, base, dropOf), days = now ? [] : dates.days.filter(([d]) => d >= today); // free names have dropped already
   const dayOpts: [string, string, number][] = [["", "All days", base.length], ...days.map(([d, n]) => [d, dropDay(d), n] as [string, string, number])];
-  const priced = usePriced(f.minest, base);
+  const [priced, waiting] = usePriced(f, base);
   const shown = useMemo(() => base.filter((r) => dates.test(r) && priced(r) && r.score >= f.min && (!f.mintld || (r.tlds ?? -1) >= f.mintld) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q))), [data, f, dates, priced]); // eslint-disable-line
   const reg = useAccount()(f.reg || c?.registrar);
   const recheck = async (domains: string[]) => {
@@ -85,7 +85,7 @@ export default function Drops() {
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
           {!now && <DateFilter label="Drops" dates={dates} onChange={(day) => { set({ day }); sel.clear(); }} />}
           <NumFilter label="Score from" value={f.min} onChange={(min) => set({ min })} />
-          <NumFilter label="Est. price from $" value={f.minest} onChange={(minest) => set({ minest })} max={1e6} placeholder="any" />
+          <PriceFilters f={f} set={set} />
           <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} />
           <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...uniq(rows.map((r) => tldOf(r.domain))).map((t) => [t, "." + t] as [string, string])]} />
           <AccountSelect size="sm" prefix="Buy with" value={reg} onChange={(reg) => set({ reg })} />
@@ -93,8 +93,8 @@ export default function Drops() {
             <Button size="sm" variant="ghost" className="h-8" disabled={!shown.length} onClick={() => recheck(sorted.map((r) => r.domain))}>Recheck shown</Button>
             <CsvButton onClick={() => saveCsv("daily-drops.csv", ["domain", "score", "grade", "bonus", "tlds_taken", "tlds_answered", "tlds_list", "type", "registry", "drops", "place_in_run", "list", "verdict"], sorted.map((r) => [r.domain, r.score, r.grade, tldBonus(r) ?? "", r.tlds, r.all_checked ?? r.tld_checked ?? "", (r.all_list || r.tld_list || []).join(" "), r.type, r.status, r.drop_day || r.drop, r.drop_order, r.source, r.verdict]))} /></div></>}>
         {days.length > 1 && <div className="flex flex-wrap items-center gap-2.5 px-6 pt-4 pb-2"><span className="text-ink-3">Drops on</span><Tabs value={dates.value ? dates.one || "-" : ""} onChange={(day) => { set({ day }); sel.clear(); }} options={dayOpts} /></div>}
-        <DataTable loading={!data} id="drops" className="flex-1" cols={view} rows={shown} rowKey={(r) => r.domain} selection={sel}
-          empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, minest: 0, tld: "" })}>Clear filters</Button>) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
+        <DataTable loading={!data || waiting} id="drops" className="flex-1" cols={view} rows={shown} rowKey={(r) => r.domain} selection={sel}
+          empty={<Empty icon={CalendarDays} title={rows.length ? "No names match" : "No names yet"} action={rows.length ? (f.view === "free" && !free.length && soon.length ? <Button onClick={() => set({ view: "expiring" })}>See {soon.length} expiring names</Button> : <Button onClick={() => set({ q: "", day: "", min: 0, mintld: 0, ...ANY_ESTIMATE, tld: "" })}>Clear filters</Button>) : <Button variant="primary" onClick={run}>Run now</Button>}>{rows.length ? "Loosen the filters, or look at another tab." : "DropCatch downloads the day's lists, scores every name and keeps the best."}</Empty>} />
       </ListPanel>
       <DropConfig open={cfgOpen} onClose={() => setCfg(false)} cfg={c && { ...c, amin: data.auto_min }} />
     </>
