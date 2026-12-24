@@ -7,6 +7,7 @@ import re
 from .. import industry_lists as IL
 from .. import lexdata as X
 from .. import lexicon as L
+from .. import local
 from .. import text as T
 
 S_ = lambda s: frozenset(s.split())
@@ -521,6 +522,7 @@ def f_geo(k, w, s):
             and x not in BM
             and (Z(x) < 5.2)
             and (not any((y in L.GEO_SERVICES for y in w)))
+            and local.find(w) is None
         ):
             return -1
     return 0

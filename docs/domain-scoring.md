@@ -63,11 +63,30 @@ sources ties a parameter to the price an end user paid. Parameters marked *a rea
 When several of them reward the same idea (an image word, a coined ending, one real word), only the strongest gain
 and the strongest loss count; a second trade counts at half value. A swear word or a grim word gets no gains here.
 
+### The review of December 2026
+
+All parameters were checked against what really happened to 94,493 names. Rules that pointed the wrong way were changed
+(a misspelling penalty that hit brands such as klassroom and uboost, for one), names are read better (short trade words,
+towns), and 27 parameters start with another weight than 1. The weights were learned on one half of the names and tried
+on the other half; the figures are for the names they were not learned from. How often the better name gets the higher
+score, .com only, 50% is chance:
+
+| Test | Before | After |
+|---|---|---|
+| Closed GoDaddy auctions: names with bids against names without | 58.6% | 59.6% |
+| Deleted names: caught within a day against still free | 66.3% | 66.9% |
+| Reported sales to end users 2012-2026 against names nobody kept | 86.5% | 88.9% |
+| Company names (startups, funded companies) against names nobody kept | 81.8% | 84.8% |
+
+The scale itself stays where it was: the weights were chosen so that as many expiring names reach 50, 62 and 70 as before
+(of 60,000 dropped names, 223 reached 62 before and 223 do now), and as many sold names reach 95. A minimum you set keeps
+its meaning; only which names reach it is different.
+
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
 **A** 75+, **B** 62+, **C** 50+, **D** 35+, **F** below.
 
-Every parameter has a **weight** (default 1; 0 turns it off, up to 5) under *Scoring rules* in the app. Weights are
+Every parameter has a **weight** (1 for most to begin with; 0 turns it off, up to 5) under *Scoring rules* in the app. Weights are
 stored in your own database and apply everywhere. `tests/test_scoring_calibration.py` holds names investors broadly
 agree on; run it after changing weights in the code.
 
@@ -185,7 +204,7 @@ licensed to use.
 |---|---|---|---|---|---|
 | 7 | **Length of the name** (`len_chars`) | Shorter names are rarer, easier to remember and sell more often. | 15 (1-3 chars) down to 0 (19+) | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S9](#sources) |
 | 8 | **Number of words** (`len_words`) | One or two words is the sweet spot. Three-word .coms draw bids a third as often as two-word ones; four or more rarely sell. Taken straight off the score. | 0, -10 (three), -15 (four), -20 (five or more) | from the name | [S4](#sources) [S10](#sources) [S19](#sources) |
-| 9 | **Syllables** (`len_syllables`) | Fewer syllables are easier to say and remember. | +2 to -2 | from the name | [S8](#sources) |
+| 9 | **Syllables** (`len_syllables`) | Fewer syllables are easier to say and remember. | +2 to -2, times 0.75 | from the name | [S8](#sources) |
 | 10 | **Total typed length** (`len_total`) | Name plus extension; very long addresses are rarely typed. | 0 or -2 | from the name | [S8](#sources) |
 | 11 | **Three or more identical characters in a row** (`len_repeats`) | Hard to read in word names (e.g. 'baaad'); fine in numeric and letter patterns. | 0 or -2 | from the name | [S12](#sources) |
 
@@ -217,30 +236,30 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 26 | **Single dictionary word** (`word_single`) | One real, common word is the classic premium name. | +12 to +18 | from the name | [S1](#sources) [S2](#sources) [S10](#sources) |
-| 27 | **Every part is a real word** (`word_all_recognised`) | Two or three real words. Full points when they form a real phrase, fewer when one word at least gives the name a buyer (an industry keyword, a city, a brand prefix/suffix); random pairs like clothswait get almost nothing. | 0 to +8 | from the name | [S10](#sources) |
-| 28 | **Real phrase people use** (`word_phrase`) | The words form a phrase people actually search and write (car insurance, coffee shop), measured against counts from a web-scale corpus. Phrases rank as keywords and have obvious buyers. | +2 to +7 | from the name | [S1](#sources) [S10](#sources) |
-| 29 | **How common the words are** (`word_commonness`) | Everyday words have more buyers than obscure ones. | +5 to -2 | from the name | [S1](#sources) [S10](#sources) |
-| 30 | **Grammar word** (`word_function`) | their, were, quite: frequent words with no subject, alone, inside a name or leading it (areair, orgift). Nouns and verbs a business could be named after sell far better. | 0 to -12 | from the name | [S1](#sources) [S10](#sources) |
+| 26 | **Single dictionary word** (`word_single`) | One real, common word is the classic premium name. A grammar word (their, were) is one that nobody can own: +8. | +8 to +18, times 1.5 | from the name | [S1](#sources) [S2](#sources) [S10](#sources) |
+| 27 | **Every part is a real word** (`word_all_recognised`) | Two or three real words. Full points when they form a real phrase, fewer when one word at least gives the name a buyer (an industry keyword, a city, a brand prefix/suffix); random pairs like clothswait get almost nothing. | 0 to +8, times 1.5 | from the name | [S10](#sources) |
+| 28 | **Real phrase people use** (`word_phrase`) | The words form a phrase people actually search and write (car insurance, coffee shop), measured against counts from a web-scale corpus. Phrases rank as keywords and have obvious buyers. With a grammar word in it (are air, for cameras) the counts come from running text and say less: +2, unless they are very high (for sale). | +2 to +7, times 0.85 | from the name | [S1](#sources) [S10](#sources) [S49](#sources) |
+| 29 | **How common the words are** (`word_commonness`) | Everyday words have more buyers than obscure ones. | +5 to -2, times 0.7 | from the name | [S1](#sources) [S10](#sources) |
+| 30 | **Grammar word** (`word_function`) | their, were, quite: frequent words with no subject, alone, leading a name (areair, orgift) or ending it. Nouns and verbs a business could be named after sell far better. In the middle of a name they cost nothing: such names are sold and bid on as often as their score says. | 0 to -12 | from the name | [S1](#sources) [S10](#sources) [S49](#sources) |
 | 31 | **Inflected word form** (`word_inflected`) | Past tenses (passed, yanked) and adverbs (kindly) make weak names; the base form (pass, kind) sells better. | -3 to -8 | from the name | [S10](#sources) [S11](#sources) |
 | 32 | **No obvious buyer** (`word_no_buyer`) | Two or more words with no industry keyword, city or brand convention: who would buy it? (e.g. clothswait, tulipstrip). | 0 or -4 | from the name | [S5](#sources) [S10](#sources) |
 | 33 | **Words don't form a phrase** (`word_not_phrase`) | A keyword plus an unrelated word (solarwandering, windcompliant) isn't something anyone searches for. Exempt: city + service, brand prefixes/suffixes (getbloom, bloomhq), two brand words (bluestar), and pairs whose words both sell in those positions (when sales statistics are imported). | 0 or -4 | from the name | [S10](#sources) |
-| 34 | **Obscure word** (`word_rarest`) | One rare word drags a combination down. | 0 or -3 | from the name | [S10](#sources) |
-| 35 | **Commercial keyword** (`word_commercial`) | Words from industries with strong advertising value (finance, insurance, legal, health, real estate, AI...). In 6,972 names deleted on 22 Dec 2026, those with such a word were caught a quarter less often than their scores said, and GoDaddy bids agreed, so it counts for less than it used to. | +1 to +4 | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S10](#sources) |
-| 36 | **Two commercial keywords** (`word_two_commercial`) | Keyword + keyword in money industries (e.g. car + insurance). | 0 or +1 | from the name | [S10](#sources) |
+| 34 | **Obscure word** (`word_rarest`) | One rare word drags a combination down. | 0 or -3, times 0.4 | from the name | [S10](#sources) |
+| 35 | **Commercial keyword** (`word_commercial`) | Words from industries with strong advertising value (finance, insurance, legal, health, real estate, AI...). In 6,972 names deleted on 22 Dec 2026, those with such a word were caught a quarter less often than their scores said, and GoDaddy bids agreed, so it counts for less than it used to. | +1 to +4, times 0.4 | from the name | [S1](#sources) [S2](#sources) [S4](#sources) [S10](#sources) |
+| 36 | **Two commercial keywords** (`word_two_commercial`) | Keyword + keyword in money industries (e.g. car + insurance). | 0 or +1, times 0.7 | from the name | [S10](#sources) |
 | 37 | **Trending term** (`word_trending`) | Terms in rising sectors (AI, agents, robotics, energy, biotech...). | 0 or +3 | from the name | [S6](#sources) [S14](#sources) |
 | 38 | **Stutter** (`word_stutter`) | A word that repeats the end of the one before (downloadload, homelessless, leisuresure) reads as a typo. None of 80 such names in GoDaddy's 17 Dec expiring list drew a bid. | 0 or -10 | from the name | [S1](#sources) |
-| 39 | **Crowded trend** (`word_crowded`) | Names built on today's buzzwords (...ai, ...hub, ...labs, smart..., solar...) flood the drop lists. In GoDaddy's expiring auctions, 'ai' compounds drew about a sixth of the bids of names with the same score, and other buzzword or startup-suffix compounds under half; plain two-word names drew as expected. | 0, -6 or -14 | from the name | [S6](#sources) [S14](#sources) |
+| 39 | **Crowded trend** (`word_crowded`) | Names built on today's buzzwords (...ai, ...hub, ...labs, smart..., solar...) flood the drop lists. In GoDaddy's expiring auctions, 'ai' compounds drew about a sixth of the bids of names with the same score, and other buzzword or startup-suffix compounds under half; plain two-word names drew as expected. | 0, -6 or -14, times 0.4 | from the name | [S6](#sources) [S14](#sources) |
 | 40 | **Fading fad** (`word_fading`) | Terms whose moment has passed (NFT, metaverse...). | 0 or -4 | from the name | [S14](#sources) |
 | 41 | **City name** (`geo_city`) | A real city: bigger cities have more local businesses to buy the name. | +2 to +4 | from the name | [S15](#sources) |
-| 42 | **City + service** (`geo_service`) | City plus a local service (DallasRoofing) converts well for lead generation. | 0 or +5 | from the name | [S15](#sources) |
-| 43 | **Country or US state** (`geo_place`) | Country and state names attract tourism, media and government buyers. | 0 or +3 | from the name | [S15](#sources) |
-| 44 | **Plural form** (`word_plural`) | The singular usually sells for more than the plural. | 0 or -1 | from the name | [S11](#sources) |
+| 42 | **City + service** (`geo_service`) | City plus a local service (DallasRoofing) converts well for lead generation. Full points for a city and a trade that buys leads (roofing, law, insurance), fewer for other services of the City + service tab and for smaller towns, counties and islands. In GoDaddy auctions that closed on 17-18 and 22-23 Dec 2026 such names drew twice the bids their scores promised, and 1.4 times as many reported end-user sales as expected, but those that dropped were seldom caught. | 0 or +2 to +5 | from the name | [S15](#sources) |
+| 43 | **Country or US state** (`geo_place`) | Country and state names attract tourism, media and government buyers. A small plus: such names are neither sold nor bid on more often than others of the same kind and length. | 0 or +1 | from the name | [S15](#sources) [S49](#sources) |
+| 44 | **Plural form** (`word_plural`) | The singular usually sells for more than the plural, though plurals sell just as often. | 0 or -0.5 | from the name | [S11](#sources) [S49](#sources) |
 | 45 | **Spanish word** (`word_spanish`) | A common Spanish word reaches a 500-million-speaker market. | 0 or +6 | from the name | [S6](#sources) |
 | 46 | **Startup-style prefix** (`prefix_good`) | get-, try-, go-, use-, join-, hey-: accepted brand conventions. | 0 or +1 | from the name | [S10](#sources) |
-| 47 | **Weak prefix** (`prefix_weak`) | best-, top-, cheap-, free-, i-, e- read as spammy or dated. | 0 or -2 | from the name | [S11](#sources) |
+| 47 | **Weak prefix** (`prefix_weak`) | best-, top-, cheap-, free-, i-, e- read as spammy or dated. | 0 or -2, times 0.85 | from the name | [S11](#sources) |
 | 48 | **Startup-style suffix** (`suffix_good`) | -hq, -app, -labs, -hub, -ly, -ify: accepted brand conventions. | 0 or +1 | from the name | [S10](#sources) |
-| 49 | **Weak suffix** (`suffix_weak`) | -online, -web, -site, -world, -zone, -usa, -4u: filler that lowers value. | 0 or -3 | from the name | [S11](#sources) |
+| 49 | **Weak suffix** (`suffix_weak`) | -llc, -zone, -guru, -4u, -247 lower a name's value, -usa, -web, -inc a little. -online, -world, -city and -central cost nothing: they sell at least as often as other names of the same length. | 0, -0.5 or -3 | from the name | [S11](#sources) [S49](#sources) |
 | 50 | **Year or date** (`word_year`) | A year ties the name to a moment that passes. | 0 or -3 | from the name | [S11](#sources) |
 | 51 | **Slang spelling** (`word_slang`) | kwik, xpress, boyz, luv: buyers must remember an odd spelling. | 0 or -4 | from the name | [S8](#sources) [S11](#sources) |
 | 52 | **Very long word** (`word_longest`) | A single word of 12+ letters is hard to type correctly. | 0 or -1 | from the name | [S8](#sources) |
@@ -249,9 +268,9 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 53 | **Pronounceable** (`brand_pronounce`) | Letter sequences that sound like English say and spell easily. | 0 to +6 | from the name | [S7](#sources) [S8](#sources) |
-| 54 | **Radio test** (`brand_radio`) | Hear it once, type it right: no digits, hyphens, odd spellings or doubled letters at a join. | 0 or +4 | from the name | [S8](#sources) |
-| 55 | **Pleasant letter rhythm** (`brand_cv`) | Alternating consonants and vowels (CVCV, CVCVC) give invented names a natural flow. | 0 or +3 | from the name | [S8](#sources) |
+| 53 | **Pronounceable** (`brand_pronounce`) | Letter sequences that sound like English say and spell easily. | 0 to +6, times 1.45 | from the name | [S7](#sources) [S8](#sources) |
+| 54 | **Radio test** (`brand_radio`) | Hear it once, type it right: no digits, hyphens, odd spellings or doubled letters at a join. | 0 or +4, times 0.4 | from the name | [S8](#sources) |
+| 55 | **Pleasant letter rhythm** (`brand_cv`) | Alternating consonants and vowels (CVCV, CVCVC) give invented names a natural flow. | 0 or +3, times 0.55 | from the name | [S8](#sources) |
 | 56 | **Hard consonant cluster** (`brand_cluster`) | Four or more consonants in a row are hard to say (e.g. 'strpl'). | 0 or -3 | from the name | [S8](#sources) |
 | 57 | **Vowel balance** (`brand_vowel_ratio`) | Too few or too many vowels makes a name awkward. | 0 or -2 | from the name | [S8](#sources) |
 | 58 | **Invented but sayable** (`brand_invented`) | A coined word that sounds right (Zillow, Hulu) is a brandable: start-ups buy these. | 0 or +4 | from the name | [S7](#sources) [S8](#sources) [S10](#sources) |
@@ -260,7 +279,7 @@ licensed to use.
 | 61 | **Alliteration** (`brand_alliteration`) | Words that start with the same sound (PayPal, Coca-Cola) stick in memory. | 0 or +2 | from the name | [S8](#sources) |
 | 62 | **Rhyme** (`brand_rhyme`) | Words that rhyme (FitBit, HotShot) are memorable. | 0 or +2 | from the name | [S8](#sources) |
 | 63 | **Look-alike characters** (`brand_lookalike`) | l/1, o/0 and 'rn'/'m' get misread. | 0 or -1 | from the name | [S8](#sources) |
-| 64 | **Hard-to-spell letters in a coined name** (`brand_hard_letters`) | Q, X, Z and J in invented names add spelling doubt. | -1 each, down to -3 | from the name | [S8](#sources) |
+| 64 | **Hard-to-spell letters in a coined name** (`brand_hard_letters`) | Q, X, Z and J in invented names add spelling doubt. | -1 each, down to -3, times 0.75 | from the name | [S8](#sources) |
 
 ### Risks
 
@@ -268,12 +287,12 @@ licensed to use.
 |---|---|---|---|---|---|
 | 65 | **Contains a famous brand** (`risk_trademark`) | A distinctive trademark in the name invites a UDRP complaint and loss of the domain. | -40 and the score is capped at 10 | from the name | [S16](#sources) [S11](#sources) |
 | 66 | **Misspelling of a famous brand** (`risk_trademark_typo`) | Typosquatting a brand (gooogle, amazom) is the clearest UDRP loss. | -40 and the score is capped at 10 | from the name | [S16](#sources) |
-| 67 | **Misspelling of a common word** (`risk_typo`) | Typo names have little end-user value. Short coined brands one letter from a word lose less. | 0 (coined, 5 letters or fewer), -8 (coined, 6 letters) or -25 | from the name | [S11](#sources) [S19](#sources) |
+| 67 | **Misspelling of a common word** (`risk_typo`) | A slip inside a longer word (sheduled, insurnace, newspapor) has little end-user value: a letter left out, doubled or swapped is what people mistype. Short names, and a letter added or changed at the start or end (gcheck, uboost, pictory), are how many brands are made: they lose nothing. | 0, -5 or -25 | from the name | [S11](#sources) [S19](#sources) [S49](#sources) |
 | 68 | **Hyphens** (`risk_hyphen`) | A hyphenated name is worth a fraction of the unhyphenated one. | -8 (one) or -15 (two or more); -50 if it splits one word | from the name | [S11](#sources) [S8](#sources) |
 | 69 | **Digits mixed with letters** (`risk_mixed_digits`) | Letters plus numbers fail the radio test (except well-known forms like 247 or 360). | 0 or -6 | from the name | [S11](#sources) [S8](#sources) |
 | 70 | **Digits standing in for words** (`risk_digit_words`) | 4u, 2day, b4: the listener can't tell how to spell it. | 0 or -5 | from the name | [S11](#sources) [S8](#sources) |
 | 71 | **Adult term** (`risk_adult`) | Adult keywords sell for high prices, but many marketplaces, ad networks and payment processors refuse them, so fewer buyers can act. Set the weight to 0 if adult names are your niche. | 0 or -3 | from the name | [S11](#sources) [S18](#sources) |
-| 72 | **Swear word** (`risk_profanity`) | Swear words shut out nearly every business buyer, marketplace and ad network, and unlike adult terms there is no niche that pays for them: NameBio shows a few dozen sales ever. | 0 or -20 | from the name | [S11](#sources) |
+| 72 | **Swear word** (`risk_profanity`) | Swear words shut out nearly every business buyer, marketplace and ad network, and unlike adult terms there is no niche that pays for them: NameBio shows a few dozen sales ever. | 0 or -25 | from the name | [S11](#sources) |
 | 73 | **Negative meaning** (`risk_negative`) | Words like death, scam, hate, fail put buyers off. | 0 or -8 | from the name | [S11](#sources) |
 | 74 | **Regulated industry** (`risk_regulated`) | Gambling, cannabis and pharmacy buyers need licences and face ad bans. Retail prices are strong (casino, poker), so this is a small deduction for the narrower buyer pool. | 0 or -1 | from the name | [S11](#sources) [S18](#sources) |
 | 75 | **Prescription drug** (`risk_rx_drug`) | Valium, Xanax, tramadol: the words of spam pharmacies. Brand names are trademarks, and every such name faces ad bans and pharmacy licensing, so no legitimate buyer pays for one. | 0 or -15 | from the name | [S11](#sources) [S18](#sources) |
@@ -301,7 +320,7 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 85 | **Short coined name** (`brand_short_coined`) | Invented names of six letters or fewer are the most sought-after brandables. | +6 (5 letters or fewer) or +3 (6 letters) | from the name | [S7](#sources) [S10](#sources) [S19](#sources) |
+| 85 | **Short coined name** (`brand_short_coined`) | Invented names of six letters or fewer are the most sought-after brandables. | +6 (5 letters or fewer) or +3 (6 letters), times 1.05 | from the name | [S7](#sources) [S10](#sources) [S19](#sources) |
 
 ### Extension
 
@@ -386,14 +405,14 @@ licensed to use.
 
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
-| 125 | **Concrete words** (`sem_concrete`) | Names made of things you can picture (apple, rocket, harbor) are recalled better than abstract ideas (notion, quality). Uses WordNet's noun classes. | +2 / -1 | from the name | [S23](#sources) [S34](#sources) |
+| 125 | **Concrete words** (`sem_concrete`) | Names made of things you can picture (apple, rocket, harbor) are recalled better than abstract ideas (notion, quality). Uses WordNet's noun classes. | +2 / -1, times 0.45 | from the name | [S23](#sources) [S34](#sources) |
 | 126 | **Positive or negative tone** (`sem_valence`) | Average sentiment of the words (VADER lexicon): positive, trustworthy words (bright, happy, trust) help; soft negatives (dull, lonely, gloomy) hurt even when they aren't offensive. | +1 / -3 | from the name | [S23](#sources) [S34](#sources) |
 | 127 | **Strong or alarming words** (`sem_dominance`) | High-alarm words (panic, chaos) put off brand buyers. (Strength words like titan showed no lift in bid data.) | 0 or -1 | from the name | [S23](#sources) |
 | 128 | **Word-type pattern** (`sem_pos_pattern`) | Noun + noun (coffeeshop), adjective + noun (bluesky) and verb + noun (paybill) are how products are named; noun + adjective or adjective + adjective (bluebright) read as broken English. Uses WordNet. | +2 / -2 | from the name | [S22](#sources) [S34](#sources) |
 | 129 | **Words in the wrong order** (`sem_word_order`) | People say 'red car', not 'car red': when the reverse order is far more common, buyers want that one. | 0 or -3 | from the name | [S1](#sources) [S22](#sources) |
-| 130 | **Ends in a category word** (`sem_category_head`) | Commercial names usually end in what the business is: -hub, -labs, -pay, -health, -capital, -group. These endings recur in reported sales. | +1 to +2 | from the name | [S20](#sources) |
+| 130 | **Ends in a category word** (`sem_category_head`) | Commercial names usually end in what the business is: -hub, -labs, -pay, -health, -capital, -group. These endings recur in reported sales. | +1 to +2, times 1.25 | from the name | [S20](#sources) |
 | 131 | **A real compound word** (`sem_compound`) | Joined words that form an established compound or term (sunflower, firewall, realestate) are worth more than an ad-hoc pair. | 0 or +2 | from the name | [S34](#sources) |
-| 132 | **Many meanings, many buyers** (`sem_polysemy`) | A word with several everyday senses (spring, bank, pilot) has buyers in several industries; a single technical sense narrows the market. | +1 / -1 | from the name | [S34](#sources) |
+| 132 | **Many meanings, many buyers** (`sem_polysemy`) | A word with several everyday senses (spring, bank, pilot) has buyers in several industries; a single technical sense narrows the market. | +1 / -1, times 0.75 | from the name | [S34](#sources) |
 | 133 | **Names a product category** (`sem_product_class`) | The main word is a thing people buy (shoes, coffee, boats, paint) rather than a feeling or quality. Retail and e-commerce are the largest group of domain buyers. | 0 or +1 | from the name | [S33](#sources) [S34](#sources) |
 | 134 | **Word that keeps selling** (`sem_proven_root`) | Words that appear month after month in marketplace sales charts: home, group, bet and ai were in every monthly top-20 for a year; health, fund, one, hub and agent close behind. | +1 to +2 | from the name | [S20](#sources) |
 | 135 | **AI-agent vocabulary** (`sem_agentic`) | agent, agentic, copilot, workflow, llm: the fastest-growing AI words in registrations and sales. | 0 or +1 | from the name | [S20](#sources) [S22](#sources) |
@@ -432,15 +451,15 @@ licensed to use.
 | # | Parameter | How it's measured | Points | Data | Sources |
 |---|---|---|---|---|---|
 | 150 | **Stress on the first syllable** (`snd_stress`) | English brand names stressed up front (TAR-get, AP-ple) are easier to say and remember. | 0 or +1 | from the name | [S23](#sources) [S34](#sources) |
-| 151 | **Strong opening sound** (`snd_plosive`) | Names that start with p, b, t, d, k or g (Pepsi, Kodak, Google) are punchy and memorable. | 0 or +1 | from the name | [S23](#sources) |
+| 151 | **Strong opening sound** (`snd_plosive`) | Names that start with p, b, t, d, k or g (Pepsi, Kodak, Google) are punchy and memorable. | 0 or +1, times 0.7 | from the name | [S23](#sources) |
 | 152 | **Sound fits the industry** (`snd_category_fit`) | Front vowels and soft sounds (i, e, f, s) feel small, fast and light; back vowels and stops (o, u, k, g) feel big and strong. A match with the industry helps. | +1 / -1 | from the name | [S23](#sources) |
-| 153 | **Open vowel ending** (`snd_vowel_ending`) | Invented names ending in a, o, i or u (Hulu, Roku, Nokia) are easy to say. | 0 or +1 | from the name | [S23](#sources) |
-| 154 | **One way to spell it** (`snd_spellings`) | Say it on the phone: how many ways could someone write it down? (ph/f, c/k, ee/ea, double letters...) | +1 / -2 | from the name | [S23](#sources) |
+| 153 | **Open vowel ending** (`snd_vowel_ending`) | Short invented names ending in a or o (Nokia, Volvo) are easy to say. Reported sales and companies hold about twice as many as chance would; longer ones, and names ending in i or u, are no more common than others. | 0 or +1 | from the name | [S23](#sources) [S49](#sources) |
+| 154 | **One way to spell it** (`snd_spellings`) | Say it on the phone: how many ways could someone write it down? (ph/f, c/k, ee/ea, double letters...) Counts for names that can be said at all. | +0.5 / -1, times 0.8 | from the name | [S23](#sources) [S49](#sources) |
 | 155 | **A more common word sounds the same** (`snd_homophone`) | If the name sounds like a more common word (pear / pair, nite / night), buyers type the other one. | 0 or -2 | from the name | [S23](#sources) [S34](#sources) |
 | 156 | **Clunky letter sequence** (`snd_fluency`) | Easy-to-read names sell better (pronounceable stock tickers earned more on day one). Catches names in the grey zone between fluent and gibberish. | 0 or +1 | from the name | [S23](#sources) |
-| 157 | **Easily confused with words** (`snd_neighbours`) | An invented name one letter away from several common words gets misheard and mistyped. | 0 or -1 | from the name | [S23](#sources) |
+| 157 | **Echoes a familiar word** (`snd_neighbours`) | A short invented name one letter away from a common word (klassroom, pictory, uboost) sounds familiar at once. Among reported sales and companies such names are many times more common than among random names of the same length, and bidders do not avoid them. | 0, +3 or +4, times 1.25 | from the name | [S23](#sources) [S49](#sources) |
 | 158 | **Starts with A, B or C** (`snd_early_alpha`) | Alphabetical lists put A-names first: a small attention edge. | 0 or +0.5 | from the name | [S23](#sources) |
-| 159 | **Easy to type** (`str_keyboard`) | Letters that alternate hands type fast; the same finger twice in a row (ce, my, ed) slows typing. | +1 / -1 | from the name | [S23](#sources) |
+| 159 | **Easy to type** (`str_keyboard`) | Letters that alternate hands type fast; the same finger twice in a row (ce, my, ed) slows typing. | +1 / -1, times 0.7 | from the name | [S23](#sources) |
 | 160 | **Hard-to-read i/l runs** (`str_il_cluster`) | Three or more thin letters in a row (illi, lil1) blur together in logos and address bars. | 0 or -2 | from the name | [S12](#sources) |
 | 161 | **Wordmark shape** (`str_descenders`) | Many letters that hang below the line (g, j, p, q, y) make a cluttered logo. | 0 or -1 | from the name | [S12](#sources) |
 | 162 | **Letter palindrome or ambigram** (`str_letter_palindrome`) | Reads the same backwards (level, abba) or upside down (suns, pod): memorable and logo-friendly. | 0 or +2 | from the name | [S12](#sources) |
@@ -451,15 +470,15 @@ licensed to use.
 |---|---|---|---|---|---|
 | 163 | **Splits two ways** (`str_segmentation`) | If the letters also split into other words (nowhere = now here / no where), people misread it. | 0 or -2 | from the name | [S12](#sources) |
 | 164 | **Letters blend at the join** (`str_boundary_digraph`) | hothouse, pothole, mishap: the join forms 'th', 'sh', 'ph' or 'ng' and changes how it's read. | 0 or -2 | from the name | [S12](#sources) |
-| 165 | **Dated naming trend** (`str_dated_affix`) | -ly, -ify, -ster, -zilla and e-/i- prefixes peaked a decade ago: 600,000 .com names already end in -ly. | -2 | from the name | [S22](#sources) |
+| 165 | **Dated naming trend** (`str_dated_affix`) | -ly, -ify, -ster, -zilla and e-/i- prefixes peaked a decade ago: 600,000 .com names already end in -ly. Only a small loss: they are still sold and chosen by companies as often as other names. | -0.5 | from the name | [S22](#sources) [S49](#sources) |
 | 166 | **get- / try- / use- prefix** (`str_command_prefix`) | Only about half of startups get their exact .com; prefixed names are the fallback and sell for roughly half of the bare word. | -1 to -2 | from the name | [S22](#sources) |
 | 167 | **'the' prefix** (`str_article_prefix`) | 'the' is the most frequent word in sold names (thebakery, theguide). | +1 | from the name | [S20](#sources) |
-| 168 | **Filler words** (`str_filler`) | global, central, world, zone, 247, express: padding that adds length but no meaning. | -2 to -5 | from the name | [S11](#sources) |
+| 168 | **Filler words** (`str_filler`) | global, central, world, zone, 247, express: padding that adds length but no meaning. | -1 to -4 | from the name | [S11](#sources) [S49](#sources) |
 | 169 | **Clever blend** (`str_blend`) | An invented name built from two recognisable words (groupon = group + coupon) reads as a brand with meaning. | 0 or +2 | from the name | [S22](#sources) |
 | 170 | **Latin or Greek root** (`str_latin_root`) | Coined names built on two roots like bio, terra, nova, lux, vita sound established. | 0 or +1 | from the name | [S22](#sources) |
 | 171 | **Natural or awkward short form** (`str_clipping`) | Accepted clips (auto, info, promo, bio) are fine; chopped-off words (insura, financ) look like mistakes. | +1 / -1 | from the name | [S12](#sources) |
 | 172 | **Roman numeral or company suffix** (`str_numeral_suffix`) | -ii, -iii, -corp, -intl, -mgmt at the end: reads like a second-choice name. | 0 or -2 | from the name | [S11](#sources) |
-| 173 | **Length and extension together** (`str_tld_length`) | Names of 1 to 5 characters sell for about 1.6 times the market average in strong extensions; for long names the .com premium shrinks, so .net and .org close the gap. | +1 to +2 | from the name | [S27](#sources) |
+| 173 | **Length and extension together** (`str_tld_length`) | Names of 1 to 5 characters sell for about 1.6 times the market average in strong extensions; for long names the .com premium shrinks, so .net and .org close the gap. | +1 to +2, times 1.5 | from the name | [S27](#sources) |
 
 ### Languages & markets
 
@@ -684,7 +703,17 @@ licensed to use.
 | 315 | **Two letters swapped** (`orth_transposition_neighbour`) | One swap of neighbouring letters away from a famous brand or a common word ('amzaon'): readers see the original. Edit-distance checks count a swap as two changes and miss it. | -3 or -1 | from the name | [S41](#sources) |
 | 316 | **Abstract-noun ending** (`morph_abstract_suffix`) | -ness, -ity, -tion, -ment, -ism endings make abstract nouns: hard to picture, hard to build a brand on. Worse when the plain word exists (kindness vs kind). | -1 or -2 | from the name | [S41](#sources) |
 | 317 | **A living thing** (`lex_animacy`) | The main word names an animal or plant (fox, falcon, oak): living things are remembered better than objects, even when matched on everything else. Weak in bids, so small. | 0 or +0.5 | from the name | [S41](#sources) |
+
+### Words & meaning
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
 | 318 | **Keyword synergy** (`sem_pair_relatedness`) | Words that make sense together score more (petinsurance, dogtraining), even when nobody has written the pair before: a small offline model built from 86,000 real phrases judges how close the words are in meaning and whether the second is the kind of word that usually follows the first. A bonus only: a pair without synergy loses nothing. Three words count half, by their weakest join. | 0 to +5 | from the name | [S1](#sources) [S10](#sources) [S41](#sources) |
+
+### Sound & spelling
+
+| # | Parameter | How it's measured | Points | Data | Sources |
+|---|---|---|---|---|---|
 | 319 | **Plural in front** (`hr_plural_modifier`) | A plural noun in front of another noun (dogswalker, shoesstore): English puts the singular there. | 0 or -2 | from the name | [S40](#sources) |
 | 320 | **British spelling in .com** (`lang_regional_spelling`) | Colour, centre, tyre: in .com the American spelling is the market. Fine in .uk, .au, .ca. | 0 or -1 | from the name | [S40](#sources) |
 
@@ -772,7 +801,7 @@ licensed to use.
 | 383 | **Fresh but not odd** (`brnd_fresh_not_odd`) | The sweet spot: company-like letters, not a near-copy of an everyday word, and not too ordinary. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
 | 384 | **Inner consonant pair** (`brnd_join_unseen`) | Between two vowels, familiar pairs (nt, rd, ll) read smoothly; pairs English never uses there (kb, gv) trip the tongue. Checked on real names. | -0.25 to +0.12 | from the name | [S42](#sources) [S45](#sources) |
 | 385 | **Last letter brands favour** (`brnd_last_letter`) | Names end well in o, y, e, x or r; endings in f, j, w, b, v, g look unfinished. Checked on real names. | -0.3 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
-| 386 | **Length curve for coined names** (`brnd_len_coined`) | Invented names past eight letters lose company buyers quickly; seven letters is still in the good zone. Checked on real names. | -2.55 to +0.85 | from the name | [S42](#sources) [S45](#sources) |
+| 386 | **Length curve for coined names** (`brnd_len_coined`) | Invented names past eight letters lose company buyers quickly; seven letters is still in the good zone. Checked on real names. | -2.55 to +0.85, times 0.75 | from the name | [S42](#sources) [S45](#sources) |
 | 387 | **Letters per syllable** (`brnd_letters_per_syllable`) | How much spelling each spoken beat costs: light syllables (ka-yo-ko) against packed ones (strength). Checked on real names. | -0.2 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
 | 388 | **Flowing consonants** (`brnd_liquid_sound`) | Mostly l, m, n and r (Lumen, Mimir, Armani): the smooth-sounding group. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) [S45](#sources) |
 | 389 | **Reads like a listed company name** (`brnd_listed_company_pairs`) | Average letter-pair likelihood under coined names of US-listed companies, not general English. Checked on real names. | -0.68 to +0.68 | from the name | [S42](#sources) [S45](#sources) |
@@ -796,7 +825,7 @@ licensed to use.
 | 407 | **Six-letter sound shape** (`brnd_shape_6`) | Rates the consonant-vowel shape of a six-letter coined name. Checked on real names. | -1.2 to +0.8 | from the name | [S42](#sources) [S45](#sources) |
 | 408 | **Seven-letter sound shape** (`brnd_shape_7`) | Rates the consonant-vowel shape of a seven-letter coined name. Checked on real names. | -1.5 to +1 | from the name | [S42](#sources) [S45](#sources) |
 | 409 | **Eight-letter sound shape** (`brnd_shape_8`) | Rates the consonant-vowel shape of an eight-letter coined name. Checked on real names. | -0.4 to +0.3 | from the name | [S42](#sources) [S45](#sources) |
-| 410 | **Two beats, seven letters or fewer** (`brnd_short_syllable_brief`) | Meets the brandable brief: two syllables in five to seven letters. Checked on real names. | 0 to +1.27 | from the name | [S42](#sources) [S45](#sources) |
+| 410 | **Two beats, seven letters or fewer** (`brnd_short_syllable_brief`) | Meets the brandable brief: two syllables in five to seven letters. Checked on real names. | 0 to +1.27, times 0.6 | from the name | [S42](#sources) [S45](#sources) |
 | 411 | **gh, kh, dh, bh, jh, zh, rh** (`brnd_silent_gh`) | Letter pairs English speakers cannot place: silent, hard or breathy? Checked on real names. | -0.3 to 0 | from the name | [S42](#sources) [S45](#sources) |
 | 412 | **Known root at the start** (`brnd_start_classic_root`) | nova-, omni-, veri-, neuro-, cogni-, aero- followed by a short coined tail. Checked on real names. | 0 to +0.35 | from the name | [S42](#sources) [S45](#sources) |
 | 413 | **re-, en-, un-, co- on a real word** (`brnd_start_verb_prefix`) | Retool, Unbabel, Encord, Cohere: a prefix that turns a word into an action. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) [S45](#sources) |
@@ -831,7 +860,7 @@ licensed to use.
 | 437 | **Tree and plant brand** (`corp_field_tree`) | Built on a tree or plant: an image companies borrow for their name. Checked on real names. | 0 to +0.2 | from the name | [S42](#sources) |
 | 438 | **Weather brand** (`corp_field_weather`) | Built on weather: an image companies borrow for their name. Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) |
 | 439 | **First word companies favour** (`corp_first_word_up`) | Starts with a word that opens funded-company names far more often than expiring names. Checked on real names. | 0 to +1.05 | from the name | [S42](#sources) |
-| 440 | **Company-name fluency score** (`corp_fluency_composite`) | Short, real-word, easy-to-say names, scored the way finance studies of company names do. Checked on real names. | -2 to +4 | from the name | [S42](#sources) |
+| 440 | **Company-name fluency score** (`corp_fluency_composite`) | Short, real-word, easy-to-say names, scored the way finance studies of company names do. Checked on real names. | -2 to +4, times 0.75 | from the name | [S42](#sources) |
 | 441 | **Word from a well-funded industry** (`corp_funded_sector_word`) | Contains a word from industries where companies raise large rounds (therapeutics, energy, semiconductor, networks, robotics). Checked on real names. | 0 to +2 | from the name | [S42](#sources) |
 | 442 | **Established-company adjective** (`corp_heritage_adjective`) | National, general, united, first, pacific or similar in front of a real word: the listed-company style. Checked on real names. | 0 to +0.25 | from the name | [S42](#sources) |
 | 443 | **Boastful adjective** (`corp_hype_adjective`) | Contains elite, premium, ultimate, trusted and the like: names say it, funded companies do not. Checked on real names. | -0.35 to 0 | from the name | [S42](#sources) |
@@ -847,7 +876,7 @@ licensed to use.
 | 453 | **Startup respelling of a word** (`corp_respelled_word`) | An invented name that is a common word with one regular startup respelling (blendr, stryde, klarity). Checked on real names. | 0 to +0.1 | from the name | [S42](#sources) |
 | 454 | **Ending on the rise** (`corp_rising_ending`) | Ends in a company word whose share of new YC names has grown since 2023: industries, robotics, machines, company, line, wise. Checked on real names. | 0 to +0.45 | from the name | [S42](#sources) |
 | 455 | **Room to grow** (`corp_room_to_grow`) | An image or quality word that ties the firm to no product, place or customer, so it still fits after a change of business. Checked on real names. | 0 to +0.5 | from the name | [S42](#sources) |
-| 456 | **Two-syllable invented name** (`corp_short_two_syllable_coin`) | Invented, easy to say, 4-7 letters, two syllables at most. Checked on real names. | 0 to +1.35 | from the name | [S42](#sources) |
+| 456 | **Two-syllable invented name** (`corp_short_two_syllable_coin`) | Invented, easy to say, 4-7 letters, two syllables at most. Checked on real names. | 0 to +1.35, times 0.7 | from the name | [S42](#sources) |
 | 457 | **One-person-business ending** (`corp_solo_trade_ending`) | Ends in a word used by sole traders (photography, coaching, boutique): real businesses, but tiny budgets. Checked on real names. | -1.7 to 0 | from the name | [S42](#sources) |
 | 458 | **Hyper-, omni-, poly- names** (`corp_tech_prefix`) | A strong prefix joined to a short ending (hyperloop, polymarket pattern). Checked on real names. | 0 to +0.4 | from the name | [S42](#sources) |
 | 459 | **"The" in front of a long name** (`corp_the_long`) | "the" followed by two or more words, not the "company" style. Checked on real names. | -1.3 to 0 | from the name | [S42](#sources) |
@@ -1074,45 +1103,6 @@ licensed to use.
 | 665 | **Half real word, half unknown** (`sell_word_plus_coined`) | Notshfoods, welasolar: a known word tied to an unreadable half is neither a keyword nor a clean brand. A reasoned guess, kept small. | -1 to 0 | from the name | [S48](#sources) |
 | 666 | **Multi-word or coined .xyz** (`sell_xyz_multi`) | 206,440 such names in one day's list drew 8 bids where 82 were predicted. Checked on real names. | -2 to 0 | from the name | [S48](#sources) |
 
-## Check against real drops (22 December 2026)
-
-All 105,085 .com and .net names deleted that day were scored, and 6,972 of them (every name at 60 or more, a random sample below) were looked up at the registry the next night: 951 had been registered again. The same rules were checked against bids on 24,000 GoDaddy auctions. Only rules where the two agreed, or where neither was hurt, were changed: commercial keywords count for less, five and six random letters in .com lose less, and cities whose name is an everyday word (Malé, Pest, Oral, Hub) no longer count as cities. On the half of the names kept out of the tuning, names scoring 70 or more were caught 40% of the time instead of 36%; GoDaddy names at 70 or more drew bids 30% of the time instead of 24%. A larger bonus for five-letter names was tried and dropped: it helped on the drops and hurt on the auctions.
-
-## Keyword synergy
-
-Measured on the same benchmark names as the section above (December 2026), the synergy bonus leaves the ranking about
-where it was: slightly better on GoDaddy bids and on two sets of names investors bought, slightly worse on deleted names
-(0.001) and on start-up names, all within 0.002. It is there to lift names that mean something, and it does: more
-meaningful pairs pass 70. It is kept at 5 points, and never subtracts, so that it can't push good names of another kind down.
-
-## Daily learning
-
-With **Daily learning** on (Scoring rules page, on by default), the app corrects its own weights a little every day by
-counting on your computer. No AI service is involved.
-
-1. It follows about 1,200 .com and .net names from each day's deletion run: the 400 best of a random 5,000, and 800 of the others.
-2. A day later it asks the registry which of them somebody registered within 24 hours.
-3. It notes 1,500 GoDaddy auctions that end within 36 hours, a third of them with bids. This downloads GoDaddy's public list once more a day.
-4. After 5 days of each, it works out once a day which of 461 parameters were trusted too much or too little.
-
-A change must pass all of these:
-
-* It is worked out on older days and proved on the newest third of the days, which it has not seen.
-* It must rank both the drops and the auctions no worse, and be better overall in at least 80% of random re-draws.
-* One day moves a weight by at most 0.1×, and learning never leaves the range 0.5× to 1.5×.
-* The best names may not rise by more than one point on average, so your auto-buy limit keeps its meaning.
-
-Weights you set yourself always win. Trademark, adult and other risk rules, the extension score and sales figures are never
-changed by learning. The history shows every change; **Undo last change** takes one back and pauses learning for a week,
-**Start over** returns to the original weights, and switching it off scores with the original weights.
-
-Tested on 6,972 deleted names of 22 December 2026 and that day's auctions, with four random splits: in three it found
-improvements, small ones (names that drew bids ranked right 0.6 to 0.8 points in 100 more often, caught names 0.4 to 0.6).
-In the fourth no change passed both checks and nothing was changed. On names from other sources it had never seen, four
-kinds got better and one was mixed. Learning from the drops alone was rejected: it made auction ranking worse each time.
-
-It learns what buyers catch and bid on. That is not the same as what sells at a profit.
-
 ## Sources
 
 * **S1**: Dynadot: What makes a domain valuable. <https://www.dynadot.com/hub/domain-investing/what-makes-domain-valuable>
@@ -1163,13 +1153,14 @@ It learns what buyers catch and bid on. That is not the same as what sells at a 
 * **S46**: Sound of brand names: ten sensory-marketing findings repeated (Motoki and Iseki 2022), name gender and brand choice (Pogacar et al. 2021). The effects are small, so the points are too. <https://www.frontiersin.org/articles/10.3389/fcomm.2022.1048896> · <https://journals.sagepub.com/doi/10.1177/0022242921993060>
 * **S47**: What a trade pays for a customer and how many small firms it has: LocaliQ search advertising benchmarks; US Census. <https://localiq.com/blog/search-advertising-benchmarks/> · <https://census.gov/library/stories/2025/07/nes-gig-economy.html>
 * **S48**: Names with and without bids on the GoDaddy expired-auction lists of 17 and 22 December 2026, compared at equal score without these parameters. <https://auctions.godaddy.com/>
+* **S49**: The review of December 2026 (own test, 94,493 names): GoDaddy auctions that closed, deleted names that were caught or not, sales to end users 2012-2026 reported by Domain Name Wire, and company names, each compared with names of the same kind and length that did not. Used for testing only; none of the lists is shipped. <https://domainnamewire.com/category/domain-sales/> · <https://auctions.godaddy.com/>
 
 ## Bundled data
 
 * English and Spanish word frequencies: [wordfreq](https://github.com/rspeer/wordfreq) 3.1.1 by Robyn Speer, CC BY-SA 4.0.
 * Two-word phrase counts: [wordsegment](https://github.com/grantjenks/python-wordsegment) 1.3.1 by Grant Jenks,
   Apache 2.0, derived from Peter Norvig's counts of the Google Web Trillion Word Corpus.
-* Cities of 100,000+ people: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
+* Cities, towns, counties and islands: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
 * Word senses and parts of speech: [WordNet 3.0](https://wordnet.princeton.edu/), Princeton University, WordNet licence.
 * Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), BSD licence.
 * Word classes and ratings: WordNet 3.0, the [Glasgow Norms](https://doi.org/10.3758/s13428-018-1099-3),

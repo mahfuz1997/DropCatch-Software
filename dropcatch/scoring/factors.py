@@ -9,6 +9,7 @@ Points are the default contribution; the weight you set in the app multiplies th
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -16,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from . import lexicon as L
-from . import synergy
+from . import local, synergy
 from . import text as T
 from .lexdata import wn
 
@@ -102,10 +103,21 @@ FACTORS: list[Factor] = []
 # NameBio imported they crowded weak names into 90+ (534 names at 90+ vs 161 without sales data, half as many with
 # bids). Comparable sales, sell-through, break-even, yearly value and end-user extensions did predict bids and
 # keep their full weight.
-DEFAULT_WEIGHTS: dict[str, float] = {f: 0.0 for f in (
+_OFF = {f: 0.0 for f in (
     "imp_keyword_sales", "imp_extension_sales", "sal_kw_sell_through", "sal_typical_price", "sal_depth", "sal_record",
     "sal_position_fit", "sal_variant_ratio", "sal_dispersion", "sal_buyer_breadth", "sal_upper_tail", "eco_price",
     "eco_bin_band", "eco_liquidation", "eco_payback", "eco_lease_to_own", "appraisal_model_gap")}
+
+# Weights found in the December 2026 review: one set for four independent tests (which expiring names drew bids, which
+# deleted names were caught, which names were reported sold to end users 2012-2026, which names companies carry), each
+# against names that did not. Weights learned on one half of 69,709 .com names ranked the other half better in all four
+# tests; they are pulled towards 1, so only parameters with much evidence moved. The level is held: as many expiring
+# names reach 50, 62 and 70 as before. Not touched: extensions, numbers, short letters, cities, languages, sales figures
+# and risks.
+DEFAULT_WEIGHTS: dict[str, float] = {
+    **json.loads((T.DATA / "default_weights.json").read_text(encoding="utf-8")), **_OFF}
+# Raise this when the rules or weights above change: what the daily learning found out was a correction to the old ones.
+RULES = 2
 
 
 def default_weight(fid: str) -> float:
@@ -211,7 +223,7 @@ def _(c):
         "more rarely sell. Taken straight off the score.",
         "0, -10 (three), -15 (four), -20 (five or more)", "S4 S10 S19")
 def _(c):
-    n = len(c.words)
+    n = _units(c)
     if not c.is_letters or n <= 2:
         return None
     return {3: (-10, "three words"), 4: (-15, "four words")}.get(n, (-20, f"{n} words"))
@@ -399,11 +411,13 @@ def _(c):
 
 # =========================================================================== words & meaning
 @factor("word_single", "Words & meaning", "words", "Single dictionary word",
-        "One real, common word is the classic premium name.",
-        "+12 to +18", "S1 S2 S10")
+        "One real, common word is the classic premium name. A grammar word (their, were) is one that nobody can own: +8.",
+        "+8 to +18", "S1 S2 S10")
 def _(c):
     if c.kind != "word":
         return None
+    if c.words[0] in L.FUNCTION_WORDS:
+        return 8, f"'{c.words[0]}' (a grammar word)"
     z = T.zipf(c.words[0])
     return min(18, 12 + max(0, z - 3) * 2.5), f"'{c.words[0]}' (frequency {z:.1f})"
 
@@ -415,7 +429,7 @@ def _(c):
 def _(c):
     if c.kind != "words" or len(c.words) > 3:
         return None
-    if _phrase_strength(c) > 0:
+    if _phrase_strength(c) > 0 and not _with_grammar(c):
         return {2: 8, 3: 5}[len(c.words)], " + ".join(c.words) + " (a real phrase)"
     if _has_buyer(c):
         return {2: 5, 3: 3}[len(c.words)], " + ".join(c.words)
@@ -438,16 +452,26 @@ def _phrase_strength(c) -> float:
     return c.cache["phrase"]
 
 
+def _with_grammar(c) -> bool:
+    """Is one of the words a grammar word? Then the web's counts come from running text ("there are air bags") unless
+    they are very high (for sale, at home, rock and roll)."""
+    return any(w in L.FUNCTION_WORDS and w not in L.PREFIXES_GOOD for w in c.words) \
+        and (c.words[0] in _NEVER_LEAD or _phrase_strength(c) < (5.5 if len(c.words) == 2 else 6.0))
+
+
 @factor("word_phrase", "Words & meaning", "words", "Real phrase people use",
         "The words form a phrase people actually search and write (car insurance, coffee shop), measured against "
-        "counts from a web-scale corpus. Phrases rank as keywords and have obvious buyers.",
-        "+2 to +7", "S1 S10")
+        "counts from a web-scale corpus. Phrases rank as keywords and have obvious buyers. With a grammar word in it "
+        "(are air, for cameras) the counts come from running text and say less: +2, unless they are very high (for sale).",
+        "+2 to +7", "S1 S10 S49")
 def _(c):
     f = _phrase_strength(c)
     if f <= 0:
         return None
-    count = 10 ** f
-    return _pts([(6.0, 7), (5.5, 5), (5.0, 3)], f) or 2, f"used about {count:,.0f} times on the web"
+    note = f"used about {10 ** f:,.0f} times on the web"
+    if _with_grammar(c):
+        return 2, note
+    return _pts([(6.0, 7), (5.5, 5), (5.0, 3)], f) or 2, note
 
 
 @factor("word_commonness", "Words & meaning", "words", "How common the words are",
@@ -456,14 +480,16 @@ def _(c):
 def _(c):
     if c.kind not in ("word", "words"):
         return None
-    avg = sum(T.zipf(w) for w in c.words) / len(c.words)
+    place = _place_words(c)  # everybody there knows the name of the place, however rare it is in books
+    avg = sum(max(3.5, T.zipf(w)) if i < place else T.zipf(w) for i, w in enumerate(c.words)) / len(c.words)
     return (_pts([(4.5, 5), (4.0, 4), (3.5, 2)], avg) if avg >= 3.0 else -2), f"average frequency {avg:.1f}"
 
 
 @factor("word_function", "Words & meaning", "words", "Grammar word",
-        "their, were, quite: frequent words with no subject, alone, inside a name or leading it (areair, orgift). Nouns "
-        "and verbs a business could be named after sell far better.",
-        "0 to -12", "S1 S10")
+        "their, were, quite: frequent words with no subject, alone, leading a name (areair, orgift) or ending it. Nouns "
+        "and verbs a business could be named after sell far better. In the middle of a name they cost nothing: such "
+        "names are sold and bid on as often as their score says.",
+        "0 to -12", "S1 S10 S49")
 def _(c):
     if c.kind == "word" and c.words[0] in L.FUNCTION_WORDS:
         return -8, f"'{c.words[0]}' is a grammar word"
@@ -472,17 +498,16 @@ def _(c):
         # the web come from "tone of voice", so the phrase credit is no help here
         return -12, f"no name starts with '{c.words[0]}'"
     if c.kind == "words":
-        inner = [w for w in c.words[1:] if w in L.FUNCTION_WORDS and w not in L.SUFFIXES_GOOD]
-        if inner:
-            return -4, f"'{inner[0]}' adds no meaning"
-        first = c.words[0]
+        first, last = c.words[0], c.words[-1]
+        if last in L.FUNCTION_WORDS and last not in L.SUFFIXES_GOOD:
+            return -3, f"ends on the grammar word '{last}'"
         if first in L.FUNCTION_WORDS and first not in _LEAD_OK and first not in L.PREFIXES_GOOD \
                 and first not in L.PREFIXES_WEAK:
-            return -4, f"starts with the grammar word '{first}'"
+            return -1, f"starts with the grammar word '{first}'"
         if first in _LEAD_OK and first not in L.PREFIXES_GOOD and _phrase_strength(c) < 5.5:
             # forsale, athome, intouch are phrases people use; forcameras, ontitle, withspeed are not
-            # (GoDaddy expiring list: 3 bids where their scores predicted 11)
-            return -8, f"'{first} {' '.join(c.words[1:])}' is not a phrase people use"
+            # (GoDaddy expiring lists: 7 bids where their scores predicted 14)
+            return -5, f"'{first} {' '.join(c.words[1:])}' is not a phrase people use"
     return None
 
 
@@ -554,7 +579,7 @@ def _buyer_words() -> set[str]:
 def _has_buyer(c, skip: str = "") -> bool:
     """A word that tells you who'd buy the name: an industry keyword, a city or place, or a brand prefix/suffix."""
     ws = c.words
-    if any(w in _buyer_words() and w != skip for w in ws):
+    if _local(c) or any(w in _buyer_words() and w != skip for w in ws):
         return True
     if c.sales and any(n >= 10 for w, (n, _) in _word_sales(c) if w != skip):
         return True
@@ -589,7 +614,7 @@ def _(c):
         return None  # two brand words (bluestar, smartnest) are a normal brand pattern
     if c.sales and c.sales.keywords and all(n >= 10 for _, (n, _) in _word_sales(c)):
         return None  # every word sells in this position
-    if _city(c) and any(w in L.GEO_SERVICES or w in _buyer_words() for w in ws):
+    if _local(c) or _city(c) and any(w in L.GEO_SERVICES or w in _buyer_words() for w in ws):
         return None
     return -4, " + ".join(ws) + " isn't a common phrase"
 
@@ -600,7 +625,7 @@ def _(c):
 def _(c):
     if c.kind not in ("word", "words"):
         return None
-    w = min(c.words, key=T.zipf)
+    w = min(c.words[_place_words(c):], key=T.zipf)
     return (-3, f"'{w}' is rare") if T.zipf(w) < 2.8 else None
 
 
@@ -666,6 +691,29 @@ def _(c):
     return (-4, f"'{hit}'") if hit else None
 
 
+def _local(c):
+    """The place and the service when the name is a place followed by a service phrase (see local.py), else None."""
+    if "local" not in c.cache:
+        c.cache["local"] = local.find(c.words) if c.kind == "words" else None
+    return c.cache["local"]
+
+
+def _place_words(c) -> int:
+    hit = _local(c)
+    return hit.place_words if hit else 0
+
+
+def _units(c) -> int:
+    """How many words a reader counts: a city ("las vegas") and a service ("real estate") are one each."""
+    hit = _local(c)
+    if hit:
+        return hit.units
+    n = len(c.words)
+    if n > 2 and (city := _city(c)) and city[0] not in c.words and city[0] != "".join(c.words):
+        n -= 1
+    return n
+
+
 def _city(c):
     if "city" not in c.cache:
         c.cache["city"] = _find_city(c)
@@ -679,7 +727,8 @@ def _find_city(c):
             best = (w, T.cities()[w])
     for i in range(len(c.words) - 1):  # two-word cities: newyork, losangeles
         w = c.words[i] + c.words[i + 1]
-        if w in T.cities() and (best is None or T.cities()[w][0] > best[1][0]):
+        if w in T.cities() and not L.FUNCTION_WORDS.issuperset(c.words[i:i + 2]) \
+                and (best is None or T.cities()[w][0] > best[1][0]):  # "and + a" is no Anda
             best = (w, T.cities()[w])
     return best
 
@@ -700,36 +749,43 @@ def _(c):
 
 
 @factor("geo_service", "Words & meaning", "words", "City + service",
-        "City plus a local service (DallasRoofing) converts well for lead generation.",
-        "0 or +5", "S15")
+        "City plus a local service (DallasRoofing) converts well for lead generation. Full points for a city and a trade "
+        "that buys leads (roofing, law, insurance), fewer for other services of the City + service tab and for smaller "
+        "towns, counties and islands. In GoDaddy auctions that closed on 17-18 and 22-23 Dec 2026 such names drew twice "
+        "the bids their scores promised, and 1.4 times as many reported end-user sales as expected, but those that "
+        "dropped were seldom caught.",
+        "0 or +2 to +5", "S15")
 def _(c):
-    hit = _city(c)
-    if not hit:
-        return None
+    hit, whole = _city(c), _local(c)
     # the service must be another word than the city ("tours" is a French city and a service word)
-    svc = next((w for w in c.words if w in L.GEO_SERVICES and w not in hit[0]), None)
-    return (5, f"service '{svc}'") if svc else None
+    svc = next((w for w in c.words if w in L.GEO_SERVICES and w not in hit[0]), None) if hit else None
+    if svc:
+        return 5, f"service '{svc}'"
+    if whole:
+        return 3 if whole.people >= 100_000 else 2, f"service '{whole.service}' in {whole.place}"
+    return None
 
 
 @factor("geo_place", "Words & meaning", "words", "Country or US state",
-        "Country and state names attract tourism, media and government buyers.",
-        "0 or +3", "S15")
+        "Country and state names attract tourism, media and government buyers. A small plus: such names are neither sold "
+        "nor bid on more often than others of the same kind and length.",
+        "0 or +1", "S15 S49")
 def _(c):
     for w in c.words + ["".join(c.words)]:
         if w in T.places():
-            return 3, w
+            return 1, w
     return None
 
 
 @factor("word_plural", "Words & meaning", "words", "Plural form",
-        "The singular usually sells for more than the plural.",
-        "0 or -1", "S11")
+        "The singular usually sells for more than the plural, though plurals sell just as often.",
+        "0 or -0.5", "S11 S49")
 def _(c):
     if c.kind not in ("word", "words"):
         return None
     last = c.words[-1]
     if last.endswith("s") and not last.endswith("ss") and T.zipf(last[:-1]) >= 3.0:
-        return -1, f"plural of '{last[:-1]}'"
+        return -0.5, f"plural of '{last[:-1]}'"
     return None
 
 
@@ -767,13 +823,19 @@ def _(c):
 
 
 @factor("suffix_weak", "Words & meaning", "words", "Weak suffix",
-        "-online, -web, -site, -world, -zone, -usa, -4u: filler that lowers value.",
-        "0 or -3", "S11")
+        "-llc, -zone, -guru, -4u, -247 lower a name's value, -usa, -web, -inc a little. -online, -world, -city and "
+        "-central cost nothing: they sell at least as often as other names of the same length.",
+        "0, -0.5 or -3", "S11 S49")
 def _(c):
-    if c.sld.endswith(tuple(L.SUFFIXES_WEAK)) and len(c.sld) > 5:
-        hit = next(s for s in L.SUFFIXES_WEAK if c.sld.endswith(s))
-        return -3, f"'-{hit}'"
-    return None
+    if len(c.sld) <= 5 or not c.sld.endswith(_WEAK_ENDS):
+        return None
+    hit = c.words[-1] if len(c.words) > 1 else next(s for s in _WEAK_ENDS if c.sld.endswith(s))
+    return (-0.5 if hit in _WEAK_ENDS_MILD else -3, f"'-{hit}'") if hit in _WEAK_ENDS else None
+
+
+_WEAK_ENDS_MILD = {"usa", "info", "net", "web", "site", "inc", "corp", "biz"}
+_WEAK_ENDS = tuple(sorted(L.SUFFIXES_WEAK - {"online", "world", "city", "central", "depot", "king"},
+                          key=lambda s: (-len(s), s)))
 
 
 @factor("word_year", "Words & meaning", "words", "Year or date",
@@ -971,22 +1033,20 @@ _LONG_BRANDS = tuple(sorted(b for b in L.BRANDS if len(b) >= 5 and b not in L.BR
 
 
 @factor("risk_typo", "Risks", "risk", "Misspelling of a common word",
-        "Typo names have little end-user value. Short coined brands one letter from a word lose less.",
-        "0 (coined, 5 letters or fewer), -8 (coined, 6 letters) or -25", "S11 S19")
+        "A slip inside a longer word (sheduled, insurnace, newspapor) has little end-user value: a letter left out, doubled "
+        "or swapped is what people mistype. Short names, and a letter added or changed at the start or end (gcheck, "
+        "uboost, pictory), are how many brands are made: they lose nothing.",
+        "0, -5 or -25", "S11 S19 S49")
 def _(c):
-    if c.kind in ("word", "numeric", "short", "junk"):
+    s = c.letters
+    if c.kind != "brandable" or len(s) < 7:
         return None
-    if not (c.kind == "brandable" or any(len(w) <= 3 for w in c.words) or len(c.words) >= 3):
+    word = T.near_word(s)
+    if not word or s[0] != word[0] or s[-1] != word[-1]:
         return None
-    word = T.near_word(c.letters)
-    if word and c.kind == "brandable" and len(c.letters) <= 5:
-        return None
-    if word and c.kind == "brandable" and len(c.letters) == 6:
-        # One letter from a word is how most short coined brands are made (helax, clanet).
-        return -8, f"one letter from '{word}': fine for a coined brand, weak as a keyword"
-    if word:
-        return -25, f"looks like a typo of '{word}'"
-    return None
+    slip = len(s) < len(word) or sorted(s) == sorted(word) or \
+        (len(s) > len(word) and any(a == b and s[:i] + s[i + 1:] == word for i, (a, b) in enumerate(zip(s, s[1:]))))
+    return -25 if slip else -5, f"looks like a typo of '{word}'"
 
 
 @factor("risk_hyphen", "Risks", "risk", "Hyphens",
@@ -1047,10 +1107,10 @@ def profane(c) -> list[str]:
 @factor("risk_profanity", "Risks", "risk", "Swear word",
         "Swear words shut out nearly every business buyer, marketplace and ad network, and unlike adult terms there "
         "is no niche that pays for them: NameBio shows a few dozen sales ever.",
-        "0 or -20", "S11")
+        "0 or -25", "S11")
 def _(c):
     hit = next(iter(profane(c)), None)
-    return (-20, f"'{hit}': almost no one resells swear words") if hit else None
+    return (-25, f"'{hit}': almost no one resells swear words") if hit else None
 
 
 @factor("risk_negative", "Risks", "risk", "Negative meaning",

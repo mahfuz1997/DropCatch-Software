@@ -21,7 +21,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from . import fit
+from . import fit, local
 from . import text as T
 from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, Factor, default_weight
 
@@ -82,7 +82,7 @@ def classify(sld: str) -> tuple[str, list[str]]:
         return "numeric", []
     if _DIGIT_RE.search(plain):
         return "mixed", [t for t in T.tokens(sld) if not t.isdigit() and T.zipf(t) > 0]
-    words = list(T.segment(plain) or [])
+    words = list(T.segment(plain) or local.read(plain) or [])
     if "-" in sld:  # respect the owner's own split if every part is a word
         parts = [p for p in sld.split("-") if p]
         segs = [T.segment(p) for p in parts]
@@ -153,7 +153,7 @@ def _plan(weights: dict, enabled: dict, look: bool, data: bool, kind: str) -> tu
         plan = [(f, float(weights.get(f.id, default_weight(f.id))), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
                 if f.fn is not None and enabled.get(f.id, True)
                 and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)]
-        together = fit.plan([(i, f, float(weights.get(f.id, 1.0))) for i, f in enumerate(FACTORS)
+        together = fit.plan([(i, f, float(weights.get(f.id, default_weight(f.id)))) for i, f in enumerate(FACTORS)
                              if f.id in fit.CATALOGUE and kind in f.kinds and enabled.get(f.id, True)])
         keep = [x if type(x) is Settings else dict(x) for x in (weights, enabled)]
         hit = _PLAN[key] = (*keep, (plan, together))

@@ -28,7 +28,7 @@ from .db import DB, now_iso
 from .lifecycle import Stage
 from .scoring import FACTORS, learn
 from .scoring.bulk import POOL, workers
-from .scoring.factors import default_weight
+from .scoring.factors import RULES, default_weight
 from .shelf import Shelf
 
 log = logging.getLogger("dropcatch.learning")
@@ -55,6 +55,12 @@ class Learning:
         self.doing = ""      # what it is busy with, for the page
         self.lock = asyncio.Lock()
         self._failed: dict[str, float] = {}
+        old = self._learned()
+        if old.get("rules", 1) != RULES:  # an update improved the rules: what was learned corrected the old ones
+            self.db.set_setting("learned", {"weights": {}, "rules": RULES})
+            if old["weights"]:
+                self.db.x("UPDATE learn_log SET undone=1 WHERE what='changed'")
+                self._note("update", old["weights"], {})
 
     # ---------------------------------------------------------------- settings
     def on(self) -> bool:
@@ -261,7 +267,7 @@ class Learning:
         """Back to the weights the app came with. The names already followed are kept, so it can learn again."""
         now = self._learned()
         self.db.x("UPDATE learn_log SET undone=1 WHERE what='changed'")
-        self.db.set_setting("learned", {"weights": {}, "until": _day(utcnow() + timedelta(days=1)), "newest": ""})
+        self.db.set_setting("learned", {"weights": {}, "until": _day(utcnow() + timedelta(days=1)), "newest": "", "rules": RULES})
         self._note("reset", now["weights"], {})
 
     def state(self) -> dict:

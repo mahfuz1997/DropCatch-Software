@@ -423,10 +423,12 @@ def _(c):
 
 
 @factor("snd_vowel_ending", "Sound & spelling", "signals", "Open vowel ending",
-        "Invented names ending in a, o, i or u (Hulu, Roku, Nokia) are easy to say.",
-        "0 or +1", "S23")
+        "Short invented names ending in a or o (Nokia, Volvo) are easy to say. Reported sales and companies hold about "
+        "twice as many as chance would; longer ones, and names ending in i or u, are no more common than others.",
+        "0 or +1", "S23 S49")
 def _(c):
-    return (1, f"ends in '{c.letters[-1]}'") if c.kind == "brandable" and c.letters[-1:] in ("a", "o", "i", "u") else None
+    s = c.letters
+    return (1, f"ends in '{s[-1]}'") if c.kind == "brandable" and len(s) <= 8 and s[-1:] in ("a", "o") else None
 
 
 _AMBIG = ("ph", "ck", "ee", "ea", "ie", "ei", "ai", "ay", "ey", "ou", "ow", "oo", "tion", "sion", "gh", "kn", "wr",
@@ -434,17 +436,18 @@ _AMBIG = ("ph", "ck", "ee", "ea", "ie", "ei", "ai", "ay", "ey", "ou", "ow", "oo"
 
 
 @factor("snd_spellings", "Sound & spelling", "signals", "One way to spell it",
-        "Say it on the phone: how many ways could someone write it down? (ph/f, c/k, ee/ea, double letters...)",
-        "+1 / -2", "S23")
+        "Say it on the phone: how many ways could someone write it down? (ph/f, c/k, ee/ea, double letters...) Counts for "
+        "names that can be said at all.",
+        "+0.5 / -1", "S23 S49")
 def _(c):
     if c.kind != "brandable":
         return None
     s = c.letters
     n = sum(s.count(a) for a in _AMBIG) + len(re.findall(r"(.)\1", s)) + (1 if s.endswith("e") else 0)
     if n == 0:
-        return 1, "spelled the way it sounds"
+        return (0.5, "spelled the way it sounds") if T.pronounceability(s) >= 0.7 else None
     if n >= 3:
-        return -2, f"{n} spots where spelling is a guess"
+        return -1, f"{n} spots where spelling is a guess"
     return None
 
 
@@ -476,14 +479,19 @@ def _(c):
     return None
 
 
-@factor("snd_neighbours", "Sound & spelling", "signals", "Easily confused with words",
-        "An invented name one letter away from several common words gets misheard and mistyped.",
-        "0 or -1", "S23")
+@factor("snd_neighbours", "Sound & spelling", "signals", "Echoes a familiar word",
+        "A short invented name one letter away from a common word (klassroom, pictory, uboost) sounds familiar at once. "
+        "Among reported sales and companies such names are many times more common than among random names of the same "
+        "length, and bidders do not avoid them.",
+        "0, +3 or +4", "S23 S49")
 def _(c):
-    if c.kind != "brandable" or len(c.letters) < 5:
+    s = c.letters
+    if c.kind != "brandable" or not 5 <= len(s) <= 9:
         return None
-    hits = T.common_neighbours(c.letters)
-    return (-1, "close to " + ", ".join(sorted(hits)[:3])) if len(hits) >= 2 else None
+    hits = T.common_neighbours(s)
+    if not hits or (len(s) >= 7 and all(s[0] == w[0] and s[-1] == w[-1] for w in hits)):
+        return None  # a slip inside a longer word is a misspelling (risk_typo)
+    return 4 if len(hits) >= 2 else 3, "close to " + ", ".join(sorted(hits)[:3])
 
 
 @factor("snd_early_alpha", "Sound & spelling", "signals", "Starts with A, B or C",
@@ -581,17 +589,18 @@ def _(c):
 
 
 @factor("str_dated_affix", "Structure", "signals", "Dated naming trend",
-        "-ly, -ify, -ster, -zilla and e-/i- prefixes peaked a decade ago: 600,000 .com names already end in -ly.",
-        "-2", "S22")
+        "-ly, -ify, -ster, -zilla and e-/i- prefixes peaked a decade ago: 600,000 .com names already end in -ly. Only a "
+        "small loss: they are still sold and chosen by companies as often as other names.",
+        "-0.5", "S22 S49")
 def _(c):
     s = c.letters
     for suf in I.DATED_SUFFIXES:
         if s.endswith(suf) and len(s) > len(suf) + 2 and T.zipf(s) < 3.0:
-            return -2, f"'-{suf}'"
+            return -0.5, f"'-{suf}'"
     if c.words and c.words[0] in I.DATED_PREFIXES and len(c.words) >= 2:
-        return -2, f"'{c.words[0]}-' prefix"
+        return -0.5, f"'{c.words[0]}-' prefix"
     if c.kind == "brandable" and s.endswith("r") and T.zipf(s[:-1] + "er") >= 4.0:
-        return -2, "dropped-vowel '-r' (flickr style)"
+        return -0.5, "dropped-vowel '-r' (flickr style)"
     return None
 
 
@@ -617,13 +626,13 @@ def _(c):
 
 @factor("str_filler", "Structure", "signals", "Filler words",
         "global, central, world, zone, 247, express: padding that adds length but no meaning.",
-        "-2 to -5", "S11")
+        "-1 to -4", "S11 S49")
 def _(c):
     fill = [w for w in c.words if w in I.FILLER_EXTRA]
     if len(fill) >= 2:
-        return -5, ", ".join(fill)
+        return -4, ", ".join(fill)
     if fill and fill[0] not in L.SUFFIXES_WEAK and len(c.words) >= 2:
-        return -2, f"'{fill[0]}'"
+        return -1, f"'{fill[0]}'"
     return None
 
 

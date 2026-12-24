@@ -101,10 +101,19 @@ follows which. Made from three sources:
 * the two-word phrases already bundled here
 * WordNet 3.0 (licence above)
 
-## letter_pairs.json, extra_words.txt, fit_lists.json, fit_catalogue.json
+## towns.tsv.gz
+
+Towns, counties and islands beyond the big cities, with their population, from **GeoNames**
+(<https://www.geonames.org/>); built from `geo_places.tsv.gz` by `tools/gen_towns.py`. Same licence as above
+(Creative Commons Attribution 4.0).
+
+## letter_pairs.json, extra_words.txt, short_words.txt, split_trust.json, default_weights.json, fit_lists.json, fit_catalogue.json
 
 Made for DropCatch. `letter_pairs.json` holds only how often each letter follows another in invented names of US-listed
-companies, not the names.
+companies, not the names. `split_trust.json` holds 102 numbers that say how far to trust a split with very short words,
+fitted on names whose hyphens show the right split (public lists of expiring names); no name is in it.
+`default_weights.json` holds the parameters' starting weights, found by comparing names that sold, drew bids or became
+companies with names that did not; no name is in it.
 
 ## No sales data is bundled
 

@@ -11,8 +11,9 @@ PREMIUM = ["lawyer.com", "loans.com", "insurance.com", "hotels.com", "cars.com",
            "88.com", "777.com", "vpn.com", "seo.com"]
 GOOD = ["carinsurance.com", "homeloans.com", "coffeeshop.com", "dogtraining.com", "petcare.com",
         "chicagolawyer.com", "dallasroofing.com", "phoenixplumber.com", "8848.com", "kivo.com",
-        "mortgage.ai"]  # one high-value word on .ai: these sell in five figures
-FAIR = ["pinkelephant.com", "trybloom.com", "getnova.com", "bluebird.com", "cloud-hosting.com",
+        "mortgage.ai",  # one high-value word on .ai: these sell in five figures
+        "bluebird.com"]  # one real word that people know and can see: many firms carry it
+FAIR = ["pinkelephant.com", "trybloom.com", "getnova.com", "cloud-hosting.com",
         "solarpanels.net", "xqzt.com", "48291.com", "voice.io"]
 POOR = ["zorvex.com", "clothswait.com", "yankedcomputing.com", "8848.net", "tinyfox.net",
         "dogwalker.org", "yogamat.co", "amazonshop.com", "their.xyz"]

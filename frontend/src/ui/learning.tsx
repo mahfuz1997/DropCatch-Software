@@ -14,7 +14,7 @@ const why = (r: any) => {
   const worse = Object.keys(r.sources ?? {}).filter((k) => r.sources[k][1] < r.sources[k][0] - 0.0005);
   return worse.length ? `The best change it found ranked ${worse.map((k) => SRC[k] ?? k).join(" and ")} worse, so it was dropped.` : r.after > r.before ? "The best change it found did not clearly help, so it was dropped." : "It found no change that helps.";
 };
-const WHAT: Record<string, string> = { changed: "Weights changed", same: "Nothing changed", undone: "Change undone", reset: "Started over" };
+const WHAT: Record<string, string> = { changed: "Weights changed", same: "Nothing changed", undone: "Change undone", reset: "Started over", update: "Started over after an app update improved the rules" };
 
 function Moved({ rows }: { rows: any[] }) {
   return <ul className="grid gap-x-8 gap-y-1 sm:grid-cols-2">{rows.map((m) => <li key={m.id} className="flex items-baseline justify-between gap-3"><span className="min-w-0 truncate" title={m.name}>{m.name}</span><span className={cn("num shrink-0 font-medium", m.to > m.from ? "text-ok" : "text-warn")}>{times(m.from)} → {times(m.to)}</span></li>)}</ul>;

@@ -51,7 +51,7 @@ def test_one_day_is_a_small_step_and_yours_win():
     assert learn.step({}, {"a": 1.5, "b": .97, "c": .5}) == {"a": 1.1, "b": .97, "c": .9}
     assert learn.step({"a": 1.1}, {}) == {}
     assert learn.merge({"word_commercial": 2.0}, {"word_commercial": .8, "word_phrase": 1.2}, default_weight) == \
-        {"word_commercial": 2.0, "word_phrase": pytest.approx(1.2)}
+        {"word_commercial": 2.0, "word_phrase": pytest.approx(1.2 * default_weight("word_phrase"))}  # on top of the shipped weight
 
 
 def test_a_gain_that_costs_the_other_source_is_refused(monkeypatch):
@@ -152,7 +152,7 @@ async def test_a_lesson_is_used_listed_and_undone(svc, monkeypatch):
     s0 = svc.scores.score("insurancefrog.com", save=False).score
     assert await svc.study()
     assert seen["old"] == {"drops", "bids"} and seen["n"] > seen["new"] > 0
-    assert svc.scores.weights()[0] == {"word_commercial": .5}
+    assert svc.scores.weights()[0] == {"word_commercial": .5 * default_weight("word_commercial")}  # on top of the shipped weight
     assert svc.scores.score("insurancefrog.com", save=False).score < s0
     assert await svc.study() is None  # one a day
     st = svc.state()
@@ -167,6 +167,18 @@ async def test_a_lesson_is_used_listed_and_undone(svc, monkeypatch):
     assert svc.undo() and svc.scores.weights()[0] == {} and not svc.undo()
     svc.clock["now"] = NOW + timedelta(days=1)
     assert await svc.study() is None and svc.state()["until"]  # left alone for a week
+
+
+async def test_an_update_with_better_rules_starts_the_lessons_over(svc, monkeypatch):
+    fill(svc, 6, lambda d: .3)
+    monkeypatch.setattr(learning.learn, "study", lambda *a: {"weights": {"word_commercial": .9}, "kept": True, "sure": .9, "before": .6, "after": .61, "sources": {}})
+    assert await svc.study()
+    restart = lambda: learning.Learning(svc.db, svc.scores, svc.rdap, svc.times).state()  # noqa: E731
+    assert restart()["weights"] and restart()["can_undo"]  # a restart keeps what was learned
+    monkeypatch.setattr(learning, "RULES", learning.RULES + 1)
+    st = restart()  # what it had learned corrected the old rules
+    assert st["weights"] == [] and st["log"][0]["what"] == "update" and not st["can_undo"]
+    assert len(restart()["log"]) == len(st["log"]) and st["have"] == {"drops": 5, "bids": 5}  # once; the names followed stay
 
 
 async def test_a_refused_lesson_changes_nothing(svc, monkeypatch):

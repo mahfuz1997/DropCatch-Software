@@ -207,6 +207,10 @@ SRC = {
             ["https://localiq.com/blog/search-advertising-benchmarks/", "https://census.gov/library/stories/2025/07/nes-gig-economy.html"]),
     "S48": ("Names with and without bids on the GoDaddy expired-auction lists of 17 and 22 December 2026, compared at equal "
             "score without these parameters", ["https://auctions.godaddy.com/"]),
+    "S49": ("The review of December 2026 (own test, 94,493 names): GoDaddy auctions that closed, deleted names that were caught "
+            "or not, sales to end users 2012-2026 reported by Domain Name Wire, and company names, each compared with names "
+            "of the same kind and length that did not. Used for testing only; none of the lists is shipped",
+            ["https://domainnamewire.com/category/domain-sales/", "https://auctions.godaddy.com/"]),
 }
 KINDS = {"auto": "from the name", "lookup": "free registry lookup", "import": "imported data", "manual": "your own check"}
 DESC = {"extension": ".com first, then .ai/.org/.net/.io/.co; liquidity and renewal cost",
@@ -280,11 +284,30 @@ sources ties a parameter to the price an end user paid. Parameters marked *a rea
 When several of them reward the same idea (an image word, a coined ending, one real word), only the strongest gain
 and the strongest loss count; a second trade counts at half value. A swear word or a grim word gets no gains here.
 
+### The review of December 2026
+
+All parameters were checked against what really happened to 94,493 names. Rules that pointed the wrong way were changed
+(a misspelling penalty that hit brands such as klassroom and uboost, for one), names are read better (short trade words,
+towns), and 27 parameters start with another weight than 1. The weights were learned on one half of the names and tried
+on the other half; the figures are for the names they were not learned from. How often the better name gets the higher
+score, .com only, 50% is chance:
+
+| Test | Before | After |
+|---|---|---|
+| Closed GoDaddy auctions: names with bids against names without | 58.6% | 59.6% |
+| Deleted names: caught within a day against still free | 66.3% | 66.9% |
+| Reported sales to end users 2012-2026 against names nobody kept | 86.5% | 88.9% |
+| Company names (startups, funded companies) against names nobody kept | 81.8% | 84.8% |
+
+The scale itself stays where it was: the weights were chosen so that as many expiring names reach 50, 62 and 70 as before
+(of 60,000 dropped names, 223 reached 62 before and 223 do now), and as many sold names reach 95. A minimum you set keeps
+its meaning; only which names reach it is different.
+
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
 **A** 75+, **B** 62+, **C** 50+, **D** 35+, **F** below.
 
-Every parameter has a **weight** (default 1; 0 turns it off, up to 5) under *Scoring rules* in the app. Weights are
+Every parameter has a **weight** (1 for most to begin with; 0 turns it off, up to 5) under *Scoring rules* in the app. Weights are
 stored in your own database and apply everywhere. `tests/test_scoring_calibration.py` holds names investors broadly
 agree on; run it after changing weights in the code.
 
@@ -334,7 +357,9 @@ licensed to use.
             cat = f.category
             o.append(f"\n### {cat}\n\n| # | Parameter | How it's measured | Points | Data | Sources |\n|---|---|---|---|---|---|\n")
         srcs = " ".join(f"[{s}](#sources)" for s in f.source.split())
-        pts = f"{f.points} (weight 0 by default: shows its note, adds no points; see Rules)" if default_weight(f.id) == 0 else f.points
+        w = default_weight(f.id)
+        pts = f"{f.points} (weight 0 by default: shows its note, adds no points; see Rules)" if w == 0 else \
+            f"{f.points}, times {w:g}" if w != 1 else f.points
         o.append(f"| {i} | **{f.name}** (`{f.id}`) | {f.description} | {pts} | {KINDS[f.kind]} | {srcs} |\n")
     o.append("\n## Sources\n\n")
     for k, (title, urls) in SRC.items():
@@ -345,7 +370,7 @@ licensed to use.
 * English and Spanish word frequencies: [wordfreq](https://github.com/rspeer/wordfreq) 3.1.1 by Robyn Speer, CC BY-SA 4.0.
 * Two-word phrase counts: [wordsegment](https://github.com/grantjenks/python-wordsegment) 1.3.1 by Grant Jenks,
   Apache 2.0, derived from Peter Norvig's counts of the Google Web Trillion Word Corpus.
-* Cities of 100,000+ people: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
+* Cities, towns, counties and islands: [GeoNames](https://www.geonames.org/) via geonamescache, CC BY 4.0.
 * Word senses and parts of speech: [WordNet 3.0](https://wordnet.princeton.edu/), Princeton University, WordNet licence.
 * Pronunciations: [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict), BSD licence.
 * Word classes and ratings: WordNet 3.0, the [Glasgow Norms](https://doi.org/10.3758/s13428-018-1099-3),
