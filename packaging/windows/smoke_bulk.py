@@ -1,11 +1,13 @@
 """Build check: score a made-up list of N names through a running DropCatch.exe.
 
+    python smoke_bulk.py quiet <database>     make a database that has the daily downloads switched off
     python smoke_bulk.py make  <file> <n>     write a CSV of n distinct names
     python smoke_bulk.py post  <port> <n>     score n names through the app's API (zip upload)
 """
 import base64
 import io
 import json
+import os
 import random
 import sys
 import time
@@ -31,7 +33,21 @@ def call(port: int, path: str, body: dict, opener) -> dict:
         return json.loads(r.read())
 
 
+def quiet(path: str) -> None:
+    """This checks the program. A first day would ask the sites with the lists, and the registries, thousands of things."""
+    from dropcatch.db import DB
+    from dropcatch.web.app import create_app
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    create_app(path, start_services=False)  # first: a new database gets its lists here
+    db = DB(path)
+    for key in ("droplists", "namebio", "blocklist"):
+        db.set_setting(key, {**(db.setting(key) or {}), "enabled": False})
+    db.set_setting("updates", {**db.setting("updates"), "check": False})
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "quiet":
+        sys.exit(quiet(sys.argv[2]))
     cmd, where, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
     if cmd == "make":
         with open(where, "w") as f:

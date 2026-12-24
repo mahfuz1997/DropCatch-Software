@@ -13,8 +13,8 @@ from dropcatch import ready
 from dropcatch.registrars import REGISTRARS
 from dropcatch.registrars.base import TIMEOUT
 
-CA = trustme.CA()  # certificates for localhost that only these tests know
-LOCAL = CA.issue_cert("localhost", "127.0.0.1")
+CA = trustme.CA()  # certificates that only these tests know
+LOCAL = CA.issue_cert("127.0.0.1")
 
 
 @pytest.fixture(autouse=True)
@@ -71,9 +71,9 @@ async def far_side(tls=False, **kw):
         LOCAL.configure_cert(ctx)
     server = await asyncio.start_server(f.serve, "127.0.0.1", 0, ssl=ctx)
     f.port = server.sockets[0].getsockname()[1]
-    f.url = f"http{'s' * tls}://localhost:{f.port}/"
+    f.url = f"http{'s' * tls}://127.0.0.1:{f.port}/"
     f.via = f"http://me:pa%40ss@127.0.0.1:{f.port}"
-    f.where = ("localhost", f.port, tls)
+    f.where = ("127.0.0.1", f.port, tls)
     try:
         yield f
     finally:
@@ -150,7 +150,7 @@ async def test_a_request_without_an_answer_is_not_sent_again():
         assert len(far.pieces) == 1 and not any(a.idle.values())
         far.answer = 5.0
         with pytest.raises(httpx.ReadTimeout):
-            await c.get(far.url, timeout=0.1)
+            await c.get(far.url, timeout=httpx.Timeout(5, read=0.1))
         t = asyncio.create_task(c.get(far.url))
         while len(far.pieces) < 3:
             await asyncio.sleep(0.01)
@@ -197,7 +197,7 @@ async def test_an_encrypted_connection_through_a_proxy():
     async with far_side(True) as far:
         async def tunnel(r, w):
             line = (await r.readuntil(b"\r\n\r\n")).split(b"\r\n")[0]
-            assert line == f"CONNECT localhost:{far.port} HTTP/1.1".encode()
+            assert line == f"CONNECT 127.0.0.1:{far.port} HTTP/1.1".encode()
             r2, w2 = await asyncio.open_connection("127.0.0.1", far.port)
             w.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
 
@@ -216,7 +216,7 @@ async def test_an_encrypted_connection_through_a_proxy():
 
 async def test_a_connection_the_other_side_closed_is_not_used():
     async with far_side() as far, client() as (c, a):
-        a.keep("localhost", far.port, 1, False)
+        a.keep("127.0.0.1", far.port, 1, False)
         assert await a.settled()
         far.live[0].close()
         wire = a.idle[far.where][0]
@@ -227,7 +227,7 @@ async def test_a_connection_the_other_side_closed_is_not_used():
 
 async def test_an_old_connection_is_replaced_before_it_goes_and_an_unused_registrar_left_alone(monkeypatch):
     async with far_side() as far, client() as (_, a):
-        a.keep("localhost", far.port, 1, False)
+        a.keep("127.0.0.1", far.port, 1, False)
         await a.settled()
         old = a.idle[far.where][0]
         old.at -= ready.FRESH - 3  # three seconds left
@@ -248,16 +248,16 @@ async def test_a_refusing_proxy_is_named_and_not_asked_over_and_over():
 
 
 async def test_a_spare_connection_during_a_race_and_nothing_is_sent_on_it():
-    async with far_side(answer=0.2) as far:
+    async with far_side(answer=9.0) as far:
         reg = REGISTRARS["spaceship"](contact={}, api_key="k", api_secret="s", contact_id="c")
         a = ready.ahead(reg.client)
-        a.ssl.check_hostname = False
-        reg.homes = (f"https://localhost:{far.port}",)
-        a.keep("localhost", far.port, 2, False)
+        a.keep("127.0.0.1", far.port, 2, False)
         assert await a.settled() and (far.opened, far.pieces) == (2, [])
         ask = [asyncio.create_task(reg.client.get(far.url)) for _ in range(2)]
-        await asyncio.sleep(0.1)
-        assert far.opened == 4 and len(a.idle[far.where]) == 2  # both are in use, so two more wait
+        async with asyncio.timeout(5):
+            while far.opened < 4 or len(a.idle[far.where]) < 2:  # both are in use, so two more wait
+                await asyncio.sleep(0.01)
+        assert len(far.pieces) == 2
         for t in ask:
             t.cancel()
         await reg.aclose()
@@ -267,13 +267,13 @@ async def test_a_spare_connection_during_a_race_and_nothing_is_sent_on_it():
 async def test_the_head_start_before_a_drop_sends_nothing(key, more):
     async with far_side(True) as far:
         reg = REGISTRARS[key](contact={}, api_key="k", **more)
-        reg.homes = (f"https://localhost:{far.port}/",)
+        reg.homes = (f"https://127.0.0.1:{far.port}/",)
         assert await reg.warm()
         assert (far.opened, far.pieces) == (2, []) and list(ready.ahead(reg.client).idle) == [far.where]
         await reg.aclose()
         far.live.clear()
         reg = REGISTRARS[key](contact={}, api_key="k", **more)
-        reg.homes = ("https://localhost:9/",)
+        reg.homes = ("https://127.0.0.1:9/",)
         assert not await reg.warm()  # nobody there: no reason to stop, the race itself says what is wrong
         await reg.aclose()
 

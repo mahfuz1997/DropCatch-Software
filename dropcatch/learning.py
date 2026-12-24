@@ -28,7 +28,7 @@ from .clock import utcnow
 from .db import DB, now_iso
 from .lifecycle import Stage
 from .scoring import FACTORS, learn
-from .scoring.bulk import aside
+from .scoring.bulk import in_worker
 from .scoring.factors import RULES, default_weight
 from .shelf import Shelf
 
@@ -239,7 +239,7 @@ class Learning:
         self.doing = "working out what to change"
         own, enabled = self.scores.own_weights()
         old, new = self._rows()
-        res = await asyncio.to_thread(aside, learn.study, old, new, own, enabled, learned["weights"], self.scores.sales(), default_weight)
+        res = await asyncio.to_thread(in_worker, learn.study, old, new, own, enabled, learned["weights"], self.scores.sales(), default_weight)
         self._failed.pop("study", None)
         if not self.on():
             return None  # switched off meanwhile

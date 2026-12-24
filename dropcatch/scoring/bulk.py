@@ -171,7 +171,7 @@ def _unpack_and_run(path: str):
     return work(*args)
 
 
-def aside(work: Callable, *args):
+def in_worker(work: Callable, *args):
     """work(*args) in a worker process of low priority: the window and the races don't feel it."""
     if workers() == 1:
         return work(*args)

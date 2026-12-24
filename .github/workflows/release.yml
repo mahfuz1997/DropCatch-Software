@@ -44,6 +44,7 @@ jobs:
           $o
           if ($LASTEXITCODE -ne 0 -or ($o -match "one core instead")) { Write-Error "bulk scoring did not run on all cores in dropcatch-cli.exe"; exit 1 }
           $env:APPDATA = "$env:RUNNER_TEMP\appdata"
+          python packaging\windows\smoke_bulk.py quiet "$env:APPDATA\DropCatch\dropcatch.db"
           $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--background" -PassThru
           $ok = $false
           foreach ($i in 1..60) {
@@ -65,6 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\appdata2"
+          python packaging\windows\smoke_bulk.py quiet "$env:APPDATA\DropCatch\dropcatch.db"
           $app = "$env:RUNNER_TEMP\installed"; $new = "$env:RUNNER_TEMP\new"; $work = "$env:APPDATA\DropCatch\dropcatch-update"
           Copy-Item dist\DropCatch $app -Recurse
           Copy-Item dist\DropCatch $new -Recurse

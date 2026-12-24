@@ -26,7 +26,7 @@ from .findnames import _RUN, _SITES, _TAG, _name
 from .names import normalize
 from .scoring import lessons
 from .scoring import price as P
-from .scoring.bulk import aside
+from .scoring.bulk import in_worker
 from .scoring.engine import context
 from .scoring.sales import Less
 
@@ -368,7 +368,7 @@ class SalesReports:
         self.doing = True
         try:
             before, turn = self.db.setting("price_lessons")["weights"], self._turn
-            res = await asyncio.to_thread(lambda: aside(lessons.study, self._rows(), self.scores.sales(), self.advisor.usual(), before))
+            res = await asyncio.to_thread(lambda: in_worker(lessons.study, self._rows(), self.scores.sales(), self.advisor.usual(), before))
             if self._turn != turn:  # you took something away meanwhile: the next turn learns without it
                 return None
             new = res.pop("lessons")
