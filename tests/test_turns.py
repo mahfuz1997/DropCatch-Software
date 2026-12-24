@@ -100,9 +100,11 @@ def test_the_work_does_not_make_the_pauses_longer(db, sim):
 
 
 @pytest.mark.parametrize("takes, pace, before", [
-    ((0.5, 0.5), (1.0, 1.0), 0.46), ((0.3, 0.9), (1.0, 1.0), 0.30), ((0.4, 0.5, 0.8), (1.0, 1.0, 1.0), 0.34), ((0.4, 0.7), (1.0, 1.2), 0.36)])
+    ((0.5, 0.5), (1.0, 1.0), 0.46), ((0.3, 0.9), (1.0, 1.0), 0.30), ((0.4, 0.5, 0.8), (1.0, 1.0, 1.0), 0.34), ((0.4, 0.7), (1.0, 1.2), 0.36),
+    ((3.0, 0.4), (1.0, 1.0), 0.29), ((3.0, 0.4, 0.6), (1.0, 1.0, 1.0), 0.27)])
 def test_accounts_take_turns_for_a_name(db, sim, takes, pace, before):
-    """`before`: the average wait when each account followed only its own pace."""
+    """`before`: the average wait when each account followed only its own pace. With slow answers several requests of an
+    account are on their way at once: the other one must not wait for the last of them, or it never gets its turn."""
     regs = [Account(f"r{i}", sim, gap=g, takes=t) for i, (t, g) in enumerate(zip(takes, pace))]
     sim.run_until_complete(race(db, sim, ["one.com"], regs))
     for r, g in zip(regs, pace):
@@ -143,6 +145,45 @@ def test_an_account_waits_for_the_best_name_but_never_stands_idle_for_long(db, s
     assert sum(pauses(a)) / len(pauses(a)) < 1.03
 
 
+def test_with_many_names_no_account_stands_idle(db, sim):
+    regs = [Account(f"r{i}", sim, gap=g, takes=t) for i, (t, g) in enumerate(((0.5, 1.0), (1.0, 1.0), (2.0, 1.2)))]
+    names = [f"n{i}.com" for i in range(5)]
+    sim.run_until_complete(together(*(race(db, sim, [d], regs, n=i) for i, d in enumerate(names))))
+    for r in regs:
+        assert min(pauses(r)) >= r.min_gap - 1e-6 and sum(pauses(r)) / len(pauses(r)) < r.min_gap * 1.06
+    assert max(wait_for(d, *regs) for d in names) < 1.3  # 1.7 s when they asked for the same name at the same moment
+
+
+def test_an_account_whose_answers_take_now_this_long_now_that_long_keeps_its_own_pace(db, sim):
+    from random import Random
+    rnd = Random(3)
+
+    class Uneven(Account):
+        async def _register(self, domain, years, coupon=""):
+            self.takes = rnd.choice((0.5, 1.5, 4.0))  # nobody knows when its request arrives
+            return await super()._register(domain, years, coupon)
+    a, b = Account("a", sim, gap=1.0), Uneven("b", sim, gap=1.2)
+    sim.run_until_complete(race(db, sim, ["one.com"], [a, b], secs=120))
+    late = [y - x for x, y in zip([t for t, *_ in a.log if t > 1015], [t for t, *_ in a.log if t > 1015][1:])]
+    assert b.swing > 1.2 and sum(late) / len(late) == pytest.approx(1.0, abs=0.01) and sum(pauses(b)) / len(pauses(b)) < 1.23
+
+
+def test_the_wait_for_an_accepted_order_is_not_how_long_an_answer_takes(db, sim, monkeypatch):
+    monkeypatch.setattr("dropcatch.registrars.base.SPEED", 1.0)
+    a, looks = Account("a", sim, takes=0.4), []
+
+    async def go():
+        await a.register("one.com")
+
+        async def poll():
+            looks.append(sim.now)
+            return RegisterResult(TAKEN, "somebody else got it") if len(looks) == 12 else None
+        a._register = lambda *_: a.follow("two.com", poll, every=3.0)
+        assert (await a.register("two.com")).status == TAKEN and looks[-1] - looks[0] == pytest.approx(33)
+    sim.run_until_complete(go())
+    assert a.took == pytest.approx(0.4) and a.swing == 0
+
+
 def test_a_name_that_leaves_for_another_account_in_the_middle_of_its_turn(db, sim):
     from dropcatch.lanes import SENT, Lane
     a, went = Account("a", sim, gap=1.0), []
@@ -160,6 +201,18 @@ def test_a_name_that_leaves_for_another_account_in_the_middle_of_its_turn(db, si
         await asyncio.sleep(3)
     sim.run_until_complete(go())
     assert went == [1000, 1001]
+
+
+def test_an_account_whose_limit_goes_away_in_the_middle_of_a_race(db, sim):
+    """It had slowed itself down after a refusal, and now you switch the learning of paces off."""
+    a, b, wrong = Account("a", sim, gap=0.5), Account("b", sim, gap=0.5), []
+    sim.set_exception_handler(lambda _, c: wrong.append(c))
+
+    async def lift():
+        await asyncio.sleep(20.2)
+        a.min_gap = 0.0
+    sim.run_until_complete(together(*(race(db, sim, [d], [a, b], secs=40, n=n) for n, d in enumerate(("one.com", "two.com"))), lift()))
+    assert not wrong and sum(x[0] > 1021 for x in a.log) > 150 and sum(x[0] > 1021 for x in b.log) > 36  # five a second for each name
 
 
 def test_an_account_with_a_very_different_pace_keeps_its_own(db, sim):

@@ -13,8 +13,9 @@ import secrets
 import time
 import uuid
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 import httpx
@@ -61,6 +62,7 @@ class RegisterResult:
     error_code: str = ""
     http_status: int | None = None
     price: float | None = None
+    waited: bool = field(default=False, compare=False, repr=False)  # it is about an accepted order, some time later
 
     @property
     def ok(self) -> bool:
@@ -269,7 +271,9 @@ class Registrar(ABC):
         self._orders: dict[str, tuple[float, Poll]] = {}  # accepted orders that hadn't finished when we stopped waiting
         self._unsure: set[str] = set()                    # names whose request got no answer: it may have gone through
         self._idem: dict[str, str] = {}
-        self.took = 0.0  # seconds an answer to a refused order takes, about
+        self._took: deque[float] = deque(maxlen=7)
+        self.took = 0.0   # seconds an answer to a refused order usually takes
+        self.swing = 0.0  # and how much that differs, leaving out the odd one
         self.racing = 0  # names that race through it right now
 
     @classmethod
@@ -485,6 +489,7 @@ class Registrar(ABC):
                     res = await poll()
                     if res is not None:
                         self._orders.pop(domain, None)
+                        res.waited = True
                         return res
                 except Exception as e:  # noqa: BLE001 - one failed look says nothing about the order
                     problem = f"; last look failed: {type(e).__name__}"
@@ -545,9 +550,10 @@ class Registrar(ABC):
         try:
             began = time.monotonic()
             res = await self._register(domain, years, coupon)
-            if res.status in (TAKEN, ERROR):
-                took = time.monotonic() - began
-                self.took += (took - self.took) * (0.2 if self.took else 1)
+            if res.status in (TAKEN, ERROR) and not res.waited:
+                self._took.append(time.monotonic() - began)
+                line, k = sorted(self._took), len(self._took) // 4
+                self.took, self.swing = line[len(line) // 2], line[-1 - k] - line[k]
             self._idem.pop(domain, None)
             if res.status == TAKEN and domain in self._unsure:
                 # An earlier request got no answer, and now the name is gone. It may be yours.

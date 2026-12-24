@@ -108,7 +108,7 @@ class Racer:
         self._cap = {r.key: min(max_in_flight, r.max_in_flight or max_in_flight) for r in registrars}
         self._turns: dict[str, dict[str, float]] = {}     # account -> name -> requests had, counted against its weight
         self._asked: dict[str, float] = {}                # name -> when it was last asked for, by any account
-        self._there: dict[tuple[str, str], float] = {}    # (name, account) -> when that request gets to the registry
+        self._sent: dict[tuple[str, str], float] = {}     # (name, account) -> when it was last asked for there
         self._tasks: set[asyncio.Task] = set()
         self._warmed: int | None = None
         self._kept = 0.0
@@ -183,20 +183,24 @@ class Racer:
                 self._hold(domain, reg)
                 return DROP
             return WAIT
-        self._there[domain, reg.key] = time.monotonic() + reg.took / 2
+        self._sent[domain, reg.key] = time.monotonic()
         self._send(domain, reg)
         return SENT
 
     def early(self, domain: str, reg: Registrar) -> float:
         """Seconds until this account's turn for the name. Accounts with about the same pause take turns, an even part of
-        it apart: in step, they would all ask at the same moment and then leave the name alone until the next one. What
-        counts is when a request gets to the registry, about half the time an answer takes."""
-        w = self.weight(domain)
-        every = {r.key: Lane.of(r).every(self, domain, w) for r in self.registrars if Lane.limited(r)}
-        mine = every[reg.key]
-        same = [k for k, e in every.items() if max(e, mine) <= SAME_PACE * min(e, mine)]
-        last = max((self._there.get((domain, k), 0.0) for k in same if k != reg.key), default=0.0)
-        return last + TURN * max(every[k] for k in same) / len(same) - time.monotonic() - reg.took / 2
+        it apart: in step, they would all ask at the same moment and then leave the name alone until the next one.
+        What counts is when a request gets to the registry, about half the time an answer takes. Where answers are slow,
+        another account's last request may still be on its way, with the next one behind it. So this looks at its rhythm:
+        how long before this request one of its requests gets there, if it goes on like that. An account whose answers
+        take now this long, now that long has none, and asks at its own pace."""
+        w, now = self.weight(domain), time.monotonic()
+        every = {r: Lane.of(r).every(self, domain, w) for r in self.registrars if Lane.limited(r)}
+        mine = every.get(reg, 0.0)
+        same = [r for r, e in every.items() if 0 < max(e, mine) <= SAME_PACE * min(e, mine) and r.swing < e]
+        ago = [(now + (reg.took - r.took) / 2 - at) % every[r] for r in same
+               if r is not reg and (at := self._sent.get((domain, r.key), -1e9)) > now - 2 * every[r]]
+        return TURN / sum(1 / every[r] for r in same) - min(ago) if ago and reg in same else 0.0
 
     def _send(self, domain: str, reg: Registrar) -> None:
         self.spending.hold(domain, reg)
