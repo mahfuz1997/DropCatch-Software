@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+from datetime import datetime, timedelta, timezone
 
 WORDS = ("solar pet care smart home blue star law car shop green cloud data trip fit bank fresh gold "
          "line mark net point quick rock safe sky snow sun team tech true view wave wise zone").split()
@@ -43,6 +44,8 @@ def quiet(path: str) -> None:
     for key in ("droplists", "namebio", "blocklist"):
         db.set_setting(key, {**(db.setting(key) or {}), "enabled": False})
     db.set_setting("updates", {**db.setting("updates"), "check": False})
+    db.set_setting("droptimes", {**db.setting("droptimes"), "focus": False})
+    db.set_setting("catchers_state", {"day": (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()})  # it has yesterday's already
 
 
 if __name__ == "__main__":

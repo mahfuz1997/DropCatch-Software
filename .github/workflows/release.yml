@@ -45,6 +45,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or ($o -match "one core instead")) { Write-Error "bulk scoring did not run on all cores in dropcatch-cli.exe"; exit 1 }
           $env:APPDATA = "$env:RUNNER_TEMP\appdata"
           python packaging\windows\smoke_bulk.py quiet "$env:APPDATA\DropCatch\dropcatch.db"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--background" -PassThru
           $ok = $false
           foreach ($i in 1..60) {
@@ -61,12 +62,14 @@ jobs:
           if (-not $ok) { Write-Error "DropCatch.exe did not serve the console"; exit 1 }
           if ($bulk -ne 0) { Write-Error "DropCatch.exe could not score a million names"; exit 1 }
           if ((Get-Content $log -Raw) -match "one core instead") { Write-Error "worker processes failed in DropCatch.exe"; exit 1 }
+          if ((Get-Content $log -Raw) -match "namebio.com|pendingdelete.net|WhoisFreaks") { Write-Error "the check loaded lists from other sites"; exit 1 }
           if (-not ((Get-Content $log -Raw) -match "window loaded \(edgechromium\)")) { Write-Error "DropCatch.exe did not open its window"; exit 1 }
       - name: Update an installed copy the way the app does
         shell: pwsh
         run: |
           $env:APPDATA = "$env:RUNNER_TEMP\appdata2"
           python packaging\windows\smoke_bulk.py quiet "$env:APPDATA\DropCatch\dropcatch.db"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $app = "$env:RUNNER_TEMP\installed"; $new = "$env:RUNNER_TEMP\new"; $work = "$env:APPDATA\DropCatch\dropcatch-update"
           Copy-Item dist\DropCatch $app -Recurse
           Copy-Item dist\DropCatch $new -Recurse

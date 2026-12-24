@@ -59,7 +59,9 @@ def main() -> int:
     out = Path(sys.argv[1])
     u.SetProcessDPIAware()
     log = open(out.with_suffix(".log"), "w+", encoding="utf-8")
-    app = subprocess.Popen([sys.executable, "-m", "dropcatch.desktop"], env={**os.environ, "APPDATA": tempfile.mkdtemp()}, stdout=log, stderr=log)
+    data = tempfile.mkdtemp()
+    subprocess.run([sys.executable, Path(__file__).with_name("smoke_bulk.py"), "quiet", Path(data, "DropCatch", "dropcatch.db")], check=True)
+    app = subprocess.Popen([sys.executable, "-m", "dropcatch.desktop"], env={**os.environ, "APPDATA": data}, stdout=log, stderr=log)
     snap = lambda tag, box=None: ImageGrab.grab(box).convert("RGB").save(out.with_stem(f"{out.stem}-{tag}"))
     try:
         for _ in range(180):
