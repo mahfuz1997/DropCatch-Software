@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import random
 import sqlite3
 import threading
@@ -10,7 +11,11 @@ import time
 
 import pytest
 
-from dropcatch.db import APART, DB, PIECE
+from dropcatch import geo
+from dropcatch.aside import in_order
+from dropcatch.db import APART, DB, LOG, PIECE
+from dropcatch.scoring import bulk
+from dropcatch.scoring.service import ScoreService
 
 
 def in_thread(f, *a):
@@ -89,6 +94,74 @@ def test_a_long_list_lets_others_in_between(db):
         t.join()
     assert db.one("SELECT COUNT(*) n FROM tld_use")["n"] == 20_000
     assert len(waits) > 10  # it got a turn between the pieces, again and again
+
+
+def test_a_long_list_empties_the_log_itself(db):
+    """Left to SQLite, one of its commits would do it, and hold up a race by 0.1 s."""
+    in_thread(db.many, "INSERT INTO tld_use(domain, taken, at) VALUES (?, '', '')", [(f"{i:06d}.com",) for i in range(3 * LOG)])
+    assert db.conn.total_changes - db._emptied <= LOG + 400
+    raw = sqlite3.connect(f"file:{db.path}?mode=ro&immutable=1", uri=True)  # the file by itself, without the log
+    assert raw.execute("SELECT COUNT(*) FROM tld_use").fetchone()[0] >= 2 * LOG
+    raw.close()
+
+
+def written(db, monkeypatch, work) -> int:
+    """Pages of 4 KB written by this. All of them go through the log first, so its length tells. Time would not: on a
+    slow disk (Windows machines at GitHub, an old PC) the same work takes a minute instead of two seconds."""
+    db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.conn.execute("PRAGMA wal_autocheckpoint=0")
+    monkeypatch.setattr(DB, "checkpoint", lambda self: False)
+    work()
+    return os.path.getsize(f"{db.path}-wal") // 4096
+
+
+def test_filling_the_place_lists_writes_them_about_once(db, monkeypatch):
+    n = written(db, monkeypatch, lambda: geo.seed(db))
+    assert db.one("SELECT COUNT(*) n FROM geo_places")["n"] > 150_000
+    assert n < 3 * db.one("PRAGMA page_count")["page_count"]  # 6,400 pages; in another order, or with a second index, over 80,000
+
+
+def test_saving_the_scores_of_a_daily_list_writes_little(db, monkeypatch):
+    def at_once(names, w, en, sales, extra, on_batch, keep, min_score):
+        for i in range(0, len(names), 400):
+            on_batch([(d, rnd.randrange(100), "C", "", "[]", "") for d in names[i:i + 400]])
+        return {"total": len(names), "grades": {}, "rows": []}
+    rnd = random.Random(4)
+    names = list({f"{rnd.getrandbits(50):x}.com" for _ in range(19_000)})
+    monkeypatch.setattr(bulk, "score_many", at_once)
+    scores = ScoreService(db)
+    for i in range(3):
+        scores.score_bulk(names[i * 5000:(i + 1) * 5000])
+    n = written(db, monkeypatch, lambda: scores.score_bulk(names[15_000:]))
+    assert db.one("SELECT COUNT(*) n FROM domain_scores")["n"] == 19_000
+    assert n < 1000  # 670. In another order 1,650, and with an index on score and name 1,380: it grows with the table
+
+
+def test_sorting_in_parts_is_sorting():
+    rnd = random.Random(8)
+    for n in (0, 1, 3, 5000):
+        names = ["".join(rnd.choice("abc09-é") for _ in range(rnd.randrange(6))) for _ in range(n)]
+        assert in_order(names) == sorted(names)
+        rows = [(d, i) for i, d in enumerate(names)]
+        assert in_order(rows, lambda r: r[0]) == sorted(rows, key=lambda r: r[0])
+
+
+def test_the_best_scored_names_are_found_both_ways(db):
+    """A common text is found among the best names, a rare one in the list of all names. The answer is the same."""
+    rnd = random.Random(6)
+    words = ("solar", "cat", "blue", "shop", "zenit")
+    db.many("INSERT INTO domain_scores(domain, score, grade, scored_at) VALUES (?,?,'B','')",
+            [(f"{rnd.choice(words)}{rnd.choice(words)}{i}.com", rnd.randrange(100)) for i in range(4000)] + [("rarefind.org", 3), ("arare.net", 55)])
+    s = ScoreService(db)
+    for text in ("solar", "catblue", "rare", "77", "nothing", ""):
+        for limit in (3, 12, 50):
+            for start in (False, True):
+                want = db.q("SELECT domain, score FROM domain_scores WHERE domain LIKE ? ORDER BY score DESC, domain LIMIT ?",
+                            (f"{text}%" if start else f"%{text}%", limit))
+                assert s.best("domain, score", text, limit, start=start) == want
+            for least in (0, 50, 97, 100):
+                assert [r["domain"] for r in s.history(limit, least, text)] == [r["domain"] for r in db.q(
+                    "SELECT domain FROM domain_scores WHERE domain LIKE ? AND score >= ? ORDER BY score DESC, domain LIMIT ?", (f"%{text}%", least, limit))]
 
 
 def test_refilling_a_table_keeps_its_shape(db):

@@ -14,8 +14,9 @@ import re
 import zipfile
 from array import array
 from datetime import datetime, timezone
+from operator import itemgetter
 
-from .aside import politely
+from .aside import in_order, politely
 from .db import DB, now_iso
 from .notify import Notifier
 from .shelf import Shelf
@@ -256,7 +257,7 @@ class FeedService:
 
     def _remember(self, was: dict, now: dict) -> None:
         self.db.many("INSERT INTO auction_bids(domain, bids, first) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET bids=excluded.bids, first=excluded.first",
-                     [(d, *v) for d, v in now.items() if was.get(d) != v])
+                     in_order(((d, *v) for d, v in now.items() if was.get(d) != v), itemgetter(0)))
         self.db.many("DELETE FROM auction_bids WHERE domain=?", [(d,) for d in was if d not in now])
 
     def _score(self, path: str, cfg: dict) -> dict:

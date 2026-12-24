@@ -50,6 +50,7 @@ def record(db, source: str, rows: list[dict], day: str | None = None) -> int:
              _num(r.get("kwregs")), r.get("status")) for r in rows if r.get("domain")]
     if not data:
         return 0
+    data.sort(key=lambda r: r[0])
     db.many("INSERT INTO name_history(domain, day, source, price, bids, refs, kwregs, status) VALUES (?,?,?,?,?,?,?,?) "
             "ON CONFLICT(domain, day, source) DO UPDATE SET price=COALESCE(excluded.price, price), "
             "bids=COALESCE(excluded.bids, bids), refs=COALESCE(excluded.refs, refs), "

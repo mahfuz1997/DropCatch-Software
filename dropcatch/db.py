@@ -145,8 +145,7 @@ CREATE TABLE IF NOT EXISTS learn_log (
 CREATE TABLE IF NOT EXISTS domain_scores (
     domain TEXT PRIMARY KEY, score INTEGER NOT NULL, grade TEXT, type TEXT, words TEXT, verdict TEXT,
     breakdown TEXT, lookup TEXT, scored_at TEXT);
-DROP INDEX IF EXISTS domain_scores_score;
-CREATE INDEX IF NOT EXISTS domain_scores_best ON domain_scores(score, domain);  -- answers the search without opening the rows
+CREATE INDEX IF NOT EXISTS domain_scores_score ON domain_scores(score);
 CREATE TABLE IF NOT EXISTS domain_metrics (domain TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT);
 -- Sales statistics you import (e.g. NameBio keyword / extension stats). Never shipped with the app.
 CREATE TABLE IF NOT EXISTS sales_keywords (
@@ -181,7 +180,7 @@ CREATE TABLE IF NOT EXISTS geo_places (
     name TEXT PRIMARY KEY, kind TEXT NOT NULL, cc TEXT NOT NULL DEFAULT '', pop INTEGER NOT NULL DEFAULT 0,
     region TEXT NOT NULL DEFAULT '', common INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
     custom INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS geo_places_cc ON geo_places(cc, pop);
+DROP INDEX IF EXISTS geo_places_cc;  -- until 0.15: it made filling the table write three times as much
 CREATE TABLE IF NOT EXISTS geo_services (
     word TEXT PRIMARY KEY, category TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
     custom INTEGER NOT NULL DEFAULT 0);
@@ -285,6 +284,7 @@ def parse_dt(s: str | None) -> datetime | None:
 
 
 APART = "\0apart"  # marks a setting whose long lists are in setting_rows
+LOG = 4000  # rows written before the log is worth emptying: about 20 MB
 LINE = ("id", "at", "domain", "registrar", "status", "error_code", "http_status", "message", "ms")  # a request line as it is packed
 
 
@@ -295,7 +295,7 @@ class DB:
         self.conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA wal_autocheckpoint=8000")  # checkpoint() does it sooner, where nobody waits for it
+        self.conn.execute("PRAGMA wal_autocheckpoint=20000")  # checkpoint() does it sooner, where nobody waits for it
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.executescript(AFTER)
@@ -417,12 +417,17 @@ class DB:
 
     def many(self, sql: str, rows: list, size: int = 400, safe: bool = False) -> int:
         """Write a long list in pieces, each a single transaction. In between everybody else gets a turn, so that a race
-        never waits for a list. safe=True is for what you typed or pasted: it is on the disk when this returns."""
+        never waits for a list. safe=True is for what you typed or pasted: it is on the disk when this returns.
+
+        Each piece writes every page of the table it touched. Rows in the order of the table's key touch a page only once;
+        in any other order a long list writes the whole table many times over."""
         rest = _get_running_loop() is None
         for i in range(0, len(rows), size):
             with self.quick(not safe or i + size < len(rows)), self.together():  # the last trip to the disk covers them all
                 self.conn.executemany(sql, rows[i:i + size])
-            if rest and i + size < len(rows):
+            if rest and self.conn.total_changes - self._emptied > LOG:
+                self.checkpoint()  # nobody waits for this one
+            elif rest and i + size < len(rows):
                 time.sleep(0.001)  # without it the next piece takes the lock again before anyone who waits for it
         return len(rows)
 
@@ -439,8 +444,8 @@ class DB:
             self.conn.execute(f"ALTER TABLE {new} RENAME TO {table}")
 
     def checkpoint(self) -> bool:
-        """Move what the log holds into the database file, through another connection. Left to SQLite, one of the request
-        lines of a race would do it, and wait for the disk. Call it from a background thread."""
+        """Move what the log holds into the database file, through another connection. Left to SQLite, a write would do it,
+        and everybody who writes would wait up to 0.1 s for it. Call it from a background thread."""
         done = self.conn.total_changes
         if self._readers is None or done == self._emptied:
             return False

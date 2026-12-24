@@ -9,6 +9,7 @@ import threading
 import zipfile
 from datetime import datetime, timezone
 
+from ..aside import in_order
 from ..db import DB, now_iso
 from ..findnames import find_names
 from . import lexicon as L
@@ -298,7 +299,7 @@ class ScoreService:
             if valid(x):
                 sld, tld = split_domain(x)
                 once[f"{sld}.{tld}"] = None
-        names = list(once)
+        names = in_order(once)  # they are saved in this order, see DB.many. The result is in order of score anyway
         save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
         stamp = now_iso()
 
@@ -402,11 +403,23 @@ class ScoreService:
             out["parked_ip"] = True
         return out
 
+    def best(self, columns: str, text: str, limit: int, min_score: float = 0, start: bool = False) -> list[dict]:
+        """The best-scored names with this text in them (start=True: at their start), best first.
+
+        A year of lists is two million names. For a common text the best-scored ones hold enough matches; for a rare one
+        it is quicker to go through all names, which their index holds side by side, and open only those that match."""
+        match, text = ("GLOB", f"{text}*") if start else ("LIKE", f"%{text}%")
+        order = "ORDER BY score DESC, domain LIMIT ?"
+        last = self.db.one("SELECT score FROM domain_scores ORDER BY score DESC LIMIT 1 OFFSET ?", (limit * 100,))
+        if last:
+            got = self.db.q(f"SELECT {columns} FROM domain_scores WHERE score >= ? AND +domain {match} ? {order}", (max(min_score, last["score"]), text, limit))
+            if len(got) == limit or min_score >= last["score"]:
+                return got
+        return self.db.q(f"SELECT {columns} FROM domain_scores WHERE rowid IN (SELECT rowid FROM domain_scores WHERE domain {match} ?) "
+                         f"AND score >= ? {order}", (text, min_score, limit))
+
     def history(self, limit: int = 500, min_score: int = 0, q: str = "") -> list[dict]:
-        rows = self.db.q("SELECT domain, score, grade, type, words, verdict, scored_at, lookup IS NOT NULL AS deep "
-                         "FROM domain_scores WHERE score >= ? AND domain LIKE ? ORDER BY score DESC, domain LIMIT ?",
-                         (min_score, f"%{q.lower()}%", limit))
-        return rows
+        return self.best("domain, score, grade, type, words, verdict, scored_at, lookup IS NOT NULL AS deep", q.lower(), limit, min_score)
 
     def detail(self, domain: str) -> dict | None:
         r = self.db.one("SELECT * FROM domain_scores WHERE domain=?", (domain.lower(),))

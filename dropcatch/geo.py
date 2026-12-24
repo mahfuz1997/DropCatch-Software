@@ -28,9 +28,10 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
+from operator import itemgetter
 
 from . import geo_lists as G
-from .aside import politely
+from .aside import in_order, politely
 from .db import DB, now_iso
 from .findnames import find_names, tlds
 from .lifecycle import TLD_POLICIES
@@ -133,7 +134,7 @@ def seed(db: DB, force: bool = False) -> dict:
         return {"places": 0, "services": 0}
     places, services = builtin_places(), builtin_services()
     known, words = {r["name"] for r in db.q("SELECT name FROM geo_places")}, {r["word"]: r for r in db.q("SELECT word, category, custom FROM geo_services")}
-    new, more = [r for r in places if r[0] not in known], [r for r in services if r[0] not in words]
+    new, more = in_order((r for r in places if r[0] not in known), itemgetter(0)), [r for r in services if r[0] not in words]  # see DB.many
     db.many("INSERT OR IGNORE INTO geo_places(name, kind, cc, pop, region, common) VALUES (?, ?, ?, ?, ?, ?)", new)
     db.many("INSERT OR IGNORE INTO geo_services(word, category) VALUES (?, ?)", more)
     if not force and (db.setting("geo_seed") or 0) > 0:  # an upgrade of older built-in lists

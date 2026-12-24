@@ -747,19 +747,21 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         if len(text) < 2:
             return []
         got: dict[str, dict] = {}
+
+        def add(rows: list[dict], where: str) -> None:
+            for r in rows:
+                x = got.setdefault(r["domain"], {"domain": r["domain"], "score": r["score"], "in": []})
+                x["score"] = x["score"] if x["score"] is not None else r["score"]
+                if where not in x["in"]:
+                    x["in"].append(where)
         for sql, where in (("SELECT domain, score FROM portfolio", "Portfolio"), ("SELECT domain, score FROM watches", "Auto-register"),
                            ("SELECT domain, NULL score FROM shortlist", "Shortlist"), ("SELECT domain, NULL score FROM offers", "Offers"),
-                           ("SELECT domain, NULL score FROM schedules", "Scheduled windows"), ("SELECT domain, score FROM backorders", "Backorders"),
-                           ("SELECT domain, score FROM domain_scores", "Scored")):
-            best = "ORDER BY score DESC " if where == "Scored" else ""  # a year of lists: its index is sorted that way
+                           ("SELECT domain, NULL score FROM schedules", "Scheduled windows"), ("SELECT domain, score FROM backorders", "Backorders")):
             for op in (f"{text}%", f"%{text}%"):
-                for r in db.q(f"{sql} WHERE domain LIKE ? {best}LIMIT 12", (op,)):
-                    x = got.setdefault(r["domain"], {"domain": r["domain"], "score": r["score"], "in": []})
-                    x["score"] = x["score"] if x["score"] is not None else r["score"]
-                    if where not in x["in"]:
-                        x["in"].append(where)
-                if where == "Scored" and len(got) >= 12:
-                    break
+                add(db.q(f"{sql} WHERE domain LIKE ? LIMIT 12", (op,)), where)
+        add(svc.scores.best("domain, score", text, 12, start=True), "Scored")
+        if len(got) < 12:
+            add(svc.scores.best("domain, score", text, 12), "Scored")
         return sorted(got.values(), key=lambda x: (not x["domain"].startswith(text), x["in"] == ["Scored"], len(x["domain"])))[:12]
 
     @app.get("/api/guide")

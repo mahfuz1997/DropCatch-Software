@@ -256,7 +256,7 @@ def drops(db, rdap):
 
 
 async def until(what) -> None:
-    end = time.monotonic() + 60  # the word tables take a while on a slow machine
+    end = time.monotonic() + 60  # the first scan fills the place lists, which takes a while on a slow machine
     while time.monotonic() < end:
         if what():
             return
