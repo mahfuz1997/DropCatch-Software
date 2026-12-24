@@ -26,9 +26,9 @@ from .findnames import _RUN, _SITES, _TAG, _name
 from .names import normalize
 from .scoring import lessons
 from .scoring import price as P
-from .scoring.bulk import POOL, workers
+from .scoring.bulk import aside
 from .scoring.engine import context
-from .scoring.sales import Less, SalesStats
+from .scoring.sales import Less
 
 log = logging.getLogger("dropcatch.salesreport")
 
@@ -346,21 +346,6 @@ class SalesReports:
                     out.append((r["domain"], r["price"], _number(days[rid]), lowest))
         return out
 
-    def _study(self, rows: list[tuple], now: dict) -> dict:
-        stats = self.scores.sales()
-        need = {w for d, *_ in rows for w in context(d).words}
-        few = SalesStats({w: stats.keywords[w] for w in need if w in stats.keywords}, stats.tlds)
-        args = rows, few, self.advisor.usual(), now
-        if workers() == 1:
-            return lessons.study(*args)
-        pool, broken = POOL.open(workers()), True  # a worker process of low priority: the window and the races don't feel it
-        try:
-            res = pool.submit(lessons.study, *args).result()
-            broken = False
-            return res
-        finally:
-            POOL.done(pool, broken)
-
     def _start_over(self, why: str) -> None:
         self._turn += 1
         if self.db.setting("price_lessons")["weights"]:
@@ -383,7 +368,7 @@ class SalesReports:
         self.doing = True
         try:
             before, turn = self.db.setting("price_lessons")["weights"], self._turn
-            res = await asyncio.to_thread(lambda: self._study(self._rows(), before))
+            res = await asyncio.to_thread(lambda: aside(lessons.study, self._rows(), self.scores.sales(), self.advisor.usual(), before))
             if self._turn != turn:  # you took something away meanwhile: the next turn learns without it
                 return None
             new = res.pop("lessons")

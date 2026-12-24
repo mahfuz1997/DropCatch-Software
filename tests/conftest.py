@@ -75,6 +75,12 @@ class NullNotifier:
 
 
 @pytest.fixture(autouse=True)
+def _answers_in_place_of_registrars(monkeypatch):
+    """Tests answer the ordinary web client. The direct connection has its own (test_ready.py)."""
+    monkeypatch.setattr("dropcatch.ready.DIRECT", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_download_waits(monkeypatch):
     """Downloads retry temporary refusals after a wait; tests don't wait."""
     monkeypatch.setattr("dropcatch.shelf.RETRY_WAITS", (0, 0, 0))

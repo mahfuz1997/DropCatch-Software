@@ -192,6 +192,7 @@ class RaceService:
 
 class Scheduler:
     ARM_MINUTES = 10
+    AHEAD = timedelta(seconds=3)  # before a window opens its race is made ready, so that the first request leaves on the dot
 
     def __init__(self, db: DB, pool: RegistrarPool, notifier: Notifier):
         self.db, self.pool, self.notifier = db, pool, notifier
@@ -285,7 +286,7 @@ class Scheduler:
             for r in regs:
                 book.add(r.key, sid, Book.span(expect))
             racer = Racer(self.db, "schedule", sid, [row["domain"]], regs, row["interval_ms"], parse_dt(row["end_at"]),
-                          on_result=on_result, coupon=row.get("coupon"), expect=expect,
+                          on_result=on_result, coupon=row.get("coupon"), expect=expect, since=parse_dt(row["start_at"]),
                           scores=known_scores(self.db, [row["domain"]]),
                           fast_ms=int(self.db.setting("droptimes")["fast_ms"] or 200))
         except KeyError as e:
@@ -313,7 +314,7 @@ class Scheduler:
             await self.notifier.send("caught", f"Caught {row['domain']}",
                                      f"{row['domain']} was registered through {caught[row['domain']]} "
                                      f"in its scheduled window.")
-        elif cur["status"] == "running":
+        elif cur["status"] in ("queued", "armed", "running"):  # it may have been over before the clock marked it as running
             if utcnow() >= parse_dt(row["end_at"]):
                 self.db.update("schedules", sid, status="missed")
                 n = self.db.attempt_stats("schedule", sid)
@@ -340,10 +341,14 @@ class Scheduler:
                 r.stop()
         for row in self.db.q("SELECT * FROM schedules WHERE status IN ('queued','armed','running')"):
             start, end = parse_dt(row["start_at"]), parse_dt(row["end_at"])
-            if now >= end and row["id"] not in self.racers:
+            if row["id"] in self.racers:
+                if start <= now and row["status"] != "running":
+                    self.db.update("schedules", row["id"], status="running")
+            elif now >= end:
                 self.db.update("schedules", row["id"], status="missed")
-            elif start <= now < end and enabled and row["id"] not in self.racers:
-                self.db.update("schedules", row["id"], status="running")
+            elif start - self.AHEAD <= now and enabled:
+                if start <= now:
+                    self.db.update("schedules", row["id"], status="running")
                 keep(self._run(row))
             elif enabled and row["id"] not in self._warm and timedelta(0) < start - now <= timedelta(seconds=10):
                 self._warm.add(row["id"])
@@ -446,6 +451,8 @@ class Watcher:
             return
         now = utcnow()
         nxt = (now + timedelta(minutes=w["every_min"])).isoformat()
+        if w["mode"] == "auto" and w["status"] in ("pending_delete", "available"):
+            self._ready(w)
         try:
             st = await self.rdap.lookup_any(w["domain"])
         except Exception as e:  # noqa: BLE001 - a failed lookup is never treated as available
@@ -502,6 +509,15 @@ class Watcher:
             return
         with self.db.quick():  # hundreds of these in an hour, and the next one finds the same again
             self.db.update("watches", wid, **fields)
+
+    def _ready(self, w: dict) -> None:
+        """The way to the registrar opens while the registry is still being asked: if the name is free, the order leaves at once."""
+        try:
+            for reg in pick_all(self.db, self.pool, w["registrar"], w["domain"], w["score"]):
+                if is_real(reg):
+                    reg.keep()
+        except (KeyError, ValueError):
+            pass  # the order itself says so
 
     def _arm_window(self, w: dict, drop: datetime) -> None:
         drop = (self.scheduler.times.exact(w["domain"]) if self.scheduler.times else None) or drop

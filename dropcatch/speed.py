@@ -39,7 +39,7 @@ CLEAR = 15  # ms: a smaller difference changes with every measurement
 
 async def measure(url: str, client: httpx.AsyncClient | None = None, proxy: str | None = None, hangs_up: bool = False) -> dict:
     """{"ms": round trip on an open connection, "open": time to open one}. Any answer counts, a refusal too."""
-    c = client or (ready.client(proxy, 10) if hangs_up else None) or httpx.AsyncClient(timeout=10, follow_redirects=False, proxy=proxy)
+    c = client or ready.client(proxy, 10, int(hangs_up))
     took = []
     try:
         for i in range(ROUNDS + 1):

@@ -156,6 +156,35 @@ class _Out:
         return self.f.write(b)
 
 
+def _pack(what) -> tuple[str, str]:
+    """(file, checksum) of something for the worker processes, in a file only this user can read."""
+    fd, path = tempfile.mkstemp(prefix="dropcatch-", suffix=".settings")
+    with os.fdopen(fd, "wb") as f:
+        data = _Out(f)
+        pickle.dump(what, data, pickle.HIGHEST_PROTOCOL)
+    return path, data.sum.hexdigest()
+
+
+def _unpack_and_run(path: str):
+    with open(path, "rb") as f:
+        work, args = pickle.load(f)
+    return work(*args)
+
+
+def aside(work: Callable, *args):
+    """work(*args) in a worker process of low priority: the window and the races don't feel it."""
+    if workers() == 1:
+        return work(*args)
+    (path, _), pool, broken = _pack((work, args)), POOL.open(workers()), True
+    try:
+        out = pool.submit(_unpack_and_run, path).result()
+        broken = False
+        return out
+    finally:
+        POOL.done(pool, broken)
+        os.unlink(path)
+
+
 def workers() -> int:
     n = os.cpu_count() or 1
     env = os.environ.get("DROPCATCH_WORKERS", "")
@@ -205,11 +234,8 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
     else:
         pool, broken, pending, path = None, False, deque(), ""
         try:
-            fd, path = tempfile.mkstemp(prefix="dropcatch-", suffix=".settings")
-            with os.fdopen(fd, "wb") as f:
-                data = _Out(f)
-                pickle.dump((weights, enabled, sales), data, pickle.HIGHEST_PROTOCOL)
-            settings = data.sum.hexdigest(), path
+            path, key = _pack((weights, enabled, sales))
+            settings = key, path
             pool = POOL.open(n)
             for b in batches():
                 pending.append(pool.submit(_worker_batch, settings, *b))

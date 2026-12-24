@@ -21,6 +21,9 @@ from .registrars.base import ERROR
 log = logging.getLogger("dropcatch.engine")
 
 WARM_AHEAD = timedelta(seconds=8)  # before the moment a name can drop
+KEPT = 20.0  # seconds after which the spare connections are asked for again
+SAME_PACE = 1.25  # accounts whose pauses differ less than this take turns for a name
+TURN = 0.95  # of an even share of the time between two requests: a little early, so that no account falls behind
 
 
 class RegistrarPool:
@@ -77,6 +80,7 @@ class Racer:
     registrar that already has `max_in_flight` requests outstanding are skipped for that tick,
     so a slow API can't pile up thousands of open requests. A registrar with a published limit
     shares it between every window and race (lanes.py): a refused request would only use up the allowance.
+    `since` is when to begin: everything is made ready before it, and the first requests leave at that moment.
 
     With several registrars, a name one of them has an accepted order for isn't sent to the others until that order
     is settled, so two accounts can't both be charged for it. `expect` (droptimes.py) says when the name should drop:
@@ -84,13 +88,13 @@ class Racer:
 
     def __init__(self, db: DB, kind: str, ref_id: int | None, domains: list[str],
                  registrars: list[Registrar], interval_ms: int, until: datetime,
-                 max_in_flight: int = 4, on_result: ResultHook | None = None, coupon: str | None = None,
-                 expect: dict | None = None, fast_ms: int = 200, scores: dict[str, float] | None = None):
+                 max_in_flight: int = 8, on_result: ResultHook | None = None, coupon: str | None = None,
+                 expect: dict | None = None, fast_ms: int = 200, scores: dict[str, float] | None = None, since: datetime | None = None):
         self.db, self.kind, self.ref_id = db, kind, ref_id
         self.pending = list(dict.fromkeys(d.lower().strip() for d in domains if d.strip()))
-        self.registrars = registrars
+        self.names, self.registrars = len(self.pending), registrars
         self.interval = max(interval_ms, 20) / 1000
-        self.until = until
+        self.since, self.until = since, until
         self.expect, self.fast = expect, min(self.interval, max(fast_ms, 20) / 1000)
         self.max_in_flight = max_in_flight
         self.scores = scores or {}
@@ -103,8 +107,11 @@ class Racer:
         self._in_flight = {r.key: 0 for r in registrars}
         self._cap = {r.key: min(max_in_flight, r.max_in_flight or max_in_flight) for r in registrars}
         self._turns: dict[str, dict[str, float]] = {}     # account -> name -> requests had, counted against its weight
+        self._asked: dict[str, float] = {}                # name -> when it was last asked for, by any account
+        self._there: dict[tuple[str, str], float] = {}    # (name, account) -> when that request gets to the registry
         self._tasks: set[asyncio.Task] = set()
         self._warmed: int | None = None
+        self._kept = 0.0
         self._warming: set[asyncio.Task] = set()
 
     def swap(self, old: Registrar, new: Registrar) -> bool:
@@ -113,6 +120,7 @@ class Racer:
                 d in old.following or d in old._orders or d in old._unsure for d in self.pending):
             return False
         self.registrars[self.registrars.index(old)] = new
+        old.racing, new.racing = old.racing - self.names, new.racing + self.names
         self._in_flight.setdefault(new.key, 0)
         self._cap[new.key] = min(self.max_in_flight, new.max_in_flight or self.max_in_flight)
         Lane.of(old).forget(self)
@@ -175,8 +183,20 @@ class Racer:
                 self._hold(domain, reg)
                 return DROP
             return WAIT
+        self._there[domain, reg.key] = time.monotonic() + reg.took / 2
         self._send(domain, reg)
         return SENT
+
+    def early(self, domain: str, reg: Registrar) -> float:
+        """Seconds until this account's turn for the name. Accounts with about the same pause take turns, an even part of
+        it apart: in step, they would all ask at the same moment and then leave the name alone until the next one. What
+        counts is when a request gets to the registry, about half the time an answer takes."""
+        w = self.weight(domain)
+        every = {r.key: Lane.of(r).every(self, domain, w) for r in self.registrars if Lane.limited(r)}
+        mine = every[reg.key]
+        same = [k for k, e in every.items() if max(e, mine) <= SAME_PACE * min(e, mine)]
+        last = max((self._there.get((domain, k), 0.0) for k in same if k != reg.key), default=0.0)
+        return last + TURN * max(every[k] for k in same) / len(same) - time.monotonic() - reg.took / 2
 
     def _send(self, domain: str, reg: Registrar) -> None:
         self.spending.hold(domain, reg)
@@ -201,7 +221,8 @@ class Racer:
         if Lane.limited(reg):
             lane, now = Lane.of(reg), utcnow()
             for d in names:
-                lane.claim(self, d, self.weight(d, now), partial(self._turn, d, reg))
+                lane.claim(self, d, self.weight(d, now), partial(self._turn, d, reg), self._asked,
+                           partial(self.early, d, reg) if len(self.registrars) > 1 else None)
             return lane.pump()
         following = getattr(reg, "following", {})
         waiting = sum(d in following for d in names)
@@ -233,24 +254,49 @@ class Racer:
         return self.fast if now <= self.expect["to"] else self.interval
 
     def _warm(self) -> None:
-        """Connections ready for the first request, and again just before the name should drop."""
+        """Connections ready for the first request, and again just before the name should drop. A spare one stays open all
+        through the race: the next request may leave before the last one is answered."""
         now, x = utcnow(), self.expect
         due = 0 if self._warmed is None else 1 if x and x["from"] - WARM_AHEAD <= now < x["from"] else None
-        if due is None or self._warmed == due:
+        first = due is not None and self._warmed != due
+        if not first and time.monotonic() - self._kept < KEPT:
             return
-        self._warmed = due
+        self._kept, self._warmed = time.monotonic(), due if first else self._warmed
         for reg in self.registrars:
             if is_real(reg):
-                t = asyncio.create_task(reg.warm(max(1, min(3, self._cap[reg.key]))))
+                n = 1 if reg.min_gap >= 0.5 else min(10, reg.racing + 2)  # one takes about half a second to open from far away
+                if not first:
+                    reg.keep(n)
+                    continue
+                t = asyncio.create_task(reg.warm(n))
                 self._warming.add(t)
                 t.add_done_callback(self._warming.discard)
 
     async def run(self) -> dict[str, str]:
+        for reg in self.registrars:
+            reg.racing += self.names
+        try:
+            return await self._run()
+        finally:
+            for reg in self.registrars:
+                reg.racing -= self.names
+
+    async def _run(self) -> dict[str, str]:
+        while self.since and not self.stopped and (wait := (self.since - utcnow()).total_seconds()) > 0:
+            self._warm()
+            await asyncio.sleep(min(wait, 0.5))
+        due, turn = time.monotonic(), 0
         while self.pending and not self.stopped and utcnow() < self.until:
             self._warm()
+            # Accounts without a limit ask one after the other, evenly spread over the pause, and not all at the same moment.
+            free = [r for r in self.registrars if not Lane.limited(r)]
             for reg in list(self.registrars):
-                self._tick(reg)
-            await asyncio.sleep(self.pause())
+                if reg not in free or reg is free[turn % len(free)]:
+                    self._tick(reg)
+            turn += 1
+            now = time.monotonic()
+            due = max(now, due + self.pause() / max(1, len(free)))  # at fixed times: the work itself doesn't make the pause longer
+            await asyncio.sleep(due - now)
         for reg in self.registrars:
             Lane.of(reg).forget(self)
         if self._tasks:

@@ -17,7 +17,7 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, auth, backup, link, proxy, selling
+from .. import __version__, auth, backup, link, proxy, punctual, selling
 from ..aside import Answering, to_json
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
@@ -194,6 +194,7 @@ class Services:
         # Scoring runs in threads. With Python's usual 5 ms turns, a request or a race waits that long for each of its
         # many small database reads; shorter turns cut the longest waits to a fifth and cost the scoring nothing.
         sys.setswitchinterval(0.0005)
+        punctual.start()
         if cut := cut_off(self.db):  # before anything marks those runs as over
             keep(recover_names(self.db, self.pool, self.notifier, cut))
         self.races.recover()

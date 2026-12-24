@@ -28,7 +28,7 @@ from .clock import utcnow
 from .db import DB, now_iso
 from .lifecycle import Stage
 from .scoring import FACTORS, learn
-from .scoring.bulk import POOL, workers
+from .scoring.bulk import aside
 from .scoring.factors import RULES, default_weight
 from .shelf import Shelf
 
@@ -225,18 +225,6 @@ class Learning:
             rows += [(d, 1, "sales") for d in sorted(names)]
             rows += [(d, 0, "sales") for d in random.Random(1).sample(free, min(len(free), 2 * len(names)))]
 
-    def _study(self, *args) -> dict:
-        if workers() == 1:
-            return learn.study(*args)
-        pool = POOL.open(workers())  # in a worker process of low priority: the window and the races don't feel it
-        broken = True
-        try:
-            res = pool.submit(learn.study, *args).result()
-            broken = False
-            return res
-        finally:
-            POOL.done(pool, broken)
-
     async def study(self) -> dict | None:
         """One lesson a day, once there are enough days and something new to learn from."""
         today = _day(utcnow())
@@ -251,7 +239,7 @@ class Learning:
         self.doing = "working out what to change"
         own, enabled = self.scores.own_weights()
         old, new = self._rows()
-        res = await asyncio.to_thread(self._study, old, new, own, enabled, learned["weights"], self.scores.sales(), default_weight)
+        res = await asyncio.to_thread(aside, learn.study, old, new, own, enabled, learned["weights"], self.scores.sales(), default_weight)
         self._failed.pop("study", None)
         if not self.on():
             return None  # switched off meanwhile

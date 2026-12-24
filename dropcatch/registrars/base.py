@@ -261,8 +261,7 @@ class Registrar(ABC):
                     raise ValueError(f"{self.label}: '{f.label}' is required")
                 config[f.name] = f.default
         self.config = config
-        self.client = client or (ready.client(self.via, timeout, self.lanes(config)) if self.hangs_up else None) or httpx.AsyncClient(
-            timeout=timeout, proxy=self.via, limits=ready.OPEN)
+        self.client = client or ready.client(self.via, timeout, self.lanes(config) if self.hangs_up else 0)
         self._warmed = -1e9
         self._refused_coupons: set[str] = set()
         self.contact = {k: v.strip() if isinstance(v, str) else v for k, v in self.contact.items()}
@@ -270,6 +269,8 @@ class Registrar(ABC):
         self._orders: dict[str, tuple[float, Poll]] = {}  # accepted orders that hadn't finished when we stopped waiting
         self._unsure: set[str] = set()                    # names whose request got no answer: it may have gone through
         self._idem: dict[str, str] = {}
+        self.took = 0.0  # seconds an answer to a refused order takes, about
+        self.racing = 0  # names that race through it right now
 
     @classmethod
     def describe(cls) -> dict:
@@ -293,9 +294,16 @@ class Registrar(ABC):
         await self.client.aclose()
 
     # ---- ready before the drop
+    def keep(self, n: int = 1) -> None:
+        """Have this many spare connections open for the next minute, so that no request of a race waits for a new one."""
+        if self.home() and (ahead := ready.ahead(self.client)):
+            u = httpx.URL(self.home())
+            ahead.keep(u.host, u.port or 443, self.lanes(self.config) if self.hangs_up else n)
+
     async def warm(self, n: int = 2) -> bool:
         """Open the connections and sign in now, so a race's first request doesn't wait for that. Nothing is asked or bought.
         True when the registrar answered."""
+        self.keep(n)
         if time.monotonic() - self._warmed < WARM_FOR:
             return True
         self._warmed = time.monotonic()
@@ -327,13 +335,12 @@ class Registrar(ABC):
     async def _warm(self, n: int) -> None:
         if not self.home():
             return
-        if self.hangs_up and (ahead := ready.ahead(self.client)):  # a request here would only use the connection up
-            u = httpx.URL(self.home())
-            ahead.keep(u.host, u.port or 443)
-            await ahead.settled()
-            return await self._sign_in()
-        root = str(httpx.URL(self.home()).copy_with(raw_path=b"/"))
-        await asyncio.gather(*(self.client.head(root) for _ in range(n)))
+        if ahead := ready.ahead(self.client):
+            if not await ahead.settled():
+                raise ConnectionError("no connection")
+        else:
+            root = str(httpx.URL(self.home()).copy_with(raw_path=b"/"))
+            await asyncio.gather(*(self.client.head(root) for _ in range(n)))
         await self._sign_in()
 
     async def _sign_in(self) -> None:
@@ -536,7 +543,11 @@ class Registrar(ABC):
 
     async def _safe_register(self, domain: str, years: int, coupon: str) -> RegisterResult:
         try:
+            began = time.monotonic()
             res = await self._register(domain, years, coupon)
+            if res.status in (TAKEN, ERROR):
+                took = time.monotonic() - began
+                self.took += (took - self.took) * (0.2 if self.took else 1)
             self._idem.pop(domain, None)
             if res.status == TAKEN and domain in self._unsure:
                 # An earlier request got no answer, and now the name is gone. It may be yours.
