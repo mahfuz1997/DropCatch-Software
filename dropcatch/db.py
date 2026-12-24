@@ -196,12 +196,11 @@ CREATE TABLE IF NOT EXISTS geo_services (
 AFTER = """
 CREATE INDEX IF NOT EXISTS attempts_domain ON attempts(domain, at);
 CREATE INDEX IF NOT EXISTS schedules_status ON schedules(status, start_at);
-DROP VIEW IF EXISTS requests;
-CREATE VIEW requests AS
+"""
+REQUESTS = """CREATE VIEW requests AS
     SELECT day, kind, ref_id, domain, registrar, status, error_code, n, ms, timed, message, first, last FROM request_totals
     UNION ALL SELECT substr(at, 1, 10), kind, COALESCE(ref_id, 0), domain, registrar, status, COALESCE(error_code, ''), 1, ms, ms IS NOT NULL,
-    COALESCE(message, ''), at, at FROM attempts NOT INDEXED WHERE id > (SELECT upto FROM request_fold);
-"""
+    COALESCE(message, ''), at, at FROM attempts NOT INDEXED WHERE id > (SELECT upto FROM request_fold)"""
 FOLD = """INSERT INTO request_totals(day, kind, ref_id, domain, registrar, status, error_code, n, ms, timed, message, first, last)
     VALUES (:day, :kind, :ref_id, :domain, :registrar, :status, :error_code, :n, :ms, :timed, :message, :first, :last)
     ON CONFLICT(day, kind, ref_id, domain, registrar, status, error_code) DO UPDATE SET n=n + excluded.n,
@@ -308,6 +307,9 @@ class DB:
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.executescript(AFTER)
+        have = self.conn.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='requests'").fetchone()
+        if not have or have[0] != REQUESTS:  # only when it changed, and in one step: another program may have this file open
+            self.conn.executescript(f"BEGIN IMMEDIATE; DROP VIEW IF EXISTS requests; {REQUESTS}; COMMIT;")
         self.lock = threading.RLock()
         self._quick = False
         self._readers: deque[sqlite3.Connection] | None = None if self.path == ":memory:" else deque()  # not in use now

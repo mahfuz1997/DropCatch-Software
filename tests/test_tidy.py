@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -194,3 +195,33 @@ def test_room_is_given_back_only_when_it_is_much(tmp_path):
     assert big > 60e6 and db.shrink() and (tmp_path / "big.db").stat().st_size < 1e6
     assert not db.shrink() and db.one("SELECT COUNT(*) n FROM comps")["n"] == 1
     db.close()
+
+
+def test_the_same_database_opened_again_and_again_at_once(tmp_path):
+    """The app and a command line that start in the same moment, while a running app reads on."""
+    path, wrong, reads = tmp_path / "a.db", [], 0
+    first = DB(path)
+
+    def again():
+        for _ in range(12):
+            try:
+                DB(path).close()
+            except sqlite3.Error as e:
+                wrong.append(str(e))
+    others = [threading.Thread(target=again) for _ in range(4)]
+    for t in others:
+        t.start()
+    while any(t.is_alive() for t in others):
+        try:
+            first.q("SELECT COUNT(*) n FROM requests")
+            reads += 1
+        except sqlite3.Error as e:
+            wrong.append(str(e))
+    assert wrong == [] and reads > 10
+
+
+def test_an_older_view_of_the_requests_is_replaced(tmp_path):
+    db = DB(tmp_path / "a.db")
+    db.conn.executescript("DROP VIEW requests; CREATE VIEW requests AS SELECT 1 AS n")
+    db.close()
+    assert "registrar" in {r["name"] for r in DB(tmp_path / "a.db").q("PRAGMA table_info(requests)")}
