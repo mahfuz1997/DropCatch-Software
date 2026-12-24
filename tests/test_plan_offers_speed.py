@@ -136,7 +136,7 @@ def test_your_own_sales_correct_the_prices(db):
     assert a.price("x.com")["price"] == 1000 and a.learned() == {"sales": LEARN - 1, "need": LEARN, "factor": None}
     sell(99, 1700)
     p = a.price("x.com")
-    assert 1500 <= p["price"] <= 1700 and "your own 20 sales" in p["why"][-1]  # most of the way, not all of it
+    assert 1500 <= p["price"] <= 1700 and p["parts"][-1]["text"] == "Your own 20 sales"  # most of the way, not all of it
     db.x("UPDATE portfolio SET sold_price=1000000")
     assert a.learned()["factor"] == 4.0
 

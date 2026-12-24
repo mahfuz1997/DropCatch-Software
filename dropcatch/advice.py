@@ -1,8 +1,9 @@
-"""For the names you own: what to ask, and whether to renew.
+"""For any name what it would likely bring, and for the names you own what to ask and whether to renew.
 
-Prices come from the sales statistics in your database (NameBio's keyword and extension figures): how often names with
-the same words, in the same place, sold and for how much. They are averages over many sales, not a list of comparable
-names, so a suggestion is a starting point and always comes with the figures behind it.
+The estimate comes from a model of real sales (scoring/price.py) that knows the kind of name, its score, its length and
+extension, and what its words sold for according to the statistics in your database (NameBio's figures). It always comes with
+the parts it is made of and the figures behind it. Nobody can know the price of one name: of real sales the model hadn't seen,
+half fell between its low and high.
 """
 from __future__ import annotations
 
@@ -12,17 +13,11 @@ from .clock import utcnow
 from .db import DB, parse_dt
 from .rivals import Rivals, Use
 from .scoring import investor as I
-from .scoring import investor_lists
+from .scoring import price as P
 from .scoring.engine import context
 
 PLACE = {"exact": "as the whole name", "start": "at the start", "end": "at the end", "middle": "in the middle"}
 FEE = 0.15  # what a marketplace usually keeps
-# How many sales a word's own average needs before it counts as much as the usual price in that place of a name. Measured
-# on NameBio's figures (Dec 2026): words with over 100 sales hardly differ at the start or end of names (a spread of 0.2),
-# while words with 3 or 4 sales seem to differ three times as much, which is chance. One-word names do differ.
-TRUST = {"exact": 2, "start": 20, "end": 20, "middle": 20}
-STRONG, FAIR = 30, 10  # sales of the least-sold word
-ENOUGH = 200           # words needed to know the usual price of a place
 YEARS = 5    # how long a name is kept waiting for a buyer, if keeping it pays
 CUTS = (0.10, 0.15, 0.20)  # what to take off the asking price after each half year without an offer
 CUT_AFTER = 182            # days
@@ -43,17 +38,19 @@ class Advisor:
         self._cache: dict[str, dict | None] = {}
         self._of = None
         self._usual: dict[str, float] = {}  # place in the name -> log of the usual price there
+        self._level: dict[str, int] = {}    # how strong each estimate is, for filters
+        self.lessons: dict[str, float] = {}  # corrections to the model from the daily sales reports (salesreport.py)
         self._own: tuple = ()  # (what was sold, {"sales", "need", "factor"})
         self.offers = None  # set by the app (offers.py)
 
     def price(self, domain: str) -> dict | None:
-        """{"price", "low", "high", "chance" (a year), "why"} or None with too little to go on."""
+        """{"price", "low", "high", "chance" (a year), "strength", "basis", "usual", "parts", "why"} or None with too little to go on."""
         p, own = self._raw(domain), self.learned()
         if not p or not own["factor"]:
             return p
         f = own["factor"]
         return {**p, "price": nice(p["price"] * f), "low": nice(p["low"] * f), "high": nice(p["high"] * f),
-                "why": [*p["why"], f"your own {own['sales']} sales went for {f:.0%} of these averages, so the price is adjusted"]}
+                "parts": [*p.get("parts", []), {"text": f"Your own {own['sales']} sales", "share": round(f - 1, 3)}]}
 
     def short(self, domains: list[str]) -> dict:
         """For lists: domain -> [price, low, high, chance a year, strength 1-3, likely income, cost], or None with too little to go on."""
@@ -68,9 +65,14 @@ class Advisor:
 
     def strengths(self, domains: list[str]) -> dict[str, int]:
         """For filters: 3 for a strong estimate, 2 fair, 1 weak, 0 with too little to go on. The same as the lists show."""
-        offers = self.offers.by_name() if self.offers else {}
-        got = ((d, self.with_offer(self._raw(d), (offers.get(d) or {}).get("offer"))) for d in domains)
-        return {d: p["strength"] if p else 0 for d, p in got}
+        offers, sales = self.offers.by_name() if self.offers else {}, self._now()
+        if not sales or not sales.keywords:
+            return {d: 3 if (offers.get(d) or {}).get("offer") else 0 for d in domains}
+        level = self._level
+        for d in domains:
+            if d not in level:
+                level[d] = P.strength(context(d, sales=sales))[0]
+        return {d: level[d] or (3 if (offers.get(d) or {}).get("offer") else 0) for d in domains}
 
     def worths(self, domains: list[str]) -> dict[str, dict]:
         """What a name is likely to bring in on average, before what you pay for it.
@@ -112,81 +114,53 @@ class Advisor:
             self._own = (key, {"sales": n, "need": LEARN, "factor": factor})
         return self._own[1]
 
-    def _raw(self, domain: str) -> dict | None:
+    def _now(self):
+        """The sales statistics; everything worked out from older ones is forgotten."""
         sales = self.scores.sales()
         if self._of is not sales:
-            self._cache, self._of, self._usual = {}, sales, self._places(sales)
-        cache = self._cache
-        if len(cache) > 50_000:
-            cache = self._cache = {}  # a new one: other threads may be reading the old
+            self._cache, self._level, self._of, self._usual = {}, {}, sales, P.usual_of(sales)
+        if len(self._cache) > 50_000:
+            self._cache = {}  # a new one: other threads may be reading the old
+        if len(self._level) > 500_000:
+            self._level = {}
+        return sales
+
+    def learn(self, lessons: dict[str, float]) -> None:
+        """New corrections from the daily sales reports: prices are worked out again when asked for."""
+        self.lessons, self._cache, self._own = lessons, {}, ()
+
+    def _raw(self, domain: str) -> dict | None:
+        sales, cache = self._now(), self._cache
         if domain not in cache:
             cache[domain] = self._price(domain, sales)
         return cache[domain]
 
-    @staticmethod
-    def _places(sales) -> dict[str, float]:
-        """The usual price of a name with a known word in each place: the middle one of all words sold 10 times or more
-        (3 or more for one-word names, where few words have sold that often)."""
-        logs: dict[str, list[float]] = {p: [] for p in TRUST}
-        for v in sales.keywords.values() if sales else ():
-            for pos, got in logs.items():
-                x = v.get(pos)
-                if x and x[0] >= (3 if pos == "exact" else 10):
-                    n, avg = x[0], x[1]
-                    typical = I._typical(n, avg, x[2] if len(x) > 2 else avg, x[3] if len(x) > 3 else 0.0)
-                    if typical >= 1:
-                        got.append(math.log(typical))
-        return {p: sorted(x)[len(x) // 2] for p, x in logs.items() if len(x) >= ENOUGH}
-
-    def _pull(self, stats: list[tuple]) -> float:
-        """What to multiply the plain estimate by, so that words with few sales lean on the usual price instead."""
-        moves = []
-        for _, pos, n, avg, mx, sd in stats:
-            if n < 3:
-                continue  # not in the plain estimate either
-            own, usual = math.log(max(I._typical(n, avg, mx, sd), 1.0)), self._usual.get(pos)
-            moves.append(0.0 if usual is None else (usual - own) * TRUST[pos] / (n + TRUST[pos]))
-        return math.exp(sum(moves) / len(moves)) if moves else 1.0
-
     def _price(self, domain: str, sales) -> dict | None:
-        c = context(domain, sales=sales)
-        p = I._price(c)
-        if not p or p < 1:
+        e = P.model().estimate(domain, sales, self._usual, self.lessons) if sales and sales.keywords else None
+        if not e:
             return None
-        why, spread, strength, basis = [], 1.0, 2, "Prices of short names follow the market, not single words"
-        pattern = I._pattern(c)
-        if not pattern and "".join(c.words) != c.sld.replace("-", ""):
-            return None  # ai69420.com is not a sale of "ai": the figures are for the words alone
-        if pattern:
-            why.append(f"{pattern} .com names: investors pay from about ${investor_lists.COM_FLOORS[pattern]:,}, buyers for use about three times that")
-        else:
-            seen, stats = [], I._wstats(c)
-            p *= self._pull(stats)
-            least = min(stats, key=lambda x: x[2])
-            strength = 3 if least[2] >= STRONG else 2 if least[2] >= FAIR else 1
-            basis = (f"\"{least[0]}\" has {least[2]:,.0f} sale{'s' * (least[2] != 1)} in this place"
-                     + (", so the usual price of such names counts for more than its own" if strength == 1 and least[2] >= 3 else ""))
-            for w, pos, n, avg, mx, sd in stats:
-                why.append(f"\"{w}\" {PLACE[pos]}: {n:,.0f} sale{'s' * (n != 1)}, ${avg:,.0f} on average, highest ${mx:,.0f}" if n
-                           else f"\"{w}\" {PLACE[pos]}: no sales reported")
-                if n >= 3:
-                    seen.append(I._lognormal(n, avg, sd)[1])
-            spread = sum(seen) / len(seen) if seen else 1.0
-            if c.tld != "com":
-                why.append(f".{c.tld} names sell at about {I._tld_factor(c):.0%} of .com prices")
-        room = math.exp(0.67 * min(spread, 1.6))  # about half of such sales fall between low and high
-        return {"price": nice(p), "low": nice(p / room), "high": nice(p * room), "chance": round(I._str(c) or 0, 4), "why": why,
-                "strength": strength, "basis": basis}
+        c = context(domain, sales=sales)
+        strength, basis = P.strength(c)
+        why, words = [], c.words if e.kind in ("word", "two", "more") else []
+        for i, w in enumerate(words):
+            pos = P._place(i, len(words))
+            n, avg, mx, _ = sales.kw4(w, pos)
+            why.append(f"\"{w}\" {PLACE[pos]}: {n:,.0f} sale{'s' * (n != 1)}, ${avg:,.0f} on average, highest ${mx:,.0f}" if n
+                       else f"\"{w}\" {PLACE[pos]}: no sales reported")
+        name = P.NAMES[e.kind] + (" .com names" if c.tld == "com" else " names outside .com")
+        return {"price": nice(e.price), "low": nice(e.low), "high": nice(e.high), "chance": round(e.chance, 4), "why": why, "strength": strength,
+                "basis": basis, "usual": {"text": f"{name} usually sell for about", "price": nice(e.usual)},
+                "parts": P.explain(c, e)}
 
     @staticmethod
     def with_offer(p: dict | None, offer: float | None) -> dict | None:
         """A real offer is a floor: the first one is rarely the most someone would pay."""
         if not offer:
             return p
-        why = [f"someone offered ${offer:,.0f}, and a first offer usually leaves room"]
+        why = [f"Someone offered ${offer:,.0f}, and a first offer usually leaves room"]
         low, mid, high = nice(offer), nice(offer * 1.5), nice(offer * 2.5)
         if not p:
-            return {"price": mid, "low": low, "high": high, "chance": None, "why": why, "strength": 3, "basis": "It rests on a real offer"}
+            return {"price": mid, "low": low, "high": high, "chance": None, "why": why, "strength": 3, "basis": "It rests on a real offer", "usual": None, "parts": []}
         return {**p, "price": max(p["price"], mid), "low": max(p["low"], low), "high": max(p["high"], high), "why": why + p["why"]}
 
     def renew(self, r: dict, price: dict | None) -> dict | None:

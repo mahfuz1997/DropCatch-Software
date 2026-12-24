@@ -1,3 +1,4 @@
+import math
 from datetime import timedelta
 
 import pytest
@@ -31,9 +32,37 @@ def own(**kw):
 
 def test_a_price_comes_with_its_figures(adv):
     p = adv.price("solarhome.com")
-    assert p["low"] < p["price"] < p["high"] and 500 < p["price"] < 5000
-    assert any('"solar" at the start: 900 sales, $3,000 on average, highest $90,000' in w for w in p["why"])
+    assert p["low"] < p["price"] < p["high"] and 3000 < p["price"] < 15000
+    assert '"solar" at the start: 900 sales, $3,000 on average, highest $90,000' in p["why"] and p["strength"] == 3
+    assert p["usual"]["text"] == "Two-word .com names usually sell for about" and 2000 < p["usual"]["price"] < p["price"]
+    assert any(x["text"].startswith("Its score of ") and x["share"] > 0 for x in p["parts"])
+    whole = p["usual"]["price"] * math.prod(1 + x["share"] for x in p["parts"])
+    assert whole == pytest.approx(p["price"], rel=0.12)  # the parts make up the price; the smallest ones aren't shown
     assert [nice(v) for v in (12, 1234, 98765)] == [50, 1200, 99000]
+
+
+def test_better_names_get_better_prices(adv):
+    """What an estimate has to get right in any case: the order of names of one kind, and that weak ones cost little."""
+    price = lambda d: (adv.price(d) or {}).get("price", 0)  # noqa: E731
+    assert price("home.com") > 5 * price("solarhome.com") > 5 * price("solarhome.net")
+    assert price("solarhome.com") > price("solar-home.com") and price("solarhome.com") > 1.5 * price("zebralamp.com")
+    assert price("clothswait.com") < 3000 and price("qwertplikas.com") < 2000 and price("mybestcheapshoes4u.com") < 2000  # hardly ever sold
+    assert price("kivo.com") > price("kivoranda.com") and price("abc.com") > price("abcd.com")
+    assert adv.price("clothswait.com")["parts"][-1]["share"] < 0 and "less often" in adv.price("clothswait.com")["parts"][-1]["text"]
+    assert price("8888.com") == 6000 and price("58172.com") == 180 and adv.price("581725555.com") is None and adv.price("8888.net") is None
+    assert adv.price("solarhome.rocks") is None and adv.price("xn--mnchen-3ya.de") is None  # no market there, and no figures for it
+
+
+def test_a_word_that_sold_for_a_fortune(db):
+    s = ScoreService(db)
+    s.import_sales(HEAD + "solar,12,80000,900000,250000,20,3000,90000,4000,20,2500,60000,3000\n"
+                          "lunar,2,3000,5000,2000,20,3000,90000,4000,20,2500,60000,3000\n")
+    a = Advisor(db, s)
+    solar, lunar = a.price("solar.com"), a.price("lunar.com")
+    record = lambda p: [x["share"] for x in p["parts"] if "highest price" in x["text"]]  # noqa: E731
+    assert solar["price"] > 2 * lunar["price"] and record(solar)[0] > 0.3
+    assert not record(lunar)                  # its record is below what the name should bring
+    assert not record(a.price("solar.net"))   # such a sale was the .com
 
 
 def test_renew_or_drop(adv):
@@ -97,6 +126,16 @@ def test_prices_for_any_name(client):  # noqa: F811
     assert client.get("/api/estimates/nonsense").status_code == 400
 
 
-def test_no_price_from_the_words_alone_when_there_are_other_characters(adv):
+def test_names_with_numbers(adv):
     assert adv.price("solar.com") and adv.price("solar-home.com")
-    assert adv.price("solar69420.com") is None and adv.price("24solarhome.com") is None
+    assert adv.price("solar69420.com") is None and adv.price("confirmation-id2189.com") is None
+    p = adv.price("solar24.com")  # a number people choose; no figures of the word alone are used for it
+    assert p["strength"] == 1 and p["why"] == [] and p["usual"]["text"].startswith("Letter-and-number .com names")
+
+
+def test_corrections_from_the_daily_reports_change_prices_at_once(adv):
+    before = adv.price("solarhome.com")["price"]
+    adv.learn({"g:two|com": 0.5})
+    assert adv.price("solarhome.com")["price"] > 1.2 * before
+    adv.learn({})
+    assert adv.price("solarhome.com")["price"] == before

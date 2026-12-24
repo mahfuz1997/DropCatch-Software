@@ -73,15 +73,20 @@ function Worth({ domain, paid }: { domain: string; paid?: number }) {
 export const worthCol = (paid?: (r: any) => number): Col => ({ id: "worth", head: "Likely profit", tip: "Average result of a name like this: the price times the chance that it sells, minus what it costs to buy and keep", w: "104px", first: -1,
   sort: (r) => profitOf(r.domain, paid?.(r)), cell: (r) => <Worth domain={r.domain} paid={paid?.(r)} /> });
 
-/** The suggested price, the usual range and the sales behind it. */
+const share = (v: number) => (v >= 1 ? `×${(v + 1).toFixed(1)}` : `${v < 0 ? "−" : "+"}${Math.round(Math.abs(v) * 100)}%`); // a part of a price: +12%, or ×2.5
+/** The suggested price, what it is made of and the sales behind it. */
 export function PriceBox({ s, action, className }: { s: any; action?: ReactNode; className?: string }) {
   return (
     <div className={cn("rounded-xl border border-line bg-hover p-4", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-ink-2">Suggested asking price <b className="num ml-1 text-lg font-semibold text-ink">{usd(s.price)}</b></span>{action}</div>
-      <p className="mt-1 text-ink-3">Names with these words usually sell for {usd(s.low)} to {usd(s.high)}. This doesn't know how well the words go together, so treat it as a starting point.</p>
+      <p className="mt-1 text-ink-3">{s.usual ? `When such a name sells, it brings ${usd(s.low)} to ${usd(s.high)} in about half of the cases. The rest depends on who wants it.` : `Between ${usd(s.low)} and ${usd(s.high)}.`}</p>
       {s.strength && <p className="mt-2.5 flex items-start gap-2"><span className="mt-1.5"><Strength n={s.strength} /></span><span className="text-ink-2"><b className="font-semibold text-ink">{STRENGTH[s.strength]} estimate.</b> {s.basis}.</span></p>}
-      <ul className="mt-2.5 space-y-1 text-ink-2">{s.why.map((w: string) => <li key={w}>{w}</li>)}{s.chance ? <li>About {(s.chance * 100).toFixed(1)}% of such names sell in a year</li> : null}</ul>
-      <p className="mt-2 text-ink-3">Sales figures from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>, averaged over all sales with each word</p>
+      {s.usual && <dl className="mt-3 space-y-1 border-t border-line pt-3">
+        <div className="flex items-baseline justify-between gap-4"><dt className="text-ink-2">{s.usual.text}</dt><dd className="num font-medium">{usd(s.usual.price)}</dd></div>
+        {s.parts.map((p: any) => <div key={p.text} className="flex items-baseline justify-between gap-4"><dt className="text-ink-2">{p.text}</dt><dd className={cn("num font-medium", p.share > 0 ? "text-ok" : "text-bad")}>{share(p.share)}</dd></div>)}
+      </dl>}
+      {(s.why.length > 0 || s.chance) && <ul className="mt-3 space-y-1 border-t border-line pt-3 text-ink-2">{s.why.map((w: string) => <li key={w}>{w}</li>)}{s.chance ? <li>About {(s.chance * 100).toFixed(s.chance < 0.001 ? 2 : 1)}% of such names sell in a year</li> : null}</ul>}
+      <p className="mt-2.5 text-ink-3">Learned from 10,000 public sales to end users. Figures of each word from <a className="underline" href="https://namebio.com" target="_blank" rel="noopener noreferrer">NameBio.com</a>.</p>
     </div>
   );
 }
@@ -90,7 +95,7 @@ export function PricePanel({ domain, className, onUsed }: { domain: string; clas
   if (error && !data) return <p className={cn("text-warn", className)}>{(error as Error).message}</p>;
   if (!data || data.domain !== domain) return <Skeleton className={cn("h-44", className)} />; // never another name's price
   const s = data.suggest, own = data.own;
-  if (!s) return <div className={cn("rounded-xl border border-line bg-hover p-4 text-ink-3", className)}>{data.sales ? "There are not enough sales of names like this one to suggest a price." : "No sales figures yet, so there is no price to suggest. DropCatch downloads them daily from NameBio.com."}</div>;
+  if (!s) return <div className={cn("rounded-xl border border-line bg-hover p-4 text-ink-3", className)}>{data.sales ? "Names like this one are hardly ever sold, so there is no price to suggest." : "No sales figures yet, so there is no price to suggest. DropCatch downloads them daily from NameBio.com."}</div>;
   const use = async () => {
     await api(`/api/portfolio/${own.id}`, { method: "PATCH", body: { asking: s.price } });
     await refresh("/api/portfolio", "/api/summary", path); toast.success(`Asking price for ${domain} set to ${usd(s.price)}`); onUsed?.();

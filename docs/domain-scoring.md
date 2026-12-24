@@ -5,8 +5,8 @@ names you can resell. Scoring runs **offline**: no AI, no paid service, no accou
 and phrase data bundled with the app, and optional free registry (RDAP) lookups. Numbers from other tools
 (backlinks, search volume, CPC, sales statistics) can be imported and are used too.
 
-This ranks names; it does not price them. Comparable sales and your own judgement still decide, so the manual
-checklist at the end is part of the catalogue.
+This ranks names; it does not price them ([price estimates](price-estimates.md) are a model of their own). Comparable sales
+and your own judgement still decide, so the manual checklist at the end is part of the catalogue.
 
 *This file is generated from the code: `python tools/gen_scoring_docs.py`.*
 
@@ -78,9 +78,9 @@ score, .com only, 50% is chance:
 | Reported sales to end users 2012-2026 against names nobody kept | 86.5% | 88.9% |
 | Company names (startups, funded companies) against names nobody kept | 81.8% | 84.8% |
 
-The scale itself stays where it was: the weights were chosen so that as many expiring names reach 50, 62 and 70 as before
-(of 60,000 dropped names, 223 reached 62 before and 223 do now), and as many sold names reach 95. A minimum you set keeps
-its meaning; only which names reach it is different.
+The scale itself stays where it was: the weights were chosen so that as many expiring names reach 50, 62 and 70 as before,
+and as many sold names reach 95. Of 60,000 dropped names, 223 reached 62 before and 240 do now, because about 400 more
+everyday business words (payroll, trucking, compliance...) count as somebody's trade. A minimum you set keeps its meaning.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
