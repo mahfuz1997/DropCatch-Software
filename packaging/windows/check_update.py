@@ -205,20 +205,23 @@ def run(work: Path, app: Path, home: Path, github: GitHub, old: str) -> None:
     if not found["ready"] or found["blocked"]:
         raise SystemExit(f"no update offered: {found}")
     ask("POST", "/api/updates/install", {})
+    last = time.monotonic()  # when the published version last answered
 
     def gone() -> bool:
+        nonlocal last
         if p.poll() is not None:
             return True
         try:
             if (error := ask("GET", "/api/updates", timeout=5)["error"]):
                 raise SystemExit(f"the published version could not install it: {error}")
+            if p.poll() is None:  # else the new one may have answered
+                last = time.monotonic()
         except OSError:
             pass
         return False
     wait("the published version closes", 300, gone)
-    away = time.monotonic()
     now = wait("the new version answers", 200, state)
-    away = time.monotonic() - away
+    away = time.monotonic() - last
     if now["version"] != __version__ or now["setup_needed"]:
         raise SystemExit(f"after the update: {now}")
     ask("POST", "/api/auth/login", WHO)
