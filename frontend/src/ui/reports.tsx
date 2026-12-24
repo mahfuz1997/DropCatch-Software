@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { api, refresh, setData } from "@/lib/api";
 import { usePrefs } from "@/lib/store";
+import { cn } from "@/lib/util";
 import { act, Input, Section, Switch } from "./controls";
 
 const PATH = "/api/reports";
@@ -29,13 +30,14 @@ export function useReportReminder(r?: Wanted) {
 }
 
 const send = async (path: string, method: string, body: unknown) => { const s = await api(`${PATH}/${path}`, { method, body }); setData(PATH, () => s); await refresh("/api/summary"); return s; };
-/** The days whose sales are still missing. A day without a report can be left out. */
-export function Missing({ days }: { days: string[] }) {
+/** The days whose sales are still missing: a click says which one you are pasting. A day without a report can be left out. */
+export function Missing({ days, day, onPick }: { days: string[]; day: string; onPick: (d: string) => void }) {
   if (!days.length) return null;
   const skip = act(async (day: string) => { await send("skip", "POST", { day }); toast(`${dayName(day)} is left out`, { action: { label: "Undo", onClick: act(() => send("skip", "POST", { day, skip: false })) } }); });
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 text-ink-2">Still to paste
-      {days.map((d) => <span key={d} className="inline-flex h-8 items-center gap-1 rounded-full border border-line-strong pr-1 pl-3.5"><b className="num font-medium text-ink">{dayName(d)}</b>
+      {days.map((d) => <span key={d} className={cn("inline-flex h-8 items-center rounded-full border pr-1", d === day ? "border-accent/50 bg-accent/14" : "border-line-strong")}>
+        <button type="button" aria-pressed={d === day} aria-label={`Paste ${dayName(d)}`} className="num h-full rounded-full pr-2 pl-3.5 font-medium text-ink" onClick={() => onPick(d)}>{dayName(d)}</button>
         <button type="button" aria-label={`Leave out ${dayName(d)}`} className="h-6 rounded-full px-2 text-xs text-ink-3 hover:bg-hover hover:text-ink" onClick={() => skip(d)}>Skip</button></span>)}
     </div>
   );

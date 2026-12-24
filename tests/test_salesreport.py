@@ -239,6 +239,25 @@ def test_the_report_that_comes_out_in_the_evening_is_about_the_day_before(svc, m
             svc.remind_at(True, bad)
 
 
+def test_a_table_without_a_date_is_taken_for_the_right_day(svc, monkeypatch):
+    def day(text="redfox.com $5,000\nbluefox.net $3,000"):
+        return svc.preview(text)["day"]
+    at(monkeypatch, 24, 19, 5)
+    svc.add(TABLE, "2026-12-22", "NameBio")
+    assert day() == "2026-12-23" and svc.preview("redfox.com $5,000")["known"] is None
+    svc.add("silverfarm.com $8,000\ngreenkite.com $7,000\nbluetable.com $6,500", "2026-12-23", "NameBio")
+    assert day() == "2026-12-23"  # the second half of the table
+    at(monkeypatch, 25, 9)
+    assert day() == "2026-12-23"
+    at(monkeypatch, 25, 18, 20)
+    assert day() == "2026-12-24"  # today's came out early
+    again = svc.preview("silverfarm.com $8,000\ngreenkite.com $7,000\nbluetable.com $6,500")
+    assert again["day"] == "2026-12-23" and again["known"] == {"day": "2026-12-23", "sales": 3}  # pasted twice
+    part = svc.preview("silverfarm.com $8,000\ngreenkite.com $7,100\nbluetable.com $6,600")
+    assert part["known"] is None and part["day"] == "2026-12-24"  # the same names at other prices are other sales
+    assert svc.preview("Sales on December 21st\n" + TABLE)["day"] == "2026-12-21"  # the text's own day comes first
+
+
 async def test_you_are_reminded_once_for_each_report_until_its_sales_are_in(svc, monkeypatch):
     n = svc.notifier = NullNotifier()
     n.configured = lambda: False

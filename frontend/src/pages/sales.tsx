@@ -1,5 +1,5 @@
 import { ExternalLink, FileSpreadsheet, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
@@ -20,23 +20,24 @@ const sales = (n: number) => `${int(n)} ${n === 1 ? "sale" : "sales"}`;
 
 /** Paste a day's sales: what was found shows at once, and nothing is kept before you press the button. */
 function Add({ state }: { state: any }) {
-  const [text, setText] = useState(""), [got, setGot] = useState<any>(null), [day, setDay] = useState(""), [typed, setTyped] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [text, setText] = useState(""), [got, setGot] = useState<any>(null), [day, setDay] = useState(""), pick = useRef(""), [typed, setTyped] = useState<string | null>(null), [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!text.trim()) { setGot(null); setBusy(false); return; }
     let on = true; setBusy(true);
-    const id = setTimeout(act(async () => { try { const r = await api(`${PATH}/read`, { method: "POST", body: { text } }); if (on) { setGot(r); setDay(r.day); } } finally { if (on) setBusy(false); } }), 200);
+    const id = setTimeout(act(async () => { try { const r = await api(`${PATH}/read`, { method: "POST", body: { text } }); if (on) { setGot(r); setDay(r.dated ? r.day : pick.current || r.day); } } finally { if (on) setBusy(false); } }), 200);
     return () => { on = false; clearTimeout(id); };
   }, [text]);
   const source = typed ?? got?.source ?? state?.usual ?? "", key = source.trim().toLowerCase(), note = state?.ask[key], learns = !!state && (state.allowed[key] ?? !note), many = got?.days.length > 1;
+  const choose = (d: string) => { pick.current = d; setDay(d); }; // stays when you go on editing the text
   const add = async () => {
     const r = await api(PATH, { method: "POST", body: { text, day, source } });
-    setText(""); setDay(""); setTyped(null); forgetPrices(); await refresh(PATH, "/api/estimates", "/api/summary");
+    setText(""); choose(""); setTyped(null); forgetPrices(); await refresh(PATH, "/api/estimates", "/api/summary");
     toast.success(r.added ? `${sales(r.added)} added for ${r.days.length > 1 ? `${r.days.length} days` : date(r.days[0])}` : "These sales were already here");
   };
   return (
     <Section title="Add a day" sub="Copy the table from the report and paste it here. Only the names and prices are needed, the rest is ignored."
       action={<a href={REPORTS} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-hover px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap hover:bg-line-strong"><ExternalLink className="size-3.5" />NameBio's reports</a>}>
-      {state && <Missing days={state.missing} />}
+      {state && <Missing days={state.missing} day={day} onPick={choose} />}
       <Textarea aria-label="Sales report" className="min-h-44" placeholder={"Domain            Price\nblueharbor.com    $21,500\nsolarkite.io      $9,000"} value={text} onChange={(e) => setText(e.target.value)} />
       <div aria-live="polite" className="mt-2 min-h-5">
         {busy && !got ? <Working /> : got && !got.found ? <p className="text-warn">No name with a price beside it was found in this text.</p>
@@ -44,16 +45,17 @@ function Add({ state }: { state: any }) {
             <p><b className="num font-semibold text-ink">{sales(got.found)}</b> found, {usd(Math.min(...got.days.map((d: any) => d.low)))} to {usd(Math.max(...got.days.map((d: any) => d.high)))}. Highest: {got.first.slice(0, 4).map((s: any) => `${s.domain} ${usd(s.price)}`).join(", ")}.</p>
             {many && <p>{got.days.length} days: {got.days.map((d: any) => `${d.day ? date(d.day, false) : "no date"} (${d.sales})`).join(", ")}.</p>}
             {got.days.some((d: any) => d.sales > got.most) && <p>The {got.most} highest of each day are kept.</p>}
+            {got.known && <p>{got.known.sales === got.found ? (got.found === 1 ? "It is" : "All of them are") : `${got.known.sales} of them are`} already here, under {date(got.known.day, false)}.</p>}
             {got.auctions > 0 && <p>{got.auctions} of them {got.auctions === 1 ? "is an auction" : "are auctions"} between investors: kept, but left out of the comparison.</p>}
           </div> : <p className="text-ink-3">Several days in one paste are fine.</p>}
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <Field label={many ? "Day, for sales without one" : "Day of the sales"} hint={got?.found && !got.dated ? "The text names no day, so please check this one." : undefined}><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+        <Field label={many ? "Day, for sales without one" : "Day of the sales"} hint={got?.found && !got.dated ? "The text names no day, so please check this one." : undefined}><Input type="date" value={day} onChange={(e) => choose(e.target.value)} /></Field>
         <Field label="From"><Input value={source} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Where the report comes from" /></Field>
       </div>
       <div className="mt-4"><SwitchRow title={`Learn from ${source.trim() || "these"} sales`} checked={learns} onChange={async (on) => { const s = await api(`${PATH}/source`, { method: "PUT", body: { source, learns: on } }); setData(PATH, () => s); forgetPrices(); }}>
         {note ? `${note} Until you have it, leave this off: the sales still check the estimates and show beside names like them.` : "The price estimates and the score correct themselves a little from these sales."}</SwitchRow></div>
-      <div className="mt-5 flex flex-wrap gap-2"><Button variant="primary" disabled={!got?.found || busy || !day} onClick={add}>{got?.found ? `Add ${sales(got.days.reduce((n: number, d: any) => n + d.kept, 0))}` : "Add sales"}</Button>
+      <div className="mt-5 flex flex-wrap gap-2"><Button variant="primary" disabled={!got?.found || busy || !day} onClick={add}>{got?.found ? `Add ${sales(got.days.reduce((n: number, d: any) => n + d.kept, 0))}${many || !day ? "" : ` for ${date(day, false)}`}` : "Add sales"}</Button>
         <FileButton accept=".csv,.txt,.tsv,.html,.htm" onFiles={async (files) => setText((await Promise.all(files.map((f) => f.text()))).join("\n"))} multiple>Open a file</FileButton></div>
     </Section>
   );

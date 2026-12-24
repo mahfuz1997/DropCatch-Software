@@ -35,6 +35,7 @@ from .scoring.sales import Less
 log = logging.getLogger("dropcatch.salesreport")
 
 MOST = 100                 # sales kept of one day
+EARLY = timedelta(hours=6)  # how long before its time a report may come out
 LONGEST = 3_000_000        # characters of one paste
 USUAL_SOURCE = "NameBio"
 PAGES = {"namebio": "https://namebio.com/blog/category/daily-market-report/"}  # for you to open; DropCatch never does
@@ -410,9 +411,9 @@ class SalesReports:
                 log.warning("sales reports, lesson: %s: %s", type(e).__name__, e)
 
     # ---------------------------------------------------------------- the daily reminder
-    def newest(self) -> date:
+    def newest(self, ahead: timedelta = timedelta(0)) -> date:
         """The day the latest report is about. It comes out at the time you set and covers the day before."""
-        now = here()
+        now = here() + ahead
         return now.date() - timedelta(days=1 if now.time() >= time.fromisoformat(self.db.setting("report_reminder")["time"]) else 2)
 
     def missing(self) -> list[str]:
@@ -423,8 +424,17 @@ class SalesReports:
         return sorted({d for d in last if d >= first} - have - set(self.db.setting("report_reminder_state")["skipped"]))
 
     def _likely_day(self) -> str:
-        """The day of a report that doesn't say it: the latest one you still have to paste."""
-        return (self.missing() or [self.newest().isoformat()])[-1]
+        """The day of a report that doesn't say it: the latest one you still have to paste. With all of them here it is the next one,
+        come out early, if that is due within hours, and else more of the last one."""
+        return (self.missing() or [self.newest(EARLY).isoformat()])[-1]
+
+    def _known(self, sales: list[dict]) -> dict | None:
+        """The day that holds most of these sales already: {"day", "sales"}. The same list is easily pasted twice."""
+        top = {s["domain"]: s["price"] for s in sorted(sales, key=lambda s: -s["price"])[:MOST]}
+        same = Counter(r["day"] for r in self.db.q("SELECT r.day, s.domain, s.price FROM report_sales s JOIN reports r ON r.id=s.report "
+                                                   f"WHERE s.domain IN ({','.join('?' * len(top))})", tuple(top)) if r["price"] == top[r["domain"]])
+        day, n = max(same.items(), key=lambda x: (x[1], x[0]), default=("", 0))
+        return {"day": day, "sales": n} if n * 2 >= max(2, len(top)) else None
 
     def usual(self) -> str:
         """Where your reports come from: the source of the last one you added."""
@@ -483,8 +493,8 @@ class SalesReports:
             by[s["day"] or got["day"] or ""].append(s)
         days = [{"day": d or None, "sales": len(v), "kept": min(MOST, len(v)), "low": min(s["price"] for s in v), "high": max(s["price"] for s in v)}
                 for d, v in sorted(by.items())]
-        source = got["source"] or self.usual()
-        return {"day": got["day"] or self._likely_day(), "dated": bool(got["day"]), "source": source, "days": days,
+        source, known = got["source"] or self.usual(), self._known(got["sales"])
+        return {"day": got["day"] or (known["day"] if known else self._likely_day()), "dated": bool(got["day"]), "known": known, "source": source, "days": days,
                 "found": len(got["sales"]), "auctions": sum(s["auction"] for s in got["sales"]), "most": MOST,
                 "first": sorted(({k: s[k] for k in ("domain", "price")} for s in got["sales"]), key=lambda s: -s["price"])[:12],
                 "learns": self.learns(source), "note": ASK_FIRST.get(source.lower())}
