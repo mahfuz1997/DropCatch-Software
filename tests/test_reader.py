@@ -47,7 +47,7 @@ def test_a_place_and_its_service_score_whatever_the_size_of_the_town():
 def test_misspellings_and_brands_one_letter_from_a_word():
     assert ids("insurnace.com")["risk_typo"] == ids("sheduled.com")["risk_typo"] == -25  # swapped, left out
     assert -10 < ids("newspapor.com")["risk_typo"] < 0
-    for brand in ("gcheck.com", "uboost.com", "pictory.com", "klassroom.com"):
+    for brand in ("gtable.com", "uplant.com", "zictory.com", "klimate.com"):
         got = ids(brand)
         assert "risk_typo" not in got and got.get("snd_neighbours", 1) > 0, brand
 
