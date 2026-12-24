@@ -62,7 +62,7 @@ each day are kept, on your PC only.
   same sales then also count in the score's own daily learning.
 - **The switch.** Each source has one: "Learn from these sales". It is off at first for NameBio, whose terms ask for its
   written permission before anything learns from its sales, and for Domain Name Wire, whose terms ask for it before a program
-  uses its site. The check works without it.
+  uses its site. The check works without it. Once you switch it on it stays on, and the sales you added before count too.
 
 Tried on made-up reports of 100 sales a day: with prices that hadn't changed it changed nothing in 48 lessons. With all prices
 28% lower it was off by a quarter of that after 16 days. A change in one kind of name only takes longer to show, because a day

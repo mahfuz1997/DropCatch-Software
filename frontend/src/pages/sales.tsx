@@ -54,7 +54,7 @@ function Add({ state }: { state: any }) {
         <Field label="From"><Input value={source} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Where the report comes from" /></Field>
       </div>
       <div className="mt-4"><SwitchRow title={`Learn from ${source.trim() || "these"} sales`} checked={learns} onChange={async (on) => { const s = await api(`${PATH}/source`, { method: "PUT", body: { source, learns: on } }); setData(PATH, () => s); forgetPrices(); }}>
-        {note ? `${note} Until you have it, leave this off: the sales still check the estimates and show beside names like them.` : "The price estimates and the score correct themselves a little from these sales."}</SwitchRow></div>
+        {note && !learns ? `${note} Until you have it, leave this off: the sales still check the estimates and show beside names like them.` : "The price estimates and the score correct themselves a little from these sales, also from those you added before."}</SwitchRow></div>
       <div className="mt-5 flex flex-wrap gap-2"><Button variant="primary" disabled={!got?.found || busy || !day} onClick={add}>{got?.found ? `Add ${sales(got.days.reduce((n: number, d: any) => n + d.kept, 0))}${many || !day ? "" : ` for ${date(day, false)}`}` : "Add sales"}</Button>
         <FileButton accept=".csv,.txt,.tsv,.html,.htm" onFiles={async (files) => setText((await Promise.all(files.map((f) => f.text()))).join("\n"))} multiple>Open a file</FileButton></div>
     </Section>
