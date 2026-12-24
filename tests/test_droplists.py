@@ -98,11 +98,11 @@ async def test_run_finds_free_names_and_expiring_ones(db):
 @pytest.mark.asyncio
 @respx.mock
 async def test_auto_register_only_at_or_above_the_minimum(db):
-    respx.get(DROPPED).mock(return_value=httpx.Response(200, text="lawyer.com\npetcare.com\n"))
+    respx.get(DROPPED).mock(return_value=httpx.Response(200, text="lawyer.com\ngreenkite.com\n"))
     respx.get(EXPIRING).mock(return_value=httpx.Response(200, text=""))
-    svc, _, reg = service(db, {"lawyer.com": Stage.AVAILABLE, "petcare.com": Stage.AVAILABLE})
+    svc, _, reg = service(db, {"lawyer.com": Stage.AVAILABLE, "greenkite.com": Stage.AVAILABLE})
     svc.save_config({"auto_register": True, "registrar": "a", "min_score": 0})
-    scores = {r["domain"]: r["score"] for r in ScoreService(db).score_bulk(["lawyer.com", "petcare.com"], save=False)["rows"]}
+    scores = {r["domain"]: r["score"] for r in ScoreService(db).score_bulk(["lawyer.com", "greenkite.com"], save=False)["rows"]}
     svc.scores.save_settings(min_score=min(scores.values()) + 1, count_bonus=False)  # only the better one clears it
     await svc.run()
     rows = {r["domain"]: r for r in svc.state()["rows"]}

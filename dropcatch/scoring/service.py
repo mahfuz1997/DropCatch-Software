@@ -17,6 +17,7 @@ from .engine import Score, score_domain, split_domain, valid
 from .factors import FACTORS, PILLARS, default_weight
 from .learn import merge
 from .sales import SalesStats
+from .soldwords import SoldWords
 
 # Header names other tools use for the same number. Keys are what the factors read.
 METRIC_SYNONYMS = {
@@ -217,8 +218,22 @@ class ScoreService:
             with _SALES:  # built once, however many ask for it at the same moment
                 cached = getattr(self.db, "_sales_stats", None)
                 if cached is None:
-                    cached = self.db._sales_stats = SalesStats.load(self.db)
+                    cached = SalesStats.load(self.db)
+                    cached.sold = self._own_sold()
+                    self.db._sales_stats = cached
         return cached
+
+    def _own_sold(self) -> SoldWords | None:
+        from ..salesreport import own_words  # it needs this module first
+        own = own_words(self.db)
+        return SoldWords(own) if own else None
+
+    def recount(self) -> None:
+        """There are other sales reports to learn from: count the words of their names again."""
+        with _SALES:
+            old = getattr(self.db, "_sales_stats", None)
+            if old is not None:
+                self.db._sales_stats = SalesStats(old.keywords, old.tlds, self._own_sold())
 
     def import_sales(self, text: str) -> dict:
         res = SalesStats.import_csv(self.db, text)

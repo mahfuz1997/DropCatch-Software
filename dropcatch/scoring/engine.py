@@ -107,7 +107,7 @@ def context(domain: str, lookup: dict | None = None, metrics: dict | None = None
             pass
     kind, words = classify(sld)
     letters = _NOT_LETTER.sub("", sld)
-    return Ctx(name, sld, tld, letters, words, kind, lookup or {}, metrics or {}, sales=sales or None)
+    return Ctx(name, sld, tld, letters, words, kind, lookup or {}, metrics or {}, sales=sales or None, sold=getattr(sales, "sold", None))
 
 
 @dataclass

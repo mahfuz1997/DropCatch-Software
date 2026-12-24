@@ -2,7 +2,8 @@
 
 1. The sales of each day are kept, the highest 100 at most, and show up beside names like them as real sales (comps.py).
 2. Each one is an exam: what did the price estimate say before it knew the price?
-3. From sources you allow it, the estimates (scoring/lessons.py) and the score (learning.py) learn a little from them.
+3. From sources you allow it, the estimates (scoring/lessons.py) and the score (learning.py) learn a little from them, and
+   their words count among the words that keep selling (scoring/soldwords.py).
 
 Once a day, at the time the reports come out, it reminds you of the one that is still missing.
 
@@ -27,7 +28,7 @@ from .comps import _DOMAIN, _PRICE, _money
 from .db import DB, now_iso
 from .findnames import _RUN, _SITES, _TAG, _name
 from .names import normalize
-from .scoring import lessons
+from .scoring import lessons, soldwords
 from .scoring import price as P
 from .scoring.bulk import in_worker
 from .scoring.engine import context
@@ -269,6 +270,22 @@ def _said(day: str) -> str:
     return f"{d.day} {d:%B}"
 
 
+def may_learn(db: DB, source: str) -> bool:
+    """May the app learn from this source? Those that want to be asked first are off until you switch them on."""
+    return bool(db.setting("report_sources").get(source.lower(), source.lower() not in ASK_FIRST))
+
+
+def own_words(db: DB) -> dict | None:
+    """The words of the .com names in the reports the app may learn from, for scoring/soldwords.py."""
+    ids = [r["id"] for r in db.q("SELECT id, source FROM reports") if may_learn(db, r["source"])]
+    names = {}
+    for n in range(0, len(ids), 500):
+        part = ids[n:n + 500]
+        names.update((r["domain"], r["words"].split()) for r in db.q(
+            f"SELECT domain, words FROM report_sales WHERE auction=0 AND report IN ({','.join('?' * len(part))})", tuple(part)) if r["domain"].endswith(".com"))
+    return soldwords.count(names.values()) if names else None
+
+
 class SalesReports:
     def __init__(self, db: DB, scores, advisor, busy=lambda: False, notifier=None):
         self.db, self.scores, self.advisor, self.busy, self.notifier = db, scores, advisor, busy, notifier
@@ -291,8 +308,7 @@ class SalesReports:
         return next((v for k, v in _SOURCES if k == name.lower()), name)
 
     def learns(self, source: str) -> bool:
-        """May the app learn from this source? Those that want to be asked first are off until you switch them on."""
-        return bool(self.db.setting("report_sources").get(source.lower(), source.lower() not in ASK_FIRST))
+        return may_learn(self.db, source)
 
     def allow(self, source: str, on: bool) -> None:
         source = self.source(source)
@@ -301,6 +317,7 @@ class SalesReports:
             if self.db.one("SELECT 1 FROM reports WHERE LOWER(source)=?", (source.lower(),)):
                 if not on:
                     self._start_over("a source was switched off")
+                self.scores.recount()
                 self._wake()
 
     # ---------------------------------------------------------------- adding and removing
@@ -330,9 +347,10 @@ class SalesReports:
             new = [(rid, n, p, int(sales[n]["auction"]), " ".join(["", *context(n).words, ""])) for n, p in best[:MOST] if n in sales and p != old.get(n)]
             self.db.many("INSERT OR REPLACE INTO report_sales(report, domain, price, auction, words) VALUES (?,?,?,?,?)", new, safe=True)
             added += len(new)
-        self.check()
         if self.learns(source):
+            self.scores.recount()
             self._wake()
+        self.check()
         return {"days": sorted(by), "added": added, "found": len(got["sales"])}
 
     def remove(self, rid: int) -> bool:
@@ -344,6 +362,7 @@ class SalesReports:
             self.db.x("DELETE FROM reports WHERE id=?", (rid,))
         if self.learns(r["source"]):
             self._start_over("a report was removed")
+            self.scores.recount()
             self._wake()
         return True
 
@@ -394,6 +413,12 @@ class SalesReports:
                     seen.add((r["domain"], r["price"]))
                     out.append((r["domain"], r["price"], _number(days[rid]), lowest))
         return out
+
+    def _words(self) -> list[dict]:
+        """The words that get a bonus in the score only since these reports, the strongest first."""
+        own, before = self.scores.sales().sold, soldwords.usual()
+        new = [(-g, w, p, n) for p in ("first", "last") for w, (g, n, _) in own.gain[p].items() if w not in before.gain[p]] if own else []
+        return [{"word": w, "place": p, "sales": n} for _, w, p, n in sorted(new)]
 
     def _start_over(self, why: str) -> None:
         self._turn += 1
@@ -551,7 +576,7 @@ class SalesReports:
                 "missing": self.missing(), "reminder": {**self.db.setting("report_reminder"), "sends": self._can_send()}, "doing": self.doing,
                 "ask": ASK_FIRST, "allowed": self.db.setting("report_sources"), "usual": self.usual(),
                 "sources": [{"name": n, "learns": self.learns(n), "note": ASK_FIRST.get(k)} for k, n in sorted(names.items())],
-                "stats": bool(self.scores.sales().keywords), "need": {"days": lessons.DAYS, "sales": lessons.SALES}, "learn_days": len(days),
+                "words": self._words(), "stats": bool(self.scores.sales().keywords), "need": {"days": lessons.DAYS, "sales": lessons.SALES}, "learn_days": len(days),
                 "lessons": [{"text": lessons.words(k), "share": round(math.exp(v) - 1, 3)} for k, v in
                             sorted(taught["weights"].items(), key=lambda x: -abs(x[1]))], "log": taught["log"][:20]}
 

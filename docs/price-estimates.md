@@ -22,15 +22,16 @@ name, letters without a vowel, extensions with fewer than 30 reported sales.
 ## How good it is
 
 The numbers in the model were found on 10,570 sales to end users from 2013 to 2026 that Domain Name Wire reported, and on
-27,733 expiring .com names nobody kept. For this test the model knew only sales up to the end of 2024 and had to price
-the 1,717 sales of 2025 and 2026, with each sale taken out of the word statistics first:
+97,970 expiring .com names from the free daily lists of [WhoisFreaks](https://github.com/WhoisFreaks/daily-expired-and-dropped-domains).
+For this test the model knew only sales up to the end of 2024 and had to price the 1,717 sales of 2025 and 2026, with each
+sale taken out of the word statistics first:
 
 | On sales it had never seen | Before | Now |
 |---|---|---|
 | Sales that get a price at all | 53% | 99% |
 | Typical miss, up or down | 2.8 times | 1.6 times |
-| Within three times the real price | 53% | 80% |
-| Real price between low and high | 32% | 57% |
+| Within three times the real price | 53% | 79% |
+| Real price between low and high | 32% | 56% |
 | Typical level against the real price | 0.4 times | 0.8 times |
 
 For nine names both the value from Atom's appraisal tool and the real sale price were published (Domain Name Wire and
@@ -59,7 +60,8 @@ each day are kept, on your PC only.
   of name, an extension or a topic, and how much a better score is worth. It learns them from the older days and keeps them
   only if they price the newest days better, which it hasn't seen. One correction never more than halves or doubles a price,
   newer sales count more, and what it learned is dropped again once it no longer helps. Plain statistics, no AI service. The
-  same sales then also count in the score's own daily learning.
+  same sales then also count in the score's own daily learning, and their words among the words that keep selling, which
+  get a bonus in the score.
 - **The switch.** Each source has one: "Learn from these sales". It is off at first for NameBio, whose terms ask for its
   written permission before anything learns from its sales, and for Domain Name Wire, whose terms ask for it before a program
   uses its site. The check works without it. Once you switch it on it stays on, and the sales you added before count too.

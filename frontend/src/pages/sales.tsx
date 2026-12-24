@@ -76,6 +76,16 @@ function Learned({ s }: { s: any }) {
     </Section>
   );
 }
+function Words({ words }: { words: any[] }) {
+  const [all, setAll] = useState(false), few = 10;
+  if (!words.length) return null;
+  return (
+    <Section title="Words your sales added to the score" sub="They stand more often in names that sell than in names that expire. Names that begin or end with them now score a little higher.">
+      <ul className="divide-y divide-line">{(all ? words : words.slice(0, few)).map((x) => <li key={x.place + x.word} className="flex items-baseline justify-between gap-4 py-1.5"><span className="min-w-0 truncate"><span className="font-medium">{x.word}</span> <span className="text-ink-3">{x.place === "first" ? "in front" : "at the end"}</span></span><span className="num shrink-0 text-ink-2">{sales(x.sales)}</span></li>)}</ul>
+      {words.length > few && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setAll(!all)}>{all ? "Show the strongest only" : `Show all ${words.length}`}</Button>}
+    </Section>
+  );
+}
 const verdict = (r: any): [string, "ok" | "warn" | "info" | "neutral"] => r.auction ? ["Auction", "neutral"] : !r.est ? ["No estimate", "neutral"] : r.price < 2000 ? ["Under $2,000", "neutral"] : r.price < r.low ? ["Sold for less", "warn"] : r.price > r.high ? ["Sold for more", "info"] : ["In the range", "ok"];
 function Report({ id, onClose }: { id: number | null; onClose: () => void }) {
   const { data } = useData(id ? `${PATH}/${id}` : null), r = data?.id === id ? data : null;
@@ -111,7 +121,7 @@ export default function Sales() {
     <>
       <PageHead title="Sales reports" sub="Paste what sold on a day. DropCatch compares its price estimates with the real prices, and can learn from the difference." />
       <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales added", value: t?.sales ?? 0 }, { label: "Days", value: t?.days ?? 0 }, { label: "Compared", value: t?.checked ?? 0 }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"><Add state={s} />{s && <div className="grid gap-4"><Reminder r={s.reminder} /><Learned s={s} /></div>}</div>
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"><Add state={s} />{s && <div className="grid gap-4"><Reminder r={s.reminder} /><Learned s={s} /><Words words={s.words} /></div>}</div>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">
         <p className="border-b border-line px-6 py-4 text-ink-2">{t?.checked ? `A typical miss of ${off(t.miss)} means that half of the estimates were less than ${off(t.miss)} above or below the real price. The range beside an estimate is meant to hold about half of the prices.` : "Each sale is compared with what the estimate would have said before it was known."} Sales under $2,000 and auctions between investors are left out of the comparison.</p>
         <DataTable loading={!s} id="reports" className="flex-1" cols={cols} rows={s?.reports ?? []} rowKey={(r) => String(r.id)} empty={<Empty icon={FileSpreadsheet} title="No sales reports yet">Paste the first one above.</Empty>} />

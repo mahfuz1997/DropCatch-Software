@@ -1,16 +1,18 @@
 """Fit dropcatch/scoring/data/price_model.json, the numbers behind the price estimates (dropcatch/scoring/price.py).
 
-    python tools/fit_prices.py --sales sales.csv --expiring expiring.txt --db dropcatch.db [--until 2025-01-01] [--out FILE]
+    python tools/fit_prices.py --sales sales.csv --expiring expiring.txt --db dropcatch.db [--until 2025-01-01] [--words FILE] [--out FILE]
 
-sales.csv: domain,price,date of sales to end users, in USD. expiring.txt: random expiring .com names, one a line.
---db: a database with the sales statistics (read only); each sale is taken out of them before its name is looked at, or the
-model would learn to read the answer. None of these files is part of DropCatch: only the fitted numbers are, and they name
-no name. Needs numpy and scipy, which the app itself doesn't.
+sales.csv: domain,price,date of sales to end users, in USD. expiring.txt: random expiring .com names, one a line (used: the
+free daily lists of WhoisFreaks). --db: a database with the sales statistics (read only); --words: the counts of words that
+sell (tools/fit_sold_words.py), the app's own unless you name others. Each sale is taken out of both before its name is looked
+at, or the model would learn to read the answer. None of these files is part of DropCatch: only the fitted numbers are, and
+they name no name. Needs numpy and scipy, which the app itself doesn't.
 """
 import argparse
 import csv
 import json
 import math
+import random
 import sys
 from collections import Counter, defaultdict
 from multiprocessing import Pool
@@ -23,10 +25,12 @@ from scipy.special import log_ndtr
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from dropcatch.scoring import price as P  # noqa: E402
+from dropcatch.scoring import soldwords  # noqa: E402
 from dropcatch.scoring.engine import context, score_domain  # noqa: E402
 from dropcatch.scoring.sales import Less, SalesStats  # noqa: E402
 
 OUT = ROOT / "dropcatch" / "scoring" / "data" / "price_model.json"
+MOST, WEIGHT = 100_000, 560_000  # expiring names looked at, and how much they weigh together
 SOFT, LOW, SMOOTH = 8.0, 0.3, 8.0  # pull towards 0; for the few names with a market of their own; between neighbouring steps
 FEW = ("ex|", "exn|", "rec|", "zw", "used", "s|w", "s|s", "g:word", "g:L", "len:word", "wt", "vow", "rare", "rep", "cvcv")
 
@@ -36,9 +40,17 @@ def stats(db):
     return SalesStats.load(DB(db))
 
 
-def start(st):
+def start(st, words):
     global STATS, USUAL
-    STATS, USUAL = st, P.usual_of(st)
+    STATS, USUAL, soldwords.TABLE = st, P.usual_of(st), Path(words)
+
+
+def without(c):
+    """The counts of words that sell, as if this name had not been among the sales."""
+    if c.tld != "com" or not c.words:
+        return None
+    ends = {"first": {c.words[0]: -1}, "last": {c.words[-1]: -1}} if len(c.words) > 1 else {}
+    return SalesStats(sold=soldwords.SoldWords({"names": -1, "any": dict.fromkeys(c.words, -1), **ends}))
 
 
 def look(x):
@@ -49,7 +61,7 @@ def look(x):
     if g is None or not c.sld or g[0] == "N":
         return None  # numbers alone have floor prices of their own
     c = context(d, sales=Less(STATS, c.words, price) if price else STATS)
-    s = score_domain(d, lean=True).score
+    s = score_domain(d, lean=True, sales=without(c) if price else None).score
     return f"{g}|{'com' if c.tld == 'com' else 'x'}", P.features(c, s, USUAL, year), P.demand_features(c, s) if c.tld == "com" else None
 
 
@@ -116,6 +128,7 @@ def main():
     for k in ("sales", "expiring", "db"):
         ap.add_argument(f"--{k}", required=True)
     ap.add_argument("--until", default="9999")
+    ap.add_argument("--words", default=str(soldwords.TABLE))
     ap.add_argument("--out", default=str(OUT))
     o = ap.parse_args()
     sales = []
@@ -126,7 +139,8 @@ def main():
     keep = [i for i, (_, p, _) in enumerate(sales) if math.log(p) >= cut[i]]
     ask = [(sales[i][0], sales[i][1], int(sales[i][2][:4]) + (int(sales[i][2][5:7]) - .5) / 12) for i in keep]
     free = [(d.strip().lower(), 0.0, 2026.9) for d in open(o.expiring, encoding="utf-8") if d.strip()]
-    with Pool(4, start, (stats(o.db),)) as pool:
+    free = random.Random(1).sample(free, min(MOST, len(free)))
+    with Pool(4, start, (stats(o.db), o.words)) as pool:
         got = pool.map(look, ask, chunksize=100)
         none = [x for x in pool.map(look, free, chunksize=200) if x]
     ok = [i for i, x in enumerate(got) if x]
@@ -184,9 +198,9 @@ def main():
     dx = np.c_[matrix(pos + neg, dkeys), np.ones(len(pos) + len(neg))]
     dr = np.zeros((len(dkeys) + 1,) * 2)
     dr[:-1, :-1] = pull(dkeys, 2.0, 2.0, 10.0)
-    dy, w = np.r_[np.ones(len(pos)), np.zeros(len(neg))], np.r_[np.ones(len(pos)), np.full(len(neg), 20.0)]
+    dy, w = np.r_[np.ones(len(pos)), np.zeros(len(neg))], np.r_[np.ones(len(pos)), np.full(len(neg), WEIGHT / len(neg))]
     b = fit_demand(dx, dy, w, dr)
-    level = math.log(20.0 * len(neg) / len(pos))
+    level = math.log(WEIGHT / len(pos))
     z = np.exp(dx[len(pos):] @ b + level)
     level -= math.log(float(z.mean()))  # an average expiring name counts as 1
 

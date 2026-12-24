@@ -18,6 +18,7 @@ from functools import lru_cache
 from . import investor_lists as I
 from . import lexdata as X
 from . import lexicon as L
+from . import soldwords
 from . import text as T
 from .factors import _city, _find_brand, _metric, _phrase_strength, _position, _pts, factor
 
@@ -218,17 +219,17 @@ def _(c):
 
 
 @factor("sem_proven_root", "Meaning", "signals", "Word that keeps selling",
-        "Words that appear month after month in marketplace sales charts: home, group, bet and ai were in every "
-        "monthly top-20 for a year; health, fund, one, hub and agent close behind.",
-        "+1 to +2", "S20")
+        "The first or the last word stands there more often in .com names that sold to end users (6,940 sales since 2012, and "
+        "those of the sales reports you paste) than in .com names that expire (248,501). Cloud, pay and energy lead; the, "
+        "bet and studio sell no more often than they expire.",
+        "0 to +4.5", "S50")
 def _(c):
-    if not c.words:
+    hits = (c.sold or soldwords.usual()).find(c.words) if c.words else None
+    if not hits:
         return None
-    if (w := next((x for x in c.words if x in I.PROVEN_ROOTS_ALWAYS), None)):
-        return 2, f"'{w}' tops the sales charts every month"
-    if (w := next((x for x in c.words if x in I.PROVEN_ROOTS), None)):
-        return 1, f"'{w}' recurs in sales charts"
-    return None
+    place = {"first": " in front", "last": " at the end", "any": ""}
+    return (round(soldwords.EACH * min(soldwords.MOST, sum(h[2] for h in hits)), 1),
+            "; ".join(f"'{w}'{place[p]}: {n} sales, {times:.{1 if times < 2 else 0}f} times as often as in expiring names" for w, p, _, n, times in hits))
 
 
 @factor("sem_agentic", "Meaning", "signals", "AI-agent vocabulary",

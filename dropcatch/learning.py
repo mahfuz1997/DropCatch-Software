@@ -239,7 +239,7 @@ class Learning:
         self.doing = "working out what to change"
         own, enabled = self.scores.own_weights()
         old, new = self._rows()
-        res = await asyncio.to_thread(in_worker, learn.study, old, new, own, enabled, learned["weights"], self.scores.sales(), default_weight)
+        res = await asyncio.to_thread(in_worker, learn.study, old, new, own, enabled, learned["weights"], self.scores.sales().plain(), default_weight)
         self._failed.pop("study", None)
         if not self.on():
             return None  # switched off meanwhile

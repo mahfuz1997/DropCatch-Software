@@ -51,6 +51,7 @@ class Ctx:
     metrics: dict = field(default_factory=dict)  # imported numbers: backlinks, search_volume, cpc, ...
     cache: dict = field(default_factory=dict)
     sales: object = None                          # SalesStats you imported, or None
+    sold: object = None                           # SoldWords with the sales of your own reports in them, or None
 
     @property
     def tld_info(self) -> dict:

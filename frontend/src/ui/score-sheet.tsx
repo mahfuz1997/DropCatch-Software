@@ -55,7 +55,7 @@ function Page({ domain }: { domain: string }) {
   return (
     <>
       <motion.div className="glow fixed inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} onClick={close} />
-      <div className="relative mx-auto grid max-w-[96rem] gap-4 p-4 sm:p-6 frameless:pt-0 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:px-10">
+      <div className="relative mx-auto grid max-w-[96rem] grid-cols-[minmax(0,1fr)] gap-4 p-4 sm:p-6 frameless:pt-0 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:px-10">
         <div ref={hero} data-score-hero style={{ transformOrigin: "0 0" }} className="tile-grad flex min-h-88 flex-col rounded-[1.75rem] p-7 sm:p-8">
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3, delay: 0.16 }} className="flex flex-1 flex-col">
             <div className="flex items-start justify-between gap-4 text-lg font-medium"><span>{ready ? <>{r.type}{r.words ? `: ${r.words.split(" ").join(" + ")}` : ""}</> : "Scoring"}</span><Button variant="shade" size="icon" className="size-11" aria-label="Close" onClick={close}><X className="size-5" /></Button></div>

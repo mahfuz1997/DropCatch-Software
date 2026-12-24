@@ -115,7 +115,14 @@ fitted on names whose hyphens show the right split (public lists of expiring nam
 `default_weights.json` holds the parameters' starting weights, found by comparing names that sold, drew bids or became
 companies with names that did not; no name is in it.
 `price_model.json` holds the numbers behind the price estimates, found with `tools/fit_prices.py` on sales reported by
-Domain Name Wire (<https://domainnamewire.com/>) and on expiring names; no name and no sale is in it.
+Domain Name Wire (<https://domainnamewire.com/>) and on expiring names from the free daily lists of WhoisFreaks
+(<https://github.com/WhoisFreaks/daily-expired-and-dropped-domains>); no name and no sale is in it.
+
+## sold_words.tsv.gz
+
+Made for DropCatch with `tools/fit_sold_words.py`: how many of 6,940 .com sales reported by Domain Name Wire since 2012, and how
+many of 248,501 .com names from the free daily lists of WhoisFreaks (addresses above), have a word in front, at the end or
+anywhere. Counts only: no name, no price and no sale is in it, and a word with a single sale is counted as none.
 
 ## No sales data is bundled
 

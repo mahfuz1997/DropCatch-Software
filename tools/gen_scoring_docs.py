@@ -211,6 +211,10 @@ SRC = {
             "or not, sales to end users 2012-2026 reported by Domain Name Wire, and company names, each compared with names "
             "of the same kind and length that did not. Used for testing only; none of the lists is shipped",
             ["https://domainnamewire.com/category/domain-sales/", "https://auctions.godaddy.com/"]),
+    "S50": ("Words that keep selling (own count, December 2026): the words of 6,940 .com names sold to end users since 2012, as "
+            "reported by Domain Name Wire, and of 248,501 .com names from the free daily lists of expired and dropped names of "
+            "WhoisFreaks. Only the counts are shipped, no names",
+            ["https://domainnamewire.com/category/domain-sales/", "https://github.com/WhoisFreaks/daily-expired-and-dropped-domains"]),
 }
 KINDS = {"auto": "from the name", "lookup": "free registry lookup", "import": "imported data", "manual": "your own check"}
 DESC = {"extension": ".com first, then .ai/.org/.net/.io/.co; liquidity and renewal cost",
@@ -302,6 +306,22 @@ score, .com only, 50% is chance:
 The scale itself stays where it was: the weights were chosen so that as many expiring names reach 50, 62 and 70 as before,
 and as many sold names reach 95. Of 60,000 dropped names, 223 reached 62 before and 240 do now, because about 400 more
 everyday business words (payroll, trucking, compliance...) count as somebody's trade. A minimum you set keeps its meaning.
+
+### Words that keep selling
+
+`sem_proven_root` compares two counts: how often a word stands in front or at the end of .com names that sold to end users, and
+how often it does in names that expire. *Energy* at the end is 9 times as common among the sold ones, *the* in front less
+common than among the expired. Only words with three or more sales in that place count, few sales count less, and there is a
+bonus only, never a penalty. Names that sold in 2025 and 2026 were judged with the sales until 2024 only, companies with all
+of them. Share of two-word .com names that score above the best 1% of two-word names that expired:
+
+| Test | Without | With it |
+|---|---|---|
+| Sold to end users in 2025 and 2026 (489 names) | 23.9% | 26.2% |
+| Company names (4,394 names) | 19.7% | 20.9% |
+
+For auctions, caught names and one-word names it changes next to nothing, and no name in the test reached 95 because of it.
+The sales reports you paste under Research, Sales reports add to the counts, as far as the app may learn from their source.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,

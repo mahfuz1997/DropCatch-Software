@@ -26,13 +26,6 @@ CATEGORY_HEADS = CATEGORY_HEADS_TOP | {"lab", "works", "studio", "studios", "foo
                                        "credit", "wealth", "invest", "trade", "games", "app", "apps", "bio", "med",
                                        "pharma", "legal", "dental", "pets", "kitchen", "garden", "fit", "life"}
 
-# Afternic / Atom sold-keyword charts (S20): in all 12 monthly top-20 lists, and other recurring roots.
-PROVEN_ROOTS_ALWAYS = {"home", "group", "bet", "ai"}
-PROVEN_ROOTS = {"health", "fund", "one", "hub", "agent", "the", "my", "pay", "capital", "solar", "car", "cars",
-                "shop", "law", "data", "tech", "cloud", "go", "life", "smart", "global", "box", "lab", "labs",
-                "bio", "energy", "money", "crypto", "game", "games", "studio", "media", "food", "travel", "art",
-                "design", "auto", "loan", "loans", "real", "estate", "invest", "trade", "market", "credit"}
-
 AGENTIC = {"agent", "agents", "agentic", "copilot", "copilots", "workflow", "workflows", "mcp", "llm", "llms",
            "inference", "autonomous", "orchestrate", "orchestration", "rag", "vector", "embedding", "embeddings",
            "prompt", "prompts", "finetune", "multimodal", "reasoning", "assistant", "assistants"}

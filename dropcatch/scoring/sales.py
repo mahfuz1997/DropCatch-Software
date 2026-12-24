@@ -35,13 +35,18 @@ def _f(v) -> float:
 
 
 class SalesStats:
-    def __init__(self, keywords: dict | None = None, tlds: dict | None = None):
+    def __init__(self, keywords: dict | None = None, tlds: dict | None = None, sold=None):
         # keyword -> position -> (sales count, average, record price, standard deviation)
         self.keywords: dict[str, dict[str, tuple]] = keywords or {}
         self.tlds: dict[str, dict[str, float]] = tlds or {}
+        self.sold = sold  # soldwords.SoldWords with the sales of your own reports in them; None: as shipped
 
     def __bool__(self) -> bool:
         return bool(self.keywords or self.tlds)
+
+    def plain(self) -> "SalesStats":
+        """Without the sales of your own reports: the names in them teach the weights, and must not vouch for themselves."""
+        return SalesStats(self.keywords, self.tlds)
 
     def kw(self, word: str, position: str) -> tuple[float, float]:
         """(sales count, average price) of names with `word` at `position`."""

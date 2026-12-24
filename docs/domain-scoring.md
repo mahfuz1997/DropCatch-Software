@@ -82,6 +82,22 @@ The scale itself stays where it was: the weights were chosen so that as many exp
 and as many sold names reach 95. Of 60,000 dropped names, 223 reached 62 before and 240 do now, because about 400 more
 everyday business words (payroll, trucking, compliance...) count as somebody's trade. A minimum you set keeps its meaning.
 
+### Words that keep selling
+
+`sem_proven_root` compares two counts: how often a word stands in front or at the end of .com names that sold to end users, and
+how often it does in names that expire. *Energy* at the end is 9 times as common among the sold ones, *the* in front less
+common than among the expired. Only words with three or more sales in that place count, few sales count less, and there is a
+bonus only, never a penalty. Names that sold in 2025 and 2026 were judged with the sales until 2024 only, companies with all
+of them. Share of two-word .com names that score above the best 1% of two-word names that expired:
+
+| Test | Without | With it |
+|---|---|---|
+| Sold to end users in 2025 and 2026 (489 names) | 23.9% | 26.2% |
+| Company names (4,394 names) | 19.7% | 20.9% |
+
+For auctions, caught names and one-word names it changes next to nothing, and no name in the test reached 95 because of it.
+The sales reports you paste under Research, Sales reports add to the counts, as far as the app may learn from their source.
+
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,
 **A** 75+, **B** 62+, **C** 50+, **D** 35+, **F** below.
@@ -414,7 +430,7 @@ licensed to use.
 | 131 | **A real compound word** (`sem_compound`) | Joined words that form an established compound or term (sunflower, firewall, realestate) are worth more than an ad-hoc pair. | 0 or +2 | from the name | [S34](#sources) |
 | 132 | **Many meanings, many buyers** (`sem_polysemy`) | A word with several everyday senses (spring, bank, pilot) has buyers in several industries; a single technical sense narrows the market. | +1 / -1, times 0.75 | from the name | [S34](#sources) |
 | 133 | **Names a product category** (`sem_product_class`) | The main word is a thing people buy (shoes, coffee, boats, paint) rather than a feeling or quality. Retail and e-commerce are the largest group of domain buyers. | 0 or +1 | from the name | [S33](#sources) [S34](#sources) |
-| 134 | **Word that keeps selling** (`sem_proven_root`) | Words that appear month after month in marketplace sales charts: home, group, bet and ai were in every monthly top-20 for a year; health, fund, one, hub and agent close behind. | +1 to +2 | from the name | [S20](#sources) |
+| 134 | **Word that keeps selling** (`sem_proven_root`) | The first or the last word stands there more often in .com names that sold to end users (6,940 sales since 2012, and those of the sales reports you paste) than in .com names that expire (248,501). Cloud, pay and energy lead; the, bet and studio sell no more often than they expire. | 0 to +4.5 | from the name | [S50](#sources) |
 | 135 | **AI-agent vocabulary** (`sem_agentic`) | agent, agentic, copilot, workflow, llm: the fastest-growing AI words in registrations and sales. | 0 or +1 | from the name | [S20](#sources) [S22](#sources) |
 | 136 | **'AI' tacked onto a .com** (`sem_ai_decay`) | Explicit 'ai' in new startup names fell about 42% from 2023 to 2026: the bonus for word+ai.com is fading. | -1 to -2 | from the name | [S22](#sources) |
 | 137 | **Boom-and-bust keyword** (`sem_volatile_root`) | crypto, token, dao, defi, coin: prices swing with the market (bet went from 5th to 18th in a month). | 0 or -2 | from the name | [S20](#sources) [S27](#sources) |
@@ -1154,6 +1170,7 @@ licensed to use.
 * **S47**: What a trade pays for a customer and how many small firms it has: LocaliQ search advertising benchmarks; US Census. <https://localiq.com/blog/search-advertising-benchmarks/> · <https://census.gov/library/stories/2025/07/nes-gig-economy.html>
 * **S48**: Names with and without bids on the GoDaddy expired-auction lists of 17 and 22 December 2026, compared at equal score without these parameters. <https://auctions.godaddy.com/>
 * **S49**: The review of December 2026 (own test, 94,493 names): GoDaddy auctions that closed, deleted names that were caught or not, sales to end users 2012-2026 reported by Domain Name Wire, and company names, each compared with names of the same kind and length that did not. Used for testing only; none of the lists is shipped. <https://domainnamewire.com/category/domain-sales/> · <https://auctions.godaddy.com/>
+* **S50**: Words that keep selling (own count, December 2026): the words of 6,940 .com names sold to end users since 2012, as reported by Domain Name Wire, and of 248,501 .com names from the free daily lists of expired and dropped names of WhoisFreaks. Only the counts are shipped, no names. <https://domainnamewire.com/category/domain-sales/> · <https://github.com/WhoisFreaks/daily-expired-and-dropped-domains>
 
 ## Bundled data
 
