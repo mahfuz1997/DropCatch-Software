@@ -1,7 +1,8 @@
 """Real sales like a name: your own, and any list of sales you import (domain, price and, if it has them, date and place).
 
 No free source gives single sales for automatic use: NameBio's comparable-sales commands are paid. So the closest sales come
-from your own files, and NameBio's free averages for the same words stand beside them.
+from your own files and the sales reports you paste (salesreport.py), and NameBio's free averages for the same words stand
+beside them.
 """
 from __future__ import annotations
 
@@ -88,6 +89,12 @@ class Comps:
             return []
         ask, args = " OR ".join("words LIKE ?" for _ in words), [f"% {w} %" for w in words]
         rows = self.db.q(f"SELECT domain, price, sold_at, venue, words FROM comps WHERE {ask} LIMIT 20000", args)
+        have = {(r["domain"], r["price"]) for r in rows}
+        for r in self.db.q("SELECT s.domain, s.price, r.day sold_at, r.source venue, s.words FROM report_sales s JOIN reports r ON r.id=s.report "
+                           f"WHERE {ask} ORDER BY r.day DESC LIMIT 20000", args):
+            if (r["domain"], r["price"]) not in have:  # imported too, or in two reports
+                have.add((r["domain"], r["price"]))
+                rows.append(r)
         for r in self.db.q("SELECT domain, sold_price price, sold_at FROM portfolio WHERE status='sold' AND sold_price > 0"):
             rows.append({**r, "sold_at": (r["sold_at"] or "")[:10] or None, "venue": "Your sale", "words": " ".join(["", *context(r["domain"]).words, ""])})
         out = []

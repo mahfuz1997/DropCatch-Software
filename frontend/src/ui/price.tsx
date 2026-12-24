@@ -33,6 +33,8 @@ export function wantPrices(names: string[]) {
     }
   }, 30);
 }
+/** After something changed how prices are worked out: ask again for those on screen. */
+export const forgetPrices = () => { asked.clear(); usePrices.setState({ by: {}, at: Date.now() }); };
 const useOpen = create<{ domain: string; open: boolean }>(() => ({ domain: "", open: false }));
 /** Opens the side screen with the suggested price of a name and the sales behind it. */
 export const openPrice = (domain: string) => useOpen.setState({ domain, open: true });

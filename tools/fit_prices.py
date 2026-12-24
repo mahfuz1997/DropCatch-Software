@@ -24,48 +24,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from dropcatch.scoring import price as P  # noqa: E402
 from dropcatch.scoring.engine import context, score_domain  # noqa: E402
-from dropcatch.scoring.sales import POSITIONS, SalesStats  # noqa: E402
+from dropcatch.scoring.sales import Less, SalesStats  # noqa: E402
 
 OUT = ROOT / "dropcatch" / "scoring" / "data" / "price_model.json"
 SOFT, LOW, SMOOTH = 8.0, 0.3, 8.0  # pull towards 0; for the few names with a market of their own; between neighbouring steps
 FEW = ("ex|", "exn|", "rec|", "zw", "used", "s|w", "s|s", "g:word", "g:L", "len:word", "wt", "vow", "rare", "rep", "cvcv")
-
-
-def without(v, p):
-    """A word's statistics without one sale at price p."""
-    n, a, m, s = v
-    if n < 1 or n * a < p * .98 or m < p * .98:
-        return None  # that sale isn't in there
-    if n < 2:
-        return 0.0, 0.0, 0.0, 0.0
-    k = n - 1
-    a2 = max(1.0, (n * a - p) / k)
-    s2 = math.sqrt(max(0.0, (n * (s * s + a * a) - p * p) / k - a2 * a2))
-    return float(k), a2, m if m > p * 1.01 else min(p, max(a2, a2 + (2.2 * s2 if k > 2 else s2))), s2 if k > 1 else 0.0
-
-
-class Less(SalesStats):
-    """The statistics as they were before this name sold."""
-
-    def __init__(self, st, words, price):
-        self.keywords, self.tlds, self.st, self.cut = st.keywords, st.tlds, st, {}
-        for i, w in enumerate(words):
-            pos = "exact" if len(words) == 1 else "start" if i == 0 else "end" if i == len(words) - 1 else "middle"
-            v = without(st.kw4(w, pos), price)
-            if v:
-                self.cut[w, pos] = v
-
-    def __bool__(self):
-        return True
-
-    def kw4(self, w, pos):
-        return self.cut.get((w, pos)) or self.st.kw4(w, pos)
-
-    def kw(self, w, pos):
-        return self.kw4(w, pos)[:2]
-
-    def all_positions(self, w):
-        return {p: self.kw4(w, p) for p in POSITIONS}
 
 
 def stats(db):

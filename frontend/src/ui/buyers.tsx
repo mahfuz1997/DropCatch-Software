@@ -39,7 +39,7 @@ export function WorthPanel({ w }: { w: any }) {
         <li>So the chance of a sale is about {(w.sells * 100).toFixed(1)}% a year</li>
         <li>{w.years > 1 ? `Kept for up to ${w.years} years, with the renewals and a 15% sales fee taken off` : "Another year wouldn't pay for its renewal, so it counts one year, with a 15% sales fee taken off"}</li>
       </ul>
-      <p className="mt-2 text-ink-3">An estimate from sales averages. It gets checked only by your own sales.</p>
+      <p className="mt-2 text-ink-3">An estimate from sales averages. Your own sales correct it, and Sales reports shows how close the prices are.</p>
     </div>
   );
 }

@@ -125,6 +125,11 @@ class Advisor:
             self._level = {}
         return sales
 
+    def usual(self) -> dict[str, float]:
+        """The usual price of a word in each place of a name."""
+        self._now()
+        return self._usual
+
     def learn(self, lessons: dict[str, float]) -> None:
         """New corrections from the daily sales reports: prices are worked out again when asked for."""
         self.lessons, self._cache, self._own = lessons, {}, ()

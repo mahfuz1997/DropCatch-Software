@@ -158,6 +158,11 @@ CREATE TABLE IF NOT EXISTS shortlist (domain TEXT PRIMARY KEY, added_at TEXT NOT
 CREATE TABLE IF NOT EXISTS past_use (domain TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);  -- Wayback Machine (pastuse.py)
 CREATE TABLE IF NOT EXISTS comps (                       -- sales you imported (comps.py)
     domain TEXT NOT NULL, price REAL NOT NULL, sold_at TEXT, venue TEXT, words TEXT NOT NULL, PRIMARY KEY(domain, price));
+CREATE TABLE IF NOT EXISTS reports (                    -- daily sales reports you pasted (salesreport.py)
+    id INTEGER PRIMARY KEY, day TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, UNIQUE(day, source));
+CREATE TABLE IF NOT EXISTS report_sales (               -- est, low, high: what the app said before it knew the price; 0 for nothing
+    report INTEGER NOT NULL, domain TEXT NOT NULL, price REAL NOT NULL, auction INTEGER NOT NULL DEFAULT 0,
+    est REAL, low REAL, high REAL, words TEXT NOT NULL, PRIMARY KEY(report, domain)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (                  -- what the app did by itself, and why (DB.decide)
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, domain TEXT NOT NULL, do TEXT NOT NULL, why TEXT NOT NULL, score REAL,
@@ -243,6 +248,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "scoring": {"gate": True, "min_score": 95, "count_bonus": True},  # auto-buy only the very best; review the rest
     "learning": {"enabled": True},  # the scoring corrects its own weights a little each day
     "learned": {"weights": {}},     # parameter -> multiplier learned so far
+    "report_sources": {},           # where sales reports come from -> may the app learn from them (salesreport.py)
+    "price_lessons": {"weights": {}, "log": []},  # what the reports taught the price estimates
     "droplists": {},
     "droplists_state": {},
     "sales_files": {},

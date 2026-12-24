@@ -1,0 +1,458 @@
+"""Daily sales reports you paste in: the sales are picked out of the text and put to use.
+
+1. The sales of each day are kept, the highest 100 at most, and show up beside names like them as real sales (comps.py).
+2. Each one is an exam: what did the price estimate say before it knew the price?
+3. From sources you allow it, the estimates (scoring/lessons.py) and the score (learning.py) learn a little from them.
+
+A name and a price are all a report needs. DropCatch opens no sales site by itself: they ask programs to stay away unless
+their owner has agreed in writing, and some, NameBio among them, ask the same before anything learns from their sales.
+"""
+from __future__ import annotations
+
+import asyncio
+import csv
+import html
+import logging
+import math
+import re
+from collections import Counter, defaultdict
+from datetime import date, timedelta
+
+from .advice import nice
+from .clock import utcnow
+from .comps import _DOMAIN, _PRICE, _money
+from .db import DB, now_iso
+from .findnames import _RUN, _SITES, _TAG, _name
+from .names import normalize
+from .scoring import lessons
+from .scoring import price as P
+from .scoring.bulk import POOL, workers
+from .scoring.engine import context
+from .scoring.sales import Less, SalesStats
+
+log = logging.getLogger("dropcatch.salesreport")
+
+MOST = 100                 # sales kept of one day
+LONGEST = 3_000_000        # characters of one paste
+USUAL_SOURCE = "NameBio"
+ASK_FIRST = {"namebio": "NameBio's terms ask for its written permission before anything learns from its sales.",
+             "domain name wire": "Domain Name Wire's terms ask for written permission before a program uses its site."}
+
+# ---------------------------------------------------------------- reading a report
+_NUM = r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d\d?)?|\d+(?:[.,]\d\d?)?"
+_MONEY = re.compile(rf"(US\$|\bUSD|\bEUR|\bGBP|[$€£])\s?({_NUM})(?:\s?(k|thousand|mm?|million)\b)?"
+                    rf"|(?<![\w.,])({_NUM})\s?(k|thousand|mm?|million)?\s?(USD|EUR|GBP|dollars?|euros?|pounds?|[$€£])(?!\w)", re.I)
+_PLAIN = re.compile(r"(?<![\w.,/-])(\d{1,3}(?:,\d{3})+|\d{2,9})(?:\.\d\d)?(k)?(?![\w/-]|[.,]\d)", re.I)  # a price without its sign
+_TIMES = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mm": 1e6, "million": 1e6}
+_IN_USD = {"€": 1.16, "eur": 1.16, "£": 1.33, "gbp": 1.33, "pou": 1.33}  # about; nearly all reports are in dollars
+_MONTHS = ("jan(?:uary)?", "feb(?:ruary)?", "mar(?:ch)?", "apr(?:il)?", "may", "june?", "july?", "aug(?:ust)?", "sept?(?:ember)?",
+           "oct(?:ober)?", "nov(?:ember)?", "dec(?:ember)?")
+_MONTH = "|".join(_MONTHS)
+_DATE = re.compile(rf"\b(20\d\d)-(\d\d)-(\d\d)\b|\b(\d\d?)/(\d\d?)/(20\d\d)\b"
+                   rf"|\b({_MONTH})\b\.?[\s-]+(\d\d?)(?:st|nd|rd|th)?\b(?:,?[\s-]+(20\d\d)\b)?"
+                   rf"|\b(\d\d?)(?:st|nd|rd|th)?\.?[\s-]+(?:of\s)?({_MONTH})\b\.?,?(?:[\s-]+(20\d\d)\b)?", re.I)
+_TITLE = re.compile(r"\b(?:sales|sold|report)\b[^\n]{0,40}?\b(?:on|for|of|from)[\s-]+", re.I)
+_HEADLINE = re.compile(r"\breport\b|^\W*[\d.,]+\s?[km]?\b.{0,12}\bsales on\b", re.I)  # "$582k in Sales on November 11th - ...": a new day begins
+_AUCTION = re.compile(r"godaddy|dropcatch|name\s?jet|snap\s?names|dynadot|namecheap|name\s?silo|gname|catched|park\.io|\bpool\b|\bsav\b"
+                      r"|porkbun|nameliquidate|name\s?bright|expired|auction", re.I)  # where investors buy from each other
+_SOURCES = (("namebio", "NameBio"), ("daily market report", "NameBio"), ("domainnamewire", "Domain Name Wire"), ("domain name wire", "Domain Name Wire"),
+            ("dnjournal", "DN Journal"), ("dn journal", "DN Journal"))
+
+
+def _dates(text: str, today: date) -> list[date]:
+    """The days named in a text, none of them ahead or older than three years. Without a year: the last such day."""
+    out = []
+    for m in _DATE.finditer(text):
+        y, mo, d, us_m, us_d, us_y, mon, md, my, dd, mon2, dy = m.groups()
+        try:
+            if y:
+                day = date(int(y), int(mo), int(d))
+            elif us_y:
+                day = date(int(us_y), int(us_m), int(us_d))
+            else:
+                name, n, year = (mon, md, my) if mon else (mon2, dd, dy)
+                month = next(i for i, p in enumerate(_MONTHS, 1) if re.fullmatch(p, name, re.I))
+                day = date(int(year) if year else today.year, month, int(n))
+                if not year and day > today:
+                    day = date(today.year - 1, month, int(n))
+        except ValueError:
+            continue
+        if today - timedelta(days=1100) <= day <= today + timedelta(days=1):
+            out.append(day)
+    return out
+
+
+def _amount(m: re.Match) -> float | None:
+    a, b, c, d, e, f = m.groups()
+    sign, num, unit = (a, b, c) if b else (f, d, e)
+    try:
+        v = float(num.replace(",", ".")) * _TIMES[unit.lower()] if unit else _money(num)
+    except ValueError:
+        return None
+    return round(v * _IN_USD.get(sign.lower()[:3], 1.0), 2) if v else None
+
+
+def _names(line: str) -> list[tuple[int, int, str]]:
+    """(start, end, name) of every domain name in a line."""
+    out, cells = [], "\t" in line
+    for m in _RUN.finditer(line):
+        before, after = line[:m.start()].strip(" \t#.|*>-–•") if m.start() < 12 else "-", line[m.end():m.end() + 3].strip()
+        alone = not before or before.isdigit() or not after or cells  # a cell of its own, not a word in a sentence
+        got = _name(m.group().strip("-"), alone, False)
+        if got:
+            out.append((m.start(), m.end(), got[0]))
+    return out
+
+
+def _tidy(text: str) -> list[str]:
+    """The lines of a report, whether it was copied from a page or is the page itself."""
+    if "<" in text and re.search(r"</t[dr]>|<br|</p>|</li>|</div>", text, re.I):
+        text = re.sub(r"\s*\n\s*", " ", text)
+        text = re.sub(r"(?i)</t[dh]>", "\t", re.sub(r"(?i)</tr>|<br\s*/?>|</p>|</li>|</div>|</h\d>", "\n", text))
+        text = _TAG.sub("", text)
+    if "&" in text:
+        text = html.unescape(text)
+    text = re.sub(r"(?<=\d)[\u00a0\u202f\u2009'](?=\d{3}(?!\d))", ",", text).replace("\u00a0", " ")
+    return [x.strip(" \r") for x in re.split(r"[\n\u2028]", re.sub(r"[\u200b-\u200f\u2060\ufeff\u00ad]", "", text))]
+
+
+def _cells(line: str, cut: str) -> list[str]:
+    if cut == ",":
+        return next(csv.reader([line]), [])
+    return [c.strip().strip('"') for c in (re.split(r"\s{2,}", line) if cut == "  " else line.split(cut))]
+
+
+def _by_heading(rows: list[str]) -> list[tuple[str, float, str, bool, int]]:
+    """A table with a heading line that names a domain and a price column: (name, price, its row, True, line number)."""
+    for n, line in enumerate(rows):
+        if len(line) > 1000 or not re.search(r"domain|name", line, re.I):
+            continue
+        for cut in ("\t", ";", "|", ",", "  "):
+            head = [h.strip().lower() for h in _cells(line, cut)]
+            d, p = (next((head.index(k) for k in keys if k in head), None) for keys in (_DOMAIN, _PRICE))
+            if d is None or p is None:
+                continue
+            out = []
+            for at, row in enumerate(rows[n + 1:], n + 1):
+                cells = _cells(row, cut) if len(row) <= 5000 else []
+                if len(cells) > max(d, p) and (name := normalize(cells[d])) and re.search(r"\d", cells[p]):
+                    m = _MONEY.search(cells[p])
+                    if price := _amount(m) if m else _money(cells[p]):
+                        out.append((name, price, row, True, at))
+            if out:
+                return out
+    return []
+
+
+def _by_line(rows: list[str]) -> list[tuple[str, float, str, bool, int]]:
+    """Names with the price beside or below them: (name, price, the words around it, whether it is a table row and not a
+    sentence, line number)."""
+    out, waiting = [], None
+    signs = any(_MONEY.search(x) for x in rows)
+    for n, line in enumerate(rows):
+        if not line:
+            continue
+        names = _names(line)
+        prices = [(m.start(), v) for m in _MONEY.finditer(line) if (v := _amount(m))]
+        if names and not prices and not signs:
+            prices = [(m.start(), v * (1000 if m.group(2) else 1)) for m in _PLAIN.finditer(line)
+                      if m.start() >= names[0][1] and (v := _money(m.group(1)))]
+            if len(prices) > 1:  # "solar.com 2026 9500"
+                prices = [p for p in prices if not (1990 <= p[1] <= 2035)] or prices
+        if not names:
+            if prices and waiting and n - waiting[1] <= 6:
+                below = rows[n + 1] if n + 1 < len(rows) and not _names(rows[n + 1]) else ""  # where it was sold, if that is there
+                out.append((waiting[0], prices[0][1], f"{line} {below}", True, n))
+            if prices:
+                waiting = None
+            continue
+        table = "\t" in line or names[0][0] <= 8 and len(line) <= 90
+        found = False
+        for k, (a, b, name) in enumerate(names):
+            end = names[k + 1][0] if k + 1 < len(names) else len(line) + 1
+            price = next((v for at, v in prices if b <= at < end), None)
+            if price is None and len(names) == 1 and prices:
+                price = prices[-1][1]  # the price stands first
+            if price is None or name in _SITES and not (table and k == 0):
+                continue
+            out.append((name, price, line if len(names) == 1 or table else line[a:end], table, n))
+            found = True
+        name, whole = names[0][2], len(line.strip(" \t#.*•")) - (names[0][1] - names[0][0]) <= 4
+        waiting = (name, n) if not found and not prices and whole and name not in _SITES else None if found else waiting
+    return out
+
+
+def read(text: str, today: date | None = None) -> dict:
+    """What a pasted report holds: {"day" or None, "source", "sales": [{"domain", "price", "day" or None, "auction"}]}, each name once.
+
+    A sale has a day of its own when its row or the headline above it names one."""
+    today = today or utcnow().date()
+    text = text[:LONGEST]
+    rows = _tidy(text)
+    got = _by_heading(rows) or _by_line(rows)
+    if sum(x[3] for x in got) >= 5:
+        got = [x for x in got if x[3]]  # with a table there, a name in a sentence is a comparison, or in the table too
+    heads = [(n, d[0]) for n, line in enumerate(rows) if len(line) < 250 and _HEADLINE.search(line) and (d := _dates(line, today))]
+    prices = defaultdict(set)
+    for name, price, *_ in got:
+        prices[name].add(price)
+    best: dict[str, tuple] = {}
+    for x in got:
+        name, price, table = x[0], x[1], x[3]
+        if 10 <= price < 1e9 and len(prices[name]) < 3 and (name not in best or (table, price) > (best[name][3], best[name][1])):
+            best[name] = x  # a name with three prices is where names were sold
+    days: dict[str, date] = {}
+    for name, (_, _, around, _, n) in best.items():
+        above = next((d for at, d in reversed(heads) if at <= n), None)
+        if d := _dates(around, today) or ([above] if above else None):
+            days[name] = d[0]
+    usual = Counter(days.values()).most_common(1)
+    title = next((d for m in _TITLE.finditer(text[:20_000]) if (d := _dates(text[m.end():m.end() + 24], today))), None)
+    day = usual[0][0] if usual and len(days) > len(best) / 2 else title[0] if title else next(iter(_dates(text[:20_000], today)), None)
+    low = text.lower()
+    return {"day": day.isoformat() if day else None, "source": next((v for k, v in _SOURCES if k in low), ""),
+            "sales": [{"domain": n, "price": x[1], "day": days[n].isoformat() if n in days else None,
+                       "auction": bool(_AUCTION.search(re.sub(re.escape(n), "", x[2], flags=re.I)))} for n, x in best.items()]}
+
+
+# ---------------------------------------------------------------- keeping and using them
+def _number(day: str) -> int:
+    return date.fromisoformat(day).toordinal()
+
+
+class SalesReports:
+    def __init__(self, db: DB, scores, advisor, busy=lambda: False):
+        self.db, self.scores, self.advisor, self.busy = db, scores, advisor, busy
+        self.doing = False
+        self._turn = 0  # goes up when something that was learned from is taken away
+        self._new, self._loop = asyncio.Event(), None
+        advisor.learn(db.setting("price_lessons")["weights"])
+
+    def _wake(self) -> None:
+        """Time for a lesson. The page's requests come from other threads than the one that waits for this."""
+        if self._loop:
+            self._loop.call_soon_threadsafe(self._new.set)
+        else:
+            self._new.set()
+
+    # ---------------------------------------------------------------- sources
+    @staticmethod
+    def source(name: str) -> str:
+        name = " ".join((name or "").split())[:40]
+        return next((v for k, v in _SOURCES if k == name.lower()), name)
+
+    def learns(self, source: str) -> bool:
+        """May the app learn from this source? Those that want to be asked first are off until you switch them on."""
+        return bool(self.db.setting("report_sources").get(source.lower(), source.lower() not in ASK_FIRST))
+
+    def allow(self, source: str, on: bool) -> None:
+        source = self.source(source)
+        if on != self.learns(source):
+            self.db.set_setting("report_sources", {**self.db.setting("report_sources"), source.lower(): bool(on)})
+            if self.db.one("SELECT 1 FROM reports WHERE LOWER(source)=?", (source.lower(),)):
+                if not on:
+                    self._start_over("a source was switched off")
+                self._wake()
+
+    # ---------------------------------------------------------------- adding and removing
+    def add(self, text: str, day: str | None = None, source: str = "") -> dict:
+        """Keep the sales in this text. day: for the rows without one of their own. Returns {"days", "added", "found"}."""
+        got, today = read(text), utcnow().date()
+        try:
+            day = date.fromisoformat(day or got["day"] or "").isoformat()
+        except ValueError:
+            day = (today - timedelta(days=1)).isoformat()
+        if day > (today + timedelta(days=1)).isoformat():
+            raise ValueError("this day is still to come")
+        if not got["sales"]:
+            raise ValueError("no names with a price were found in this text")
+        one = len({s["day"] for s in got["sales"] if s["day"]}) <= 1  # one day: the one you chose counts for all
+        by: dict[str, dict] = defaultdict(dict)
+        for s in got["sales"]:
+            by[day if one or not s["day"] else s["day"]][s["domain"]] = s
+        source, added = self.source(source) or got["source"] or "", 0
+        for d, sales in sorted(by.items()):
+            r = self.db.one("SELECT id FROM reports WHERE day=? AND source=? COLLATE NOCASE", (d, source))
+            rid = r["id"] if r else self.db.x("INSERT INTO reports(day, source, at) VALUES (?,?,?)", (d, source, now_iso()))
+            old = {x["domain"]: x["price"] for x in self.db.q("SELECT domain, price FROM report_sales WHERE report=?", (rid,))}
+            best = sorted({**old, **{n: max(s["price"], old.get(n, 0)) for n, s in sales.items()}}.items(), key=lambda x: (-x[1], x[0]))
+            for name, _ in best[MOST:]:
+                self.db.x("DELETE FROM report_sales WHERE report=? AND domain=?", (rid, name))
+            new = [(rid, n, p, int(sales[n]["auction"]), " ".join(["", *context(n).words, ""])) for n, p in best[:MOST] if n in sales and p != old.get(n)]
+            self.db.many("INSERT OR REPLACE INTO report_sales(report, domain, price, auction, words) VALUES (?,?,?,?,?)", new, safe=True)
+            added += len(new)
+        self.check()
+        if self.learns(source):
+            self._wake()
+        return {"days": sorted(by), "added": added, "found": len(got["sales"])}
+
+    def remove(self, rid: int) -> bool:
+        r = self.db.one("SELECT source FROM reports WHERE id=?", (rid,))
+        if not r:
+            return False
+        with self.db.together():
+            self.db.x("DELETE FROM report_sales WHERE report=?", (rid,))
+            self.db.x("DELETE FROM reports WHERE id=?", (rid,))
+        if self.learns(r["source"]):
+            self._start_over("a report was removed")
+            self._wake()
+        return True
+
+    # ---------------------------------------------------------------- the exam
+    def check(self) -> int:
+        """What would the estimate have been, had this sale not been in the statistics? For the sales that have no answer yet."""
+        stats = self.scores.sales()
+        rows = self.db.q("SELECT report, domain, price FROM report_sales WHERE est IS NULL") if stats and stats.keywords else []
+        if not rows:
+            return 0
+        usual, out = self.advisor.usual(), []
+        for r in rows:
+            e = P.model().estimate(r["domain"], Less(stats, context(r["domain"]).words, r["price"]), usual, self.advisor.lessons)
+            out.append((e.price if e else 0, e.low if e else 0, e.high if e else 0, r["report"], r["domain"]))
+        return self.db.many("UPDATE report_sales SET est=?, low=?, high=? WHERE report=? AND domain=?", out)
+
+    @staticmethod
+    def marks(rows: list[dict]) -> dict:
+        """How close the estimates were: on sales to someone who wants to use the name, from the price on that estimates are made for."""
+        miss = sorted(abs(math.log(r["price"] / r["est"])) for r in rows if (r["est"] or 0) > 0 and not r["auction"] and r["price"] >= P.FLOOR)
+        inside = sum(r["low"] <= r["price"] <= r["high"] for r in rows if (r["est"] or 0) > 0 and not r["auction"] and r["price"] >= P.FLOOR)
+        n = len(miss)
+        if not n:
+            return {"checked": 0}
+        return {"checked": n, "miss": round(math.exp((miss[(n - 1) // 2] + miss[n // 2]) / 2), 2), "inside": round(inside / n, 3),
+                "close": round(sum(x <= math.log(3) for x in miss) / n, 3)}
+
+    # ---------------------------------------------------------------- the lessons
+    def _allowed(self) -> list[dict]:
+        return [r for r in self.db.q("SELECT id, day, source FROM reports ORDER BY day") if self.learns(r["source"])]
+
+    def sold(self, since: str) -> list[tuple[str, str]]:
+        """(name, day) of the sales the score may learn from too (learning.py)."""
+        ids = {r["id"]: r["day"] for r in self._allowed() if r["day"] >= since}
+        return [(r["domain"], ids[r["report"]]) for r in self.db.q("SELECT report, domain FROM report_sales WHERE auction=0 ORDER BY report, domain")
+                if r["report"] in ids]
+
+    def _rows(self) -> list[tuple]:
+        days, by = {r["id"]: r["day"] for r in self._allowed()}, defaultdict(list)
+        for r in self.db.q("SELECT report, domain, price, auction FROM report_sales WHERE price>=?", (P.FLOOR,)):
+            if r["report"] in days:
+                by[r["report"]].append(r)
+        out, seen = [], set()
+        for rid, rows in sorted(by.items(), key=lambda x: days[x[0]]):
+            lowest = min(r["price"] for r in rows)  # what sold for less isn't in this report
+            for r in rows:
+                if not r["auction"] and (r["domain"], r["price"]) not in seen:  # the same sale may be in two reports
+                    seen.add((r["domain"], r["price"]))
+                    out.append((r["domain"], r["price"], _number(days[rid]), lowest))
+        return out
+
+    def _study(self, rows: list[tuple], now: dict) -> dict:
+        stats = self.scores.sales()
+        need = {w for d, *_ in rows for w in context(d).words}
+        few = SalesStats({w: stats.keywords[w] for w in need if w in stats.keywords}, stats.tlds)
+        args = rows, few, self.advisor.usual(), now
+        if workers() == 1:
+            return lessons.study(*args)
+        pool, broken = POOL.open(workers()), True  # a worker process of low priority: the window and the races don't feel it
+        try:
+            res = pool.submit(lessons.study, *args).result()
+            broken = False
+            return res
+        finally:
+            POOL.done(pool, broken)
+
+    def _start_over(self, why: str) -> None:
+        self._turn += 1
+        if self.db.setting("price_lessons")["weights"]:
+            self._note({"what": "reset", "why": why}, {})
+
+    def _note(self, entry: dict, weights: dict) -> None:
+        now = self.db.setting("price_lessons")
+        self.db.set_setting("price_lessons", {"weights": weights, "log": [{"at": now_iso(), **entry}, *now["log"]][:60]})
+        self.advisor.learn(weights)
+
+    def forget(self) -> None:
+        """Back to the estimates the app came with. It learns again with the next report you add."""
+        self._start_over("you started over")
+
+    async def learn(self) -> dict | None:
+        """One lesson, from all the reports it may learn from."""
+        stats = await asyncio.to_thread(self.scores.sales)
+        if not stats or not stats.keywords:
+            return None
+        self.doing = True
+        try:
+            before, turn = self.db.setting("price_lessons")["weights"], self._turn
+            res = await asyncio.to_thread(lambda: self._study(self._rows(), before))
+            if self._turn != turn:  # you took something away meanwhile: the next turn learns without it
+                return None
+            new = res.pop("lessons")
+            if res["what"] != "wait" or before:
+                self._note(res, new)
+            return res
+        finally:
+            self.doing = False
+
+    async def loop(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        await asyncio.sleep(60)  # let the app start first
+        while True:
+            try:
+                await asyncio.to_thread(self.check)  # reports added before there were sales figures
+            except Exception as e:  # noqa: BLE001 - tried again with the next report
+                log.warning("sales reports, check: %s: %s", type(e).__name__, e)
+            await self._new.wait()
+            await asyncio.sleep(2)  # several reports in a row are one lesson
+            while self.busy():
+                await asyncio.sleep(10)
+            self._new.clear()
+            try:
+                await self.learn()
+            except Exception as e:  # noqa: BLE001 - tried again with the next report
+                log.warning("sales reports, lesson: %s: %s", type(e).__name__, e)
+
+    # ---------------------------------------------------------------- for the page
+    def preview(self, text: str) -> dict:
+        """What would be kept of a text; nothing is saved."""
+        got, today = read(text), utcnow().date()
+        by: dict[str, list] = defaultdict(list)
+        for s in got["sales"]:
+            by[s["day"] or got["day"] or ""].append(s)
+        days = [{"day": d or None, "sales": len(v), "kept": min(MOST, len(v)), "low": min(s["price"] for s in v), "high": max(s["price"] for s in v)}
+                for d, v in sorted(by.items())]
+        source = got["source"] or (self.db.one("SELECT source FROM reports WHERE source != '' ORDER BY at DESC LIMIT 1") or {}).get("source") or USUAL_SOURCE
+        return {"day": got["day"] or (today - timedelta(days=1)).isoformat(), "dated": bool(got["day"]), "source": source, "days": days,
+                "found": len(got["sales"]), "auctions": sum(s["auction"] for s in got["sales"]), "most": MOST,
+                "first": sorted(({k: s[k] for k in ("domain", "price")} for s in got["sales"]), key=lambda s: -s["price"])[:12],
+                "learns": self.learns(source), "note": ASK_FIRST.get(source.lower())}
+
+    def state(self) -> dict:
+        rows: dict[int, list] = defaultdict(list)
+        for r in self.db.q("SELECT report, domain, price, auction, est, low, high FROM report_sales"):
+            rows[r["report"]].append(r)
+        out, once = [], {}
+        for r in self.db.q("SELECT id, day, source, at FROM reports ORDER BY day DESC, source"):
+            v = rows.get(r["id"], [])
+            once.update(((x["domain"], x["price"]), x) for x in v)
+            out.append({**r, "sales": len(v), "high": max((x["price"] for x in v), default=None), "low": min((x["price"] for x in v), default=None),
+                        "top": max(v, key=lambda x: x["price"])["domain"] if v else None, "learns": self.learns(r["source"]), **self.marks(v)})
+        names = {r["source"].lower(): r["source"] for r in out}
+        taught = self.db.setting("price_lessons")
+        have, today = {r["day"] for r in out}, utcnow().date()
+        last = [(today - timedelta(days=n)).isoformat() for n in range(1, 8)]
+        days = {r["day"] for r in out if r["learns"]}
+        return {"reports": out, "total": self.marks(list(once.values())) | {"sales": len(once), "days": len(have)},
+                "missing": sorted(d for d in last if d not in have and d > min(have)) if have else [], "doing": self.doing,
+                "ask": ASK_FIRST, "allowed": self.db.setting("report_sources"), "usual": next((r["source"] for r in out if r["source"]), USUAL_SOURCE),
+                "sources": [{"name": n, "learns": self.learns(n), "note": ASK_FIRST.get(k)} for k, n in sorted(names.items())],
+                "stats": bool(self.scores.sales().keywords), "need": {"days": lessons.DAYS, "sales": lessons.SALES}, "learn_days": len(days),
+                "lessons": [{"text": lessons.words(k), "share": round(math.exp(v) - 1, 3)} for k, v in
+                            sorted(taught["weights"].items(), key=lambda x: -abs(x[1]))], "log": taught["log"][:20]}
+
+    def sales(self, rid: int) -> dict | None:
+        r = self.db.one("SELECT id, day, source, at FROM reports WHERE id=?", (rid,))
+        if not r:
+            return None
+        rows = self.db.q("SELECT domain, price, auction, est, low, high FROM report_sales WHERE report=? ORDER BY price DESC, domain", (rid,))
+        shown = [{**x, **{k: nice(x[k]) if x[k] else x[k] for k in ("est", "low", "high")}} for x in rows]
+        return {**r, "sales": shown, **self.marks(rows), "learns": self.learns(r["source"])}

@@ -1,0 +1,233 @@
+"""Sales reports you paste: read from any layout, kept, checked against the estimates, and learned from where that is allowed.
+
+Every report in here is made up."""
+import json
+import math
+import random
+from datetime import date
+
+import pytest
+
+from dropcatch.advice import Advisor
+from dropcatch.comps import Comps
+from dropcatch.learning import DAYS, Learning
+from dropcatch.salesreport import MOST, SalesReports, read
+from dropcatch.scoring import lessons
+from dropcatch.scoring import price as P
+from dropcatch.scoring.engine import context, score_domain
+from dropcatch.scoring.sales import Less, SalesStats
+from dropcatch.scoring.service import ScoreService
+from test_advice import HEAD
+from test_web import H, client, login  # noqa: F401 - fixture
+
+TODAY = date(2026, 12, 24)
+TABLE = "blueharbor.com\t$21,500\tGoDaddy\nsolarkite.io\t$9,000\tSedo\nquietfox.ai\t$4,250\tDan.com\n"
+FULL = [("blueharbor.com", 21500), ("solarkite.io", 9000), ("quietfox.ai", 4250)]
+
+
+def got(text):
+    return [(s["domain"], s["price"]) for s in read(text, TODAY)["sales"]]
+
+
+@pytest.mark.parametrize("text", [
+    "Domain\tPrice\tVenue\n" + TABLE,
+    TABLE,
+    "Domain  Price   Venue\nblueharbor.com 21500 GoDaddy\nsolarkite.io 9000 Sedo\nquietfox.ai 4250 Sedo",
+    "blueharbor.com 21500\nsolarkite.io 9000\nquietfox.ai 4250",
+    "blueharbor.com $21,500\nsolarkite.io $9,000\nquietfox.ai $4,250",
+    "Domain,Price,Venue\nblueharbor.com,21500,GoDaddy\nsolarkite.io,\"9,000\",Sedo\nquietfox.ai,4250,Sedo",
+    "Domain\nPrice\nVenue\nblueharbor.com\n$21,500\nGoDaddy\nsolarkite.io\n$9,000\nDan.com\nquietfox.ai\n$4,250\nSedo\nTotal\n$34,750",
+    "blueharbor.com$21,500GoDaddy\nsolarkite.io$9,000Sedo\nquietfox.ai$4,250Sedo",
+    "1. BlueHarbor.com – $21,500 (GoDaddy)\n2. SolarKite.io – $9,000\n3) quietfox.ai: 4.25k USD",
+    "$21,500 blueharbor.com GoDaddy\n$9,000 solarkite.io Sedo\n$4,250 quietfox.ai Sedo",
+    "The top sale was BlueHarbor.com, sold for $21,500 at GoDaddy, then SolarKite.io at $9,000 and QuietFox.ai at $4,250. NameBio.com has more.",
+    "<h2>Sales</h2><table><tr><th>Domain</th><th>Price</th><th>Venue</th></tr><tr><td><a href='https://namebio.com/blueharbor.com'>blueharbor.com</a>"
+    "</td><td>$21,500</td><td>GoDaddy</td></tr><tr><td>solarkite.io</td><td>$9,000</td><td>Sedo</td></tr><tr><td>quietfox.ai</td><td>$4,250</td><td>Sedo"
+    "</td></tr></table><p>Subscribe at namebio.com for $25 a month</p>",
+])
+def test_a_report_is_read_from_any_layout(text):
+    assert got(text) == FULL
+
+
+def test_what_is_not_a_sale_is_left_alone():
+    assert got("Hello world. Version 2.4.1 costs nothing. See report.pdf from 2026-12-01.") == [] == got("")
+    assert got("blueharbor.co.uk\t£3,000\tSedo\nblueharbor.co.uk\t£3,000\tSedo") == [("blueharbor.co.uk", 3990)]  # once, in dollars
+    assert ("dan.com", 50000) in got("dan.com\t$50,000\tPrivate\n" + TABLE)  # sold itself, not where names are sold
+    many = "\n".join(f"name{i}one.com $5,{i:03} Sedo.com" for i in range(5))
+    assert "sedo.com" not in dict(got(many)) and len(got(many)) == 5
+
+
+def test_auctions_between_investors_are_noticed():
+    kinds = {s["domain"]: s["auction"] for s in read("Domain\tPrice\tVenue\n" + TABLE, TODAY)["sales"]}
+    assert kinds == {"blueharbor.com": True, "solarkite.io": False, "quietfox.ai": False}
+
+
+def test_the_day_is_found():
+    day = lambda t: read(t + "\n" + TABLE, TODAY)["day"]  # noqa: E731
+    assert day("$301k in Sales on December 23rd - BlueHarbor.com sold for $21,500 - Daily Market Report\nUp from sales on December 22nd") == "2026-12-23"
+    assert day("https://namebio.com/blog/34-7k-in-sales-on-november-11th-2026-blueharbor-com/") == "2026-11-11"
+    assert day("Daily Market Report for December 31st") == "2025-12-31"  # not the one still to come
+    assert day("Market 10 open. Published 2026-12-02") == "2026-12-02" and day("") is None
+    page = ("$301k in Sales on December 23rd - Daily Market Report\nDomain\tPrice\tVenue\n" + TABLE
+            + "$268k in Sales on December 22nd - Daily Market Report\nDomain\tPrice\tVenue\ngreenmill.com\t$19,000\tSedo\ntinyowl.com\t$7,777\tSedo\n")
+    r = read(page, TODAY)
+    assert r["day"] == "2026-12-23" and {s["domain"]: s["day"] for s in r["sales"]}["greenmill.com"] == "2026-12-22"
+
+
+# ---------------------------------------------------------------- keeping them
+@pytest.fixture
+def svc(db, monkeypatch):
+    monkeypatch.setenv("DROPCATCH_WORKERS", "1")
+    s = ScoreService(db)
+    rows = "".join(f"{w},6,9000,30000,8000,300,{2500 + 10 * i},60000,4000,250,{2600 + 10 * i},60000,4000\n" for i, w in enumerate(WORDS))
+    s.import_sales(HEAD + rows)
+    return SalesReports(db, s, Advisor(db, s))
+
+
+WORDS = "blue harbor green mill tiny owl solar kite quiet fox home garden river stone travel cloud smart coffee pet health city light".split()
+
+
+def test_a_day_is_kept_merged_and_removed(svc):
+    res = svc.add("blueharbor.com $21,500\ngreenmill.com $19,000", "2026-12-20", "namebio")
+    assert res == {"days": ["2026-12-20"], "added": 2, "found": 2}
+    assert svc.add("blueharbor.com $21,500\ntinyowl.com 7777 USD", "2026-12-20", "NameBio")["added"] == 1  # the same day again
+    st = svc.state()
+    assert [(r["day"], r["source"], r["sales"], r["high"], r["low"], r["top"]) for r in st["reports"]] == \
+        [("2026-12-20", "NameBio", 3, 21500, 7777, "blueharbor.com")]
+    rid = st["reports"][0]["id"]
+    sales = svc.sales(rid)["sales"]
+    assert [s["domain"] for s in sales] == ["blueharbor.com", "greenmill.com", "tinyowl.com"] and all(s["low"] < s["est"] < s["high"] for s in sales)
+    near = Comps(svc.db).near("blueharbor.net")
+    assert near[0]["domain"] == "blueharbor.com" and near[0]["venue"] == "NameBio" and near[0]["sold_at"] == "2026-12-20"
+    assert svc.remove(rid) and not svc.remove(rid) and svc.sales(rid) is None and Comps(svc.db).near("blueharbor.net") == []
+    with pytest.raises(ValueError):
+        svc.add("nothing in here", None, "")
+
+
+def test_only_the_highest_hundred_of_a_day_count(svc):
+    lines = [f"{a}{b}.com ${3000 + 7 * n:,}" for n, (a, b) in enumerate((a, b) for a in WORDS for b in WORDS if a != b)]
+    assert svc.add("\n".join(lines[:80]), "2026-12-20", "x")["added"] == 80
+    svc.add("\n".join(lines[80:240]), "2026-12-20", "x")
+    r = svc.state()["reports"][0]
+    assert r["sales"] == MOST and r["high"] == 3000 + 7 * 239 and r["low"] == 3000 + 7 * 140
+
+
+def test_several_days_in_one_paste(svc):
+    page = "Sales report for December 21st, 2026\nblueharbor.com $21,500\nSales report for December 20th, 2026\ngreenmill.com $19,000\n"
+    assert svc.add(page, "2026-12-22", "x")["days"] == ["2026-12-20", "2026-12-21"]
+    assert svc.add("Sales report for December 21st, 2026\ntinyowl.com $5,000", "2026-12-19", "x")["days"] == ["2026-12-19"]  # the day you chose
+
+
+def test_the_exam_leaves_the_sale_out_of_the_figures():
+    st = SalesStats({"solar": {"start": (3.0, 10000.0, 20000.0, 7071.0)}, "home": {"end": (1.0, 20000.0, 20000.0, 0.0)}}, {})
+    x = Less(st, ["solar", "home"], 20000)
+    n, avg, top, _ = x.kw4("solar", "start")
+    assert (n, avg) == (2, 5000) and top < 20000 and x.kw("home", "end") == (0, 0)
+    assert Less(st, ["solar", "home"], 90000).kw4("solar", "start") == st.kw4("solar", "start")  # that sale can't be among them
+
+
+def test_the_marks():
+    row = lambda price, est, auction=0: {"price": price, "est": est, "low": est / 2, "high": est * 2, "auction": auction}  # noqa: E731
+    rows = [row(4000, 4000), row(8000, 4000), row(2000, 10000), row(500, 9000), row(9000, 100, 1), row(5000, 0)]
+    assert SalesReports.marks(rows) == {"checked": 3, "miss": 2.0, "inside": .667, "close": .667} and SalesReports.marks([]) == {"checked": 0}
+
+
+# ---------------------------------------------------------------- learning from them
+def paste(svc, days, source, shift, seed=3):
+    """Days of made-up sales the way the model describes them, all prices moved by the same factor. Under $2,000 none is reported."""
+    rng, names, m, usual = random.Random(seed), [f"{a}{b}.com" for a in WORDS for b in WORDS if a != b], P.model(), svc.advisor.usual()
+    level = {n: m.log_price(P.features(context(n, sales=svc.scores.sales()), score_domain(n, lean=True).score, usual)) for n in names}
+    for d in range(1, days + 1):
+        sales = {n: round(p) for n in rng.sample(names, 200) if (p := math.exp(level[n] + rng.gauss(0, m.spreads["two"])) * shift) >= 2000}
+        svc.add("\n".join(f"{n}\t${p:,}" for n, p in sales.items()), f"2026-12-{d:02}", source)
+
+
+async def test_a_real_change_is_learned_shown_and_taken_back(svc):
+    before = svc.advisor.price("greenkite.com")["price"]
+    paste(svc, 6, "My list", 2.0)
+    res = await svc.learn()
+    assert res["what"] == "changed" and res["after"] < res["before"] and res["tested_on"] > 50
+    assert .45 < sum(svc.advisor.lessons.get(k, 0) for k in ("all", "g:two|com")) < .8  # log 2 is .69
+    after = svc.advisor.price("greenkite.com")
+    assert 1.2 * before < after["price"] < 2 * before
+    assert any("sales reports" in p["text"] and p["share"] > .2 for p in after["parts"])
+    st = svc.state()
+    assert st["lessons"][0]["text"] in ("All names", "Two-word .com names") and st["lessons"][0]["share"] > .1 and st["log"][0]["what"] == "changed"
+    again = SalesReports(svc.db, svc.scores, Advisor(svc.db, svc.scores))  # after a restart
+    assert again.advisor.price("greenkite.com")["price"] == after["price"]
+    svc.forget()
+    assert svc.advisor.price("greenkite.com")["price"] == before and svc.state()["lessons"] == [] and svc.state()["log"][0]["what"] == "reset"
+
+
+async def test_nothing_is_learned_without_a_reason_or_with_too_little(svc):
+    paste(svc, 3, "My list", 2.0)
+    assert (await svc.learn())["what"] == "wait" and svc.state()["log"] == []
+    for r in svc.state()["reports"]:
+        svc.remove(r["id"])
+    paste(svc, 6, "My list", 1.0)  # the estimates were right
+    before = svc.advisor.price("greenkite.com")["price"]
+    await svc.learn()
+    assert .85 * before < svc.advisor.price("greenkite.com")["price"] < 1.15 * before
+
+
+async def test_a_source_that_wants_to_be_asked_teaches_nothing_until_you_say_so(svc):
+    before = svc.advisor.price("greenkite.com")["price"]
+    paste(svc, 6, "NameBio", 2.0)
+    assert not svc.learns("NameBio") and (await svc.learn())["what"] == "wait" and svc.sold("2026-01-01") == []
+    st = svc.state()
+    assert st["sources"] == [{"name": "NameBio", "learns": False, "note": st["sources"][0]["note"]}] and "permission" in st["sources"][0]["note"]
+    assert st["total"]["checked"] > 100 and st["total"]["miss"] > 1.5  # the check needs no permission
+    svc.allow("namebio", True)
+    assert (await svc.learn())["what"] == "changed" and svc.advisor.price("greenkite.com")["price"] > 1.2 * before and len(svc.sold("2026-12-04")) > 100
+    svc.allow("NameBio", False)
+    assert svc.advisor.price("greenkite.com")["price"] == before
+
+
+def test_a_report_without_a_source_gets_the_one_its_text_gives_away(svc):
+    svc.add("$42k in Sales on December 20th - Daily Market Report\ngreenkite.com\t$9,000\nbluetable.com\t$7,000")
+    assert [r["source"] for r in svc.state()["reports"]] == ["NameBio"] and svc._allowed() == []
+    svc.add("silverfarm.com $8,000", "2026-12-21")
+    st = svc.state()
+    assert [r["source"] for r in st["reports"]] == ["", "NameBio"] and st["usual"] == "NameBio" and svc.preview("redfox.com $5,000")["source"] == "NameBio"
+
+
+def test_the_corrections_can_be_said_in_words():
+    said = [lessons.words(k) for k in ("all", "g:two|com", "g:L4|x", "t:ai", "t:cc", "in:home_services", "better")]
+    assert said == ["All names", "Two-word .com names", "4-letter names outside .com", ".ai names", "Names in smaller country extensions",
+                    "Names about home services", "Every 20 points of score"]
+
+
+def test_sold_names_join_the_daily_learning_of_the_score():
+    lr = Learning.__new__(Learning)
+    days = [f"2026-12-{d:02}" for d in range(10, 10 + DAYS)]
+    free = [(f"drop{i}.com", 0, "drops") for i in range(40)]
+    lr.sold = lambda since: [(f"sold{i}.com", d) for i, d in enumerate(days * 3)]
+    old, new = list(free), list(free)
+    lr._add_sold(old, new)
+    assert sum(y for _, y, s in new if s == "sales") == 3 and sum(y for _, y, s in old if s == "sales") == 3 * (DAYS - 1)
+    assert sum(not y for _, y, s in new if s == "sales") == 6  # against dropped names nobody wanted
+    lr.sold = lambda since: [("sold1.com", days[0])]
+    old = list(free)
+    lr._add_sold(old, [])
+    assert old == free  # too few days
+
+
+def test_the_page(client):  # noqa: F811
+    login(client)
+    st = client.get("/api/reports").json()
+    assert st["reports"] == [] and st["total"]["checked"] == 0 and not st["stats"]
+    r = client.post("/api/reports/read", json={"text": "NameBio Daily Market Report\n" + TABLE}, headers=H).json()
+    assert r["found"] == 3 and r["source"] == "NameBio" and r["learns"] is False and "permission" in r["note"] and r["first"][0]["domain"] == "blueharbor.com"
+    assert client.get("/api/reports").json()["reports"] == []  # only a look
+    assert client.post("/api/reports", json={"text": "no sales here"}, headers=H).status_code == 400
+    assert client.post("/api/reports", json={"text": TABLE, "day": "2099-01-01"}, headers=H).status_code == 400
+    assert client.post("/api/reports", json={"text": TABLE, "day": "2026-12-20", "source": "NameBio"}, headers=H).json()["added"] == 3
+    st = client.get("/api/reports").json()
+    rid = st["reports"][0]["id"]
+    assert client.get(f"/api/reports/{rid}").json()["sales"][0]["domain"] == "blueharbor.com"
+    assert client.get("/api/estimates/blueharbor.net").json()["sales_near"][0]["price"] == 21500
+    assert client.put("/api/reports/source", json={"source": "NameBio", "learns": True}, headers=H).json()["sources"][0]["learns"] is True
+    assert client.post("/api/reports/forget", headers=H).status_code == 200
+    assert client.delete(f"/api/reports/{rid}", headers=H).json() == {"ok": True} and client.get(f"/api/reports/{rid}").status_code == 404
+    kept = json.dumps(client.get("/api/settings").json())
+    assert "report_sources" not in kept and "price_lessons" not in kept

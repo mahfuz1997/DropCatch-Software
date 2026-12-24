@@ -25,6 +25,7 @@ import Offers from "./pages/offers";
 import Plan from "./pages/plan";
 import Portfolio from "./pages/portfolio";
 import Prices from "./pages/prices";
+import Sales from "./pages/sales";
 import Race from "./pages/race";
 import Results from "./pages/results";
 import Rules from "./pages/rules";
@@ -38,7 +39,7 @@ import Watch from "./pages/watch";
 import Words from "./pages/words";
 import { Shell } from "./shell";
 
-const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/short": Short, "/brands": Brands, "/filters": Filters, "/decisions": Decisions, "/calendar": CalendarPage, "/shortlist": Shortlist, "/plan": Plan, "/offers": Offers, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/backorders": Backorders, "/server": ServerPage, "/score": Score, "/rules": Rules, "/prices": Prices, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
+const PAGES = { "/": Today, "/drops": Drops, "/closeouts": Closeouts, "/geo": Geo, "/words": Words, "/short": Short, "/brands": Brands, "/filters": Filters, "/decisions": Decisions, "/calendar": CalendarPage, "/shortlist": Shortlist, "/plan": Plan, "/offers": Offers, "/watch": Watch, "/schedule": Schedule, "/race": Race, "/backorders": Backorders, "/server": ServerPage, "/score": Score, "/rules": Rules, "/prices": Prices, "/sales": Sales, "/check": Check, "/portfolio": Portfolio, "/results": Results, "/accounts": Accounts, "/settings": Settings };
 
 function App() {
   const user = useSession((s) => s.user), [err, setErr] = useState("");

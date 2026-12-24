@@ -7,7 +7,8 @@ Every day the app
 3. takes a sample of GoDaddy's expired auctions that end soon: which had bids?
 4. works out which parameters were trusted too much or too little, and moves their weights a small step
    (scoring/learn.py). The change is kept only if it ranks the newest days better, days it did not learn from, in the
-   drops and in the auctions alike.
+   drops and in the auctions alike. Names from the sales reports you paste join in as a third group, from sources you
+   allowed it to learn from (salesreport.py).
 
 All of it is counting on this computer; no AI service is asked anything. Weights you set yourself are never touched, nor
 are the trademark, adult and other risk warnings. Every change is listed and can be undone.
@@ -53,6 +54,7 @@ class Learning:
     def __init__(self, db: DB, scores, rdap, times, busy=lambda: False, url: str = feeds.GODADDY_URL):
         self.db, self.scores, self.rdap, self.times, self.busy, self.url = db, scores, rdap, times, busy, url
         self.doing = ""      # what it is busy with, for the page
+        self.sold = None     # (day) -> [(name, day)] sold since then, from the sales reports it may learn from (salesreport.py)
         self.lock = asyncio.Lock()
         self._failed: dict[str, float] = {}
         old = self._learned()
@@ -208,7 +210,20 @@ class Learning:
             for r in self.db.q("SELECT domain, day, state FROM learn_names WHERE source=? AND state IN ('caught','free') AND day>=? "
                                "ORDER BY day, domain", (src, days[0])):
                 (new if r["day"] >= cut else old).append((r["domain"], int(r["state"] == "caught"), src))
+        self._add_sold(old, new)
         return old, new
+
+    def _add_sold(self, old: list, new: list) -> None:
+        """Names that were sold, against dropped names nobody wanted, once there are enough days with a sales report."""
+        sold = self.sold(_day(utcnow() - timedelta(days=WINDOW + 2))) if self.sold else []
+        days = sorted({day for _, day in sold})
+        if len(days) < DAYS:
+            return
+        cut = days[-max(1, len(days) // 3)]
+        for rows, names in ((old, {d for d, day in sold if day < cut}), (new, {d for d, day in sold if day >= cut})):
+            free = sorted({d for d, caught, src in rows if src == "drops" and not caught} - names)
+            rows += [(d, 1, "sales") for d in sorted(names)]
+            rows += [(d, 0, "sales") for d in random.Random(1).sample(free, min(len(free), 2 * len(names)))]
 
     def _study(self, *args) -> dict:
         if workers() == 1:

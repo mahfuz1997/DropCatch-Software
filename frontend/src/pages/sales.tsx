@@ -1,0 +1,118 @@
+import { ExternalLink, FileSpreadsheet, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { PageHead } from "@/shell";
+import { api, refresh, setData, useData } from "@/lib/api";
+import { cn, int, usd } from "@/lib/util";
+import { act, Button, confirm, Empty, Field, FileButton, Fold, Input, Panel, Section, Sheet, Stats, SwitchRow, Textarea, Working } from "@/ui/controls";
+import { DomainName, Tag } from "@/ui/domain";
+import { forgetPrices } from "@/ui/price";
+import { type Col, DataTable } from "@/ui/table";
+
+const REPORTS = "https://namebio.com/blog/category/daily-market-report/", PATH = "/api/reports";
+const date = (d: string, year = true) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+const off = (v?: number) => (v ? `${v.toFixed(v < 9.95 ? 1 : 0)}×` : "–");
+const pct = (v?: number) => (v === undefined ? "–" : `${Math.round(v * 100)}%`);
+const share = (v: number) => `${v < 0 ? "−" : "+"}${Math.round(Math.abs(v) * 100)}%`;
+const brief = (v: number) => (v >= 999_500 ? `$${(v / 1e6).toFixed(v < 9.95e6 ? 1 : 0)}M` : v >= 10_000 ? `$${Math.round(v / 1000)}k` : usd(v));
+const sales = (n: number) => `${int(n)} ${n === 1 ? "sale" : "sales"}`;
+
+/** Paste a day's sales: what was found shows at once, and nothing is kept before you press the button. */
+function Add({ state }: { state: any }) {
+  const [text, setText] = useState(""), [got, setGot] = useState<any>(null), [day, setDay] = useState(""), [typed, setTyped] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!text.trim()) { setGot(null); setBusy(false); return; }
+    let on = true; setBusy(true);
+    const id = setTimeout(act(async () => { try { const r = await api(`${PATH}/read`, { method: "POST", body: { text } }); if (on) { setGot(r); setDay(r.day); } } finally { if (on) setBusy(false); } }), 200);
+    return () => { on = false; clearTimeout(id); };
+  }, [text]);
+  const source = typed ?? got?.source ?? state?.usual ?? "", key = source.trim().toLowerCase(), note = state?.ask[key], learns = !!state && (state.allowed[key] ?? !note), many = got?.days.length > 1;
+  const add = async () => {
+    const r = await api(PATH, { method: "POST", body: { text, day, source } });
+    setText(""); setTyped(null); forgetPrices(); await refresh(PATH, "/api/estimates");
+    toast.success(r.added ? `${sales(r.added)} added for ${r.days.length > 1 ? `${r.days.length} days` : date(r.days[0])}` : "These sales were already here");
+  };
+  return (
+    <Section title="Add a day" sub="Copy the table from the report and paste it here. Only the names and prices are needed, the rest is ignored."
+      action={<a href={REPORTS} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-hover px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap hover:bg-line-strong"><ExternalLink className="size-3.5" />NameBio's reports</a>}>
+      <Textarea aria-label="Sales report" className="min-h-44" placeholder={"Domain            Price\nblueharbor.com    $21,500\nsolarkite.io      $9,000"} value={text} onChange={(e) => setText(e.target.value)} />
+      <div aria-live="polite" className="mt-2 min-h-5">
+        {busy && !got ? <Working /> : got && !got.found ? <p className="text-warn">No name with a price beside it was found in this text.</p>
+          : got ? <div className={cn("space-y-1 text-ink-2", busy && "opacity-60")}>
+            <p><b className="num font-semibold text-ink">{sales(got.found)}</b> found, {usd(Math.min(...got.days.map((d: any) => d.low)))} to {usd(Math.max(...got.days.map((d: any) => d.high)))}. Highest: {got.first.slice(0, 4).map((s: any) => `${s.domain} ${usd(s.price)}`).join(", ")}.</p>
+            {many && <p>{got.days.length} days: {got.days.map((d: any) => `${d.day ? date(d.day, false) : "no date"} (${d.sales})`).join(", ")}.</p>}
+            {got.days.some((d: any) => d.sales > got.most) && <p>The {got.most} highest of each day are kept.</p>}
+            {got.auctions > 0 && <p>{got.auctions} of them {got.auctions === 1 ? "is an auction" : "are auctions"} between investors: kept, but left out of the comparison.</p>}
+          </div> : <p className="text-ink-3">{state?.missing.length ? `No report yet for ${state.missing.map((d: string) => date(d, false)).join(", ")}.` : "Several days in one paste are fine."}</p>}
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label={many ? "Day, for sales without one" : "Day of the sales"} hint={got?.found && !got.dated ? "The text names no day, so please check this one." : undefined}><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+        <Field label="From"><Input value={source} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Where the report comes from" /></Field>
+      </div>
+      <div className="mt-4"><SwitchRow title={`Learn from ${source.trim() || "these"} sales`} checked={learns} onChange={async (on) => { const s = await api(`${PATH}/source`, { method: "PUT", body: { source, learns: on } }); setData(PATH, () => s); forgetPrices(); }}>
+        {note ? `${note} Until you have it, leave this off: the sales still check the estimates and show beside names like them.` : "The price estimates and the score correct themselves a little from these sales."}</SwitchRow></div>
+      <div className="mt-5 flex flex-wrap gap-2"><Button variant="primary" disabled={!got?.found || busy || !day} onClick={add}>{got?.found ? `Add ${sales(got.days.reduce((n: number, d: any) => n + d.kept, 0))}` : "Add sales"}</Button>
+        <FileButton accept=".csv,.txt,.tsv,.html,.htm" onFiles={async (files) => setText((await Promise.all(files.map((f) => f.text()))).join("\n"))} multiple>Open a file</FileButton></div>
+    </Section>
+  );
+}
+const WHAT: Record<string, string> = { changed: "Corrections changed", same: "Nothing changed", dropped: "Corrections dropped", reset: "Started over", wait: "Not enough sales left" };
+function Learned({ s }: { s: any }) {
+  const [all, setAll] = useState(false), few = 8;
+  const wait = s.learn_days < s.need.days;
+  return (
+    <Section title="What the estimates learned" sub="A few small corrections to all prices of a kind. Each is kept only if it prices the newest days better, which it has not seen.">
+      {s.doing ? <><Working /><p className="mt-2 text-ink-2">Learning from {s.learn_days} days of sales.</p></>
+        : s.lessons.length ? <><ul className="divide-y divide-line">{(all ? s.lessons : s.lessons.slice(0, few)).map((x: any) => <li key={x.text} className="flex items-baseline justify-between gap-4 py-1.5"><span className="text-ink-2">{x.text}</span><span className={cn("num font-medium", x.share > 0 ? "text-ok" : "text-warn")}>{share(x.share)}</span></li>)}</ul>
+          {s.lessons.length > few && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setAll(!all)}>{all ? "Show the largest only" : `Show all ${s.lessons.length}`}</Button>}</>
+        : <p className="text-ink-2">{!s.stats ? "The estimates need NameBio's word figures first. DropCatch downloads them daily." : !s.learn_days ? "Nothing yet. It learns from reports whose source you allow it to." : wait ? <>It starts after {s.need.days} days of sales. <b className="num font-semibold text-ink">{s.learn_days} of {s.need.days}</b> so far.</> : s.log.length ? "It has looked and found nothing worth changing." : `It needs ${s.need.sales} sales above $2,000 it can price.`}</p>}
+      {s.log.length > 0 && <div className="mt-4"><Fold title="History"><ul className="space-y-3">{s.log.map((x: any) => <li key={x.at}><div className="flex items-baseline justify-between gap-4"><span className="font-medium">{WHAT[x.what] ?? x.what}</span><span className="num text-ink-3">{date(x.at.slice(0, 10), false)}</span></div>
+        <p className="text-ink-3">{x.tested_on ? `Typical miss on ${int(x.tested_on)} unseen sales: ${x.before.toFixed(2)}× before, ${x.after.toFixed(2)}× with the ${x.what === "same" ? "best change it found" : "change"}. Learned from ${int(x.learned_from)}.` : x.why ? `Because ${x.why}.` : ""}</p></li>)}</ul></Fold></div>}
+      {s.lessons.length > 0 && <Button size="sm" variant="danger" className="mt-4" onClick={async () => { if (!(await confirm({ title: "Forget what the estimates learned?", body: "Prices go back to the original estimates. Your reports stay, and it learns again with the next one you add.", action: "Start over", danger: true }))) return; const r = await api(`${PATH}/forget`, { method: "POST" }); setData(PATH, () => r); forgetPrices(); await refresh("/api/estimates"); }}>Start over</Button>}
+    </Section>
+  );
+}
+const verdict = (r: any): [string, "ok" | "warn" | "info" | "neutral"] => r.auction ? ["Auction", "neutral"] : !r.est ? ["No estimate", "neutral"] : r.price < 2000 ? ["Under $2,000", "neutral"] : r.price < r.low ? ["Sold for less", "warn"] : r.price > r.high ? ["Sold for more", "info"] : ["In the range", "ok"];
+function Report({ id, onClose }: { id: number | null; onClose: () => void }) {
+  const { data } = useData(id ? `${PATH}/${id}` : null), r = data?.id === id ? data : null;
+  const cols: Col[] = [
+    { id: "domain", head: "Domain", w: "minmax(180px,1.6fr)", sort: (x) => x.domain, cell: (x) => <DomainName name={x.domain} /> },
+    { id: "price", head: "Sold for", w: "92px", first: -1, sort: (x) => x.price, cell: (x) => <b className="num font-semibold">{usd(x.price)}</b> },
+    { id: "est", head: "Estimate", w: "160px", first: -1, sort: (x) => x.est || null, cell: (x) => x.est ? <span className="num text-ink-2">{brief(x.est)} <span className="ml-1 text-xs text-ink-3">{brief(x.low)} to {brief(x.high)}</span></span> : <span className="text-ink-3">–</span> },
+    { id: "verdict", head: "Result", w: "108px", sort: (x) => verdict(x)[0], cell: (x) => <Tag tone={verdict(x)[1]}>{verdict(x)[0]}</Tag> },
+  ];
+  return (
+    <Sheet wide open={!!id} onClose={onClose} title={r ? date(r.day) : ""} sub={r && `${r.source || "No source"}, ${sales(r.sales.length)}`}>
+      {r && <div className="flex h-full min-h-0 flex-col gap-4">
+        <p className="text-ink-2">{r.checked ? `Half of the ${r.checked} estimates compared were less than ${off(r.miss)} off, and ${pct(r.inside)} of the prices were in the range shown. ` : "No sale here could be compared with an estimate. "}Every estimate was made as if this sale were unknown.{r.sales.some((x: any) => x.auction) && " Auctions between investors don't count."}</p>
+        <DataTable id="report-sales" className="min-h-0 flex-1 rounded-[1.25rem] border border-line" cols={cols} rows={r.sales} rowKey={(x) => x.domain} empty={null} /></div>}
+    </Sheet>
+  );
+}
+export default function Sales() {
+  const { data: s } = useData(PATH, (d) => (d?.doing ? 2000 : 15_000)), [open, setOpen] = useState<number | null>(null), t = s?.total, taught = s?.log[0]?.at;
+  useEffect(() => { if (taught) forgetPrices(); }, [taught]);
+  const cols: Col[] = [
+    { id: "day", head: "Day", w: "130px", first: -1, sort: (r) => r.day, cell: (r) => <button type="button" className="num -mx-2 rounded-full px-2 leading-7 font-medium underline decoration-line-strong underline-offset-4 hover:bg-hover hover:decoration-current" onClick={() => setOpen(r.id)}>{date(r.day)}</button> },
+    { id: "source", head: "From", w: "minmax(120px,.8fr)", sort: (r) => r.source, cell: (r) => <span className="text-ink-2">{r.source || "–"}</span> },
+    { id: "sales", head: "Sales", w: "72px", first: -1, sort: (r) => r.sales, cell: (r) => <span className="num">{r.sales}</span> },
+    { id: "high", head: "Highest", w: "minmax(230px,1.6fr)", first: -1, sort: (r) => r.high, cell: (r) => r.top ? <span className="flex items-center gap-2"><DomainName name={r.top} /><span className="num text-ink-2">{usd(r.high)}</span></span> : "–" },
+    { id: "miss", head: "Typical miss", w: "110px", sort: (r) => r.miss ?? null, cell: (r) => <span className="num font-medium">{off(r.miss)}</span> },
+    { id: "inside", head: "In the range", w: "108px", first: -1, sort: (r) => r.inside ?? null, cell: (r) => <span className="num">{pct(r.inside)}</span> },
+    { id: "learns", head: "Teaches", w: "88px", sort: (r) => Number(r.learns), cell: (r) => <span className={r.learns ? "text-ok" : "text-ink-3"}>{r.learns ? "Yes" : "No"}</span> },
+    { id: "act", head: "", w: "120px", right: true, cell: (r) => <span className="flex items-center justify-end gap-1"><Button size="sm" onClick={() => setOpen(r.id)}>Open</Button>
+      <Button size="icon" variant="ghost" aria-label={`Remove ${date(r.day)}`} onClick={async () => { if (!(await confirm({ title: `Remove ${date(r.day)}?`, body: r.learns ? "Its sales go, and the estimates learn again without them." : "Its sales go.", action: "Remove", danger: true }))) return; await api(`${PATH}/${r.id}`, { method: "DELETE" }); forgetPrices(); await refresh(PATH, "/api/estimates"); }}><Trash2 className="size-3.5" /></Button></span> },
+  ];
+  return (
+    <>
+      <PageHead title="Sales reports" sub="Paste what sold on a day. DropCatch compares its price estimates with the real prices, and can learn from the difference." />
+      <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales added", value: t?.sales ?? 0 }, { label: "Days", value: t?.days ?? 0 }, { label: "Compared", value: t?.checked ?? 0 }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"><Add state={s} />{s && <Learned s={s} />}</div>
+      <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">
+        <p className="border-b border-line px-6 py-4 text-ink-2">{t?.checked ? `A typical miss of ${off(t.miss)} means that half of the estimates were less than ${off(t.miss)} above or below the real price. The range beside an estimate is meant to hold about half of the prices.` : "Each sale is compared with what the estimate would have said before it was known."} Sales under $2,000 and auctions between investors are left out of the comparison.</p>
+        <DataTable loading={!s} id="reports" className="flex-1" cols={cols} rows={s?.reports ?? []} rowKey={(r) => String(r.id)} empty={<Empty icon={FileSpreadsheet} title="No sales reports yet">Paste the first one above.</Empty>} />
+      </Panel>
+      <Report id={open} onClose={() => setOpen(null)} />
+    </>
+  );
+}

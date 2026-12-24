@@ -40,8 +40,29 @@ call a winner; they do say the two are in the same class.
 What it can't do: say who will want a name and how much they have. Two names that look equally good often sell for prices that
 differ five times, and no tool knows which one is which. So use a price as a starting point, not as a promise.
 
+## Checking and correcting it with sales reports
+
+Under Research, Sales reports, you paste what sold on a day. Names and prices are enough; the venue and anything else around
+them is ignored, and several days in one paste are fine. The 100 highest sales of each day are kept, on your PC only.
+
+- **The check.** For every sale the app works out what it would have estimated had this sale been unknown, and shows how far
+  off it was, sale by sale, day by day and overall. Auctions between investors and sales under $2,000 don't count: the
+  estimate is about someone who wants to use the name.
+- **The lesson.** From four days with 100 usable sales on, it looks for a few corrections: the level of all prices, of a kind
+  of name, an extension or a topic, and how much a better score is worth. It learns them from the older days and keeps them
+  only if they price the newest days better, which it hasn't seen. One correction never more than halves or doubles a price,
+  newer sales count more, and what it learned is dropped again once it no longer helps. Plain statistics, no AI service. The
+  same sales then also count in the score's own daily learning.
+- **The switch.** Each source has one: "Learn from these sales". It is off for NameBio and Domain Name Wire, whose terms ask
+  for written permission before a tool learns from their sales. The check works without it.
+
+Tried on made-up reports of 100 sales a day: with prices that hadn't changed it changed nothing in 48 lessons. With all prices
+28% lower it was off by a quarter of that after 16 days. A change in one kind of name only takes longer to show, because a day
+holds few of each.
+
 ## Where the numbers are
 
 `dropcatch/scoring/price.py` holds the model, `dropcatch/scoring/data/price_model.json` its numbers (no name and no sale is in
 it), and `tools/fit_prices.py` finds them again from a list of sales, a list of expiring names and a database with word
-statistics. `tests/test_advice.py` checks that better names get better prices.
+statistics. `tests/test_advice.py` checks that better names get better prices. The reader of the reports and the check are in
+`dropcatch/salesreport.py`, the lessons in `dropcatch/scoring/lessons.py`.

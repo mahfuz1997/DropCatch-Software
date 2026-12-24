@@ -9,7 +9,7 @@ const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB"
 export const times = (m: number) => `${+m.toFixed(2)}×`;
 const pct = (v: number) => `${(100 * v).toFixed(1)}%`;
 const reload = () => refresh("/api/learning", "/api/score");
-const SRC: Record<string, string> = { drops: "caught names", bids: "auctions" };
+const SRC: Record<string, string> = { drops: "caught names", bids: "auctions", sales: "sold names" };
 const why = (r: any) => {
   const worse = Object.keys(r.sources ?? {}).filter((k) => r.sources[k][1] < r.sources[k][0] - 0.0005);
   return worse.length ? `The best change it found ranked ${worse.map((k) => SRC[k] ?? k).join(" and ")} worse, so it was dropped.` : r.after > r.before ? "The best change it found did not clearly help, so it was dropped." : "It found no change that helps.";

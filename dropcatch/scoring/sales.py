@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import sys
 from pathlib import Path
 
@@ -164,3 +165,35 @@ def auto_import(db, dirs: list[Path]) -> list[str]:
         db.set_setting("sales_files", seen)
         db._sales_stats = None
     return done
+
+
+def _without(v: tuple, price: float) -> tuple[float, float, float, float] | None:
+    """A word's figures without one sale at this price; None when that sale can't be among them."""
+    n, avg, top, sd = v
+    if n < 1 or n * avg < price * .98 or top < price * .98:
+        return None
+    if n < 2:
+        return 0.0, 0.0, 0.0, 0.0
+    k = n - 1
+    avg2 = max(1.0, (n * avg - price) / k)
+    sd2 = math.sqrt(max(0.0, (n * (sd * sd + avg * avg) - price * price) / k - avg2 * avg2))
+    return float(k), avg2, top if top > price * 1.01 else min(price, max(avg2, avg2 + (2.2 * sd2 if k > 2 else sd2))), sd2 if k > 1 else 0.0
+
+
+class Less(SalesStats):
+    """The statistics as they were before a name sold. Without this, an estimate of a past sale would peek at the answer."""
+
+    def __init__(self, stats: SalesStats, words: list[str], price: float):
+        super().__init__(stats.keywords, stats.tlds)
+        self.stats, self.cut = stats, {}
+        for i, w in enumerate(words):
+            pos = "exact" if len(words) == 1 else "start" if i == 0 else "end" if i == len(words) - 1 else "middle"
+            v = _without(stats.kw4(w, pos), price)
+            if v:
+                self.cut[w, pos] = v
+
+    def kw4(self, word: str, position: str) -> tuple[float, float, float, float]:
+        return self.cut.get((word, position)) or self.stats.kw4(word, position)
+
+    def kw(self, word: str, position: str) -> tuple[float, float]:
+        return self.kw4(word, position)[:2]

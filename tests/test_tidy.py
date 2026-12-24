@@ -121,7 +121,8 @@ def test_only_scores_of_names_nobody_touched_are_forgotten(db, monkeypatch):
 
 def test_every_table_that_names_a_domain_is_thought_of(db):
     """A new table is either something you did with a name (then the name keeps its score), or belongs in this list."""
-    from_lists = {"domain_scores", "attempts", "alerts", "drop_places", "tld_use", "auction_bids", "learn_names", "drop_moments", "comps", "filter_hits"}
+    from_lists = {"domain_scores", "attempts", "alerts", "drop_places", "tld_use", "auction_bids", "learn_names", "drop_moments", "comps", "report_sales",
+                  "filter_hits"}
     tables = [r["name"] for r in db.q("SELECT name FROM sqlite_master WHERE type='table'")]
     named = {t for t in tables if any(c["name"] == "domain" for c in db.q(f"PRAGMA table_info({t})"))}
     assert named == set(YOURS) | from_lists

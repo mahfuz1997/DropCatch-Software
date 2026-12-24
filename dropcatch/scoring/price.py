@@ -23,7 +23,7 @@ from functools import lru_cache
 from statistics import NormalDist
 
 from . import investor as I
-from . import investor_lists, local
+from . import investor_lists, lexicon, local
 from . import text as T
 from .engine import context, score_domain
 
@@ -48,6 +48,10 @@ _LENGTHS = {"word": (3, 4, 5, 6, 8, 10, 13), "two": (6, 9, 12, 15, 19), "more": 
 _SCORES = (10, 30, 45, 55, 65, 75, 85, 95)
 _TLDS = frozenset("com de org uk net co eu fr ch ai io in at ca it nl me us cn info tv se be es app xyz".split())
 _WORD_TLDS = frozenset("ai io co org net de".split())
+TOPICS: dict[str, tuple[str, ...]] = {}  # word -> the trades it belongs to
+for _topic, (_, _words) in lexicon.INDUSTRIES.items():
+    for _w in _words:
+        TOPICS[_w] = (*TOPICS.get(_w, ()), _topic)
 _N = NormalDist()
 
 # feature -> what it is about, for the explanation
@@ -160,6 +164,16 @@ def features(c, score: float, usual: dict[str, float], year: float = 2026.9) -> 
     return out + _hat("year", year, (2013.5, 2016, 2019, 2022, 2026))
 
 
+def about(c, score: float) -> list[tuple[str, float]]:
+    """What recent sales may correct in the price of a name (lessons.py): the level of all prices, of its kind, its extension
+    and its topics, and how much more a better name brings."""
+    com, last = c.tld == "com", c.tld.rsplit(".", 1)[-1]
+    out = [("all", 1.0), (f"g:{kind(c)}|{'com' if com else 'x'}", 1.0), ("better", (score - 60) / 20)]
+    if not com:
+        out.append((f"t:{last if last in _TLDS else 'cc' if len(last) == 2 else 'new'}", 1.0))
+    return out + [(f"in:{t}", 1.0) for t in sorted({t for w in c.words for t in TOPICS.get(w, ())})]
+
+
 def retail(c) -> float:
     """Sales to end users ever reported in this extension."""
     t = c.sales.tld(c.tld) or c.sales.tld(c.tld.rsplit(".", 1)[-1]) if c.sales and c.sales.tlds else None
@@ -248,9 +262,9 @@ class Model:
         self.base, self.w, self.spreads, self.top = data["base"], data["price"], data["spread"], data.get("top", {})
         self.d0, self.dw, self.typical = data["demand_base"], data["demand"], data["typical"]
 
-    def log_price(self, feats: list[tuple[str, float]], extra: dict[str, float] | None = None) -> float:
-        w, x = self.w, extra or {}
-        return self.base + sum((w.get(k, 0.0) + x.get(k, 0.0)) * v for k, v in feats)
+    def log_price(self, feats: list[tuple[str, float]]) -> float:
+        w = self.w
+        return self.base + sum(w.get(k, 0.0) * v for k, v in feats)
 
     def steep(self, group: str, mu: float) -> float:
         """The best one-word .com names bring more than the sum says."""
@@ -264,8 +278,9 @@ class Model:
             return SHORT[g] * math.exp(max(-1.2, min(1.2, (score - 75) / 15))) * there
         return math.exp(min(12.0, self.d0 + sum(self.dw.get(k, 0.0) * v for k, v in demand_features(c, score)))) * there
 
-    def estimate(self, domain: str, sales=None, usual: dict | None = None, extra: dict | None = None) -> Estimate | None:
-        """None when there is too little to go on: IDNs, odd numbers inside a name, extensions that hardly ever sell."""
+    def estimate(self, domain: str, sales=None, usual: dict | None = None, taught: dict | None = None) -> Estimate | None:
+        """None when there is too little to go on: IDNs, odd numbers inside a name, extensions that hardly ever sell.
+        taught: the corrections learned from recent sales (lessons.py)."""
         c = context(domain, sales=sales)
         if not strength(c)[0]:
             return None
@@ -276,7 +291,8 @@ class Model:
         as_com = score if c.tld == "com" else score_domain(f"{c.sld}.com", lean=True).score
         feats = features(c, score, usual or usual_of(sales))
         group = f"{g}|{'com' if c.tld == 'com' else 'x'}"
-        plain, s = self.log_price(feats, extra), self.spreads.get(g, self.spreads["two"])
+        recent = sum(taught.get(k, 0.0) * v for k, v in about(c, score)) if taught else 0.0
+        plain, s = self.log_price(feats) + recent, self.spreads.get(g, self.spreads["two"])
         mu, typ = self.steep(group, plain), self.typical.get(group) or {"mu": plain}
         sold = self.times(c, as_com)
         less = min(1.0, sold)  # sold half as often as an average expiring name: half the price
@@ -286,8 +302,9 @@ class Model:
         for k, v in feats:
             fam = FAMILY.get(k.split(":")[0].split("|")[0])
             if fam:
-                by[fam] = by.get(fam, 0.0) + (self.w.get(k, 0.0) + (extra or {}).get(k, 0.0)) * v
+                by[fam] = by.get(fam, 0.0) + self.w.get(k, 0.0) * v
         moves = {f: x - typ.get(f, 0.0) for f, x in by.items()}
+        moves["recent"] = recent
         whole = plain - typ["mu"]
         moves["other"] = whole - sum(moves.values())
         slope = (mid - start) / whole if abs(whole) > 1e-6 else 1.0  # from the plain sum to the price that is shown
@@ -339,5 +356,5 @@ def explain(c, e: Estimate) -> list[dict]:
             "common": "How well known the word is" if one else "How well known its words are, and whether people say them together",
             "extension": f"The .{c.tld} extension", "letters": "Which letters it has", "hyphen": "The hyphen", "place": "The place in it",
             "record": "The highest price the word ever brought", "demand": f"Such names are sold {1 / max(e.sold, .001):.1f} times less often than the average expiring one",
-            "other": "Everything else"}
+            "recent": "What the sales reports you added taught", "other": "Everything else"}
     return [{"text": text[f], "share": round(x, 3)} for f, x in e.parts if abs(x) >= 0.03]

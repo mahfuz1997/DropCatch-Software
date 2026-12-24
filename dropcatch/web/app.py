@@ -59,6 +59,7 @@ from ..blocklist import Blocklist
 from ..buyers import Buyers
 from ..catchers import Catchers
 from ..comps import Comps
+from ..salesreport import SalesReports
 from ..pace import Pace
 from ..pastuse import PastUse
 from ..precheck import PreCheck
@@ -81,7 +82,7 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
 OVER = 200  # finished windows on the Schedule page until you ask for the older ones
-PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn", "report_sources", "price_lessons")  # settings with their own routes
 
 
 class Services:
@@ -131,6 +132,8 @@ class Services:
         self.catchers = Catchers(db, busy=racing)
         self.blocklist = db._blocklist = Blocklist(db)  # Avoid reads it too
         self.pastuse, self.comps = PastUse(db), Comps(db)
+        self.reports = SalesReports(db, self.scores, self.advisor, busy=Hold(self.calm))
+        self.learning.sold = self.reports.sold
         self.shortlist, self.taste = Shortlist(db, self.scores), Taste(db)
         self.weekly = Weekly(db, self.notifier, self.results, busy=racing)
         self.watcher.on_out = self.drops.fell_out
@@ -203,7 +206,8 @@ class Services:
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
-                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy)] + [
+                                                         self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy,
+                                                         self.reports)] + [
             warm, asyncio.create_task(self.offers.loop(self.notifier))]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
@@ -689,6 +693,45 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.delete("/api/comps")
     def comps_clear():
         svc.comps.clear()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ sales reports
+    @app.get("/api/reports")
+    def reports_state():
+        return svc.reports.state()
+
+    @app.post("/api/reports/read")
+    def reports_read(body: dict = Body(...)):
+        """What would be kept of a pasted report. Saves nothing."""
+        return svc.reports.preview(str(body.get("text") or ""))
+
+    @app.post("/api/reports")
+    def reports_add(body: dict = Body(...)):
+        try:
+            return svc.reports.add(str(body.get("text") or ""), body.get("day") or None, str(body.get("source") or ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.put("/api/reports/source")
+    async def reports_source(body: dict = Body(...)):
+        svc.reports.allow(str(body.get("source") or ""), bool(body.get("learns")))
+        return svc.reports.state()
+
+    @app.post("/api/reports/forget")
+    def reports_forget():
+        svc.reports.forget()
+        return svc.reports.state()
+
+    @app.get("/api/reports/{rid}")
+    def report_sales(rid: int):
+        if not (r := svc.reports.sales(rid)):
+            raise HTTPException(404, "no such report")
+        return r
+
+    @app.delete("/api/reports/{rid}")
+    async def report_remove(rid: int):
+        if not svc.reports.remove(rid):
+            raise HTTPException(404, "no such report")
         return {"ok": True}
 
     # ------------------------------------------------------------------ shortlist, compare, search
