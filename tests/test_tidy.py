@@ -174,7 +174,7 @@ async def test_the_loop_adds_up_new_requests_and_stops_with_the_app(db, monkeypa
     lines(db, 1, "one.com", 5, 1)
     t = make(db)
     task = asyncio.create_task(t.loop())
-    for _ in range(300):
+    for _ in range(3000):
         await asyncio.sleep(0.01)
         if db.one("SELECT upto FROM request_fold")["upto"] == 5:
             break

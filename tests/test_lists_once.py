@@ -256,7 +256,8 @@ def drops(db, rdap):
 
 
 async def until(what) -> None:
-    for _ in range(500):
+    end = time.monotonic() + 60  # the word tables take a while on a slow machine
+    while time.monotonic() < end:
         if what():
             return
         await asyncio.sleep(0.01)
