@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import math
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 
 from . import fit, local
 from . import text as T
-from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, Factor, default_weight
+from .factors import FACTORS, PILLAR_WEIGHTS, PILLARS, Ctx, default_weight
 
 GRADES = [(85, "A+"), (75, "A"), (62, "B"), (50, "C"), (35, "D"), (0, "F")]
 TYPE_LABELS = {
@@ -140,19 +141,24 @@ class Settings(dict):
     """Weights or switches that never change once made: a bulk run needn't compare them again for every name."""
 
 
+_ZERO = dict.fromkeys(PILLARS, 0.0)
+_NONE: dict = {}
+_MISSING = object()
 _PLAN: dict = {}  # (has lookup, has metrics/sales, kind of name) -> (weights, enabled, plan): reused while the settings don't change
 
 
-def _plan(weights: dict, enabled: dict, look: bool, data: bool, kind: str) -> tuple[list, list]:
+def _plan(weights: dict, enabled: dict, look: bool, data: bool, kind: str, bare: bool = False) -> tuple[list, list]:
     """The factors to run with their weights, worked out once per settings (a bulk run scores millions).
     Registry-lookup and imported-data factors are left out when there is no such data: they could only
-    return nothing, and skipping them roughly halves the time a plain drop list takes."""
-    key = (look, data, kind)
+    return nothing, and skipping them roughly halves the time a plain drop list takes.
+    bare: there are sales figures, but no imported numbers and no lookup for this name."""
+    key = (look, data, kind, bare)
     hit = _PLAN.get(key)
     if hit is None or (hit[0] is not weights and hit[0] != weights) or (hit[1] is not enabled and hit[1] != enabled):
         plan = [(f, float(weights.get(f.id, default_weight(f.id))), f.id in DEAL_BREAKERS or f.id == "pol_tranco_near") for f in FACTORS
                 if f.fn is not None and enabled.get(f.id, True)
-                and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)]
+                and (f.kind != "lookup" or look or data) and (f.kind != "import" or look or data)
+                and not (bare and f.kind in ("lookup", "import") and _of_figures(f.fn))]
         together = fit.plan([(i, f, float(weights.get(f.id, default_weight(f.id)))) for i, f in enumerate(FACTORS)
                              if f.id in fit.CATALOGUE and kind in f.kinds and enabled.get(f.id, True)])
         keep = [x if type(x) is Settings else dict(x) for x in (weights, enabled)]
@@ -179,16 +185,18 @@ def _one_per_idea(hits: list, raw: dict) -> list:
     return hits
 
 
+def _breaks(f, got: float) -> bool:
+    return got < 0 and (f.id != "pol_premium_renewal" or got <= -30) and (f.id != "pol_tranco_near" or got <= -25)
+
+
 def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: dict | None = None,
                  metrics: dict | None = None, enabled: dict[str, bool] | None = None, sales=None,
                  lean: bool = False) -> Score:
     """weights: factor id -> multiplier (1.0 default); enabled: factor id -> on/off.
     lean: leave out the per-factor breakdown (Score.factors) and the pillar details: bulk lists only need the score."""
     c = context(domain, lookup, metrics, sales)
-    raw = {p: 0.0 for p in PILLARS}
-    hits = []
-    breaker = False
-    single, together = _plan(weights if weights is not None else {}, enabled if enabled is not None else {}, bool(lookup), bool(metrics) or bool(sales), c.kind)
+    raw, hits, breaker = dict(_ZERO), [], False
+    single, together = _plan(weights if weights is not None else {}, enabled if enabled is not None else {}, bool(lookup), bool(metrics) or bool(sales), c.kind, not metrics and not lookup)
     for f, w, brk in single:
         try:
             res = f.fn(c)
@@ -198,16 +206,140 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
             continue
         got = round(res[0] * w, 2)
         raw[f.pillar] += got
-        if brk and got < 0 and ((f.id != "pol_premium_renewal" or got <= -30)
-                                and (f.id != "pol_tranco_near" or got <= -25)):
+        if brk and _breaks(f, got):
             breaker = True
         hits.append((f, got, res[1]))
     for f, got, note in fit.run(c, together):
         raw[f.pillar] += got
         hits.append((f, got, note))
+    return _finish(c, raw, hits, breaker, lean)
+
+
+OUTSIDE = {"sales", "metrics", "lookup", "sold", "getattr", "__dict__"}
+
+
+@lru_cache(maxsize=None)
+def _touches(fn) -> frozenset[str]:
+    """Every name in a rule's code and in that of all it calls: what it may look at. So a new rule needs no mark of its own."""
+    seen, out, todo = set(), set(), [fn]
+    while todo:
+        g = todo.pop()
+        g = getattr(g, "__wrapped__", g)  # behind an lru_cache
+        code = getattr(g, "__code__", None)
+        if code is None or id(code) in seen or not str(g.__module__).startswith(__package__):
+            continue
+        seen.add(id(code))
+        names, inner = set(), [code]
+        while inner:
+            one = inner.pop()
+            names.update(one.co_names)
+            inner += [k for k in one.co_consts if hasattr(k, "co_names")]
+        out |= names
+        todo += [x for n in names if callable(x := g.__globals__.get(n))]
+        todo += [x for cell in g.__closure__ or () if callable(x := cell.cell_contents)]
+        todo += [x for x in (*(g.__defaults__ or ()), *(g.__kwdefaults__ or {}).values()) if callable(x)]
+    return frozenset(out)
+
+
+def _of_name(fn) -> bool:
+    """Does this rule look at nothing but the name?"""
+    return not _touches(fn) & OUTSIDE
+
+
+def _of_figures(fn) -> bool:
+    """Has this rule nothing to say when there are neither imported numbers nor a lookup?"""
+    return not _touches(fn) & {"sales", "sold", "getattr", "__dict__"} and bool(_touches(fn) & {"metrics", "lookup"})
+
+
+_BOTH: dict = {}
+
+
+def _plan_both(weights: dict, enabled: dict, look: bool, data: bool, kind: str, bare: bool = False) -> tuple[list, list]:
+    """The rules of two scores at once: the app's own, and the plain one that prices are worked out from (standard weights,
+    nothing but the name). A rule that only looks at the name runs once for both.
+    [rule, weight, plain weight, may punish so hard that the name is out, looks outside the name, looks at the extension]"""
+    key = (look, data, kind, bare)
+    hit = _BOTH.get(key)
+    if hit is None or hit[0] is not weights or hit[1] is not enabled:
+        mine, plain = _plan(weights, enabled, look, data, kind, bare), _plan(_NONE, _NONE, False, False, kind)
+        own, std = {f.id: w for f, w, _ in mine[0]}, {f.id: w for f, w, _ in plain[0]}
+        brk = {f.id for f, _, b in (*mine[0], *plain[0]) if b}
+        single = [(f, f.fn, own.get(f.id), std.get(f.id), f.id in brk, not _of_name(f.fn), bool(_touches(f.fn) & {"tld", "tld_info", "domain"}))
+                  for f in FACTORS if f.id in own or f.id in std]
+        hit = _BOTH[key] = (weights, enabled, (single, fit.plan_both(mine[1], plain[1])))
+    return hit[2]
+
+
+def _try(fn, c):
+    try:
+        return fn(c)
+    except Exception as e:  # noqa: BLE001 - a broken factor must never stop a batch
+        return 0, f"error: {e}"
+
+
+def _plain(c: Ctx, single: list, together: list, got: list, fitted: list) -> int:
+    """The score of a name by itself. got: what each rule said, or _MISSING; fitted: rows of fit.run_both."""
+    raw, hits, breaker = dict(_ZERO), [], False
+    for (f, fn, _, w, brk, _, _), res in zip(single, got):
+        if w is None:
+            continue
+        if res is _MISSING:
+            res = _try(fn, c)
+        if res is None:
+            continue
+        points = round(res[0] * w, 2)
+        raw[f.pillar] += points
+        if brk and _breaks(f, points):
+            breaker = True
+        hits.append((f, points, res[1]))
+    for _, f, points, note in fitted:
+        raw[f.pillar] += points
+        hits.append((f, points, note))
+    return _finish(c, raw, hits, breaker, True, True)
+
+
+def score_both(domain: str, weights: dict[str, float], lookup: dict | None, metrics: dict | None, enabled: dict[str, bool],
+               sales) -> tuple[Score, int, int, Ctx]:
+    """In one go: score_domain(..., lean=True), the scores the name and its .com have on their own (what a price is worked
+    out from: price.Model.estimate), and what was read in the name."""
+    c = context(domain, lookup, metrics, sales)
+    raw, hits, breaker, got = dict(_ZERO), [], False, []
+    single, together = _plan_both(weights, enabled, bool(lookup), bool(metrics) or bool(sales), c.kind, not metrics and not lookup)
+    for f, fn, w, _, brk, outside, _ in single:
+        try:
+            res = fn(c)
+        except Exception as e:  # noqa: BLE001 - a broken factor must never stop a batch
+            res = (0, f"error: {e}")
+        got.append(_MISSING if outside else res)
+        if res is None or w is None:
+            continue
+        points = round(res[0] * w, 2)
+        raw[f.pillar] += points
+        if brk and _breaks(f, points):
+            breaker = True
+        hits.append((f, points, res[1]))
+    own, std = fit.run_both(c, together)
+    alone = Ctx(c.domain, c.sld, c.tld, c.letters, c.words, c.kind)
+    dot = Ctx(f"{c.sld}.com", c.sld, "com", c.letters, c.words, c.kind)
+    if "cap" in c.cache:
+        alone.cache["cap"] = dot.cache["cap"] = c.cache["cap"]
+    plain = com = _plain(alone, single, together, got, std)
+    if c.tld != "com":
+        com = _plain(dot, single, together, [_MISSING if by_tld else res for (*_, by_tld), res in zip(single, got)], fit.with_tld(dot, together, std))
+    for _, f, points, note in own:
+        raw[f.pillar] += points
+        hits.append((f, points, note))
+    alone.sales, alone.sold = c.sales, c.sold  # as context(domain, sales=sales) gives it
+    return _finish(c, raw, hits, breaker, True), plain, com, alone
+
+
+def _finish(c: Ctx, raw: dict, hits: list, breaker: bool, lean: bool, only: bool = False):
+    """Add up what the rules gave. only: just the number."""
     hits = _one_per_idea(hits, raw)
     fired = {f.pillar for f, _, _ in hits}
-    if lean:  # only the rows the verdict reads
+    if only:
+        rows = []
+    elif lean:  # only the rows the verdict reads
         rows = [{"name": f.name, "pillar": f.pillar, "points": got} for f, got, _ in hits
                 if f.pillar in ("risk", "words", "brand", "market")]
     else:
@@ -273,6 +405,8 @@ def score_domain(domain: str, weights: dict[str, float] | None = None, lookup: d
     if "cap" in c.cache:  # a factor that vetoes the name outright (child safety) caps it lower still
         total = min(total, float(c.cache["cap"]))
     total = round(total)
+    if only:
+        return total
     rows.sort(key=lambda r: (r["pillar"] == "info", -abs(r["points"])))  # also sets the verdict's tie order
     g = grade_for(total)
     verdict = _verdict(total, rows, breaker, seo_used)

@@ -89,6 +89,70 @@ def run(c, families: list) -> list:
     return [r[1:] for r in out]
 
 
+def plan_both(mine: list, plain: list) -> list:
+    """Two plans as one, for run_both: a rule in both of them runs once."""
+    rows: dict = {}  # family -> position -> [entry, trigger words or None, weight, plain weight]
+    for k, families in ((2, mine), (3, plain)):
+        for name, always, by_word in families:
+            into = rows.setdefault(name, {})
+            for word, group in ((None, always), *by_word.items()):
+                for at, f, w, rule, scale in group:
+                    row = into.setdefault(at, [(at, f, rule, scale), set(), None, None])
+                    row[k] = w
+                    if word is not None:
+                        row[1].add(word)
+    out = []
+    for name, into in rows.items():
+        always, by_word = [], {}
+        for (at, f, rule, scale), words, w, w0 in into.values():
+            entry = (at, f, rule, scale, w, w0)
+            if words:
+                for word in words:
+                    by_word.setdefault(word, []).append(entry)
+            else:
+                always.append(entry)
+        out.append((name, always, by_word))
+    return out
+
+
+def run_both(c, families: list) -> tuple[list, list]:
+    """run() for both plans at once: rows of (position, factor, points, note)."""
+    mine, plain = [], []
+    for name, always, by_word in families:
+        given = _reads(name, c)
+        if given is None:
+            continue
+        args, words = given
+        found = {e[0]: e for w in words for e in by_word.get(w, ())}
+        for group in (always, found.values()):
+            for at, f, rule, scale, w, w0 in group:
+                try:
+                    got = rule(*args)
+                    if not got:
+                        continue
+                    got, note = got * scale, f.name
+                except Exception as e:  # a broken rule must never stop a batch
+                    got, note = 0.0, f"error: {e}"
+                if w is not None:
+                    mine.append((at, f, round(got * w, 2), note))
+                if w0 is not None:
+                    plain.append((at, f, round(got * w0, 2), note))
+    mine.sort(key=lambda r: r[0])
+    plain.sort(key=lambda r: r[0])
+    return mine, plain
+
+
+BY_TLD = ("brnd", "ind", "sell")  # the families that are told the extension
+
+
+def with_tld(c, families: list, plain: list) -> list:
+    """The plain rows of run_both for the same name with another extension."""
+    again = [x for x in families if x[0] in BY_TLD]
+    rows = [r for r in plain if r[1].id.split("_")[0] not in BY_TLD] + run_both(c, again)[1]
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
 def _span(row: dict) -> str:
     lo, hi = (f"{row[k] * row['x']:+.2f}".rstrip("0").rstrip(".") if row[k] else "0" for k in ("min", "max"))
     return f"{lo} to {hi}"

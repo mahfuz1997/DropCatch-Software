@@ -76,11 +76,11 @@ def root(s):
 
 def tab(side):
     mass = defaultdict(float)
-    top = {}
+    top, power = {}, {}
     for w, z in EN.items():
         if z < 3.3 or len(w) < 4:
             continue
-        f = 10**z
+        f = power.get(z) or power.setdefault(z, 10**z)
         for n in range(3, min(len(w), 9) + 1):
             k = w[:n] if side == "p" else w[-n:]
             mass[k] += f
@@ -784,12 +784,12 @@ def d2(s):
     return out
 
 
-IDX = defaultdict(set)
+IDX = defaultdict(list)
 for x in W4:
     if 4 <= len(x) <= 9 and Z(x) >= 4.3:
         for k_ in d2(x):
             if len(k_) >= 3:
-                IDX[k_].add(x)
+                IDX[k_].append(x)
 
 
 def osa(a, b):
@@ -806,7 +806,7 @@ def osa(a, b):
 def near2(s):
     c = set()
     for x in d2(s):
-        c |= IDX.get(x, set())
+        c.update(IDX.get(x, ()))
     return sum((osa(s, x) <= 2 for x in c))
 
 

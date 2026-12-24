@@ -180,12 +180,14 @@ ZIPF = T.zipf
 
 @lru_cache(1)
 def sound_index():
-    d = defaultdict(list)
+    d: dict = {}
     for w, p in CMU.items():
         z = ZIPF(w)
         if z >= 2.5:
-            d[tuple((base(x) for x in p.split()))].append((z, w))
-    return {k: max(v) for k, v in d.items()}
+            k = tuple(p.translate(X._NO_DIGITS).split())
+            if k not in d or d[k] < (z, w):
+                d[k] = z, w
+    return d
 
 
 def sidx(t):
@@ -194,11 +196,11 @@ def sidx(t):
 
 @lru_cache(1)
 def nb_all():
-    d = defaultdict(set)
+    d = defaultdict(list)
     for k, (z, w) in sound_index().items():
         if z >= 3:
             for i in range(len(k)):
-                d[i, k[:i] + k[i + 1 :]].add(k)
+                d[i, k[:i] + k[i + 1 :]].append(k)
     return d
 
 
@@ -206,7 +208,7 @@ def dens(t):
     t = tuple(t)
     s = set()
     for i in range(len(t)):
-        s |= nb_all().get((i, t[:i] + t[i + 1 :]), set())
+        s.update(nb_all().get((i, t[:i] + t[i + 1 :]), ()))
     s.discard(t)
     return len(s)
 

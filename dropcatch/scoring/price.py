@@ -278,17 +278,20 @@ class Model:
             return SHORT[g] * math.exp(max(-1.2, min(1.2, (score - 75) / 15))) * there
         return math.exp(min(12.0, self.d0 + sum(self.dw.get(k, 0.0) * v for k, v in demand_features(c, score)))) * there
 
-    def estimate(self, domain: str, sales=None, usual: dict | None = None, taught: dict | None = None) -> Estimate | None:
+    def estimate(self, domain: str, sales=None, usual: dict | None = None, taught: dict | None = None,
+                 score: float | None = None, as_com: float | None = None, c=None) -> Estimate | None:
         """None when there is too little to go on: IDNs, odd numbers inside a name, extensions that hardly ever sell.
-        taught: the corrections learned from recent sales (lessons.py)."""
-        c = context(domain, sales=sales)
+        taught: the corrections learned from recent sales (lessons.py).
+        score, as_com, c: what engine.score_both found, so that the name needn't be scored again."""
+        c = c or context(domain, sales=sales)
         if not strength(c)[0]:
             return None
         g = kind(c)
         if g[0] == "N":
             return self._number(c, g)
-        score = score_domain(domain, lean=True).score
-        as_com = score if c.tld == "com" else score_domain(f"{c.sld}.com", lean=True).score
+        score = score_domain(domain, lean=True).score if score is None else score
+        if as_com is None:
+            as_com = score if c.tld == "com" else score_domain(f"{c.sld}.com", lean=True).score
         feats = features(c, score, usual or usual_of(sales))
         group = f"{g}|{'com' if c.tld == 'com' else 'x'}"
         recent = sum(taught.get(k, 0.0) * v for k, v in about(c, score)) if taught else 0.0

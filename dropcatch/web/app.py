@@ -8,6 +8,7 @@ import csv
 import io
 import json
 import logging
+import re
 import sys
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, auth, backup, link, proxy, punctual, selling
-from ..aside import Answering, to_json
+from ..aside import Answering, politely, to_json
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
 from ..engine import RegistrarPool, utcnow
@@ -80,6 +81,7 @@ from ..scoring import valid
 
 log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
+HASHED = re.compile(r"-[\w-]{8}\.(?:js|css|woff2)$")
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
 OVER = 200  # finished windows on the Schedule page until you ask for the older ones
@@ -116,6 +118,7 @@ class Services:
         self.times = self.scheduler.times = self.drops.times = self.results.times = DropTimes(db, self.rdap)
         self.times.busy = lambda: self.drops.running or self.drops.due()
         self.advisor = self.portfolio.advisor = Advisor(db, self.scores)
+        WholeLists.of(db).how = self.advisor.for_all
         self.offers = self.advisor.offers = Offers(db)
         racing = lambda: bool(self.races.racers or self.scheduler.racers)  # noqa: E731
         self.speed = Speed(db, busy=racing)
@@ -173,9 +176,16 @@ class Services:
             try:
                 if getattr(self.db, "_sales_stats", None) is None and not self.races.racers and not self.scheduler.racers:
                     await asyncio.to_thread(self.advisor.price, "example.com")
+                    await asyncio.to_thread(self._warm_names)
             except Exception:  # noqa: BLE001 - the first price is then as slow as it was
                 log.exception("could not read the sales figures ahead of time")
             await asyncio.sleep(30)
+
+    def _warm_names(self) -> None:
+        """One name of each kind loads the word tables; then your own names, so that the Portfolio opens at once."""
+        kinds = ["solarhome.com", "plumber.net", "kuvora.io", "best-pizza.org", "4821.com", "xkqz.com"]
+        for d in politely(kinds + [r["domain"] for r in self.db.q("SELECT domain FROM portfolio WHERE status='owned' ORDER BY id DESC LIMIT 2000")], 4):
+            self.advisor.price(d)
 
     async def price_lists(self) -> None:
         """Work out what every name of a whole list would sell for, one list after the other, while no race is near."""
@@ -2107,7 +2117,14 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         return {"ok": True, **found}
 
     # ------------------------------------------------------------------ UI
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    class Files(StaticFiles):
+        def file_response(self, full_path, *args, **kw):
+            answer = super().file_response(full_path, *args, **kw)
+            if HASHED.search(str(full_path)):  # such a file never changes, a new version has new names: never ask again
+                answer.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return answer
+
+    app.mount("/static", Files(directory=STATIC), name="static")
 
     @app.get("/")
     @app.get("/{page}")

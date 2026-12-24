@@ -7,7 +7,7 @@ from __future__ import annotations
 import gzip
 from functools import lru_cache
 
-from .text import DATA
+from .text import DATA, numbers
 
 LANGS = ("de", "fr", "it", "pt", "nl")
 # More languages. The second group is not written in the Latin alphabet: its words are spelled the way people type
@@ -20,14 +20,25 @@ ROMANISED = {"zh": "Chinese (pinyin)", "ja": "Japanese (romaji)", "ko": "Korean 
 MORE_LANGS = {**MORE_LATIN, **ROMANISED}
 
 
+_NO_DIGITS = dict.fromkeys(map(ord, "0123456789"))
+
+
+def _text(name: str) -> str:
+    """A packed table in one go: line by line takes twice as long, and every worker process reads them all."""
+    return gzip.decompress((DATA / name).read_bytes()).decode("utf-8")
+
+
+def _lines(name: str) -> list[str]:
+    return _text(name).rstrip("\n").split("\n")
+
+
 @lru_cache(maxsize=1)
 def wordnet() -> dict[str, tuple[str, int, str, bool]]:
     """word -> (parts of speech 'anrv', number of senses, lexicographer file of first noun sense, multi-word entry)."""
     out = {}
-    with gzip.open(DATA / "wordnet.tsv.gz", "rt", encoding="utf-8") as f:
-        for line in f:
-            w, pos, n, lex, phrase = line.rstrip("\n").split("\t")
-            out[w] = (pos, int(n), lex, phrase == "1")
+    for line in _lines("wordnet.tsv.gz"):
+        w, pos, n, lex, phrase = line.split("\t")
+        out[w] = (pos, int(n), lex, phrase == "1")
     return out
 
 
@@ -38,12 +49,7 @@ def wn(word: str) -> tuple[str, int, str, bool] | None:
 @lru_cache(maxsize=1)
 def cmu() -> dict[str, str]:
     """word -> ARPAbet phones of its first pronunciation, with stress digits (0, 1, 2) on vowels."""
-    out = {}
-    with gzip.open(DATA / "cmudict.tsv.gz", "rt", encoding="utf-8") as f:
-        for line in f:
-            w, _, ph = line.rstrip("\n").partition("\t")
-            out[w] = ph
-    return out
+    return dict(line.split("\t", 1) for line in _lines("cmudict.tsv.gz"))
 
 
 @lru_cache(maxsize=1)
@@ -51,7 +57,7 @@ def homophones() -> dict[str, tuple[str, ...]]:
     """phones (without stress) -> words pronounced that way."""
     idx: dict[str, list[str]] = {}
     for w, ph in cmu().items():
-        idx.setdefault("".join(c for c in ph if not c.isdigit()), []).append(w)
+        idx.setdefault(ph.translate(_NO_DIGITS), []).append(w)
     return {k: tuple(v) for k, v in idx.items() if len(v) > 1}
 
 
@@ -68,12 +74,7 @@ def valence() -> dict[str, float]:
 @lru_cache(maxsize=8)
 def foreign(lang: str) -> dict[str, float]:
     """word (folded to ASCII) -> Zipf frequency, for de/fr/it/pt/nl."""
-    out = {}
-    with gzip.open(DATA / f"words_{lang}.tsv.gz", "rt", encoding="utf-8") as f:
-        for line in f:
-            w, _, z = line.rstrip("\n").partition("\t")
-            out[w] = float(z)
-    return out
+    return numbers(_text(f"words_{lang}.tsv.gz"))
 
 
 def read_words(lang: str):

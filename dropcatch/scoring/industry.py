@@ -677,14 +677,17 @@ def _(c):
 def _bigrams() -> dict[str, float]:
     """Frequency-weighted letter bigram log-probabilities (with ^ and $ for word edges) from the English list."""
     counts: dict[str, float] = {}
-    total = 0.0
+    total, power = 0.0, {}
     for w, z in T.english().items():
         if not w.isalpha() or len(w) < 3:
             continue
-        wt = 10 ** (z - 3)
+        wt = power.get(z)
+        if wt is None:
+            wt = power[z] = 10 ** (z - 3)
         s = f"^{w}$"
-        for i in range(len(s) - 1):
-            counts[s[i:i + 2]] = counts.get(s[i:i + 2], 0.0) + wt
+        for a, b in zip(s, s[1:]):
+            k = a + b
+            counts[k] = counts.get(k, 0.0) + wt
             total += wt
     return {k: math.log(v / total) for k, v in counts.items()}
 

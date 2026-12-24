@@ -158,7 +158,7 @@ def test_whole_prices_are_the_ones_the_lists_show(client):
     sales = SalesStats({w: {"start": [50, 3000], "end": [50, 3000], "exact": [5, 9000]} for w in words}, {})
     svc.scores.sales = lambda: sales
     client.post("/api/score", json={"domains": "\n".join(NAMES), "limit": 1})
-    assert svc.whole.price_all("scored", svc.advisor.for_all())
+    assert svc.whole.about("scored")["priced"]  # in the same go as the scores
     with svc.whole._open("scored") as (c, _):
         kept = {d: (e, s, w) for d, e, s, w in c.execute("SELECT domain, est, sure, worth FROM names")}
     shown = client.post("/api/estimates", json={"domains": list(NAMES)}).json()
@@ -194,3 +194,29 @@ def test_decisions_and_lookups_by_group(client):
     r = client.get("/api/lookups?stage=available").json()
     assert [x["domain"] for x in r["rows"]] == ["b.com", "a.com"] and r["stats"]["available"] == 2
     assert len(client.get("/api/lookups").json()["rows"]) == 4
+
+
+def _sales():
+    from dropcatch.scoring.sales import SalesStats
+    return SalesStats({w: {"start": [50, 3000], "end": [50, 3000], "exact": [5, 9000]} for w in ("car", "insurance", "dallas", "roofing")}, {})
+
+
+@pytest.mark.parametrize("cores", ["1", "2"])
+def test_prices_in_the_same_go_are_the_ones_worked_out_afterwards(client, monkeypatch, cores):
+    from dropcatch.scoring import bulk
+    svc, sales = client.app.state.svc, _sales()
+    svc.scores.sales = lambda: sales
+    monkeypatch.setenv("DROPCATCH_WORKERS", cores)
+    monkeypatch.setattr(bulk, "PARALLEL_FROM", 3)
+    got = []
+    for how in (None, svc.advisor.for_all):
+        svc.whole.how = how
+        svc.scores.score_bulk(list(NAMES), whole=svc.whole.making("scored", facts, shop="godaddy", link="x"))
+        assert svc.whole.about("scored")["priced"] == bool(how)
+        if not how:
+            assert svc.whole.price_all("scored", svc.advisor.for_all())
+        got.append(svc.whole.find("scored", {"ended": True})["rows"])
+        with svc.whole._open("scored") as (c, _):
+            got[-1].append(c.execute("SELECT domain, score, est, sure, worth FROM names ORDER BY id").fetchall())
+    bulk.POOL.close()
+    assert got[0] == got[1] and sum(r[2] is not None for r in got[0][-1]) >= 2

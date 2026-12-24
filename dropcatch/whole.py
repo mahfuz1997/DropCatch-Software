@@ -6,7 +6,8 @@ the main one. The worker processes that score the names also write them down, so
 the next run of the list puts a new file in place of the old one.
 
 The names lie in the file best first. So the first page of any filter is there at once, and to count a million names takes a
-fraction of a second. What each name would sell for is worked out afterwards, in the background.
+fraction of a second. What each name would sell for is worked out along with its score, or afterwards in the background
+when the sales figures weren't there yet.
 """
 from __future__ import annotations
 
@@ -51,12 +52,13 @@ _OWN = "domain, score, type, words, verdict, price, sale, bids, value, ends, ste
 _piece = itertools.count()
 
 
-def put(folder: str, facts: dict[str, list], rows: list[tuple]) -> None:
-    """A piece of the list: names just scored (domain, score, grade, type, words, verdict) and what the list says about them."""
+def put(folder: str, facts: dict[str, list], rows: list[tuple], prices: list[tuple] | None = None) -> None:
+    """A piece of the list: names just scored (domain, score, grade, type, words, verdict) and what the list says about them.
+    prices: (price, how sure, likely profit) of each, when they were worked out in the same go."""
     none = [None] * len(rows)
     path = os.path.join(folder, f"{os.getpid()}-{next(_piece)}")
     with open(path + ".new", "wb") as f:
-        marshal.dump([(d, s, t, w, v, *x) for (d, s, _, t, w, v), *x in zip(rows, *(facts.get(k) or none for k in FACTS))], f)
+        marshal.dump([(d, s, t, w, v, *x, *p) for (d, s, _, t, w, v), p, *x in zip(rows, prices or [(0, 0, NONE)] * len(rows), *(facts.get(k) or none for k in FACTS))], f)
     os.replace(path + ".new", path + ".piece")
 
 
@@ -72,6 +74,7 @@ def build(folder: str, path: str, about: dict) -> int:
     steps = STEPS.get(about.get("shop") or "", ()) if about.get("currency") in (None, "USD") else ()
     step, last, late = {p: i for i, p in enumerate(steps)}, len(steps) - 1, about.get("shop") == "godaddy"
     texts: dict[str, int] = {}
+    priced, cols = bool(about.get("priced")), f"{_OWN}, est, sure, worth"
     tlds: Counter = Counter()
     types: Counter = Counter()
 
@@ -79,23 +82,23 @@ def build(folder: str, path: str, about: dict) -> int:
         for f in sorted(Path(folder).glob("*.piece")):
             with open(f, "rb") as raw:
                 piece = marshal.load(raw)  # written by this app's own workers, in a folder of its own
-            for d, s, t, w, v, price, sale, bids, value, ends, others, age, item, kind in piece:
+            for d, s, t, w, v, price, sale, bids, value, ends, others, age, item, kind, est, sure, worth in piece:
                 tlds[d[d.find(".") + 1:]] += 1
                 types[t] += 1
                 i = step.get(price) if sale in (2, 3) and price is not None and ends else None
                 if i is not None and late:  # GoDaddy's time is when the price drops next; after the last step the offer ends
                     ends += (last - i) * DAY
                 yield (d, s, texts.setdefault(t, len(texts) + 1), w, texts.setdefault(v, len(texts) + 1), price, sale, bids,
-                       value, ends, i, others, age, item, kind)
+                       value, ends, i, others, age, item, kind, *((est or None, sure, None if worth == NONE else worth) if priced else (None, None, None)))
 
     c = _file(path)
     try:
         c.execute("BEGIN")
-        c.execute(f"CREATE TEMP TABLE raw({_OWN})")
-        c.executemany(f"INSERT INTO raw VALUES ({','.join('?' * 15)})", rows())
-        n = c.execute(f"INSERT INTO names({_OWN}) SELECT {_OWN} FROM raw ORDER BY score DESC, domain").rowcount
+        c.execute(f"CREATE TEMP TABLE raw({cols})")
+        c.executemany(f"INSERT INTO raw VALUES ({','.join('?' * 18)})", rows())
+        n = c.execute(f"INSERT INTO names({cols}) SELECT {cols} FROM raw ORDER BY score DESC, domain").rowcount
         c.executemany("INSERT INTO texts VALUES (?,?)", ((i, t) for t, i in texts.items()))
-        about = {**about, "total": n, "tlds": tlds.most_common(), "types": sorted(t for t, _ in types.items()), "priced": False}
+        about = {**about, "total": n, "tlds": tlds.most_common(), "types": sorted(t for t, _ in types.items()), "priced": priced}
         c.executemany("INSERT INTO meta VALUES (?,?)", [(k, json.dumps(v)) for k, v in about.items()])
         c.execute("COMMIT")
     finally:
@@ -214,6 +217,15 @@ class Making:
     def piece(self, names: list[str]) -> tuple[str, dict]:
         return self.folder, self.facts(names) if self.facts else {}
 
+    def how(self, sales) -> dict | None:
+        """What the prices are worked out with (Advisor.for_all), when they can come in the same go as the scores."""
+        got = self.lists.how() if self.lists.how and sales and sales.keywords else None
+        if got:
+            from .scoring.price import usual_of
+            got = {k: v for k, v in got.items() if k != "sales"} | {"usual": usual_of(sales)}
+        self.about["priced"] = bool(got)
+        return got
+
     def again(self, still: Iterable = ()) -> None:
         """The worker processes failed: the list is scored from the start."""
         wait([f for f in still if not f.cancel()], timeout=30)  # none may add a piece any more
@@ -253,6 +265,7 @@ class WholeLists:
         self.files: dict[str, Path] = {}
         self._said: dict[tuple, tuple[float, object]] = {}  # (file, question) -> (when, answer)
         self._pricing: set[str] = set()
+        self.how: Callable[[], dict] | None = None  # set by the app: Advisor.for_all
         self._old: list[Path] = []
         if self.folder.is_dir():
             for f in sorted(self.folder.glob("*.names")):  # the names end in the time they were made

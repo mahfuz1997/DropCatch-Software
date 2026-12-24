@@ -201,6 +201,7 @@ def run(work: Path, app: Path, home: Path, github: GitHub, old: str) -> None:
     ask("PUT", "/api/accounts/dynadot", {"config": {"api_key": "made-up-key"}, "enabled": False})
     ask("POST", "/api/portfolio", {"domains": "mine.com mine2.net", "cost": 12.5})
     ask("PUT", "/api/settings", {"quiet": {"enabled": True, "from": 1, "to": 6}, "updates": {"check": False, "auto": False}})
+    wait("the window is there", 60, lambda: not ask("GET", "/api/updates")["blocked"] or None)  # the server answers a little before it
     found = ask("POST", "/api/updates/check", {})
     if not found["ready"] or found["blocked"]:
         raise SystemExit(f"no update offered: {found}")

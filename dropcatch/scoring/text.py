@@ -46,13 +46,16 @@ _CONSONANTS = re.compile(r"[bcdfghjklmnpqrstvwxz]+")
 _PIECES = re.compile(r"[a-z]+|[0-9]+")
 
 
+def numbers(text: str) -> dict[str, float]:
+    """"word<tab>number" lines. The same few hundred numbers come again and again, so each is read once."""
+    both = text.rstrip("\n").replace("\n", "\t").split("\t")
+    texts = both[1::2]
+    known = {t: float(t) for t in set(texts)}
+    return dict(zip(both[::2], map(known.__getitem__, texts)))
+
+
 def _load_tsv(name: str) -> dict[str, float]:
-    out: dict[str, float] = {}
-    with open(DATA / name, encoding="utf-8") as f:
-        for line in f:
-            w, _, z = line.rstrip("\n").partition("\t")
-            out[w] = float(z)
-    return out
+    return numbers((DATA / name).read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
@@ -82,12 +85,7 @@ def cities() -> dict[str, tuple[int, str]]:
 def phrases() -> dict[str, float]:
     """Common English two-word phrases -> log10 of their web count ('car insurance' -> 6.8)."""
     import gzip
-    out: dict[str, float] = {}
-    with gzip.open(DATA / "phrases_en.tsv.gz", "rt", encoding="utf-8") as f:
-        for line in f:
-            k, _, v = line.rstrip("\n").partition("\t")
-            out[k] = float(v)
-    return out
+    return numbers(gzip.decompress((DATA / "phrases_en.tsv.gz").read_bytes()).decode("utf-8"))
 
 
 def phrase(a: str, b: str) -> float:

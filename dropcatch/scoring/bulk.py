@@ -26,7 +26,7 @@ from typing import Callable
 
 from .. import whole as W
 from ..aside import politely
-from .engine import Settings, score_domain
+from .engine import Settings, score_both, score_domain
 
 log = logging.getLogger("dropcatch.scoring")
 BATCH = 2_000           # at most; shorter lists use smaller batches, so every worker gets a share
@@ -47,12 +47,13 @@ class _Last(str):
         return str.__lt__(self, other)
 
 
-def _use(weights: dict, enabled: dict, sales) -> None:
-    _W.update(weights=Settings(weights), enabled=Settings(enabled), sales=sales)
+def _use(weights: dict, enabled: dict, sales, how: dict | None = None) -> None:
+    _W.update(weights=Settings(weights), enabled=Settings(enabled), sales=sales, how=how)
 
 
 def _start_worker() -> None:
     """Runs once in each new worker process."""
+    gc.disable()  # until the word tables are loaded: it would walk them again and again, a fifth of that time
     try:
         if os.name == "nt":
             import ctypes
@@ -75,6 +76,15 @@ def _start_worker() -> None:
 def _score_names(names: list[str], looks: dict, mets: dict, piece: tuple[str, dict] | None = None) -> list[tuple]:
     w, en, sales = _W["weights"], _W["enabled"], _W["sales"]
     out = []
+    if piece and (how := _W.get("how")):  # its price in the same go: afterwards it takes as long as the score again
+        from . import price as P
+        model, prices = P.model(), []
+        for d in politely(names, 4):
+            s, plain, com, c = score_both(d, w, looks.get(d), mets.get(d), en, sales)
+            prices.append(_worth(s.score, how, lambda: model.estimate(d, sales, how["usual"], how.get("lessons"), plain, com, c), c))
+            out.append((s.domain, s.score, s.grade, s.type, " ".join(s.words), s.verdict))
+        W.put(*piece, out, prices)
+        return out
     for d in politely(names, 4):
         s = score_domain(d, weights=w, enabled=en, lookup=looks.get(d), metrics=mets.get(d), sales=sales, lean=True)
         out.append((s.domain, s.score, s.grade, s.type, " ".join(s.words), s.verdict))
@@ -94,6 +104,7 @@ def _worker_batch(settings: tuple[str, str], names: list[str], looks: dict, mets
     out = _score_names(names, looks, mets, piece)
     if not _W.get("settled"):  # the word tables are loaded now: the garbage collector needn't walk them again
         _W["settled"] = True
+        gc.enable()
         gc.collect()
         gc.freeze()
     return out
@@ -220,7 +231,7 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
             elif best[0][:2] < (r[1], _Last(r[0])):
                 heapq.heapreplace(best, (r[1], _Last(r[0]), r))
 
-    n = workers()
+    n, how = workers(), whole.how(sales) if whole else None
     size = max(1, min(BATCH, max(250, len(names) // (n * 8))))
 
     def batches():
@@ -229,7 +240,7 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
             yield part, *extra(part), whole and whole.piece(part)
 
     def serial() -> None:
-        _use(weights, enabled, sales)
+        _use(weights, enabled, sales, how)
         for b in batches():
             take(_score_names(*b))
 
@@ -239,7 +250,7 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
     else:
         pool, broken, pending, path = None, False, deque(), ""
         try:
-            path, key = _pack((weights, enabled, sales))
+            path, key = _pack((weights, enabled, sales, how))
             settings = key, path
             pool = POOL.open(n)
             for b in batches():
@@ -278,12 +289,28 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
     return {"total": sum(grades.values()), "grades": dict(grades), "rows": out}
 
 
+def _worth(score: int, how: dict, estimate: Callable, c) -> tuple[int, int, int]:
+    """(price, how sure, likely profit before the price of the offer), as Advisor.short says it. 0: nobody can say."""
+    from ..advice import income, nice
+    from . import investor as I
+    from . import price as P
+    try:
+        e = estimate()
+        if not e:
+            return 0, 0, W.NONE
+        v = nice(e.price)
+        if v and how.get("factor"):
+            v = nice(v * how["factor"])
+        gain = round(income(e.chance, v, how["wanted"][score], I._renewal(c))[0] - how["cost"]) if e.chance else W.NONE
+        return v, P.strength(c)[0], gain
+    except Exception:  # noqa: BLE001 - one odd name must not cost the others their price
+        return 0, 0, W.NONE
+
+
 def _price_names(settings: tuple[str, str], path: str, first: int, last: int) -> tuple[array, bytes, array]:
     """What the names in these places of a whole list would sell for (0: nobody can say), how sure that is, and the likely
     profit before the price of the offer. As Advisor.short says it."""
-    from ..advice import income, nice
     from .engine import context
-    from . import investor as I
     from . import price as P
     key, file = settings
     if _W.get("prices") != key:
@@ -291,19 +318,14 @@ def _price_names(settings: tuple[str, str], path: str, first: int, last: int) ->
             how = pickle.load(f)
         _W.update(prices=key, price=(how, P.usual_of(how["sales"])))
     how, usual = _W["price"]
-    sales, factor, model = how["sales"], how.get("factor"), P.model()
+    sales, model = how["sales"], P.model()
     est, sure, worth = array("q"), bytearray(), array("q")
     for d, score in politely(W.names_of(path, first, last), 4):
-        try:
-            e = model.estimate(d, sales, usual, how.get("lessons"))
-            c = context(d, sales=sales) if e else None
-        except Exception:  # noqa: BLE001 - one odd name must not cost the others their price
-            e = None
-        v = nice(e.price) if e else 0
-        v = nice(v * factor) if v and factor else v
-        est.append(v)
-        sure.append(P.strength(c)[0] if e else 0)
-        worth.append(round(income(e.chance, v, how["wanted"][score], I._renewal(c))[0] - how["cost"]) if e and e.chance else W.NONE)
+        c = context(d, sales=sales)
+        price, how_sure, gain = _worth(score, how, lambda: model.estimate(d, sales, usual, how.get("lessons"), c=c), c)
+        est.append(price)
+        sure.append(how_sure)
+        worth.append(gain)
     return est, bytes(sure), worth
 
 

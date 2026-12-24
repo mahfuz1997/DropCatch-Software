@@ -152,3 +152,8 @@ def test_spending_portfolio_results_and_updates_over_http(client):
     assert "Python" in client.get("/api/updates").json()["blocked"]
     assert client.post("/api/updates/install", headers=H).status_code == 409
     assert not [k for k in client.get("/api/settings").json() if k.startswith(("update_", "portfolio_"))]
+
+
+def test_files_that_never_change_are_kept_by_the_browser(client):
+    for f in re.findall(r'(?:src|href)="(/static/[^"]+)"', client.get("/").text):
+        assert ("immutable" in client.get(f).headers.get("cache-control", "")) == ("/assets/" in f), f
