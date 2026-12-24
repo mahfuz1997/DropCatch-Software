@@ -67,6 +67,19 @@ def test_new_sales_add_up_and_one_can_be_left_out():
     assert now[1] == was[1] - 1 and now[0] < was[0]
 
 
+def test_a_word_only_your_reports_bring_in_must_stand_out_from_chance(tmp_path, monkeypatch):
+    with gzip.open(tmp_path / "t.tsv.gz", "wt", encoding="utf-8") as f:
+        f.write("1000\t1000\nfirst\tlamp\t13\t10\nfirst\tkite\t5\t10\n")
+    monkeypatch.setattr(W, "TABLE", tmp_path / "t.tsv.gz")
+    W.shipped.cache_clear(), W.usual.cache_clear()
+    try:
+        more = lambda n: set(W.SoldWords({"names": n, "first": Counter(kite=n)}).gain["first"])  # noqa: E731
+        assert set(W.usual().gain["first"]) == {"lamp"} == more(8)  # 13 sales, where 11 are usual, may be chance
+        assert more(14) == {"lamp", "kite"}
+    finally:
+        W.shipped.cache_clear(), W.usual.cache_clear()
+
+
 # ---------------------------------------------------------------- your own reports
 @pytest.fixture
 def svc(db, monkeypatch):
@@ -106,6 +119,20 @@ def test_only_what_it_may_learn_from_counts(svc):
     assert own_words(svc.db)["names"] == 4 and bonus("zebrapillow.com", svc.scores.sales())[0] > 0
     svc.allow("NameBio", False)
     assert own_words(svc.db) is None and bonus("zebrapillow.com", svc.scores.sales())[0] == 0
+
+
+def test_only_the_newest_sales_count(svc, monkeypatch):
+    """Daily reports are mostly auctions between investors: years of them must not push out what companies buy."""
+    monkeypatch.setattr(salesreport, "NEWEST", 5)
+    svc.add(text(NAMES), "2027-01-04", "My list")
+    assert own_words(svc.db)["first"]["zebra"] == 4
+    svc.add(text([f"lamp{w}.com" for w in ("kite", "spoon", "carpet")]), "2027-01-06", "My list")
+    assert own_words(svc.db)["names"] == 5 and own_words(svc.db)["first"] == Counter(lamp=3, zebra=2)
+    assert [w["word"] for w in svc.state()["words"]] == ["lamp"]
+    svc.add(text(["owlkite.com", "owlspoon.com"]), "2027-01-07", "NameBio")  # may not be learned from: takes no place either
+    assert own_words(svc.db)["first"] == Counter(lamp=3, zebra=2)
+    svc.add(text(["zebralamp.com"]), "2027-01-08", "My list")  # sold again: it counts by its last day, once
+    assert own_words(svc.db)["names"] == 5 and own_words(svc.db)["first"] == Counter(lamp=3, zebra=2)
 
 
 def test_other_extensions_and_auctions_are_left_out(svc):

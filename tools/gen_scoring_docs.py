@@ -321,7 +321,10 @@ of them. Share of two-word .com names that score above the best 1% of two-word n
 | Company names (4,394 names) | 19.7% | 20.9% |
 
 For auctions, caught names and one-word names it changes next to nothing, and no name in the test reached 95 because of it.
-The sales reports you paste under Research, Sales reports add to the counts, as far as the app may learn from their source.
+The newest 3,000 .com sales you paste under Research, Sales reports add to the counts, as far as the app may learn from their
+source. Not more: daily reports are mostly auctions between investors. As many names with bids at GoDaddy's auctions, added to
+the counts in their place, changed nothing in this test, but twelve times their weight undid the gain. A word that only your
+sales bring in also has to stand out from chance, by two standard deviations.
 
 A famous trademark, a one-letter misspelling of one, or a brand next to login/shop/pay caps the score at 10. Missing market data never lowers a
 score. Number and short-letter names take their brandability from their pattern value. Grades: **A+** 85+,

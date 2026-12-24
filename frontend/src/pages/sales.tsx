@@ -80,9 +80,9 @@ function Words({ words }: { words: any[] }) {
   const [all, setAll] = useState(false), few = 10;
   if (!words.length) return null;
   return (
-    <Section title="Words your sales added to the score" sub="They stand more often in names that sell than in names that expire. Names that begin or end with them now score a little higher.">
+    <Section title="Words your sales added to the score" sub="They stand more often in names that sell than in names that expire. Names that begin or end with them now score a little higher. The newest 3,000 .com sales of your reports count.">
       <ul className="divide-y divide-line">{(all ? words : words.slice(0, few)).map((x) => <li key={x.place + x.word} className="flex items-baseline justify-between gap-4 py-1.5"><span className="min-w-0 truncate"><span className="font-medium">{x.word}</span> <span className="text-ink-3">{x.place === "first" ? "in front" : "at the end"}</span></span><span className="num shrink-0 text-ink-2">{sales(x.sales)}</span></li>)}</ul>
-      {words.length > few && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setAll(!all)}>{all ? "Show the strongest only" : `Show all ${words.length}`}</Button>}
+      {words.length > few && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${words.length}`}</Button>}
     </Section>
   );
 }

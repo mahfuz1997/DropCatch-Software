@@ -3,7 +3,7 @@
 1. The sales of each day are kept, the highest 100 at most, and show up beside names like them as real sales (comps.py).
 2. Each one is an exam: what did the price estimate say before it knew the price?
 3. From sources you allow it, the estimates (scoring/lessons.py) and the score (learning.py) learn a little from them, and
-   their words count among the words that keep selling (scoring/soldwords.py).
+   the words of the newest ones count among the words that keep selling (scoring/soldwords.py).
 
 Once a day, at the time the reports come out, it reminds you of the one that is still missing.
 
@@ -37,6 +37,7 @@ from .scoring.sales import Less
 log = logging.getLogger("dropcatch.salesreport")
 
 MOST = 100                 # sales kept of one day
+NEWEST = 3000              # .com sales whose words count in the score: most are auctions, and a year of them would hide what companies buy
 EARLY = timedelta(hours=6)  # how long before its time a report may come out
 LONGEST = 3_000_000        # characters of one paste
 USUAL_SOURCE = "NameBio"
@@ -276,14 +277,11 @@ def may_learn(db: DB, source: str) -> bool:
 
 
 def own_words(db: DB) -> dict | None:
-    """The words of the .com names in the reports the app may learn from, for scoring/soldwords.py."""
-    ids = [r["id"] for r in db.q("SELECT id, source FROM reports") if may_learn(db, r["source"])]
-    names = {}
-    for n in range(0, len(ids), 500):
-        part = ids[n:n + 500]
-        names.update((r["domain"], r["words"].split()) for r in db.q(
-            f"SELECT domain, words FROM report_sales WHERE auction=0 AND report IN ({','.join('?' * len(part))})", tuple(part)) if r["domain"].endswith(".com"))
-    return soldwords.count(names.values()) if names else None
+    """The words of the newest .com names in the reports the app may learn from, for scoring/soldwords.py."""
+    sources = [r["source"] for r in db.q("SELECT DISTINCT source FROM reports") if may_learn(db, r["source"])]
+    rows = db.q("SELECT s.words, MAX(r.day) day FROM report_sales s JOIN reports r ON r.id=s.report WHERE s.auction=0 AND s.domain LIKE '%.com' "
+                f"AND r.source IN ({','.join('?' * len(sources))}) GROUP BY s.domain ORDER BY day DESC, s.domain LIMIT ?", (*sources, NEWEST))
+    return soldwords.count(r["words"].split() for r in rows) if rows else None
 
 
 class SalesReports:
@@ -415,10 +413,10 @@ class SalesReports:
         return out
 
     def _words(self) -> list[dict]:
-        """The words that get a bonus in the score only since these reports, the strongest first."""
+        """The words that get a bonus in the score only since these reports, those with the most sales first."""
         own, before = self.scores.sales().sold, soldwords.usual()
-        new = [(-g, w, p, n) for p in ("first", "last") for w, (g, n, _) in own.gain[p].items() if w not in before.gain[p]] if own else []
-        return [{"word": w, "place": p, "sales": n} for _, w, p, n in sorted(new)]
+        new = [(-n, -g, w, p) for p in ("first", "last") for w, (g, n, _) in own.gain[p].items() if w not in before.gain[p]] if own else []
+        return [{"word": w, "place": p, "sales": -n} for n, _, w, p in sorted(new)]
 
     def _start_over(self, why: str) -> None:
         self._turn += 1
