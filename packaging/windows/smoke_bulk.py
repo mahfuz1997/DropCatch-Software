@@ -41,7 +41,7 @@ def quiet(path: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     create_app(path, start_services=False)  # first: a new database gets its lists here
     db = DB(path)
-    for key in ("droplists", "namebio", "blocklist"):
+    for key in ("droplists", "namebio", "blocklist", "learning"):
         db.set_setting(key, {**(db.setting(key) or {}), "enabled": False})
     db.set_setting("updates", {**db.setting("updates"), "check": False})
     db.set_setting("droptimes", {**db.setting("droptimes"), "focus": False})
