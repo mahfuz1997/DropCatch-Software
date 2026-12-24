@@ -168,6 +168,25 @@ def test_an_account_whose_answers_take_now_this_long_now_that_long_keeps_its_own
     assert b.swing > 1.2 and sum(late) / len(late) == pytest.approx(1.0, abs=0.01) and sum(pauses(b)) / len(pauses(b)) < 1.23
 
 
+@pytest.mark.parametrize("seed", range(16))
+def test_whatever_the_accounts_and_names_none_goes_over_its_limit_or_stands_idle(db, sim, seed):
+    from random import Random
+    rnd = Random(seed)
+
+    class Any(Account):
+        async def _register(self, *a):
+            self.takes = usual[self] * rnd.lognormvariate(0, uneven)
+            return await super()._register(*a)
+    usual, uneven = {}, rnd.choice((0, 0.1, 0.35, 0.7))
+    for i in range(rnd.randint(1, 4)):
+        usual[Any(f"r{i}", sim, gap=rnd.choice((0.6, 1.0, 1.0, 1.2, 1.2, 2.0)))] = rnd.choice((0.2, 0.5, 1.2, 2.0, 3.5))
+    names = {f"n{k}.com": rnd.sample(list(usual), rnd.randint(1, len(usual))) for k in range(rnd.choice((1, 2, 3, 5, 9)))}
+    sim.run_until_complete(together(*(race(db, sim, [d], regs, n=k, scores={d: rnd.choice((55, 70, 96))}) for k, (d, regs) in enumerate(names.items()))))
+    for r in {r for regs in names.values() for r in regs}:
+        assert min(pauses(r)) >= r.min_gap - 1e-6 and sum(pauses(r)) / len(pauses(r)) < 1.35 * r.min_gap
+    assert all(sum(x[1] == d for r in regs for x in r.log) > 1 for d, regs in names.items())  # and no name is left out
+
+
 def test_the_wait_for_an_accepted_order_is_not_how_long_an_answer_takes(db, sim, monkeypatch):
     monkeypatch.setattr("dropcatch.registrars.base.SPEED", 1.0)
     a, looks = Account("a", sim, takes=0.4), []
