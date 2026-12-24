@@ -235,6 +235,7 @@ def run(work: Path, app: Path, home: Path, github: GitHub, old: str) -> None:
         "a backup from before": bool(list((home / "backups").glob(f"dropcatch-{old}-before-*.db"))),
         "nothing left of the old program": not (app / "_internal" / "old.txt").exists(),
         "data stays in its place": not (app / "portable.txt").exists() and not (app / "data").exists(),
+        "the log goes on": f"DropCatch {__version__} starting" in (home / "dropcatch.log").read_text(encoding="utf-8", errors="replace"),
         "a score from the new version": 0 < score() <= 100,
     }
     for what, ok in checks.items():

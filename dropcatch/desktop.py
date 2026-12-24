@@ -34,6 +34,7 @@ APP = "DropCatch"
 FIRST_PORT = 3000
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 log = logging.getLogger("dropcatch.desktop")
+LOG_MOST = 10_000_000  # bytes of log before a new file is begun, at the next start
 
 
 
@@ -128,6 +129,22 @@ def message_box(text: str) -> None:
         print(text, file=sys.stderr)
 
 
+def could_not_start() -> None:
+    if not os.environ.get("DROPCATCH_UPDATED"):  # after an update the old version comes back by itself, without a click
+        message_box(f"DropCatch could not start.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
+
+
+def open_log():
+    """The app's log. A long one is put aside first, as dropcatch.old.log."""
+    f = data_dir() / "dropcatch.log"
+    try:
+        if f.stat().st_size > LOG_MOST:
+            os.replace(f, f.with_name("dropcatch.old.log"))
+    except OSError:
+        pass  # none yet, or the copy that is already running has it open
+    return open(f, "a", buffering=1, encoding="utf-8")  # noqa: SIM115
+
+
 # ---------------------------------------------------------------- one copy at a time
 def ask_running_copy_to_show() -> bool:
     """Ask a DropCatch that is already running to bring its window forward."""
@@ -176,10 +193,9 @@ def main() -> None:
         cli(args if "--db" in args else ["--db", db, *args])
         return
 
-    windowless = sys.stdout is None  # the frozen app has no console
+    windowless = sys.stdout is None or getattr(sys, "frozen", False)  # the app has no console, also when an update started it
     if windowless:
-        logf = open(data_dir() / "dropcatch.log", "a", buffering=1, encoding="utf-8")  # noqa: SIM115
-        sys.stdout = sys.stderr = logf
+        sys.stdout = sys.stderr = open_log()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         stream=sys.stderr, force=True)
 
@@ -257,7 +273,7 @@ def main() -> None:
     def setup(icon) -> None:
         icon.visible = True
         if not ready():
-            message_box(f"DropCatch could not start.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
+            could_not_start()
             icon.stop()
             return
         if not background:
@@ -363,7 +379,7 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
         if ready():
             window.load_url(page(url))
         else:
-            message_box(f"DropCatch could not start.\n\nDetails are in {data_dir() / 'dropcatch.log'}")
+            could_not_start()
             quit_app()
 
     store = data_dir() / "webview"

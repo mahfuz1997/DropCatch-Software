@@ -44,7 +44,8 @@ Command-line use (same as the `dropcatch` command), with the same data:
   dropcatch-cli check example.com
   dropcatch-cli --help
 
-If something goes wrong, the details are in dropcatch.log in the data folder.
+If something goes wrong, the details are in dropcatch.log in the data folder
+(older ones in dropcatch.old.log).
 
 Windows may warn that the program is from an unknown publisher, because it is
 not code-signed. Choose "More info" then "Run anyway" if you trust this copy.

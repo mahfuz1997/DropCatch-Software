@@ -1,4 +1,8 @@
+import logging
+import os
 import sys
+
+import pytest
 
 from dropcatch import desktop, frame
 
@@ -49,6 +53,57 @@ def test_second_start_brings_the_running_window_forward(tmp_path, monkeypatch):
     desktop.listen_for_show(shown.set)
     assert desktop.ask_running_copy_to_show() is True
     assert shown.wait(2)
+
+
+@pytest.fixture
+def own_log(tmp_path, monkeypatch):
+    """main() of the built app, with another copy already running, so it only sets up its log and stops."""
+    before, level, opened, open_log = logging.root.handlers[:], logging.root.level, [], desktop.open_log
+    monkeypatch.setattr(desktop, "opened", opened, raising=False)
+    monkeypatch.setattr(desktop, "open_log", lambda: opened.append(open_log()) or opened[-1])
+    monkeypatch.setattr(desktop, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(desktop, "ours", lambda port: True)
+    monkeypatch.setattr(sys, "argv", ["DropCatch.exe", "--background"])
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "stdout", sys.stdout)
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+    yield tmp_path / "dropcatch.log"
+    for f in opened:
+        f.close()
+    logging.root.handlers[:] = before
+    logging.root.setLevel(level)
+
+
+@pytest.mark.parametrize("output", ["none", "thrown away"])
+def test_the_app_writes_its_log_however_it_was_started(own_log, monkeypatch, output):
+    """A double-click gives it no output at all; the update helper one that goes nowhere."""
+    with open(os.devnull, "w") as nowhere:
+        monkeypatch.setattr(sys, "stdout", None if output == "none" else nowhere)
+        desktop.main()
+        logging.getLogger("dropcatch.test").warning("something happened")
+    assert "WARNING dropcatch.test: something happened" in own_log.read_text(encoding="utf-8")
+
+
+def test_a_long_log_is_put_aside_at_the_next_start(own_log, monkeypatch):
+    monkeypatch.setattr(desktop, "LOG_MOST", 1000)
+    own_log.write_text("short\n", encoding="utf-8")
+    desktop.main()
+    desktop.opened.pop().close()  # that copy has ended
+    assert own_log.read_text(encoding="utf-8") == "short\n"  # goes on below what was there
+    own_log.write_text("x" * 1001, encoding="utf-8")
+    desktop.main()
+    assert own_log.read_text(encoding="utf-8") == "" and own_log.with_name("dropcatch.old.log").stat().st_size == 1001
+
+
+def test_a_new_version_that_cannot_start_asks_for_no_click(monkeypatch):
+    said = []
+    monkeypatch.setattr(desktop, "message_box", said.append)
+    monkeypatch.setenv("DROPCATCH_UPDATED", "up")
+    desktop.could_not_start()  # the update helper is waiting to put the old version back
+    assert said == []
+    monkeypatch.delenv("DROPCATCH_UPDATED")
+    desktop.could_not_start()
+    assert len(said) == 1 and "could not start" in said[0]
 
 
 def test_no_app_window_off_windows():
