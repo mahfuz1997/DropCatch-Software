@@ -138,6 +138,7 @@ async def test_it_waits_for_enough_days(svc):
     fill(svc, 4, lambda d: .3)
     assert not svc.ready() and await svc.study() is None
     assert svc.state()["have"] == {"drops": 4, "bids": 4}
+    assert svc.state()["hour"] == learning.AUCTION_HOUR  # the page tells you from when the app has to run each day
 
 
 async def test_a_lesson_is_used_listed_and_undone(svc, monkeypatch):

@@ -5,6 +5,8 @@ import { api, refresh, useData } from "@/lib/api";
 import { cn, int } from "@/lib/util";
 import { act, Button, confirm, Section, Sheet, Switch } from "@/ui/controls";
 
+/** "14:00 UTC (15:00 on this PC)" */
+const hours = (h: number) => { const utc = `${String(h).padStart(2, "0")}:00`, here = new Date(new Date().setUTCHours(h, 0, 0, 0)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); return `${utc} UTC${here === utc ? "" : ` (${here} on this PC)`}`; };
 const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 export const times = (m: number) => `${+m.toFixed(2)}×`;
 const pct = (v: number) => `${(100 * v).toFixed(1)}%`;
@@ -45,7 +47,7 @@ export function LearningPanel() {
   return (
     <Section title="Daily learning" sub="DropCatch checks its scores against what really happened: which deleted names were caught, and which auctions drew bids. It then corrects the weights a little. It runs on this computer, without AI." action={<Switch label="Daily learning" checked={data.enabled} onChange={change} />}>
       {data.enabled ? <>
-        <p className="max-w-[80ch] text-ink-2">{data.doing ? <>Now {data.doing}.</> : data.until ? <>Paused until {day(data.until)} because you {data.log[0]?.what === "reset" ? "started over" : "undid a change"}.</> : waiting ? <>Collecting names first: <b className="num font-semibold text-ink">{data.have.drops} of {data.need}</b> days of drops and <b className="num font-semibold text-ink">{data.have.bids} of {data.need}</b> days of auctions. Keep the app open around 12:00 to 14:00 UTC.</> : data.weights.length ? <><b className="num font-semibold text-ink">{data.weights.length}</b> {data.weights.length === 1 ? "weight is" : "weights are"} corrected so far.</> : <>It checks every day and has found nothing worth changing yet.</>}
+        <p className="max-w-[80ch] text-ink-2">{data.doing ? <>Now {data.doing}.</> : data.until ? <>Paused until {day(data.until)} because you {data.log[0]?.what === "reset" ? "started over" : "undid a change"}.</> : waiting ? <>Collecting names first: <b className="num font-semibold text-ink">{data.have.drops} of {data.need}</b> days of drops and <b className="num font-semibold text-ink">{data.have.bids} of {data.need}</b> days of auctions. The app has to run for a while each day after {hours(data.hour)}. In the tray is fine.</> : data.weights.length ? <><b className="num font-semibold text-ink">{data.weights.length}</b> {data.weights.length === 1 ? "weight is" : "weights are"} corrected so far.</> : <>It checks every day and has found nothing worth changing yet.</>}
           {last && <> On {day(last.day)}, <span className="num">{int(last.caught)}</span> of the <span className="num">{int(last.caught + last.free)}</span> names it followed were registered within a day{last.top >= 10 && <>, and <span className="num">{Math.round((100 * last.top_caught) / last.top)}%</span> of those scoring 70 or more</>}.</>}</p>
         {data.weights.length > 0 && <div className="mt-4"><Moved rows={data.weights.slice(0, 8).map((w: any) => ({ ...w, from: 1, to: w.times }))} /></div>}
         <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => setOpen(true)}>History</Button>{data.can_undo && <Button size="sm" onClick={undo}><Undo2 className="size-4" />Undo last change</Button>}{data.weights.length > 0 && <Button size="sm" variant="danger" onClick={reset}>Start over</Button>}</div>

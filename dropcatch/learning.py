@@ -285,7 +285,7 @@ class Learning:
         days = self.db.q("SELECT day, source, COUNT(*) names, SUM(state='waiting') waiting, SUM(state='caught') caught, "
                          "SUM(state='free') free, SUM(score>=70 AND state='caught') top_caught, "
                          "SUM(score>=70 AND state IN ('caught','free')) top FROM learn_names GROUP BY day, source ORDER BY day DESC, source DESC")
-        return {"enabled": self.on(), "doing": self.doing, "need": DAYS,
+        return {"enabled": self.on(), "doing": self.doing, "need": DAYS, "hour": AUCTION_HOUR,
                 "have": {s: min(DAYS, len(self.days(s))) for s in ("drops", "bids")},
                 "until": learned.get("until") if learned.get("until", "") > _day(utcnow()) else None,
                 "weights": sorted(({"id": i, "name": name.get(i, i), "times": m} for i, m in learned["weights"].items()
