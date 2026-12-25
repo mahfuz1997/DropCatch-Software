@@ -152,7 +152,7 @@ async def test_dynadot_orders_stop_at_the_limit_of_their_day(db):
 def test_the_new_settings_over_the_api(client):  # noqa: F811
     login(client)
     s = client.get("/api/settings").json()
-    assert s["boost"]["enabled"] is False and s["droptimes"] == {"focus": True, "fast_ms": 200}
+    assert s["boost"]["enabled"] is False and s["droptimes"] == {"focus": True, "live": True, "fast_ms": 200}
     put = lambda **b: client.put("/api/settings", json=b, headers=H).status_code  # noqa: E731
     assert put(droptimes={"focus": True, "fast_ms": 1}, boost={"enabled": True, "min_score": 120, "accounts": 50}) == 200
     s = client.get("/api/settings").json()

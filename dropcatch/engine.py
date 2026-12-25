@@ -13,7 +13,7 @@ from typing import Awaitable, Callable
 from . import proxy
 from .clock import utcnow
 from .db import DB
-from .lanes import DROP, SENT, SKIP, WAIT, Lane
+from .lanes import DROP, SENT, SKIP, Lane
 from .money import BLOCKED, Spending, is_real
 from .registrars import REGISTRARS, Registrar, RegisterResult
 from .registrars.base import ERROR
@@ -182,7 +182,9 @@ class Racer:
             if self.spending.why_not(domain, reg, waiting=False):
                 self._hold(domain, reg)
                 return DROP
-            return WAIT
+            return SKIP
+        if not self.spending.turn(domain, reg):  # the places in your limits are for names that need them more now
+            return SKIP
         self._sent[domain, reg.key] = time.monotonic()
         self._send(domain, reg)
         return SENT
@@ -221,11 +223,14 @@ class Racer:
     def _tick(self, reg: Registrar) -> None:
         """Send this registrar the names whose turn it is, inside its limits. Orders it has accepted and
         is still processing don't hold a slot and aren't sent again."""
-        names = list(self.pending)
+        names, now = list(self.pending), utcnow()
+        weights, keep = {d: self.weight(d, now) for d in names}, 1 + 2 * self.pause(now)
+        for d in names:
+            self.spending.want(d, reg, weights[d], keep)
         if Lane.limited(reg):
-            lane, now = Lane.of(reg), utcnow()
+            lane = Lane.of(reg)
             for d in names:
-                lane.claim(self, d, self.weight(d, now), partial(self._turn, d, reg), self._asked,
+                lane.claim(self, d, weights[d], partial(self._turn, d, reg), self._asked,
                            partial(self.early, d, reg) if len(self.registrars) > 1 else None)
             return lane.pump()
         following = getattr(reg, "following", {})
@@ -244,7 +249,9 @@ class Racer:
                 if self.spending.why_not(domain, reg, waiting=False):
                     self._hold(domain, reg)
                     continue
-                return  # only waiting for a place in your limits: it's next, so names already being asked for can't keep it out
+                continue  # only waiting for a place in your limits
+            if not self.spending.turn(domain, reg):
+                continue
             turns[domain] = turns.get(domain, 0.0) + 1 / self.share(domain)
             self._send(domain, reg)
 
@@ -284,6 +291,8 @@ class Racer:
         finally:
             for reg in self.registrars:
                 reg.racing -= self.names
+            for d in self.pending:
+                self.spending.unwant(d)
 
     async def _run(self) -> dict[str, str]:
         while self.since and not self.stopped and (wait := (self.since - utcnow()).total_seconds()) > 0:

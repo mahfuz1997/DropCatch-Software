@@ -57,6 +57,7 @@ class DropTimes:
         self.db, self.rdap = db, rdap
         self.file = None if db.path == ":memory:" else Path(db.path).resolve().parent / "drop-order.txt.gz"
         self.busy = lambda: False  # set by the app: the daily list is about to bring the same file
+        self.live = None  # set by the app: how early or late today's run is (follow.py)
         self._scanned: tuple = ()
         self._tried = 0.0
         self._other: dict[str, tuple[float, list[int]]] = {}
@@ -216,6 +217,10 @@ class DropTimes:
             at = datetime.fromisoformat(r["day"]).replace(hour=RUN_HOUR, tzinfo=timezone.utc) + timedelta(seconds=after)
             room = timedelta(seconds=25 + 0.06 * after)
             how = f"number {r['place']:,} in that day's run" + (f", pace measured on {runs} run{'s' * (runs > 1)}" if runs else "")
+            if self.live and (told := self.live.told(r["day"])):
+                at += timedelta(seconds=told[0])
+                room = min(room, timedelta(seconds=self.live.room(told[1], (at - utcnow()).total_seconds())))
+                how += f"; today's run is {abs(told[0]):.0f} seconds {'late' if told[0] > 0 else 'early'}, seen as it goes"
         elif (exact := self.exact(domain)) and start <= exact <= end:
             # the list gives the minute
             return {"from": exact - timedelta(seconds=30), "at": exact + timedelta(seconds=30), "to": exact + timedelta(seconds=180),

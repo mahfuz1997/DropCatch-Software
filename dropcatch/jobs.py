@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import time
 import zlib
 from datetime import datetime, timedelta
@@ -24,7 +25,7 @@ from .notify import Notifier
 from .rdap import RdapClient
 from .registrars import CAUGHT
 from .registrars.base import RATE_LIMITED, TAKEN, TIMEOUT
-from .scoring.service import ScoreService
+from .scoring.service import ScoreService, tables
 
 log = logging.getLogger("dropcatch.jobs")
 
@@ -190,6 +191,10 @@ class RaceService:
 
 # --------------------------------------------------------------------------- scheduled windows
 
+PRICE_HOLDS, PRICE_WAIT = 3 * 3600, 5.0  # seconds a price is good for, and to wait for one when a window is opening
+PRICE_AHEAD = timedelta(minutes=5)       # prices are asked this long before a window opens
+
+
 class Scheduler:
     ARM_MINUTES = 10
     AHEAD = timedelta(seconds=3)  # before a window opens its race is made ready, so that the first request leaves on the dot
@@ -199,11 +204,63 @@ class Scheduler:
         self.racers: dict[int, Racer] = {}
         self.times = None  # set by the app: when each name should drop (droptimes.py)
         self._warm: set[int] = set()
+        self.live = None  # set by the app: how early or late today's run is (follow.py)
+        self._prices: dict[tuple[str, str], tuple[float, float | None]] = {}  # (account, name or extension) -> (when asked, price)
+        self._asking: dict[str, asyncio.Lock] = {}
+        self._priced: set[int] = set()
+        self._starting: set[int] = set()  # being made ready, or running
+        self._told = (0.0, 0)
 
     def expect(self, row: dict) -> dict | None:
         return self.times.expect(row["domain"], parse_dt(row["start_at"]), parse_dt(row["end_at"])) if self.times else None
 
+    # ---- your max price
+    def most(self, domain: str) -> float | None:
+        """The max price you set for this name on Auto-register."""
+        r = self.db.one("SELECT max_price FROM watches WHERE domain=?", (domain,))
+        return r["max_price"] if r else None
+
+    async def price(self, reg, domain: str) -> float | None:
+        """What this account asks for the name, before it is free. .com and .net cost the same for every name, so one
+        question does for all of them. Elsewhere the name is asked about first; a registrar that names no price for a
+        taken name is asked for a free one with the same ending. None: it doesn't say."""
+        tld = domain.partition(".")[2]
+        key = (reg.key, tld if tld in ("com", "net") else domain)
+        async with self._asking.setdefault(reg.key, asyncio.Lock()):  # one after the other: accounts have limits
+            at, price = self._prices.get(key, (-1e9, None))
+            if time.monotonic() - at < (PRICE_HOLDS if price else 60):
+                return price
+            free = f"{secrets.token_hex(8)}.{tld}"
+            for name in ([free] if key[1] == tld else [domain, free]):
+                chk = await reg.check(name)
+                if chk.price:
+                    price = float(chk.price)
+                    break
+            if not price:
+                r = self.db.one("SELECT cost FROM purchases WHERE registrar=? AND estimated=0 AND tld=? ORDER BY id DESC LIMIT 1", (reg.key, tld))
+                price = r["cost"] if r else None
+            self._prices[key] = (time.monotonic(), price)
+            return price
+
+    async def dear(self, domain: str) -> dict[str, float]:
+        """Accounts that ask more than your max price for this name, and what they ask."""
+        most, out = self.most(domain), {}
+        if most is None:
+            return out
+
+        async def one(key: str) -> None:
+            try:
+                reg = self.pool.get(key)
+                if is_real(reg) and (p := await asyncio.wait_for(self.price(reg, domain), PRICE_WAIT)) and p > most:
+                    out[key] = p
+            except (KeyError, ValueError, asyncio.TimeoutError):
+                pass
+        await asyncio.gather(*(one(a["registrar"]) for a in self.db.accounts(enabled_only=True)))
+        return out
+
     def score_of(self, domain: str) -> float | None:
+        if not tables.ready:  # never load them here: a race may be on
+            return known_scores(self.db, [domain]).get(domain)
         try:
             return ScoreService(self.db).score(domain, save=False).score
         except Exception:  # noqa: BLE001 - then it goes through one account, as usual
@@ -265,11 +322,22 @@ class Scheduler:
             self.db.update("schedules", sid, status="missed", last_response=f"not auto-registered: {why}"[:200])
             self.db.decide(row["domain"], "skipped", why)
             return
+        dear = await self.dear(row["domain"])
+        now = self.db.one("SELECT status FROM schedules WHERE id=?", (sid,))
+        if not now or now["status"] == "paused":  # you deleted or paused it while the price was being asked
+            return
+        if dear and (row["registrar"] in dear or row["registrar"] == AUTO and all(
+                a["registrar"] in dear or a["registrar"] == "dryrun" for a in self.db.accounts(enabled_only=True))):
+            why = f"price {min(dear.values()):,.2f} is over your max {self.most(row['domain']):,.2f}"
+            self.db.update("schedules", sid, status="missed", last_response=why)
+            self.db.decide(row["domain"], "skipped", why)
+            return
         if practice.on(self.db):
             return self._practice(row)
 
         resumed = row["status"] == "running"  # the app stopped in the middle of it
         book, switch = Choice.of(self.db).book, Switch(self.db, self.pool, row["registrar"] == AUTO)
+        switch.tried.update(dear)  # never go on with one of those
 
         def on_result(domain, reg, res):
             with self.db.quick(not res.ok):
@@ -283,6 +351,9 @@ class Scheduler:
             expect = self.expect(row)
             score = self.score_of(row["domain"]) if self.db.setting("boost")["enabled"] else None
             regs = pick_all(self.db, self.pool, row["registrar"], row["domain"], score, expect, who=sid)
+            regs = [r for r in regs if r.key not in dear] or [self.pool.get(Choice.of(self.db).place(row["domain"], Book.span(expect), avoid=set(dear), who=sid))]
+            if regs[0].key in dear:
+                raise KeyError(f"every account asks more than your max price of {self.most(row['domain']):,.2f}")
             for r in regs:
                 book.add(r.key, sid, Book.span(expect))
             racer = Racer(self.db, "schedule", sid, [row["domain"]], regs, row["interval_ms"], parse_dt(row["end_at"]),
@@ -341,7 +412,11 @@ class Scheduler:
                 r.stop()
         for row in self.db.q("SELECT * FROM schedules WHERE status IN ('queued','armed','running')"):
             start, end = parse_dt(row["start_at"]), parse_dt(row["end_at"])
-            if row["id"] in self.racers:
+            if enabled and row["id"] not in self._priced and timedelta(seconds=10) < start - now <= PRICE_AHEAD:
+                self._priced.add(row["id"])
+                if self.most(row["domain"]) is not None:
+                    keep(self.dear(row["domain"]))  # the answer is there when the window opens
+            if row["id"] in self._starting or row["id"] in self.racers:
                 if start <= now and row["status"] != "running":
                     self.db.update("schedules", row["id"], status="running")
             elif now >= end:
@@ -349,17 +424,28 @@ class Scheduler:
             elif start - self.AHEAD <= now and enabled:
                 if start <= now:
                     self.db.update("schedules", row["id"], status="running")
-                keep(self._run(row))
+                self._starting.add(row["id"])
+                keep(self._run(row)).add_done_callback(lambda _, i=row["id"]: self._starting.discard(i))
             elif enabled and row["id"] not in self._warm and timedelta(0) < start - now <= timedelta(seconds=10):
                 self._warm.add(row["id"])
                 keep(self.warm(row))
             elif now < start and row["status"] == "queued" and start - now <= timedelta(minutes=self.ARM_MINUTES):
                 self.db.update("schedules", row["id"], status="armed")
 
+    def follow(self) -> None:
+        """Today's run is a little early or late: the races that are on move with it."""
+        if not self.live or not self.racers or time.monotonic() - self._told[0] < 2 and self.live.version == self._told[1]:
+            return
+        self._told = (time.monotonic(), self.live.version)
+        for sid, racer in list(self.racers.items()):
+            if racer.expect and (row := self.db.one("SELECT * FROM schedules WHERE id=?", (sid,))) and (x := self.expect(row)):
+                racer.expect = x
+
     async def loop(self) -> None:
         while True:
             try:
                 self.tick()
+                self.follow()
             except Exception:  # noqa: BLE001
                 log.exception("scheduler tick failed")
             await asyncio.sleep(0.5)
@@ -377,6 +463,7 @@ STAGE_TO_STATUS = {
 # timed-out attempts never count. A name is "lost" only when the registry shows someone else has it.
 MAX_REJECTIONS = 5
 RETRY_FREE_SECONDS = 10
+AT_ONCE, A_SECOND = 40, 4  # lookups under way together, and started each second
 RETRY_HELD_SECONDS = 60  # held back by your spending limits or the stop button
 TRANSIENT = (TAKEN, RATE_LIMITED, TIMEOUT)
 STOPPED = ("secured", "lost", "needs_attention", "practiced")
@@ -470,6 +557,8 @@ class Watcher:
                       confidence=st.confidence, note=st.note, status=status)
 
         auto = w["mode"] == "auto"
+        if auto and status in ("pending_delete", "available") and not self.scorer.warm():
+            await asyncio.to_thread(self.scorer.get_warm)  # seconds of reading: never where it holds up a race
         gate = self.below_gate(w) if auto and status in ("pending_delete", "available") else None
         if auto and not gate and not manual and status in ("pending_delete", "available") and (why := self.avoid.why_not(w["domain"])):
             gate = f"not auto-registered: {why}"
@@ -567,11 +656,16 @@ class Watcher:
         return res
 
     async def _try(self, w: dict, reg, manual: bool) -> dict:
-        wid = w["id"]
         spending = Spending.of(self.db)
-        if why := spending.why_not(w["domain"], reg, manual):
+        if why := spending.why_not(w["domain"], reg, manual) if manual else await spending.room(w["domain"], reg, FREE):
             return await self._held(w, why)
-        chk = None
+        try:
+            return await self._order(w, reg, manual, spending)
+        finally:
+            spending.unwant(w["domain"])
+
+    async def _order(self, w: dict, reg, manual: bool, spending: Spending) -> dict:
+        wid, chk = w["id"], None
         if w["max_price"] is not None:
             chk = await reg.check(w["domain"])
             if chk.price is not None and chk.price > w["max_price"]:
@@ -640,10 +734,26 @@ class Watcher:
         while True:
             try:
                 if self.db.setting("watch_enabled"):
-                    due = self.db.q("SELECT id FROM watches WHERE status NOT IN ('secured','lost','needs_attention','practiced') "
-                                    "AND (next_check IS NULL OR next_check <= ?) ORDER BY next_check LIMIT 20",
-                                    (now_iso(),))
-                    await asyncio.gather(*(self.check(r["id"]) for r in due))
+                    self.look()
             except Exception:  # noqa: BLE001
                 log.exception("watch loop failed")
-            await asyncio.sleep(5)
+            await asyncio.sleep(1)
+
+    def look(self) -> int:
+        """Start the lookups that are due, each on its own: a registry that takes half a minute to answer only holds up its
+        own names. Free ones go first and always; of the others a few a second, and not more than AT_ONCE under way."""
+        due = self.db.q("SELECT id, status FROM watches WHERE status NOT IN ('secured','lost','needs_attention','practiced') "
+                        "AND (next_check IS NULL OR next_check <= ?) ORDER BY status='available' DESC, next_check LIMIT ?",
+                        (now_iso(), 2 * AT_ONCE + len(self._busy)))
+        due = [r for r in due if r["id"] not in self._busy]
+        free = [r for r in due if r["status"] == "available"][:AT_ONCE]
+        go = free + [r for r in due if r["status"] != "available"][:max(0, min(A_SECOND, AT_ONCE - len(self._busy)))]
+        for r in go:
+            keep(self._alone(r["id"]))
+        return len(go)
+
+    async def _alone(self, wid: int) -> None:
+        try:
+            await self.check(wid)
+        except Exception:  # noqa: BLE001
+            log.exception("watch %s could not be checked", wid)

@@ -16,7 +16,7 @@ import time
 from collections import Counter
 from typing import Callable
 
-SENT, DROP, SKIP, WAIT = "sent", "drop", "skip", "wait"  # what a claim's send() did with its turn
+SENT, DROP, SKIP = "sent", "drop", "skip"  # what a claim's send() did with its turn
 FREE, YOURS = 40.0, 1000.0  # weights of a name that is free already, and of one you pressed Register for
 NEARLY = 0.3  # how much of the need of a name whose turn comes soon another one must have to go before it
 
@@ -105,8 +105,6 @@ class Lane:
                 return self._wake(soon)
             _, _, send, asked, _ = self._claims[key]
             did = send()
-            if did == WAIT:   # waiting for a place in your spending limits: it stays next
-                return
             if did == SKIP:
                 passed.add(key)
                 continue

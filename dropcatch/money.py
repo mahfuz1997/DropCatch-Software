@@ -21,6 +21,8 @@ BLOCKED = "LIMIT"  # error code of a purchase this app refused to make
 REMIND_DAYS = (30, 7, 1)
 ORDER_DAYS = 14  # a caught backorder you never marked Won or Lost stops counting then
 SETTLE_DAYS = 3  # a registry may take a while to show a new name
+KEEPS, GROWS = 2.0, 2.0  # with too few places: how much more a name must be needed to take one that is in use, and the seconds
+                         # without a request after which a name counts double
 
 
 def is_real(reg) -> bool:
@@ -41,6 +43,8 @@ class Spending:
         self._held: dict[str, float] = {}  # name -> expected price, for requests on their way
         self._count: dict[str, int] = {}
         self._cache: tuple[float, dict, dict] | None = None
+        self._want: dict[str, list] = {}  # name raced for -> [how much it matters now, until when that holds, price, last request]
+        self._first: tuple[float, set[str]] = (0.0, set())
 
     def config(self) -> dict:
         return self.db.setting("spending")
@@ -145,11 +149,70 @@ class Spending:
                             + (f", ${sum(open_):,.2f} in open backorders)" if open_ else ")"))
         return None
 
+    def want(self, domain: str, reg, weight: float, keep: float = 3.0) -> None:
+        """This name is raced for, and matters this much now. Say it again within `keep` seconds, or unwant() it."""
+        if not is_real(reg):
+            return
+        now = time.monotonic()
+        if w := self._want.get(domain):
+            w[0], w[1] = weight, now + keep
+        else:
+            self._want[domain] = [weight, now + keep, self.expected(domain, reg.key), now]
+            self._first = (0.0, set())
+
+    def unwant(self, domain: str) -> None:
+        if self._want.pop(domain, None):
+            self._first = (0.0, set())
+
+    def turn(self, domain: str, reg) -> bool:
+        """Is this name one of those the free places in your limits are for? With more names in a race than places, the
+        requests under way would keep the places, also for names that drop much later. So the places go to the names that
+        matter most at this moment, and among equals to the one that waited longest."""
+        if domain not in self._want or not is_real(reg):
+            return True
+        now = time.monotonic()
+        if now - self._first[0] > 0.05:
+            self._first = (now, self._choose(now))
+        return domain in self._first[1]
+
+    def _choose(self, now: float) -> set[str]:
+        for d in [d for d, w in self._want.items() if w[1] < now]:
+            del self._want[d]
+        want, (cfg, tot) = self._want, self._now()
+        if not cfg["limits"]:
+            return set(want)
+        today = utcnow().strftime("%Y-%m-%d")
+        rest = [p for d, p in self._held.items() if d not in want]
+        orders = [x for d, x in tot["orders"].items() if d not in want and d not in self._held]
+        due = [p for day, p in orders if day == today]
+        month = [p for day, p in orders if day[:7] == today[:7]]
+        places = cfg["names_day"] - tot["day_names"] - len(rest) - len(due) if cfg["names_day"] else 1e9
+        money = min(cfg["max_day"] - tot["day"] - sum(rest) - sum(due) if cfg["max_day"] else 1e9,
+                    cfg["max_month"] - tot["month"] - sum(rest) - sum(month) if cfg["max_month"] else 1e9)
+        out: set[str] = set()
+        for d in sorted(want, key=lambda d: -want[d][0] * (KEEPS if d in self._held else 1 + (now - want[d][3]) / GROWS)):
+            if places < 1:
+                break
+            if want[d][2] <= money + 1e-6:
+                out.add(d)
+                places, money = places - 1, money - want[d][2]
+        return out
+
+    async def room(self, domain: str, reg, weight: float, wait: float = 6.0) -> str | None:
+        """Wait until names that matter less give a place back. Why there still is none, or None. unwant() it afterwards."""
+        end = time.monotonic() + wait
+        while (why := self.why_not(domain, reg)) and time.monotonic() < end and not self.why_not(domain, reg, waiting=False):
+            self.want(domain, reg, weight, 40)
+            await asyncio.sleep(0.02)
+        return why
+
     def hold(self, domain: str, reg) -> None:
         """Take a place in the limits for a request about to be sent; give it back with release()."""
         if is_real(reg):
             self._held[domain] = max(self._held.get(domain, 0.0), self.expected(domain, reg.key))
             self._count[domain] = self._count.get(domain, 0) + 1
+            if w := self._want.get(domain):
+                w[3] = time.monotonic()
 
     def release(self, domain: str, reg) -> None:
         if is_real(reg) and self._count.get(domain):
@@ -176,6 +239,7 @@ class Spending:
                 self.record(domain, reg.key, res.price, source)
                 self._held.pop(domain, None)  # counted as bought from here on
                 self._count.pop(domain, None)
+                self.unwant(domain)
             return res
         finally:
             if open_order:

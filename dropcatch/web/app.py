@@ -37,6 +37,7 @@ from ..avoid import TOPICS, clean_settings as avoid_ok
 from ..calm import Calm, Hold
 from ..clock import Clock
 from ..droptimes import DropTimes
+from ..follow import Follower
 from ..learning import Learning
 from ..telegram_bot import TelegramBot
 from ..lanes import Lane
@@ -116,6 +117,7 @@ class Services:
         self.trademarks = self.watcher.trademarks = Trademarks(db, self.scores)
         self.server = link.Server(db, self.scheduler, self.scores)
         self.times = self.scheduler.times = self.drops.times = self.results.times = DropTimes(db, self.rdap)
+        self.times.live = self.scheduler.live = Follower(db, self.times, self.rdap)
         self.times.busy = lambda: self.drops.running or self.drops.due()
         self.advisor = self.portfolio.advisor = Advisor(db, self.scores)
         WholeLists.of(db).how = self.advisor.for_all
@@ -147,6 +149,7 @@ class Services:
         for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist):
             s.hold = Hold(self.calm)
         self.whole = WholeLists.of(db)
+        self._own_warm = False
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
         self.tasks: list[asyncio.Task] = []
 
@@ -171,20 +174,22 @@ class Services:
 
     async def warm(self) -> None:
         """Read the sales figures before anyone asks for a price: it takes seconds. Again after each new set."""
-        await asyncio.sleep(2)  # the window first
+        await asyncio.sleep(2 if not (self.races.racers or self.scheduler.racers) else 0)  # the window first
         while True:
             try:
-                if getattr(self.db, "_sales_stats", None) is None and not self.races.racers and not self.scheduler.racers:
-                    await asyncio.to_thread(self.advisor.price, "example.com")
+                if not self.scores.warm():
+                    await asyncio.to_thread(self.scores.get_warm)  # also during a race: a name may turn up free any moment
+                    self._own_warm = False
+                if not self._own_warm and not self.races.racers and not self.scheduler.racers:
+                    self._own_warm = True
                     await asyncio.to_thread(self._warm_names)
             except Exception:  # noqa: BLE001 - the first price is then as slow as it was
                 log.exception("could not read the sales figures ahead of time")
             await asyncio.sleep(30)
 
     def _warm_names(self) -> None:
-        """One name of each kind loads the word tables; then your own names, so that the Portfolio opens at once."""
-        kinds = ["solarhome.com", "plumber.net", "kuvora.io", "best-pizza.org", "4821.com", "xkqz.com"]
-        for d in politely(kinds + [r["domain"] for r in self.db.q("SELECT domain FROM portfolio WHERE status='owned' ORDER BY id DESC LIMIT 2000")], 4):
+        """Your own names, so that the Portfolio opens at once."""
+        for d in politely(["example.com"] + [r["domain"] for r in self.db.q("SELECT domain FROM portfolio WHERE status='owned' ORDER BY id DESC LIMIT 2000")], 4):
             self.advisor.price(d)
 
     async def price_lists(self) -> None:
@@ -231,7 +236,7 @@ class Services:
                                                          self.practice, self.confirm, self.finder,
                                                          self.namebio, self.clock, self.portfolio, self.results,
                                                          self.updates, self.backups, self.backorders,
-                                                         self.trademarks, self.server, self.times, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
+                                                         self.trademarks, self.server, self.times, self.times.live, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
                                                          self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy,
                                                          self.reports)] + [
             warm, asyncio.create_task(self.offers.loop(self.notifier)), asyncio.create_task(self.reports.reminders()), asyncio.create_task(self.price_lists())]
@@ -1591,7 +1596,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 v = spending_ok({**old, **v})
             if k in ("droptimes", "boost", "window"):
                 try:
-                    v = {"droptimes": lambda: {"focus": bool(v["focus"]), "fast_ms": min(5000, max(20, int(v["fast_ms"])))},
+                    v = {"droptimes": lambda: {"focus": bool(v["focus"]), "live": bool(v.get("live", True)), "fast_ms": min(5000, max(20, int(v["fast_ms"])))},
                          "boost": lambda: {"enabled": bool(v["enabled"]), "min_score": min(100.0, max(0.0, float(v["min_score"]))),
                                            "accounts": min(10, max(2, int(v["accounts"]))), "spread": bool(v.get("spread", True)), "switch": bool(v.get("switch", True))},
                          "window": lambda: {n: max(0, int(v[n])) for n in ("lead_minutes", "after_minutes", "interval_ms")}}[k]()

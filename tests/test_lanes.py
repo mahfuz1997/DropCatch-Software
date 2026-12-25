@@ -7,7 +7,7 @@ import pytest
 from conftest import FakeReg
 from dropcatch.clock import utcnow
 from dropcatch.engine import Racer
-from dropcatch.lanes import DROP, SENT, WAIT, Lane
+from dropcatch.lanes import DROP, SENT, SKIP, Lane
 from dropcatch.registrars.base import TAKEN, RegisterResult
 
 
@@ -106,9 +106,9 @@ async def test_a_turn_that_never_comes():
     assert not lane.flying and not lane._claims
 
 
-async def test_a_name_waiting_for_your_limits_stays_next():
+async def test_a_name_waiting_for_your_limits_leaves_the_turn_to_the_others():
     lane, sent = Lane.of(Limited(gap=0)), []
-    say = {"a": WAIT}
+    say = {"a": SKIP}
 
     def send(d):
         r = say.get(d, SENT)
@@ -118,10 +118,10 @@ async def test_a_name_waiting_for_your_limits_stays_next():
     lane.claim(1, "a", 100, lambda: send("a"))
     lane.claim(2, "b", 1, lambda: send("b"))
     lane.pump()
-    assert not sent
-    say["a"] = DROP
-    lane.pump()
     assert sent == ["b"]
+    del say["a"]
+    lane.pump()
+    assert sent == ["b", "a"]
 
 
 async def test_an_account_without_a_limit_is_not_slowed(db):

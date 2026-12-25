@@ -51,7 +51,9 @@ async def test_a_race_never_buys_more_names_than_the_daily_limit(db):
     await asyncio.sleep(0.2)  # some more rounds
     racer.stop()
     caught = await going
-    assert len(caught) == 3 and reg.calls == 3
+    bought = {r["domain"] for r in db.q("SELECT domain FROM purchases")}
+    assert len(caught) == 3 and bought == set(caught)
+    assert {r["domain"] for r in db.q("SELECT domain FROM attempts WHERE status='caught'")} == bought  # nobody else was even asked for
     held = db.q("SELECT * FROM attempts WHERE error_code=?", (BLOCKED,))
     assert len(held) == 9 and "3 names a day" in held[0]["message"]  # said once each, not every tick
 

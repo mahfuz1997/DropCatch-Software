@@ -225,7 +225,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "blocklist": {"enabled": True, "block": True},
     "taste": {"enabled": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
-    "droptimes": {"focus": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
+    "droptimes": {"focus": True, "live": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
     "boost": {"enabled": False, "min_score": 95, "accounts": 3,  # the best names through several accounts at once
               "switch": True,   # another account takes over when one keeps refusing in the middle of a race
               "spread": True},  # names dropping together go to different accounts

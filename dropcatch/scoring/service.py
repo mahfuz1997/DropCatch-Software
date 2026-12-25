@@ -155,9 +155,32 @@ def parse_metrics(text: str) -> dict[str, dict]:
 _SALES = threading.Lock()
 
 
+class tables:
+    """The word tables: about two seconds of reading, at the first name after a start."""
+    ready = False
+    lock = threading.Lock()
+
+
+def load_tables() -> None:
+    """One name of each kind loads them all. Call it in a thread: the rest of the app goes on meanwhile."""
+    with tables.lock:
+        if not tables.ready:
+            for d in ("solarhome.com", "plumber.net", "kuvora.io", "best-pizza.org", "4821.com", "xkqz.com"):
+                score_domain(d)
+            tables.ready = True
+
+
 class ScoreService:
     def __init__(self, db: DB, rdap=None):
         self.db, self.rdap = db, rdap
+
+    def warm(self) -> bool:
+        """Can a name be scored in a few milliseconds?"""
+        return tables.ready and getattr(self.db, "_sales_stats", None) is not None
+
+    def get_warm(self) -> None:
+        load_tables()
+        self.sales()
 
     # ---- the parameter database ----
     def weights(self) -> tuple[dict[str, float], dict[str, bool]]:
