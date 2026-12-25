@@ -693,7 +693,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         own = db.one("SELECT id, asking FROM portfolio WHERE domain=? AND status='owned'", (d,))
         return {"domain": d, "suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales()),
                 "own": own and dict(own), "worth": svc.advisor.worths([d]).get(d), "buyers": svc.buyers.known(d),
-                "past": svc.pastuse.known(d), "blocklist": svc.blocklist.known(d), "sales_near": svc.comps.near(d), "comps": svc.comps.total(),
+                "past": svc.pastuse.known(d), "blocklist": svc.blocklist.known(d), "sales_near": svc.comps.near(d), "comps": svc.comps.totals(),
                 "taste": svc.taste.of(d)}
 
     @app.post("/api/estimates/{domain}/buyers")

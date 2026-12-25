@@ -27,7 +27,7 @@ from datetime import date, datetime, time, timedelta
 
 from .advice import nice
 from .clock import utcnow
-from .comps import _DOMAIN, _PRICE, _money
+from .comps import _DOMAIN, _PRICE, OWN, SAME_DAYS, SAME_PRICE, _money
 from .db import DB, now_iso
 from .findnames import _ENDLESS, _RUN, _SITES, _TAG, _name
 from .names import normalize
@@ -44,9 +44,7 @@ NEWEST = 3000              # .com sales whose words count in the score: most are
 EARLY = timedelta(hours=6)  # how long before its time a report may come out
 LONGEST = 3_000_000        # characters of one paste
 USUAL_SOURCE = "NameBio"
-OWN = "Your own finds"     # sales you came across yourself: any day, any number
 OWN_MOST = 5000            # of them kept for one day
-SAME_PRICE, SAME_DAYS = 0.05, 366  # two notes of one sale: about the same price, and days that are not further apart
 PAGES = {"namebio": "https://namebio.com/blog/category/daily-market-report/"}  # for you to open; DropCatch never does
 ASK_FIRST = {"namebio": "NameBio's terms ask for its written permission before anything learns from its sales.",
              "domain name wire": "Domain Name Wire's terms ask for written permission before a program uses its site."}

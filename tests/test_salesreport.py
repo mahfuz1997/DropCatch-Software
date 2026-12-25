@@ -159,6 +159,21 @@ def test_your_own_finds_stand_beside_the_reports_and_no_sale_twice(svc):
     assert {(d, p): low for d, p, _, low in svc._rows()}.get(("solarkite.io", 9000)) == 7777  # the least you note, not that day's only sale
 
 
+def test_closest_sales_come_from_every_list_and_each_once(svc):
+    comps = Comps(svc.db)
+    files = "".join(f"blueharbor{x}.net,{1000 + i},2020-01-01,Elsewhere\n" for i, x in enumerate(("shop", "cafe", "land", "city", "home", "farm", "park", "team", "club", "tour")))
+    comps.add(("domain,price,date,venue\nblueharbor.com,21400,2026-12-19,Elsewhere\n" + files).encode())
+    svc.add("blueharbor.com $21,500\ntheblueharborstoreonline.org $5,000", "2026-12-20", "NameBio")
+    svc.add("blueharborspa.net $900", "2026-12-21", own=True)
+    got = comps.near("blueharbor.net")
+    assert len(got) == 8 and got[0]["domain"] == "blueharbor.com" and got[0]["venue"] == "NameBio + Elsewhere" and got[0]["price"] == 21500  # about the same price: one sale
+    assert ("blueharborspa.net", salesreport.OWN, "2026-12-21") in [(r["domain"], r["venue"], r["sold_at"]) for r in got]
+    assert [r["fit"] for r in got] == sorted((r["fit"] for r in got), reverse=True) and comps.near("blueharbor.net", 1)[0] == got[0]
+    assert comps.totals() == {"report": 2, "own": 1, "import": 11, "sold": 0, "reports": "NameBio"}
+    svc.add("bluemill.com $700", "2026-12-20", "DNJournal")
+    assert comps.totals()["reports"] == "Daily reports" and comps.near("12.com") == []
+
+
 def test_a_find_without_a_date_does_not_get_its_neighbours(svc, monkeypatch):
     text = "solarkite.io 9000 on 14 December 2026\nblueharbor.com went for $21,000"
     look = svc.preview(text, own=True)

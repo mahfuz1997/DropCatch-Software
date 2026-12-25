@@ -110,7 +110,8 @@ def test_how_strong_an_estimate_is_for_filters(adv, db):
 def test_prices_for_any_name(client):  # noqa: F811
     login(client)
     assert client.get("/api/estimates/solarhome.com").json() == {"domain": "solarhome.com", "suggest": None, "sales": False, "own": None, "worth": None, "buyers": None,
-        "past": None, "blocklist": {"on": True, "listed": None, "state": {}, "error": ""}, "sales_near": [], "comps": 0, "taste": None}
+        "past": None, "blocklist": {"on": True, "listed": None, "state": {}, "error": ""}, "sales_near": [],
+        "comps": {"report": 0, "own": 0, "import": 0, "sold": 0, "reports": "Daily reports"}, "taste": None}
     client.app.state.svc.scores.import_sales(HEAD + "solar,5,9000,30000,8000,900,3000,90000,4000,400,2500,60000,3000\n"
                                              "home,5,9000,30000,8000,900,2600,50000,3000,900,2800,80000,4000\n")
     r = client.get("/api/estimates/SolarHome.com").json()

@@ -38,14 +38,16 @@ function Block({ domain }: { domain: string }) {
       <p className="mt-2 text-[0.8125rem] text-ink-3">Lists: <a className="underline" href="https://github.com/Phishing-Database/Phishing.Database" target="_blank" rel="noopener noreferrer">Phishing.Database</a>, <a className="underline" href="https://surbl.org/surbl-analysis" target="_blank" rel="noopener noreferrer">SURBL</a>. Also worth a look by hand: <a className="underline" href={`https://check.spamhaus.org/results/?query=${encodeURIComponent(domain)}`} target="_blank" rel="noopener noreferrer">Spamhaus</a>.</p>
     </Box>);
 }
+/** The closest real sales in one list: from daily reports, your own finds, files you imported and what you sold. */
 function Sales({ domain }: { domain: string }) {
-  const [path, data] = useOne(domain), rows: any[] = data?.sales_near ?? [];
+  const [path, data] = useOne(domain), rows: any[] = data?.sales_near ?? [], have = data?.comps;
   if (!data) return null;
+  const from = [[have.import, "imported"], [have.report, have.reports === "Daily reports" ? "from daily reports" : `${have.reports} sales`], [have.own, "you found yourself"], [have.sold, "you sold"]].filter(([n]) => n > 0).map(([n, t]) => `${int(n)} ${t}`);
   return (
     <Box title="Closest real sales" action={<FileButton accept=".csv,.txt,.tsv" onFiles={async ([f]) => { const r = await api("/api/comps", { method: "POST", body: { b64: await fileB64(f) } }); await refresh(path); toast.success(`${int(r.added)} sales added`); }}>Import sales</FileButton>}>
-      {rows.length ? <ul className="mt-2 divide-y divide-line">{rows.map((r) => <li key={`${r.domain}${r.price}`} className="flex items-center gap-3 py-2"><span className="min-w-0 flex-1"><DomainName name={r.domain} /><span className="num block text-[0.8125rem] text-ink-3">{[r.venue, r.sold_at].filter(Boolean).join(", ")}</span></span><b className="num w-20 text-right font-semibold">{usd(r.price)}</b></li>)}</ul>
-        : <p className="mt-1.5 text-ink-3">{data.comps ? "None of the sales you imported shares a word with this name." : "Paste daily sales under Research, Sales reports, or import a file with a domain and a price column, and the closest ones show here. Your own sales count too. No free service lets an app read single sales, so DropCatch can't fetch them itself."}</p>}
-      {data.comps > 0 && <p className="mt-2 text-[0.8125rem] text-ink-3">From {int(data.comps)} imported sales. <button type="button" className="underline" onClick={async () => { await api("/api/comps", { method: "DELETE" }); await refresh("/api/estimates"); toast.success("Imported sales removed"); }}>Remove them</button></p>}
+      {rows.length ? <ul className="mt-2 divide-y divide-line">{rows.map((r) => <li key={`${r.domain}${r.price}${r.sold_at}`} className="flex items-center gap-3 py-2"><span className="min-w-0 flex-1"><DomainName name={r.domain} /><span className="num block text-[0.8125rem] text-ink-3">{[r.venue, r.sold_at].filter(Boolean).join(", ")}</span></span><b className="num w-20 text-right font-semibold">{usd(r.price)}</b></li>)}</ul>
+        : <p className="mt-1.5 text-ink-3">{from.length ? "None of your sales shares a word with this name." : "Paste daily sales or sales you found under Research, Sales reports, or import a file with a domain and a price column, and the closest ones show here. Names you sold count too. No free service lets an app read single sales, so DropCatch can't fetch them itself."}</p>}
+      {from.length > 0 && <p className="mt-2 text-[0.8125rem] text-ink-3">Sales it looks at: {from.join(", ")}.{have.import > 0 && <> <button type="button" className="underline" onClick={async () => { await api("/api/comps", { method: "DELETE" }); await refresh("/api/estimates"); toast.success("Imported sales removed"); }}>Remove the imported ones</button></>}</p>}
     </Box>);
 }
 function Liking({ domain }: { domain: string }) {
