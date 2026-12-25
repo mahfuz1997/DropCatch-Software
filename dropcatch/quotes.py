@@ -26,6 +26,18 @@ def warning(price: float | None, renewal: float | None, premium: bool = False) -
     return None
 
 
+def too_dear(domain: str, account: str, renewal: float | None, premium: bool, most: float) -> str | None:
+    """Why keeping this name would cost more a year than you want to pay, or None. Where the registrar doesn't say, the
+    usual price of the extension stands in; a premium name has a price of its own, so nothing can stand in for that."""
+    if renewal is None and premium:
+        return f"a premium name, and {account} doesn't say what it costs a year"
+    if renewal is not None and renewal > most:
+        return f"renewal at {account} is ${renewal:,.2f} a year, over your limit of ${most:,.2f}"
+    if renewal is None and (year := usual_renewal(domain)) and year > most:
+        return f".{domain.partition('.')[2]} names usually renew at ${year:,.2f} a year, over your limit of ${most:,.2f}"
+    return None
+
+
 async def quote(db: DB, reg, domain: str) -> dict:
     chk = await reg.check(domain)
     renewal, usual = chk.renewal, None

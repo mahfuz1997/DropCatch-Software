@@ -736,12 +736,12 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/reports/read")
     def reports_read(body: dict = Body(...)):
         """What would be kept of a pasted report. Saves nothing."""
-        return svc.reports.preview(str(body.get("text") or ""))
+        return svc.reports.preview(str(body.get("text") or ""), bool(body.get("own")))
 
     @app.post("/api/reports")
     def reports_add(body: dict = Body(...)):
         try:
-            return svc.reports.add(str(body.get("text") or ""), body.get("day") or None, str(body.get("source") or ""))
+            return svc.reports.add(str(body.get("text") or ""), body.get("day") or None, str(body.get("source") or ""), bool(body.get("own")))
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -1099,7 +1099,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         except (KeyError, TypeError, ValueError) as e:
             raise HTTPException(400, "limits must be numbers") from e
         return {"stopped": bool(v.get("stopped")), "limits": bool(v.get("limits")),
-                "backorders": bool(v.get("backorders")), **nums}
+                "backorders": bool(v.get("backorders")), "need_price": bool(v.get("need_price")), **nums}
 
     @app.post("/api/spending/stop")
     async def spending_stop(body: dict = Body(...)):
@@ -1251,7 +1251,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/results")
     def results_get(days: int = 90):
-        return {**svc.results.report(max(1, min(days, 3650))), "drop_times": svc.times.state(), "catchers": svc.catchers.state()}
+        return {**svc.results.report(max(1, min(days, 3650))), "drop_times": {**svc.times.state(), **svc.times.live.state()}, "catchers": svc.catchers.state()}
 
     @app.get("/api/results/{domain}")
     def results_one(domain: str):
@@ -1263,6 +1263,17 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.get("/api/plan")
     def plan_get():
         return _fast_json(svc.plan.report())
+
+    @app.put("/api/plan/{domain}")
+    async def plan_set(domain: str, body: dict = Body(...)):
+        """first: this name goes before others that drop with it. registrar: the account that races for it."""
+        try:
+            svc.scheduler.arrange(domain.lower(), body.get("first"), body.get("registrar"))
+        except (KeyError, ValueError) as e:
+            raise HTTPException(400, str(e.args[0])) from e
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"ok": True}
 
     @app.get("/api/offers")
     def offers_get():

@@ -85,7 +85,7 @@ class Avoid:
         if self.db.one("SELECT 1 FROM rejected WHERE domain=?", (domain,)):
             return "you hid this name"
         listed = getattr(self.db, "_blocklist", None)  # set by the app (blocklist.py)
-        return why_not(self.db.setting("avoid"), domain) or (listed.why_not(domain) if listed else None)
+        return why_not(self.db.look("avoid"), domain) or (listed.why_not(domain) if listed else None)
 
     def flags(self, domains) -> dict[str, str]:
         """The names among these that are held back, with the reason."""

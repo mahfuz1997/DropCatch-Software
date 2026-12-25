@@ -153,7 +153,7 @@ class Choice:
         """The account for a name that drops at `span`: the best one, or a quieter one when that is crowded then."""
         tld = domain.partition(".")[2]
         first = self.explain(tld)["registrar"]
-        if first == "dryrun" or (first not in avoid and not self.db.setting("boost").get("spread", True)):
+        if first == "dryrun" or (first not in avoid and not self.db.look("boost").get("spread", True)):
             return first
         book, spending = book or self.book, Spending.of(self.db)
         known = {k: self._worth(k, tld)[0] for k in self.accounts()}

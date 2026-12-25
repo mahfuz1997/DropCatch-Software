@@ -23,6 +23,7 @@ log = logging.getLogger("dropcatch.engine")
 WARM_AHEAD = timedelta(seconds=8)  # before the moment a name can drop
 KEPT = 20.0  # seconds after which the spare connections are asked for again
 SAME_PACE = 1.25  # accounts whose pauses differ less than this take turns for a name
+FIRST = 4.0  # how much more a name counts that you put before the others
 TURN = 0.95  # of an even share of the time between two requests: a little early, so that no account falls behind
 
 
@@ -89,7 +90,7 @@ class Racer:
     def __init__(self, db: DB, kind: str, ref_id: int | None, domains: list[str],
                  registrars: list[Registrar], interval_ms: int, until: datetime,
                  max_in_flight: int = 8, on_result: ResultHook | None = None, coupon: str | None = None,
-                 expect: dict | None = None, fast_ms: int = 200, scores: dict[str, float] | None = None, since: datetime | None = None):
+                 expect: dict | None = None, fast_ms: int = 200, scores: dict[str, float] | None = None, since: datetime | None = None, first: bool = False):
         self.db, self.kind, self.ref_id = db, kind, ref_id
         self.pending = list(dict.fromkeys(d.lower().strip() for d in domains if d.strip()))
         self.names, self.registrars = len(self.pending), registrars
@@ -98,6 +99,7 @@ class Racer:
         self.expect, self.fast = expect, min(self.interval, max(fast_ms, 20) / 1000)
         self.max_in_flight = max_in_flight
         self.scores = scores or {}
+        self.first = first  # you want it more than the names that drop with it
         self.on_result = on_result
         self.coupon = coupon or None  # None: each account's default coupon
         self.spending = Spending.of(db)
@@ -159,7 +161,7 @@ class Racer:
 
     def weight(self, domain: str, now: datetime | None = None) -> float:
         """How much this name needs the account's next request, against the names of other windows."""
-        w = ((self.scores.get(domain) or 70) / 70) ** 2
+        w = ((self.scores.get(domain) or 70) / 70) ** 2 * (FIRST if self.first else 1)
         if not self.expect:
             return 2 * w
         now, x = now or utcnow(), self.expect

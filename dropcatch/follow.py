@@ -6,20 +6,29 @@ minutes at its end: each day has a pace of its own (2.5% between three days in D
 name that should be deleted just now. Gone already, or still there? Each answer narrows down how early or late the run
 is today, and the windows of your names move with it. The registry writes its lookup data anew every 15 seconds and
 shows it 7 seconds later (measured in December 2026), so an answer tells how things stood 7 to 22 seconds ago. It says
-so itself for names that are still there, and for the others the same rhythm is counted on. These are ordinary lookups, a few hundred on a busy day and none
+so itself for names that are still there, and for the others the same rhythm is counted on.
+
+After a run it checks itself: names that dropped while it was following are looked up, and when each was really taken is
+compared with what the app thought 15 seconds before. When more than one in twenty fell outside, the windows get wider,
+and narrower when they needn't be so wide.
+ These are ordinary lookups, a few hundred on a busy day and none
 when you race for nothing, and they stop as soon as the registry says it had enough.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
+import statistics
 import time
+from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
 
 from .clock import utcnow
-from .db import parse_dt
+from .db import now_iso, parse_dt
 from .lifecycle import Stage
+from .droptimes import QUICK
 from .rdap import RateLimited
 
 log = logging.getLogger("dropcatch.follow")
@@ -38,6 +47,11 @@ ODD = 0.04          # answers that don't fit: a name renewed at the last moment,
 STEP = 25           # one name of so many is kept: about two for each second
 OLD = 60            # seconds after which the last answer no longer says enough
 LEAST = 10.0        # a window is never made narrower than this, on either side
+CHECKED, BACK = 120, 15.0  # names looked up after a run, and how long before the drop the app's idea of it counts
+AT_ONCE = 60        # seconds: names taken later than this after the told moment were free for a while, which says nothing
+RUNS, NEEDED = 5, 40  # the width goes by this many runs, and at least so many names
+INSIDE = 0.95       # share of names that should drop inside their window
+SCALE = (0.8, 2.0)  # how far the width may move from what was measured in December 2026
 STOP = 1800         # seconds of silence after the registry said it had enough
 
 
@@ -89,6 +103,8 @@ class Follower:
         self.quiet = 0.0
         self.names: list[str] = []
         self._of: tuple = ()
+        self.scale = self.learned()  # how much wider or narrower the windows are than usual
+        self._tried = -1e9
         self._state: datetime | None = None  # the newest state of the lookup data an answer spoke of
 
     def on(self) -> bool:
@@ -112,10 +128,9 @@ class Follower:
             return None
         return self.late.told()
 
-    @staticmethod
-    def room(sure: float, ahead: float) -> float:
+    def room(self, sure: float, ahead: float) -> float:
         """Seconds to either side of the told moment: more for one that is further off, as the run drifts until then."""
-        return max(LEAST, 3 * math.sqrt(sure ** 2 + AHEAD * max(0.0, ahead)))
+        return max(LEAST, self.scale * 3 * math.sqrt(sure ** 2 + AHEAD * max(0.0, ahead)))
 
     def _read(self, day: str) -> list[str]:
         return [n for n, d, p in self.times._lines() if d == day and p % STEP == 0]
@@ -177,7 +192,76 @@ class Follower:
             return None
         self.late.gone(passed - plan, yes)
         self.at, self.version = time.monotonic(), self.version + 1
+        with self.db.quick():
+            self.db.x("INSERT INTO run_told(day, after, late, sure, pace) VALUES (?,?,?,?,?)",
+                      (self.day, round((utcnow() - start).total_seconds(), 1), *(round(v, 2) for v in self.late.told()), pace))
         return yes
+
+    # ---------------------------------------------------------------- was it right?
+    def learned(self) -> float:
+        """How much wider than usual the windows must be, going by the last runs."""
+        off = sorted(x for r in self.db.q("SELECT off FROM run_checks WHERE names > 0 ORDER BY day DESC LIMIT ?", (RUNS,)) for x in json.loads(r["off"]))
+        return round(min(SCALE[1], max(SCALE[0], off[min(len(off) - 1, int(INSIDE * len(off)))])), 2) if len(off) >= NEEDED else 1.0
+
+    def unchecked(self) -> str | None:
+        """The last day that was followed, once its run is over, when it hasn't been checked."""
+        r = self.db.one("SELECT day FROM run_told WHERE day NOT IN (SELECT day FROM run_checks) ORDER BY day DESC LIMIT 1")
+        now = utcnow()
+        return r["day"] if r and (r["day"] < now.date().isoformat() or now.hour >= 14) else None
+
+    @staticmethod
+    def _then(told: list[dict], after: float) -> dict | None:
+        """What the app thought at that moment, or None when it wasn't following."""
+        n = bisect_right(told, after, key=lambda r: r["after"]) - 1
+        return told[n] if n >= 0 and after - told[n]["after"] <= OLD else None
+
+    def _some(self, day: str, told: list[dict]) -> list[tuple[str, int]]:
+        """Short names, the kind that is taken at once, that dropped while the app was following."""
+        got = [(n, p) for n, d, p in self.times._lines() if d == day and QUICK.fullmatch(n)
+               and (t := self._then(told, p * told[0]["pace"])) and self._then(told, p * t["pace"] + t["late"] - BACK)]
+        return [got[i * len(got) // CHECKED] for i in range(CHECKED)] if len(got) > CHECKED else got
+
+    async def check(self, day: str) -> dict | None:
+        """Compare what the app thought during a run with when names were really taken. None: the registry didn't answer."""
+        told = self.db.q("SELECT * FROM run_told WHERE day=? ORDER BY after", (day,))
+        names = await asyncio.to_thread(self._some, day, told) if self.times.file and self.times.file.exists() else []
+        start = self.times.moment(day, 0)
+        seen, sem, answered, full = [], asyncio.Semaphore(3), 0, False
+
+        async def one(name: str, place: int) -> None:
+            nonlocal answered, full
+            async with sem:
+                if full:
+                    return
+                try:
+                    st = await self.rdap.lookup(name)
+                except RateLimited:
+                    full = True
+                    return
+                except Exception:  # noqa: BLE001 - one name less
+                    return
+            answered += 1
+            if st.registered and st.registered >= start:
+                real = (st.registered - start).total_seconds()
+                if t := self._then(told, real - BACK):
+                    e, wide = real - place * t["pace"] - t["late"], max(LEAST, 3 * math.sqrt(t["sure"] ** 2 + AHEAD * BACK))
+                    if -REACH <= e <= AT_ONCE:
+                        seen.append((e, wide))
+        await asyncio.gather(*(one(n, p) for n, p in names))
+        if names and answered < len(names) / 2:
+            return None
+        was = self.scale
+        row = {"day": day, "names": len(seen), "inside": sum(abs(e) <= max(LEAST, was * w) for e, w in seen),
+               "median": round(statistics.median(abs(e) for e, _ in seen), 1) if seen else None,
+               "width": round(2 * statistics.median(max(LEAST, was * w) for _, w in seen)) if seen else None}
+        self.db.x("INSERT OR REPLACE INTO run_checks(day, names, inside, median, width, off, at) VALUES (?,?,?,?,?,?,?)",
+                  (*row.values(), json.dumps([round(abs(e) / w, 3) for e, w in seen]), now_iso()))
+        self.db.x("DELETE FROM run_told WHERE day < ?", ((utcnow() - timedelta(days=14)).date().isoformat(),))
+        self.scale = self.learned()
+        return row
+
+    def state(self) -> dict:
+        return {"checks": self.db.q("SELECT day, names, inside, median, width FROM run_checks WHERE names > 0 ORDER BY day DESC LIMIT 7"), "scale": self.scale}
 
     async def loop(self) -> None:
         while True:
@@ -186,6 +270,9 @@ class Follower:
                 if self.on() and time.monotonic() > self.quiet and self.due() and await self.prepare() and self.asked < MOST:
                     await self.ask()
                     pause = EVERY
+                elif self.on() and time.monotonic() > max(self.quiet, self._tried + 3600) and (day := self.unchecked()):
+                    self._tried = time.monotonic()
+                    await self.check(day)
             except Exception:  # noqa: BLE001 - the windows then go by the plan
                 log.exception("the run couldn't be followed")
             await asyncio.sleep(pause)

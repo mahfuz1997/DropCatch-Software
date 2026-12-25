@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
 import { cn, int, usd } from "@/lib/util";
-import { act, Button, confirm, Empty, Field, FileButton, Fold, Input, Panel, Section, Sheet, Stats, SwitchRow, Textarea, Working } from "@/ui/controls";
+import { act, Button, confirm, Empty, Field, FileButton, Fold, Input, Panel, Section, Sheet, Stats, SwitchRow, Tabs, Textarea, Working } from "@/ui/controls";
 import { DomainName, Tag } from "@/ui/domain";
 import { forgetPrices } from "@/ui/price";
 import { dayName, Missing, Reminder } from "@/ui/reports";
@@ -18,44 +18,48 @@ const share = (v: number) => `${v < 0 ? "−" : "+"}${Math.round(Math.abs(v) * 1
 const brief = (v: number) => (v >= 999_500 ? `$${(v / 1e6).toFixed(v < 9.95e6 ? 1 : 0)}M` : v >= 10_000 ? `$${Math.round(v / 1000)}k` : usd(v));
 const sales = (n: number) => `${int(n)} ${n === 1 ? "sale" : "sales"}`;
 
-/** Paste a day's sales: what was found shows at once, and nothing is kept before you press the button. */
+/** Paste a day's report, or sales you found yourself: what was found shows at once, and nothing is kept before you press the button. */
 function Add({ state }: { state: any }) {
+  const [tab, setTab] = useState("report"), own = tab === "own";
   const [text, setText] = useState(""), [got, setGot] = useState<any>(null), [day, setDay] = useState(""), pick = useRef(""), [typed, setTyped] = useState<string | null>(null), [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!text.trim()) { setGot(null); setBusy(false); return; }
     let on = true; setBusy(true);
-    const id = setTimeout(act(async () => { try { const r = await api(`${PATH}/read`, { method: "POST", body: { text } }); if (on) { setGot(r); setDay(r.dated ? r.day : pick.current || r.day); } } finally { if (on) setBusy(false); } }), 200);
+    const id = setTimeout(act(async () => { try { const r = await api(`${PATH}/read`, { method: "POST", body: { text, own } }); if (on) { setGot(r); setDay(r.dated ? r.day : pick.current || r.day); } } finally { if (on) setBusy(false); } }), 200);
     return () => { on = false; clearTimeout(id); };
-  }, [text]);
-  const source = typed ?? got?.source ?? state?.usual ?? "", key = source.trim().toLowerCase(), note = state?.ask[key], learns = !!state && (state.allowed[key] ?? !note), many = got?.days.length > 1;
+  }, [text, own]);
+  const source = own ? state?.own ?? "" : typed ?? got?.source ?? state?.usual ?? "", key = source.trim().toLowerCase(), note = state?.ask[key], learns = !!state && (state.allowed[key] ?? !note), many = got?.days.length > 1;
   const choose = (d: string) => { pick.current = d; setDay(d); }; // stays when you go on editing the text
   const add = async () => {
-    const r = await api(PATH, { method: "POST", body: { text, day, source } });
+    const r = await api(PATH, { method: "POST", body: { text, day, source, own } });
     setText(""); choose(""); setTyped(null); forgetPrices(); await refresh(PATH, "/api/estimates", "/api/summary");
-    toast.success(r.added ? `${sales(r.added)} added for ${r.days.length > 1 ? `${r.days.length} days` : date(r.days[0])}` : "These sales were already here");
+    const same = !r.double ? undefined : own ? `${sales(r.double)} you had already ${r.double === 1 ? "was" : "were"} left out.` : `${r.double === 1 ? "One of them was" : `${r.double} of them were`} among your own finds too, and ${r.double === 1 ? "is" : "are"} now kept once, in this report.`;
+    toast.success(r.added ? `${sales(r.added)} added for ${r.days.length > 1 ? `${r.days.length} days` : date(r.days[0])}` : "These sales were already here", { description: same });
   };
   return (
-    <Section title="Add a day" sub="Copy the table from the report and paste it here. Names and prices are enough. If the venues are in it too, auctions between investors are left out of the comparison."
-      action={<a href={REPORTS} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-hover px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap hover:bg-line-strong"><ExternalLink className="size-3.5" />NameBio's reports</a>}>
-      {state && <Missing days={state.missing} day={day} onPick={choose} />}
-      <Textarea aria-label="Sales report" className="min-h-44" placeholder={"Domain            Price\nblueharbor.com    $21,500\nsolarkite.io      $9,000"} value={text} onChange={(e) => setText(e.target.value)} />
+    <Section title="Add sales" sub={own ? "Sales you came across yourself, on any site and from any day. One that is in a daily report too is kept only once." : "Copy the table from the report and paste it here. Names and prices are enough. If the venues are in it too, auctions between investors are left out of the comparison."}
+      action={!own && <a href={REPORTS} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-hover px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap hover:bg-line-strong"><ExternalLink className="size-3.5" />NameBio's reports</a>}>
+      <Tabs className="mb-4 inline-flex" value={tab} onChange={(t) => { setTab(t); setGot(null); choose(""); setTyped(null); }} options={[["report", "Daily report"], ["own", "Sales I found"]]} />
+      {state && !own && <Missing days={state.missing} day={day} onPick={choose} />}
+      <Textarea aria-label={own ? "Sales you found" : "Sales report"} className="min-h-44" placeholder={own ? "blueharbor.com 21500\nsolarkite.io $9,000 on 14 December 2026" : "Domain            Price\nblueharbor.com    $21,500\nsolarkite.io      $9,000"} value={text} onChange={(e) => setText(e.target.value)} />
       <div aria-live="polite" className="mt-2 min-h-5">
         {busy && !got ? <Working /> : got && !got.found ? <p className="text-warn">No name with a price beside it was found in this text.</p>
           : got ? <div className={cn("space-y-1 text-ink-2", busy && "opacity-60")}>
-            <p><b className="num font-semibold text-ink">{sales(got.found)}</b> found, {usd(Math.min(...got.days.map((d: any) => d.low)))} to {usd(Math.max(...got.days.map((d: any) => d.high)))}. Highest: {got.first.slice(0, 4).map((s: any) => `${s.domain} ${usd(s.price)}`).join(", ")}.</p>
-            {many && <p>{got.days.length} days: {got.days.map((d: any) => `${d.day ? date(d.day, false) : "no date"} (${d.sales})`).join(", ")}.</p>}
+            <p><b className="num font-semibold text-ink">{sales(got.found)}</b> found{got.found > 1 && <>, {usd(Math.min(...got.days.map((d: any) => d.low)))} to {usd(Math.max(...got.days.map((d: any) => d.high)))}. Highest</>}: {got.first.slice(0, 4).map((s: any) => `${s.domain} ${usd(s.price)}`).join(", ")}.</p>
+            {many && <p>{got.days.length} days: {got.days.map((d: any) => `${d.day ? date(d.day, false) : own ? "without a date" : "no date"} (${d.sales})`).join(", ")}.</p>}
             {got.days.some((d: any) => d.sales > got.most) && <p>The {got.most} highest of each day are kept.</p>}
             {got.known && <p>{got.known.sales === got.found ? (got.found === 1 ? "It is" : "All of them are") : `${got.known.sales} of them are`} already here, under {date(got.known.day, false)}.</p>}
+            {got.double.length > 0 && <p>{got.double.length === got.found ? (got.found === 1 ? "It is" : "All of them are") : `${got.double.length} of them ${got.double.length === 1 ? "is" : "are"}`} already here and won't be added again: {got.double.slice(0, 3).map((x: any) => `${x.domain} (${x.source === state?.own ? "found by you" : x.source || "a report"}, ${date(x.day, false)})`).join(", ")}{got.double.length > 3 && ` and ${got.double.length - 3} more`}.</p>}
             {got.auctions > 0 && <p>{got.auctions} of them {got.auctions === 1 ? "is an auction" : "are auctions"} between investors: kept, but left out of the comparison.</p>}
-          </div> : <p className="text-ink-3">Several days in one paste are fine.</p>}
+          </div> : <p className="text-ink-3">{own ? "One name and its price on each line. Add the date behind the price if you know it." : "Several days in one paste are fine."}</p>}
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <Field label={many ? "Day, for sales without one" : "Day of the sales"} hint={got?.found && !got.dated ? "The text names no day, so please check this one." : undefined}><Input type="date" value={day} onChange={(e) => choose(e.target.value)} /></Field>
-        <Field label="From"><Input value={source} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Where the report comes from" /></Field>
+        <Field label={many || own ? "Day, for sales without one" : "Day of the sales"} hint={got?.found && !got.dated ? (own ? "Today, unless you change it." : "The text names no day, so please check this one.") : undefined}><Input type="date" value={day} onChange={(e) => choose(e.target.value)} /></Field>
+        {!own && <Field label="From"><Input value={source} maxLength={40} onChange={(e) => setTyped(e.target.value)} placeholder="Where the report comes from" /></Field>}
       </div>
-      <div className="mt-4"><SwitchRow title={`Learn from ${source.trim() || "these"} sales`} checked={learns} onChange={async (on) => { const s = await api(`${PATH}/source`, { method: "PUT", body: { source, learns: on } }); setData(PATH, () => s); forgetPrices(); }}>
+      <div className="mt-4"><SwitchRow title={own ? "Learn from the sales I found" : `Learn from ${source.trim() || "these"} sales`} checked={learns} onChange={async (on) => { const s = await api(`${PATH}/source`, { method: "PUT", body: { source, learns: on } }); setData(PATH, () => s); forgetPrices(); }}>
         {note && !learns ? `${note} Until you have it, leave this off: the sales still check the estimates and show beside names like them.` : "The price estimates and the score correct themselves a little from these sales, also from those you added before."}</SwitchRow></div>
-      <div className="mt-5 flex flex-wrap gap-2"><Button variant="primary" disabled={!got?.found || busy || !day} onClick={add}>{got?.found ? `Add ${sales(got.days.reduce((n: number, d: any) => n + d.kept, 0))}${many || !day ? "" : ` for ${date(day, false)}`}` : "Add sales"}</Button>
+      <div className="mt-5 flex flex-wrap gap-2"><Button variant="primary" disabled={!got?.found || busy || !day || got.double.length === got.found} onClick={add}>{got?.found ? `Add ${sales(got.days.reduce((n: number, d: any) => n + d.kept, 0) - got.double.length)}${many || !day ? "" : ` for ${date(day, false)}`}` : "Add sales"}</Button>
         <FileButton accept=".csv,.txt,.tsv,.html,.htm" onFiles={async (files) => setText((await Promise.all(files.map((f) => f.text()))).join("\n"))} multiple>Open a file</FileButton></div>
     </Section>
   );
@@ -120,7 +124,7 @@ export default function Sales() {
   ];
   return (
     <>
-      <PageHead title="Sales reports" sub="Paste what sold on a day. DropCatch compares its price estimates with the real prices, and can learn from the difference." />
+      <PageHead title="Sales reports" sub="Paste a daily report, or sales you found yourself. DropCatch compares its price estimates with the real prices, and can learn from the difference." />
       <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales added", value: t?.sales ?? 0, onClick: toReports }, { label: "Days", value: t?.days ?? 0, onClick: toReports }, { label: "Compared", value: t?.checked ?? 0, onClick: toReports }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"><Add state={s} />{s && <div className="grid gap-4"><Reminder r={s.reminder} /><Learned s={s} /><Words words={s.words} /></div>}</div>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">

@@ -58,7 +58,7 @@ class Use:
         self.db = db
 
     def on(self) -> bool:
-        return bool((self.db.setting("scoring") or {}).get("count_bonus", True))
+        return bool((self.db.look("scoring") or {}).get("count_bonus", True))
 
     def save(self, rows: list[dict]) -> None:
         at = now_iso()

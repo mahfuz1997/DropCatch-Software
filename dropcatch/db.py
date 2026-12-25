@@ -110,6 +110,10 @@ CREATE TABLE IF NOT EXISTS backorders (
 -- Where .com and .net names stand in their day's deletion run, and how fast each run went (droptimes.py).
 CREATE TABLE IF NOT EXISTS drop_places (domain TEXT PRIMARY KEY, day TEXT NOT NULL, place INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS drop_pace (day TEXT PRIMARY KEY, pace REAL, names INTEGER, at TEXT);
+-- What the app thought while it followed a run (follow.py), and how that compares with when names were taken.
+CREATE TABLE IF NOT EXISTS run_told (day TEXT NOT NULL, after REAL NOT NULL, late REAL, sure REAL, pace REAL);
+CREATE INDEX IF NOT EXISTS run_told_day ON run_told(day);
+CREATE TABLE IF NOT EXISTS run_checks (day TEXT PRIMARY KEY, names INTEGER, inside INTEGER, median REAL, width REAL, off TEXT, at TEXT);
 -- People who asked about names you own (offers.py).
 CREATE TABLE IF NOT EXISTS offers (
     id INTEGER PRIMARY KEY, domain TEXT NOT NULL, at TEXT NOT NULL, who TEXT, contact TEXT, amount REAL, reply REAL,
@@ -230,7 +234,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
               "switch": True,   # another account takes over when one keeps refusing in the middle of a race
               "spread": True},  # names dropping together go to different accounts
     # What the app may buy by itself. usual_price stands in where a registrar doesn't report what it charged.
-    "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_renewal": 0, "max_month": 1000,
+    "spending": {"stopped": False, "limits": True, "names_day": 10, "max_day": 200, "max_renewal": 0, "need_price": False, "max_month": 1000,
                  "usual_price": 12, "backorders": True, "backorder_price": 20},
     "portfolio_started": False,
     "plan_state": {},
@@ -315,6 +319,7 @@ class DB:
         self._readers: deque[sqlite3.Connection] | None = None if self.path == ":memory:" else deque()  # not in use now
         self._emptied = self.conn.total_changes
         self._folding = threading.Lock()
+        self._looked: dict[str, tuple] = {}
         self.stamps: dict[str, int] = {}  # setting -> times it was saved since the start: a cheap "did it change"
         self._seal_keys()
         if new and self.path != ":memory:":
@@ -333,7 +338,8 @@ class DB:
                      ("portfolio", "asking_since", "TEXT"), ("portfolio", "cuts", "INTEGER"), ("portfolio", "sale_page", "TEXT"),
                      ("portfolio", "listed", "TEXT"), ("offers", "remind_at", "TEXT"), ("offers", "answered_at", "TEXT"), ("offers", "reminded", "TEXT"),
                      ("purchases", "confirmed", "TEXT"), ("purchases", "confirmed_at", "TEXT"), ("purchases", "looks", "INTEGER"),
-                     ("offers", "agreed", "REAL"), ("offers", "moved_at", "TEXT")]
+                     ("offers", "agreed", "REAL"), ("offers", "moved_at", "TEXT"),
+                     ("watches", "top", "INTEGER")]  # goes first when names drop together (plan.py)
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:
@@ -475,6 +481,13 @@ class DB:
         self.x(f"UPDATE {table} SET {cols} WHERE id=?", [*fields.values(), row_id])
 
     # ---- settings ----
+    def look(self, key: str):
+        """A short setting that is asked for name after name: read again only when it was saved. Don't change what you get."""
+        stamp, kept = self.stamps.get(key, 0), self._looked.get(key)
+        if kept is None or kept[0] != stamp:
+            kept = self._looked[key] = (stamp, self.setting(key))
+        return kept[1]
+
     def setting(self, key: str, rows: bool = True):
         """What is stored under a key. rows=False leaves out the long lists: a look at a list's state costs nothing then."""
         row = self.one("SELECT value FROM settings WHERE key=?", (key,))

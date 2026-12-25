@@ -125,7 +125,7 @@ WORDS = "blue harbor green mill tiny owl solar kite quiet fox home garden river 
 
 def test_a_day_is_kept_merged_and_removed(svc):
     res = svc.add("blueharbor.com $21,500\ngreenmill.com $19,000", "2026-12-20", "namebio")
-    assert res == {"days": ["2026-12-20"], "added": 2, "found": 2}
+    assert res == {"days": ["2026-12-20"], "added": 2, "found": 2, "double": 0}
     assert svc.add("blueharbor.com $21,500\ntinyowl.com 7777 USD", "2026-12-20", "NameBio")["added"] == 1  # the same day again
     st = svc.state()
     assert [(r["day"], r["source"], r["sales"], r["high"], r["low"], r["top"]) for r in st["reports"]] == \
@@ -138,6 +138,45 @@ def test_a_day_is_kept_merged_and_removed(svc):
     assert svc.remove(rid) and not svc.remove(rid) and svc.sales(rid) is None and Comps(svc.db).near("blueharbor.net") == []
     with pytest.raises(ValueError):
         svc.add("nothing in here", None, "")
+
+
+def test_your_own_finds_stand_beside_the_reports_and_no_sale_twice(svc):
+    before = svc.missing()
+    assert svc.add("blueharbor.com 21000\ntinyowl.com $7,777\ngreenmill.com $900", "2026-12-10", "NameBio", own=True)["added"] == 3
+    assert svc.missing() == before and svc.usual() == "NameBio"  # no daily report: it is still asked for
+    look = svc.preview("tinyowl.com $7,800\nsolarkite.io $9,000", own=True)
+    assert [x["domain"] for x in look["double"]] == ["tinyowl.com"] and look["learns"] and look["source"] == salesreport.OWN
+    res = svc.add("tinyowl.com $7,800\nsolarkite.io $9,000", "2026-12-22", own=True)
+    assert res["added"] == 1 and res["double"] == 1  # you had that one
+    res = svc.add("blueharbor.com $21,500\nquietfox.ai $4,250\ngreenmill.com $19,000", "2026-12-20", "NameBio")
+    assert res["added"] == 3 and res["double"] == 1  # greenmill.com was sold twice, for $900 and for $19,000
+    kept = sorted((r["domain"], r["price"], r["source"]) for r in svc.db.q("SELECT s.domain, s.price, r.source FROM report_sales s JOIN reports r ON r.id=s.report"))
+    assert kept == [("blueharbor.com", 21500, "NameBio"), ("greenmill.com", 900, salesreport.OWN), ("greenmill.com", 19000, "NameBio"),
+                    ("quietfox.ai", 4250, "NameBio"), ("solarkite.io", 9000, salesreport.OWN), ("tinyowl.com", 7777, salesreport.OWN)]
+    assert svc.add("blueharbor.com $21,500", "2026-12-23", own=True) == {"days": ["2026-12-23"], "added": 0, "found": 1, "double": 1}
+    assert "2026-12-23" not in [r["day"] for r in svc.state()["reports"]]  # no empty day is left
+    assert len([x for x in Comps(svc.db).near("blueharbor.net") if x["domain"] == "blueharbor.com"]) == 1
+    assert {(d, p): low for d, p, _, low in svc._rows()}.get(("solarkite.io", 9000)) == 7777  # the least you note, not that day's only sale
+
+
+def test_a_find_without_a_date_does_not_get_its_neighbours(svc, monkeypatch):
+    text = "solarkite.io 9000 on 14 December 2026\nblueharbor.com went for $21,000"
+    look = svc.preview(text, own=True)
+    today = salesreport.here().date().isoformat()
+    assert look["day"] == today and not look["dated"] and svc.add(text, None, own=True)["days"] == ["2026-12-14", today]
+
+
+def test_an_endless_word_holds_up_nothing():
+    from time import monotonic
+    from dropcatch.findnames import find_names
+    t, junk = monotonic(), "x" * 400_000
+    assert got(f"{junk}\nblueharbor.com $21,500 {junk}") == [("blueharbor.com", 21500)] and find_names(f"{junk}.a b.c blueharbor.com {junk}") == ["blueharbor.com"]
+    assert monotonic() - t < 5
+
+
+def test_many_own_finds_of_one_day_are_all_kept(svc):
+    names = [f"{a}{b}.com ${3000 + 7 * n:,}" for n, (a, b) in enumerate((a, b) for a in WORDS for b in WORDS if a != b)]
+    assert svc.add("\n".join(names[:250]), None, own=True)["added"] == 250
 
 
 def test_only_the_highest_hundred_of_a_day_count(svc):

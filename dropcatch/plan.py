@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 
 from . import history
@@ -15,8 +16,10 @@ from .avoid import Avoid
 from .choice import AUTO, Book, Choice
 from .clock import utcnow
 from .db import DB, parse_dt
+from .engine import FIRST
 from .money import Spending
 from .registrars import REGISTRARS
+from .results import SLOW_AFTER
 from .rivals import MANY, Rivals, Use, taken
 
 log = logging.getLogger("dropcatch.plan")
@@ -27,6 +30,7 @@ RUN_OVER = 14     # UTC hour at which the day's .com run is certainly over
 TRIED = 10        # names raced before your own record says anything
 WANTED = 0.5      # share of such names someone registers after the drop, from which others are surely after it
 CROWD = 90        # seconds: names dropping this close together want the same requests
+ANSWER = 0.4      # seconds an account usually takes to answer
 MORNING = 7       # UTC hour from which the message may go out
 DAYS = 90
 
@@ -60,14 +64,14 @@ class Planner:
             if r.get("status") == "pending_delete" and day >= first and use.total(r) >= LOOK_FROM:
                 got[r["domain"]] = {"domain": r["domain"], "score": r["score"], "day": day, "place": r.get("drop_order"), "tlds": r.get("tlds"), "all_list": taken(r),
                                     "drop_at": r.get("drop_at")}
-        for w in self.db.q("SELECT domain, score, estimated_drop, mode, registrar FROM watches WHERE status='pending_delete'"):
+        for w in self.db.q("SELECT domain, score, estimated_drop, mode, registrar, top FROM watches WHERE status='pending_delete'"):
             day = (w["estimated_drop"] or "")[:10]
             r = got.get(w["domain"])
             if r is None and day >= first:
                 r = got[w["domain"]] = {"domain": w["domain"], "score": w["score"], "day": day, "place": None}
             if r:
                 r["watched"] = w["mode"]
-                r["account"] = w["registrar"]
+                r["account"], r["first"] = w["registrar"], bool(w["top"])
         for p in self.db.q("SELECT domain, place, day FROM drop_places WHERE day >= ?", (first,)):
             if p["domain"] in got:
                 got[p["domain"]].update(place=p["place"], day=p["day"])
@@ -77,7 +81,7 @@ class Planner:
                 r["all_list"], r["tlds"] = t, len(t)
             r["total"] = use.total(r)
         rows = sorted((r for r in got.values() if r["day"] == day), key=lambda r: (-r["total"], r["domain"]))
-        return day, rows[:SHOW]
+        return day, rows[:SHOW] + [r for r in rows[SHOW:] if r.get("watched") == "auto"]  # all you race for
 
     def _advise(self, r: dict, minimum: float, record: dict, rates: dict) -> tuple[str, str]:
         """(race|both|backorder|skip, why)"""
@@ -122,25 +126,46 @@ class Planner:
             r["racing"] = r.get("watched") == "auto"
             p = self.advisor.price(r["domain"]) if self.advisor else None
             r["price"] = p["price"] if p else None
-        self._crowds(rows)
+        crowds = self._crowds(rows)
         won, tried = record[""]
-        return {"day": day, "rows": rows, "minimum": minimum, "record": {"caught": won, "tried": tried},
+        return {"day": day, "rows": rows, "minimum": minimum, "crowds": crowds, "record": {"caught": won, "tried": tried},
                 "room": self._room(day), "sent": (self.db.setting("plan_state") or {}).get("sent")}
 
-    def _crowds(self, rows: list[dict]) -> None:
-        """How many names want the same account within the same minute or two."""
+    def _crowds(self, rows: list[dict]) -> list[dict]:
+        """How many names want the same account within the same minute or two, and the moments at which that leaves some
+        of them waiting: [{"account", "at", "names": [{"domain", "every"}]}]."""
         choice, due, book = Choice.of(self.db), [], Book()
         for r in rows:
             span = (parse_dt(r["at"]).timestamp(), 60.0) if r["at"] else None
             key = r.get("account") if r.get("account") not in (None, AUTO) else choice.place(r["domain"], span, book)
-            r["account"], r["crowd"] = key, 0
+            r["chosen"], r["account"], r["crowd"] = r.get("account") or AUTO, key, 0
             if r["racing"] or r["do"] in ("race", "both"):
                 book.add(key, r["domain"], span)
             if r["at"] and (r["racing"] or r["do"] in ("race", "both")) and key in REGISTRARS and key != "dryrun" \
                     and (REGISTRARS[key].min_gap or REGISTRARS[key].max_in_flight):
                 due.append((key, parse_dt(r["at"]), r))
+        times: dict[str, list[float]] = {}
+        for key, at, _ in due:
+            times.setdefault(key, []).append(at.timestamp())
+        for t in times.values():
+            t.sort()
         for key, at, r in due:
-            r["crowd"] = sum(k == key and abs((t - at).total_seconds()) <= CROWD for k, t, _ in due) - 1
+            t, x = times[key], at.timestamp()
+            r["crowd"] = bisect_right(t, x + CROWD) - bisect_left(t, x - CROWD) - 1
+        out: list[dict] = []
+        for key in dict.fromkeys(k for k, _, _ in due):
+            cls, group = REGISTRARS[key], []
+            one = max(cls.min_gap or 0.0, ANSWER / cls.max_in_flight if cls.max_in_flight else 0.0)
+            for at, r in [*sorted(((t, r) for k, t, r in due if k == key), key=lambda x: x[0]), (None, None)]:
+                if group and (at is None or (at - group[0][0]).total_seconds() > CROWD):
+                    if len(group) > 1 and one * len(group) >= SLOW_AFTER:
+                        w = {x["domain"]: ((x["score"] or 70) / 70) ** 2 * (FIRST if x.get("first") else 1) for _, x in group}
+                        out.append({"account": key, "at": group[0][0].isoformat(), "names": [
+                            {"domain": x["domain"], "every": round(one * sum(w.values()) / w[x["domain"]], 1)} for _, x in group]})
+                    group = []
+                if r:
+                    group.append((at, r))
+        return sorted(out, key=lambda c: c["at"])
 
     def _room(self, day: str | None) -> dict | None:
         """What your limits leave for that day."""

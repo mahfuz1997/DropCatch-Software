@@ -17,7 +17,7 @@ export const COLOURS: Record<string, [name: string, a: string, b: string, c: str
 interface Prefs {
   theme: Theme; accent: string; 
   filters: Record<string, any>; sorts: Record<string, Sort | null>;
-  reminded: string; // the last day whose sales report the app has asked for in the corner
+  reminded: string; // the last day whose sales report the app has asked for in its bar
   set: (p: Partial<Prefs>) => void;
 }
 export const usePrefs = create<Prefs>()(persist(

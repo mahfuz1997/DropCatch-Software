@@ -37,12 +37,14 @@ export function Meters() {
   return <div className="grid gap-x-10 gap-y-4 md:grid-cols-3"><Meter label="Names bought today" used={s.day_names} open={s.ordered_day} of={lim(s.names_day)} /><Meter money label="Spent today" used={s.day} open={s.ordered_day_cost} of={lim(s.max_day)} /><Meter money label="Spent this month" used={s.month} open={s.ordered_month_cost} of={lim(s.max_month)} /></div>;
 }
 const NUMS = [["names_day", "Names a day"], ["max_day", "Dollars a day"], ["max_month", "Dollars a month"], ["max_renewal", "Renewal up to ($)"], ["usual_price", "Usual price of a name ($)"], ["backorder_price", "Usual price of a backorder ($)"]];
-const HINT: Record<string, string> = { max_renewal: "Skips names that cost more a year later on. 0 is no limit", usual_price: "Used when a registrar doesn't report what it charged", backorder_price: "Used until you enter what it cost" };
+const HINT: Record<string, string> = { max_renewal: "Skips names that cost more a year later on, also in drop windows. 0 is no limit", usual_price: "Used when a registrar doesn't report what it charged", backorder_price: "Used until you enter what it cost" };
 export function SpendingFields({ d, set }: { d: any; set: (p: any) => void }) {
   return (
     <div className="space-y-5"><Meters />
       <div className="flex flex-wrap gap-x-8 gap-y-3"><Tick checked={!!d.limits} onChange={(limits) => set({ limits })}>Apply these limits</Tick>
-      <Tick checked={!!d.backorders} onChange={(backorders) => set({ backorders })} tip="Each takes a place on the day its name drops, until it is won, lost or cancelled. An auction can end higher than the price you set below.">Count open backorders in them</Tick></div>
+      <Tick checked={!!d.backorders} onChange={(backorders) => set({ backorders })} tip="Each takes a place on the day its name drops, until it is won, lost or cancelled. An auction can end higher than the price you set below.">Count open backorders in them</Tick>
+      <Tick checked={!!d.need_price} onChange={(need_price) => set({ need_price })}>With a max price on a name, don't buy it when the price is unknown</Tick></div>
+      {d.need_price && <p className="-mt-2 max-w-[80ch] text-ink-3">Off, a registrar that doesn't tell its price is still used. On, the name waits until the price is known: some names outside .com and .net can then only be bought once they are free, which is slower.</p>}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">{NUMS.map(([k, l]) => <Field key={k} label={l} hint={HINT[k] ?? "0 is no limit"}><Input type="number" min={0} disabled={!d.limits && !HINT[k]} value={d[k] ?? ""} onChange={(e) => set({ [k]: e.target.value === "" ? "" : +e.target.value })} /></Field>)}</div></div>
   );
 }

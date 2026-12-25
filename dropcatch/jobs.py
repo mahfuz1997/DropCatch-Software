@@ -8,6 +8,7 @@ import logging
 import secrets
 import time
 import zlib
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from . import practice, quotes
@@ -195,6 +196,15 @@ PRICE_HOLDS, PRICE_WAIT = 3 * 3600, 5.0  # seconds a price is good for, and to w
 PRICE_AHEAD = timedelta(minutes=5)       # prices are asked this long before a window opens
 
 
+@dataclass
+class Quote:
+    price: float | None = None
+    renewal: float | None = None
+    sure: bool = False     # the price is this name's own, not what others with its ending cost
+    premium: bool = False  # it has a price of its own that the registrar didn't tell
+    failed: bool = False   # the question wasn't answered
+
+
 class Scheduler:
     ARM_MINUTES = 10
     AHEAD = timedelta(seconds=3)  # before a window opens its race is made ready, so that the first request leaves on the dot
@@ -205,7 +215,7 @@ class Scheduler:
         self.times = None  # set by the app: when each name should drop (droptimes.py)
         self._warm: set[int] = set()
         self.live = None  # set by the app: how early or late today's run is (follow.py)
-        self._prices: dict[tuple[str, str], tuple[float, float | None]] = {}  # (account, name or extension) -> (when asked, price)
+        self._prices: dict[tuple[str, str], tuple[float, Quote]] = {}  # (account, name or extension) -> (when asked, what it costs)
         self._asking: dict[str, asyncio.Lock] = {}
         self._priced: set[int] = set()
         self._starting: set[int] = set()  # being made ready, or running
@@ -220,43 +230,66 @@ class Scheduler:
         r = self.db.one("SELECT max_price FROM watches WHERE domain=?", (domain,))
         return r["max_price"] if r else None
 
-    async def price(self, reg, domain: str) -> float | None:
-        """What this account asks for the name, before it is free. .com and .net cost the same for every name, so one
-        question does for all of them. Elsewhere the name is asked about first; a registrar that names no price for a
-        taken name is asked for a free one with the same ending. None: it doesn't say."""
+    async def quote(self, reg, domain: str) -> Quote:
+        """What this account asks for the name, now and each further year, before it is free. .com and .net cost the same
+        for every name, so one question does for all of them. Elsewhere the name is asked about first; a registrar that
+        names no price for a taken name is asked for a free one with the same ending, which says what names there usually
+        cost, and not that this one isn't dearer."""
         tld = domain.partition(".")[2]
-        key = (reg.key, tld if tld in ("com", "net") else domain)
+        same = tld in ("com", "net")
+        key = (reg.key, tld if same else domain)
         async with self._asking.setdefault(reg.key, asyncio.Lock()):  # one after the other: accounts have limits
-            at, price = self._prices.get(key, (-1e9, None))
-            if time.monotonic() - at < (PRICE_HOLDS if price else 60):
-                return price
-            free = f"{secrets.token_hex(8)}.{tld}"
-            for name in ([free] if key[1] == tld else [domain, free]):
+            at, q = self._prices.get(key, (-1e9, None))
+            if q and time.monotonic() - at < (PRICE_HOLDS if q.price else 10 if q.failed else 60):
+                return q
+            q, free = Quote(), f"{secrets.token_hex(8)}.{tld}"
+            for name in ([free] if same else [domain, free]):
                 chk = await reg.check(name)
+                q.failed = chk.available is None and chk.price is None
+                q.renewal = q.renewal if q.renewal is not None else chk.renewal
                 if chk.price:
-                    price = float(chk.price)
+                    q.price, q.sure = float(chk.price), same or name == domain
                     break
-            if not price:
+                if chk.premium and name == domain:  # what others cost says nothing about it
+                    q.premium = True
+                    break
+            if not q.price and not q.premium:
                 r = self.db.one("SELECT cost FROM purchases WHERE registrar=? AND estimated=0 AND tld=? ORDER BY id DESC LIMIT 1", (reg.key, tld))
-                price = r["cost"] if r else None
-            self._prices[key] = (time.monotonic(), price)
-            return price
+                q.price, q.sure = (r["cost"], same) if r else (None, False)
+            self._prices[key] = (time.monotonic(), q)
+            return q
 
-    async def dear(self, domain: str) -> dict[str, float]:
-        """Accounts that ask more than your max price for this name, and what they ask."""
-        most, out = self.most(domain), {}
-        if most is None:
-            return out
+    def minds(self, domain: str) -> bool:
+        """Do you have a limit that a price or a renewal price must be known for?"""
+        return self.most(domain) is not None or bool(float(Spending.of(self.db).config().get("max_renewal") or 0))
+
+    async def barred(self, domain: str) -> tuple[dict[str, tuple[float, str]], bool]:
+        """({account: (its price, why it may not buy this name)}, whether asking again soon could change that)."""
+        cfg, most, out, again = Spending.of(self.db).config(), self.most(domain), {}, []
+        renewal, need = float(cfg.get("max_renewal") or 0), bool(cfg.get("need_price")) and most is not None
+        if most is None and not renewal:
+            return out, False
 
         async def one(key: str) -> None:
             try:
                 reg = self.pool.get(key)
-                if is_real(reg) and (p := await asyncio.wait_for(self.price(reg, domain), PRICE_WAIT)) and p > most:
-                    out[key] = p
-            except (KeyError, ValueError, asyncio.TimeoutError):
-                pass
+            except (KeyError, ValueError):
+                return
+            if not is_real(reg):
+                return
+            try:
+                q = await asyncio.wait_for(self.quote(reg, domain), PRICE_WAIT)
+            except Exception:  # noqa: BLE001 - no answer: as if it named no price
+                q = Quote(failed=True)
+            if most is not None and q.price and q.price > most:
+                out[key] = q.price, f"price {q.price:,.2f} is over your max {most:,.2f}"
+            elif need and not q.sure:
+                out[key] = 1e9, f"{reg.label} doesn't say what it costs, and you chose not to buy without knowing the price"
+                again.append(q.failed)
+            elif renewal and (why := quotes.too_dear(domain, reg.label, q.renewal, q.premium, renewal)):
+                out[key] = 1e9, why
         await asyncio.gather(*(one(a["registrar"]) for a in self.db.accounts(enabled_only=True)))
-        return out
+        return out, any(again)
 
     def score_of(self, domain: str) -> float | None:
         if not tables.ready:  # never load them here: a race may be on
@@ -322,15 +355,21 @@ class Scheduler:
             self.db.update("schedules", sid, status="missed", last_response=f"not auto-registered: {why}"[:200])
             self.db.decide(row["domain"], "skipped", why)
             return
-        dear = await self.dear(row["domain"])
-        now = self.db.one("SELECT status FROM schedules WHERE id=?", (sid,))
-        if not now or now["status"] == "paused":  # you deleted or paused it while the price was being asked
-            return
-        if dear and (row["registrar"] in dear or row["registrar"] == AUTO and all(
-                a["registrar"] in dear or a["registrar"] == "dryrun" for a in self.db.accounts(enabled_only=True))):
-            why = f"price {min(dear.values()):,.2f} is over your max {self.most(row['domain']):,.2f}"
-            self.db.update("schedules", sid, status="missed", last_response=why)
-            self.db.decide(row["domain"], "skipped", why)
+        x, name = self.expect(row), row["domain"]
+        until = x["from"] - timedelta(seconds=PRICE_WAIT) if x else parse_dt(row["start_at"]) + timedelta(seconds=20)
+        while True:
+            dear, again = await self.barred(name)
+            now = self.db.one("SELECT status FROM schedules WHERE id=?", (sid,))
+            if not now or now["status"] == "paused":  # you deleted or paused it while the price was being asked
+                return
+            why = dear[row["registrar"]] if row["registrar"] in dear else min(dear.values()) if dear and row["registrar"] == AUTO and all(
+                a["registrar"] in dear or a["registrar"] == "dryrun" for a in self.db.accounts(enabled_only=True)) else None
+            if not why or not again or utcnow() >= until:
+                break
+            await asyncio.sleep(5)  # the registrar gave no answer, and the name isn't due yet
+        if why:
+            self.db.update("schedules", sid, status="missed", last_response=why[1][:200])
+            self.db.decide(name, "skipped", why[1])
             return
         if practice.on(self.db):
             return self._practice(row)
@@ -353,13 +392,14 @@ class Scheduler:
             regs = pick_all(self.db, self.pool, row["registrar"], row["domain"], score, expect, who=sid)
             regs = [r for r in regs if r.key not in dear] or [self.pool.get(Choice.of(self.db).place(row["domain"], Book.span(expect), avoid=set(dear), who=sid))]
             if regs[0].key in dear:
-                raise KeyError(f"every account asks more than your max price of {self.most(row['domain']):,.2f}")
+                raise KeyError(dear[regs[0].key][1])
             for r in regs:
                 book.add(r.key, sid, Book.span(expect))
             racer = Racer(self.db, "schedule", sid, [row["domain"]], regs, row["interval_ms"], parse_dt(row["end_at"]),
                           on_result=on_result, coupon=row.get("coupon"), expect=expect, since=parse_dt(row["start_at"]),
                           scores=known_scores(self.db, [row["domain"]]),
-                          fast_ms=int(self.db.setting("droptimes")["fast_ms"] or 200))
+                          fast_ms=int(self.db.setting("droptimes")["fast_ms"] or 200),
+                          first=bool((self.db.one("SELECT top FROM watches WHERE domain=?", (row["domain"],)) or {}).get("top")))
         except KeyError as e:
             book.drop(sid)
             self.db.update("schedules", sid, status="missed", last_response=str(e))
@@ -414,8 +454,8 @@ class Scheduler:
             start, end = parse_dt(row["start_at"]), parse_dt(row["end_at"])
             if enabled and row["id"] not in self._priced and timedelta(seconds=10) < start - now <= PRICE_AHEAD:
                 self._priced.add(row["id"])
-                if self.most(row["domain"]) is not None:
-                    keep(self.dear(row["domain"]))  # the answer is there when the window opens
+                if self.minds(row["domain"]):
+                    keep(self.barred(row["domain"]))  # the answer is there when the window opens
             if row["id"] in self._starting or row["id"] in self.racers:
                 if start <= now and row["status"] != "running":
                     self.db.update("schedules", row["id"], status="running")
@@ -440,6 +480,27 @@ class Scheduler:
         for sid, racer in list(self.racers.items()):
             if racer.expect and (row := self.db.one("SELECT * FROM schedules WHERE id=?", (sid,))) and (x := self.expect(row)):
                 racer.expect = x
+                if utcnow() < x["at"] and abs((x["at"] - (parse_dt(row["expected_at"]) or utcnow())).total_seconds()) >= 1:
+                    with self.db.quick():  # what it thought until the moment came: results.py compares that with the real one
+                        self.db.update("schedules", sid, expected_at=x["at"].isoformat())
+
+    def arrange(self, domain: str, first: bool | None, registrar: str | None) -> None:
+        """For names that drop together: this one goes first, or another account races for it."""
+        if not self.db.one("SELECT 1 FROM watches WHERE domain=? AND mode='auto'", (domain,)):
+            raise LookupError("you aren't racing for this name")
+        if registrar is not None:
+            if registrar != AUTO and not any(a["registrar"] == registrar for a in self.db.accounts(enabled_only=True)):
+                raise KeyError("that account isn't switched on")
+            pick(self.db, self.pool, registrar, domain)
+            if self.db.one("SELECT 1 FROM schedules WHERE domain=? AND status='running'", (domain,)):
+                raise KeyError("its window is open already: the account can't be changed any more")
+            self.db.x("UPDATE watches SET registrar=? WHERE domain=?", (registrar, domain))
+            self.db.x("UPDATE schedules SET registrar=? WHERE domain=? AND status IN ('queued', 'armed', 'paused')", (registrar, domain))
+        if first is not None:
+            self.db.x("UPDATE watches SET top=? WHERE domain=?", (int(bool(first)), domain))
+            for racer in self.racers.values():
+                if domain in racer.pending:
+                    racer.first = bool(first)
 
     async def loop(self) -> None:
         while True:
@@ -673,10 +734,14 @@ class Watcher:
                 self.db.update("watches", wid, status="available", note=msg)
                 self.db.decide(w["domain"], "skipped", msg, w["score"], reg.key)
                 return {"ok": False, "message": msg, "next": True}
+            if chk.price is None and not manual and spending.config().get("need_price") and not (await self.scheduler.quote(reg, w["domain"])).sure:
+                msg = f"{reg.label} doesn't say what it costs, and you chose not to buy without knowing the price"
+                self.db.update("watches", wid, status="available", note=msg)
+                self.db.decide(w["domain"], "skipped", msg, w["score"], reg.key)
+                return {"ok": False, "message": msg, "next": True}
         if not manual and (most := float(spending.config().get("max_renewal") or 0)):
             chk = chk or await reg.check(w["domain"])
-            if chk.renewal is not None and chk.renewal > most:
-                msg = f"renewal at {reg.label} is ${chk.renewal:,.2f} a year, over your limit of ${most:,.2f}"
+            if msg := quotes.too_dear(w["domain"], reg.label, chk.renewal, chk.premium, most):
                 self.db.update("watches", wid, status="available", note=msg)
                 self.db.decide(w["domain"], "skipped", msg, w["score"], reg.key)
                 return {"ok": False, "message": msg, "next": True}

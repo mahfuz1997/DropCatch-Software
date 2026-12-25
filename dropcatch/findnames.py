@@ -29,6 +29,7 @@ _SITES = frozenset("godaddy.com sedo.com dynadot.com namecheap.com afternic.com 
                    "facebook.com twitter.com x.com t.co linkedin.com youtube.com outlook.com hotmail.com yahoo.com w3.org".split())
 _LATIN = "0-9A-Za-z\u00c0-\u024f"
 _LABEL = rf"(?:[{_LATIN}-]+|[^\W_{_LATIN}]+)"
+_ENDLESS = re.compile(r"[\w-]{300,}")  # data, not a word: no part of a name has more than 63 letters, and looking for one in there takes minutes
 _RUN = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
 _SIMPLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.([a-z]{2,24})", re.I)
 _OK = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
@@ -116,6 +117,8 @@ def _scan(line: str) -> list[tuple[str, bool]]:
         if m.end(1) != m.start(2) - 1:  # "foo .com": may also be a word beside a loose ".com", so never beats a clear name
             n = _name(f"{m.group(1)}.{m.group(2)}", True, False)
             return [(n[0], False)] if n else []
+    if len(line) > 300:
+        line = _ENDLESS.sub(" ", line)
     if "://" in line:
         line = _URL.sub(_address, line)
     if "@" in line:

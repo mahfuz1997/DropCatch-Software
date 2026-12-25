@@ -4,7 +4,7 @@ import { Link, useLocation } from "wouter";
 import { api, refresh, setData } from "@/lib/api";
 import { usePrefs } from "@/lib/store";
 import { cn } from "@/lib/util";
-import { act, Input, Section, Switch } from "./controls";
+import { act, Button, Input, Section, Switch } from "./controls";
 
 const PATH = "/api/reports";
 type Wanted = { days: string[]; latest: string; source: string };
@@ -17,16 +17,18 @@ const list = (days: string[]) => {
 const which = (r: Wanted) => `${r.source}'s sales for ${list(r.days)}`;
 export const asked = (r: Wanted) => `Paste ${which(r)}`;
 
-/** Asks once for each new report, in the corner, when it should be out. The menu and Today go on asking until its sales are in. */
-export function useReportReminder(r?: Wanted) {
-  const [at, go] = useLocation(), day = r?.latest;
-  useEffect(() => {
-    if (!r) return;
-    if (!day || at === "/sales") { toast.dismiss("report"); if (day) usePrefs.getState().set({ reminded: day }); return; }
-    if (day <= usePrefs.getState().reminded) return;
-    usePrefs.getState().set({ reminded: day });
-    toast(which(r), { id: "report", duration: Infinity, description: `The ${r.days.length > 1 ? "latest " : ""}report should be out now.`, action: { label: "Paste them", onClick: () => go("/sales") }, cancel: { label: "Later", onClick: () => {} } });
-  }, [day, at, !r]); // eslint-disable-line
+/** Asks once for each new report, in a bar above the page where it covers nothing. The menu and Today go on asking until its sales are in. */
+export function ReportBar({ r }: { r?: Wanted }) {
+  const [at] = useLocation(), day = r?.latest, seen = usePrefs((p) => p.reminded), here = at === "/sales";
+  const done = () => usePrefs.getState().set({ reminded: day });
+  useEffect(() => { if (day && here) done(); }, [day, here]); // eslint-disable-line
+  if (!r || !day || here || day <= seen) return null;
+  return (
+    <div role="status" className="mx-4 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[1.25rem] border border-line-strong bg-raised px-5 py-3 sm:mx-6 xl:mx-10">
+      <p className="min-w-0 grow"><b className="font-semibold">{which(r)}.</b> <span className="text-ink-2">The {r.days.length > 1 ? "latest " : ""}report should be out now.</span></p>
+      <Button size="sm" variant="ghost" onClick={done}>Later</Button><Link href="/sales" onClick={done} className="inline-flex h-8 items-center rounded-full bg-accent px-3.5 text-[0.8125rem] font-semibold text-accent-ink">Paste them</Link>
+    </div>
+  );
 }
 
 const send = async (path: string, method: string, body: unknown) => { const s = await api(`${PATH}/${path}`, { method, body }); setData(PATH, () => s); await refresh("/api/summary"); return s; };

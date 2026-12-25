@@ -18,7 +18,7 @@ import { ScoreSheet } from "@/ui/score-sheet";
 import { CompareHost } from "@/ui/compare";
 import { loadStars } from "@/ui/star";
 import { stopBuying } from "@/ui/spending";
-import { useReportReminder } from "@/ui/reports";
+import { ReportBar } from "@/ui/reports";
 import { UpdateHost, UpdatePill } from "@/ui/update";
 
 type Item = { to: string; label: string; icon: typeof Zap; badge?: (s: any) => number; live?: (s: any) => boolean };
@@ -213,7 +213,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const [at] = useLocation(), ui = useUi(), { data: s } = useSummary(), qc = useQueryClient();
   const page = PAGES.find((p) => p.to === at);
   useCatches(s, useLabels());
-  useReportReminder(s?.reports);
   useEffect(() => { loadStars().catch(() => {}); }, []);
   useEffect(() => { document.title = page ? `${page.label} · DropCatch` : "DropCatch"; }, [page]);
   useEffect(() => { // Load the big lists in the background, so the first visit to each page is instant.
@@ -257,6 +256,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <SubNav />
+      <ReportBar r={s?.reports} />
       <main className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto" id="main">
         <div key={at} className="page mx-auto flex min-h-full max-w-[110rem] flex-col gap-4 px-4 pt-2 pb-6 sm:px-6 xl:px-10">{children}</div>
       </main>
