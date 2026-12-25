@@ -21,7 +21,7 @@ export function Login() {
         </motion.div>
       </motion.div>
       <div className="grid place-items-center overflow-y-auto p-6">
-        <motion.form initial={{ opacity: 0, y: 20 }} animate={{ opacity: inside ? 0 : 1, y: 0 }} transition={{ duration: inside ? 0.2 : 0.7, delay: inside ? 0 : 0.25, ease: EASE }} className="w-full max-w-sm" onSubmit={async (e) => {
+        <motion.form initial={{ opacity: 0, y: 20 }} animate={{ opacity: inside ? 0 : 1, y: 0 }} transition={{ duration: inside ? 0.2 : 0.7, delay: inside ? 0 : 0.25, ease: EASE }} className="t-login w-full max-w-sm" onSubmit={async (e) => {
           e.preventDefault(); const f = new FormData(e.currentTarget); setBusy(true); setErr("");
           try {
             await api(`/api/auth/${setup ? "setup" : "login"}`, { method: "POST", body: { username: f.get("username"), password: f.get("password") } }); queryClient.clear();

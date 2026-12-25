@@ -10,12 +10,17 @@
       try {
         const s = JSON.parse(localStorage.getItem("dropcatch-ui") || "{}").state || {};
         const t = s.theme || "dark";
-        const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        if (/^[\w-]+$/.test(s.look || "") && s.look !== "original") {
+          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css` });
+          l.setAttribute("blocking", "render");
+          document.head.append(l);
+        }
+        const dark = document.getElementById("look") ? s.lookDark : t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.classList.toggle("dark", dark);
       } catch { document.documentElement.classList.add("dark"); }
     </script>
-    <script type="module" crossorigin src="/static/assets/index-BQ32yEdJ.js"></script>
-    <link rel="stylesheet" crossorigin href="/static/assets/index-DdJtiXUg.css">
+    <script type="module" crossorigin src="/static/assets/index-Dg9Cbsva.js"></script>
+    <link rel="stylesheet" crossorigin href="/static/assets/index-SDs3MxLM.css">
   </head>
   <body>
     <div id="root"></div>

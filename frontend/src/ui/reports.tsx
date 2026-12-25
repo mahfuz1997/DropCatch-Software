@@ -24,7 +24,7 @@ export function ReportBar({ r }: { r?: Wanted }) {
   useEffect(() => { if (day && here) done(); }, [day, here]); // eslint-disable-line
   if (!r || !day || here || day <= seen) return null;
   return (
-    <div role="status" className="mx-4 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[1.25rem] border border-line-strong bg-raised px-5 py-3 sm:mx-6 xl:mx-10">
+    <div role="status" className="t-report mx-4 mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[1.25rem] border border-line-strong bg-raised px-5 py-3 sm:mx-6 xl:mx-10">
       <p className="min-w-0 grow"><b className="font-semibold">{which(r)}.</b> <span className="text-ink-2">The {r.days.length > 1 ? "latest " : ""}report should be out now.</span></p>
       <Button size="sm" variant="ghost" onClick={done}>Later</Button><Link href="/sales" onClick={done} className="inline-flex h-8 items-center rounded-full bg-accent px-3.5 text-[0.8125rem] font-semibold text-accent-ink">Paste them</Link>
     </div>

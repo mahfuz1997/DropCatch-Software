@@ -7,7 +7,7 @@ import { Toaster } from "sonner";
 import { WindowFrame } from "@/ui/window-frame";
 import { Redirect, Route, Switch } from "wouter";
 import { queryClient } from "@/lib/api";
-import { applyTheme, useSession } from "@/lib/store";
+import { firstLook, useSession } from "@/lib/store";
 import { Button, ConfirmHost } from "@/ui/controls";
 import { installCopy } from "@/ui/domain";
 import { loadSession, Login } from "./login";
@@ -51,9 +51,8 @@ function App() {
 }
 
 const NOTE_BUTTON = { height: "1.75rem", padding: "0 0.75rem", borderRadius: "999px", fontWeight: 600 };
-applyTheme();
 installCopy();
-createRoot(document.getElementById("root")!).render(
+firstLook().then(() => createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <MotionConfig reducedMotion="user">
       <App />
@@ -63,4 +62,4 @@ createRoot(document.getElementById("root")!).render(
         actionButtonStyle: { ...NOTE_BUTTON, background: "var(--ink)", color: "var(--bg)" }, cancelButtonStyle: { ...NOTE_BUTTON, background: "transparent", color: "var(--ink-2)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
     </MotionConfig>
   </QueryClientProvider>,
-);
+));

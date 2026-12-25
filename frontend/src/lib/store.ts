@@ -15,13 +15,14 @@ export const COLOURS: Record<string, [name: string, a: string, b: string, c: str
 };
 
 interface Prefs {
-  theme: Theme; accent: string; 
+  theme: Theme; accent: string;
+  look: string; lookDark: boolean; // the theme: "original" or a file of /static/themes. Colours and light or dark belong to Original only.
   filters: Record<string, any>; sorts: Record<string, Sort | null>;
   reminded: string; // the last day whose sales report the app has asked for in its bar
   set: (p: Partial<Prefs>) => void;
 }
 export const usePrefs = create<Prefs>()(persist(
-  (set) => ({ theme: "dark", accent: "sunset", filters: {}, sorts: {}, reminded: "", set }),
+  (set) => ({ theme: "dark", accent: "sunset", look: "original", lookDark: true, filters: {}, sorts: {}, reminded: "", set }),
   { name: "dropcatch-ui", version: 2, migrate: (p: any) => ({ ...p, accent: "sunset", collapsed: undefined, scene: undefined }) },
 ));
 
@@ -58,14 +59,14 @@ export const useSession = create<Session>((set) => ({
 
 /** What one page hands to another, and overlays that can open from anywhere. */
 interface Ui {
-  score: string | null; from: DOMRect | null; palette: boolean; nav: boolean;
+  score: string | null; from: DOMRect | null; palette: boolean; nav: boolean; themes: boolean;
   watchNames: string; lookup: string; window: { domain: string; drop?: string } | null;
   /** `whole`: where every name of the list is, when it is longer than `rows`. `deep`: what a deep check found out. */
   scored: { rows: any[]; total: number; grades: Record<string, number> | null; whole?: string | null; deep?: Record<string, any> };
   set: (p: Partial<Ui>) => void;
 }
 export const useUi = create<Ui>((set) => ({
-  score: null, from: null, palette: false, nav: false, watchNames: "", lookup: "", window: null,
+  score: null, from: null, palette: false, nav: false, themes: false, watchNames: "", lookup: "", window: null,
   scored: { rows: [], total: 0, grades: null }, set,
 }));
 /** Opens a name's score page. It grows out of the row or tile you clicked. */
@@ -74,10 +75,10 @@ export const openScore = (domain: string, at?: Element | null) => useUi.getState
 // ------------------------------------------------------------------ theme
 const isDark = (t: Theme) => t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
 export function applyTheme() {
-  const { theme, accent } = usePrefs.getState(), el = document.documentElement;
-  el.classList.toggle("dark", isDark(theme));
+  const { theme, accent, look, lookDark } = usePrefs.getState(), el = document.documentElement, own = look !== "original";
+  el.classList.toggle("dark", own ? lookDark : isDark(theme));
   const [, a, b, c, pop] = COLOURS[accent] ?? COLOURS.sunset;
-  Object.entries({ "--accent": a, "--g2": b, "--g3": c, "--pop": pop }).forEach(([k, v]) => el.style.setProperty(k, v));
+  Object.entries({ "--accent": a, "--g2": b, "--g3": c, "--pop": pop }).forEach(([k, v]) => (own ? el.style.removeProperty(k) : el.style.setProperty(k, v)));
   paintTitleBar();
 }
 export const useFrame = create<{ own: boolean; max: boolean }>(() => ({ own: false, max: false }));
@@ -92,11 +93,47 @@ async function paintTitleBar() {
 window.addEventListener("pywebviewready", paintTitleBar);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
-export function toggleTheme(at?: { x: number; y: number }) {
-  const el = document.documentElement, next: Theme = el.classList.contains("dark") ? "light" : "dark";
-  const go = () => { usePrefs.getState().set({ theme: next }); applyTheme(); };
-  if (!document.startViewTransition || document.hidden) return go();
+type Spot = { x: number; y: number };
+/** The new look opens as a circle from the button you pressed. */
+function reveal(go: () => unknown, at?: Spot) {
+  const el = document.documentElement;
+  if (!document.startViewTransition || document.hidden) return void go();
   el.style.setProperty("--vx", `${at?.x ?? innerWidth / 2}px`);
   el.style.setProperty("--vy", `${at?.y ?? 0}px`);
-  document.startViewTransition(go);
+  document.startViewTransition(async () => { await go(); });
+}
+const themeSheet = () => document.getElementById("look") as HTMLLinkElement | null;
+/** Resolves once the sheet and the letters it uses are there, so nothing jumps. A slow disk is waited for a moment only. */
+const arrived = (l: HTMLLinkElement) => Promise.race([
+  new Promise<boolean>((done) => { l.onload = () => { document.body?.offsetHeight; document.fonts.ready.then(() => done(true)); }; l.onerror = () => done(false); }),
+  new Promise<boolean>((done) => setTimeout(() => done(true), 1200)),
+]);
+let asked = 0;
+/** Puts a theme on. Its sheet and fonts are read only now, and those of the one before are dropped: only one is ever in memory. */
+export function setLook(look: string, dark: boolean, at?: Spot) {
+  const mine = ++asked;
+  if (look === usePrefs.getState().look) return;
+  reveal(async () => {
+    if (mine !== asked) return;
+    const old = themeSheet();
+    if (look !== "original") {
+      const l = Object.assign(document.createElement("link"), { rel: "stylesheet", href: `/static/themes/${look}.css` }), there = arrived(l);
+      document.head.append(l);
+      if (!(await there) || mine !== asked) { l.remove(); return; }
+      old?.remove(); l.id = "look";
+    } else old?.remove();
+    usePrefs.getState().set({ look, lookDark: dark }); applyTheme();
+  }, at);
+}
+/** At the start: a theme whose file is gone (an older version was put back) gives way to Original. */
+export async function firstLook() {
+  const l = themeSheet();
+  if (l && !l.sheet && !(await arrived(l))) { l.remove(); usePrefs.getState().set({ look: "original" }); }
+  applyTheme();
+}
+
+export function toggleTheme(at?: Spot) {
+  const el = document.documentElement, next: Theme = el.classList.contains("dark") ? "light" : "dark";
+  const go = () => { usePrefs.getState().set({ theme: next }); applyTheme(); };
+  reveal(go, at);
 }

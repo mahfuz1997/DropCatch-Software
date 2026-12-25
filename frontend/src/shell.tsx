@@ -1,6 +1,7 @@
 import { ANY_ESTIMATE, PriceSheet } from "@/ui/price";
+import { ThemesHost } from "@/ui/themes";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Palette as Palette2, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -9,6 +10,7 @@ import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { api, useData } from "@/lib/api";
 import { applyTheme, COLOURS, openScore, toggleTheme, usePrefs, useSession, useUi } from "@/lib/store";
+import { THEMES } from "@/lib/themes";
 import { cn } from "@/lib/util";
 import { Button, Kbd, PopClose, Popover, spring, Tip } from "@/ui/controls";
 import { useNow } from "@/ui/rail";
@@ -77,7 +79,7 @@ function TopNav() {
   if (open) last.current[open[0]] = at;
   return (
     <nav aria-label="Pages" className="hidden flex-col items-center lg:flex">
-      <div className="flex rounded-full border border-line bg-panel p-1.5 shadow-panel">
+      <div className="t-nav flex rounded-full border border-line bg-panel p-1.5 shadow-panel">
         {NAV.map(([head, items]) => {
           const on = head === open[0], n = s ? items.reduce((t, i) => t + (i.badge?.(s) || 0), 0) : 0, live = s && items.some((i) => i.live?.(s));
           return (
@@ -94,7 +96,7 @@ function SubNav() {
   const [at] = useLocation(), { data: s } = useSummary(), open = NAV.find(([, items]) => items.some((i) => i.to === at));
   if (!open || open[1].length < 2) return null;
   return (
-    <div key={open[0]} className="hidden shrink-0 justify-center gap-1 pb-1 lg:flex">
+    <div key={open[0]} className="t-sub hidden shrink-0 justify-center gap-1 pb-1 lg:flex">
       {open[1].map(({ to, label, badge, live }, i) => {
         const on = to === at, n = s && badge?.(s), hot = s && live?.(s);
         return (
@@ -130,15 +132,16 @@ function Clock({ tight }: { tight: boolean }) {
   return <Tip text={`${t.slice(0, 10)}, all drop times are UTC. ${c?.ok ? `Checked against internet ${c.source}: this PC is ${Math.abs(off).toFixed(2)} s ${off >= 0 ? "behind" : "ahead"}, and DropCatch corrects for it.` : "Not yet checked against internet time."}`} side="bottom"><span className={cn("num hidden h-10 cursor-default items-center gap-1 rounded-full border border-line px-4 text-ink-2", tight ? "2xl:flex" : "xl:flex")}><b className="font-semibold text-ink">{t.slice(11, 16)}</b> UTC</span></Tip>;
 }
 function Appearance() {
-  const { accent, theme, set } = usePrefs(), { data: s } = useSummary(), stopped = s?.spending.stopped;
+  const { accent, theme, look, set } = usePrefs(), { data: s } = useSummary(), stopped = s?.spending.stopped;
   return (
     <Popover align="end" className="w-80" trigger={<Button variant="ghost" size="icon" aria-label="Account and appearance"><CircleUserRound className="size-4.5" /></Button>}>
       <div className="text-xs text-ink-3">Signed in as <b className="text-ink">{useSession((s) => s.user)}</b></div>
-      <div className="mt-4 mb-2 font-medium">Colours</div>
+      <PopClose asChild><Button className="mt-4 w-full justify-between" onClick={() => useUi.getState().set({ themes: true })}><span className="flex items-center gap-2"><Palette2 className="size-4" />Themes</span><span className="font-medium text-ink-2">{look === "original" ? "Original" : THEMES.find(([id]) => id === look)?.[1]}</span></Button></PopClose>
+      {look === "original" && <><div className="mt-4 mb-2 font-medium">Colours</div>
       <div className="grid grid-cols-3 gap-2">{Object.entries(COLOURS).map(([k, [name, a, b, c, pop]]) => (
         <button key={k} type="button" aria-label={`${name} colours`} aria-pressed={(COLOURS[accent] ? accent : "sunset") === k} onClick={() => { set({ accent: k }); applyTheme(); }} className="group text-left text-xs text-ink-2">
           <span className="relative block h-12 overflow-hidden rounded-xl transition-transform group-hover:scale-[1.04]" style={{ background: `linear-gradient(135deg, ${a}, ${b} 60%, ${c})` }}><i className="absolute right-1.5 bottom-1.5 size-3.5 rounded-[5px]" style={{ background: pop }} />{(COLOURS[accent] ? accent : "sunset") === k && <Check className="absolute top-1.5 left-1.5 size-4 text-white" strokeWidth={3} />}</span>{name}</button>))}</div>
-      <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label>
+      <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label></>}
       <PopClose asChild><Button variant={stopped ? "plain" : "danger"} className="mt-4 w-full" onClick={() => stopBuying(!stopped)}><OctagonX className="size-4" />{stopped ? "Resume buying" : "Stop all buying"}</Button></PopClose>
       <PopClose asChild><Button variant="ghost" className="mt-1 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
       <div className="mt-2 border-t border-line pt-3 text-xs text-ink-3">DropCatch {useSession((s) => s.version)}</div>
@@ -157,7 +160,7 @@ function showSection(label: string, tries = 40) {
 }
 const DOMAIN = /^[^\s.]+(\.[^\s.]+)+$/;
 function Palette() {
-  const open = useUi((s) => s.palette), set = useUi((s) => s.set), [, go] = useLocation(), [q, setQ] = useState("");
+  const look = usePrefs((s) => s.look), open = useUi((s) => s.palette), set = useUi((s) => s.set), [, go] = useLocation(), [q, setQ] = useState("");
   const close = () => { set({ palette: false }); setQ(""); };
   const pick = (fn: () => unknown) => async () => { close(); try { await fn(); } catch (e) { toast.error((e as Error).message); } };
   const start = (path: string, to: string, msg: string, body?: unknown) => pick(async () => { await api(path, { method: "POST", body }); toast(msg); go(to); });
@@ -172,6 +175,7 @@ function Palette() {
   const row = "flex h-11 cursor-pointer items-center gap-3 rounded-[0.875rem] px-3.5 data-[selected=true]:bg-hover [&_svg]:size-4 [&_svg]:text-ink-3 data-[selected=true]:[&_svg]:text-accent-text";
   const group = "[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-ink-3";
   const mine = found.filter((r) => r.in.some((w: string) => w !== "Scored")), scored = found.filter((r) => !mine.includes(r)).slice(0, 6);
+  const themes = <Command.Item value="Themes: change the look and colours" className={row} onSelect={pick(() => set({ themes: true }))}><Palette2 />Themes</Command.Item>;
   const hits = (heading: string, list: any[]) => list.length > 0 && <Command.Group heading={heading} forceMount className={group}>{list.map((r) => <Command.Item forceMount key={r.domain} value={`found ${r.domain}`} className={row} onSelect={pick(() => { const to = r.in.map((w: string) => PLACE[w]).find(Boolean); if (!to) return openScore(r.domain); usePrefs.getState().set({ filters: { ...usePrefs.getState().filters, [to.slice(1)]: { ...usePrefs.getState().filters[to.slice(1)], q: r.domain, st: "", tab: "stars", ...ANY_ESTIMATE } } }); go(to); })}><Gauge /><span className="min-w-0 flex-1 truncate">{r.domain}</span><span className="text-xs text-ink-3">{r.in.join(", ")}</span><b className="num w-7 text-right font-semibold">{r.score ?? ""}</b></Command.Item>)}</Command.Group>;
   return (
     <Dialog.Root open={open} onOpenChange={(o) => (o ? set({ palette: true }) : close())}>
@@ -190,7 +194,7 @@ function Palette() {
               </Command.Group>}
               {hits("Your names", mine)}
               <Command.Group heading="Pages" className={group}>{PAGES.map(({ to, label, icon: I }) => <Command.Item key={to} value={label} className={row} onSelect={pick(() => go(to))}><I />{label}</Command.Item>)}</Command.Group>
-              {ask.length > 1 && <Command.Group heading="Settings" className={group}>{SETTINGS.map(([label, more]) => <Command.Item key={label} value={`${label} ${more} settings`} className={row} onSelect={pick(() => { go("/settings"); showSection(label); })}><Settings />{label}</Command.Item>)}</Command.Group>}
+              {ask.length > 1 && <Command.Group heading="Settings" className={group}>{themes}{SETTINGS.map(([label, more]) => <Command.Item key={label} value={`${label} ${more} settings`} className={row} onSelect={pick(() => { go("/settings"); showSection(label); })}><Settings />{label}</Command.Item>)}</Command.Group>}
               <Command.Group heading="Actions" className={group}>
                 <Command.Item className={row} onSelect={start("/api/drops/run", "/drops", "Downloading today's drop lists…")}><Activity />Run daily drops now</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/closeouts/run", "/closeouts", "Loading GoDaddy closeouts…", { source: "godaddy" })}><Activity />Load GoDaddy closeouts now</Command.Item>
@@ -198,7 +202,8 @@ function Palette() {
                 <Command.Item className={row} onSelect={start("/api/words/find", "/words", "Scanning today's lists…")}><Activity />Scan for dictionary words</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/short/find", "/short", "Scanning today's lists…")}><Activity />Scan for short names</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/brands/find", "/brands", "Scanning today's lists…")}><Activity />Scan for brand names</Command.Item>
-                <Command.Item className={row} onSelect={pick(() => toggleTheme())}><Sun />Switch light / dark</Command.Item>
+                {ask.length < 2 && themes}
+                {look === "original" && <Command.Item className={row} onSelect={pick(() => toggleTheme())}><Sun />Switch light / dark</Command.Item>}
               </Command.Group>
               {hits("Scored before", scored)}
             </Command.List>
@@ -210,7 +215,7 @@ function Palette() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const [at] = useLocation(), ui = useUi(), { data: s } = useSummary(), qc = useQueryClient();
+  const [at] = useLocation(), ui = useUi(), look = usePrefs((p) => p.look), { data: s } = useSummary(), qc = useQueryClient();
   const page = PAGES.find((p) => p.to === at);
   useCatches(s, useLabels());
   useEffect(() => { loadStars().catch(() => {}); }, []);
@@ -231,40 +236,41 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", key);
   }, []);
   return (
-    <div className="glow flex h-full flex-col">
+    <div className="t-shell glow flex h-full flex-col">
       <Dialog.Root open={ui.nav} onOpenChange={(nav) => ui.set({ nav })}>
         <Dialog.Portal><Dialog.Overlay className="a-overlay fixed inset-0 z-40 bg-black/50 lg:hidden" />
           <Dialog.Content aria-describedby={undefined} className="a-nav fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-line bg-panel outline-none lg:hidden">
             <Dialog.Title className="flex h-18 items-center gap-2.5 px-5 text-lg font-semibold tracking-tight"><Mark />DropCatch</Dialog.Title><SideNav onGo={() => ui.set({ nav: false })} />
           </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
-      <header className="grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10 frameless:pr-38 frameless:sm:pr-40 frameless:xl:pr-44 frameless:select-none frameless:lg:grid-cols-[auto_minmax(0,1fr)_auto]">
+      <header className="t-head grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10 frameless:pr-38 frameless:sm:pr-40 frameless:xl:pr-44 frameless:select-none frameless:lg:grid-cols-[auto_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-center gap-2.5">
           <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Menu" onClick={() => ui.set({ nav: true })}><Menu className="size-5" /></Button>
-          <Link href="/" className="flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="text-xl font-semibold tracking-[-0.03em] max-sm:hidden max-xl:lg:hidden">DropCatch</span></Link>
+          <Link href="/" className="t-logo flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="text-xl font-semibold tracking-[-0.03em] max-sm:hidden max-xl:lg:hidden">DropCatch</span></Link>
         </div>
         <TopNav />
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="t-tools flex items-center justify-end gap-1.5">
           <AnimatePresence>{!!s?.active_runs && <motion.span initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} transition={spring} title={`${s.active_runs} running now`} className="tile-grad num flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap"><Zap className="size-3.5 fill-current" />{s.active_runs}<span className="max-2xl:hidden">running</span></motion.span>}</AnimatePresence>
           <button type="button" aria-label="Look up a domain or jump to a page" onClick={() => ui.set({ palette: true })} className="flex h-10 items-center gap-2 rounded-full border border-line px-3.5 text-ink-2 transition-colors hover:border-line-strong hover:text-ink"><Search className="size-4" /><span className="max-2xl:hidden">Search</span><Kbd className="whitespace-nowrap max-2xl:hidden">Ctrl K</Kbd></button>
           {s?.practice && <Tip text="Practice mode: DropCatch buys nothing by itself." side="bottom"><Link href="/decisions" onClick={() => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, decisions: { ...p.filters.decisions, tab: "practice" } } }); }} aria-label="Practice mode is on" className="flex h-10 items-center gap-2 rounded-full bg-accent/14 px-3.5 font-medium whitespace-nowrap text-accent-text"><FlaskConical className="size-4" /><span className="max-2xl:hidden">Practice</span></Link></Tip>}
           {s?.spending.stopped && <Tip text="All buying is stopped. Press to resume." side="bottom"><span><Button size="sm" variant="danger" aria-label="Resume buying" className="h-10 max-2xl:w-10 max-2xl:px-0" onClick={() => stopBuying(false)}><OctagonX className="size-4" /><span className="max-2xl:hidden">Resume buying</span></Button></span></Tip>}
           <UpdatePill u={s?.update} />
           <Clock tight={!!s?.spending.stopped} />
-          <Button variant="ghost" size="icon" aria-label="Switch light or dark" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); }}><Moon className="size-4.5 dark:hidden" /><Sun className="hidden size-4.5 dark:block" /></Button>
+          {look === "original" && <Button variant="ghost" size="icon" aria-label="Switch light or dark" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); }}><Moon className="size-4.5 dark:hidden" /><Sun className="hidden size-4.5 dark:block" /></Button>}
           <Appearance />
         </div>
       </header>
       <SubNav />
       <ReportBar r={s?.reports} />
       <main className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto" id="main">
-        <div key={at} className="page mx-auto flex min-h-full max-w-[110rem] flex-col gap-4 px-4 pt-2 pb-6 sm:px-6 xl:px-10">{children}</div>
+        <div key={at} className={cn(at === "/" && "t-today", "page mx-auto flex min-h-full max-w-[110rem] flex-col gap-4 px-4 pt-2 pb-6 sm:px-6 xl:px-10")}>{children}</div>
       </main>
       <ScoreSheet />
       <PriceSheet />
       <CompareHost />
       <UpdateHost />
       <CaughtHost />
+      <ThemesHost />
       <Palette />
     </div>
   );
@@ -273,8 +279,8 @@ export function Shell({ children }: { children: ReactNode }) {
 export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 pt-1 pb-1">
-      <div className="min-w-0"><h1 className="text-[2.5rem] leading-[1.1] font-[650] tracking-[-0.05em]">{title}</h1>{sub && <div className="mt-1 max-w-[90ch] text-ink-2">{sub}</div>}</div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      <div className="t-said min-w-0"><h1 className="t-title text-[2.5rem] leading-[1.1] font-[650] tracking-[-0.05em]">{title}</h1>{sub && <div className="mt-1 max-w-[90ch] text-ink-2">{sub}</div>}</div>
+      {children && <div className="t-acts flex flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }

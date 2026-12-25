@@ -65,7 +65,7 @@ own registrar account.
 | **Updates** | On Windows, new versions install from inside the app: see [Updating](#updating). |
 | **Settings** | Registrant contact, SMTP (any server, or Gmail with an app password), **Telegram alerts** (your own bot from @BotFather; the app finds your chat ID for you; optional **Register**, **Skip** and **Stop all buying** buttons under the alerts, for your own private chat only, where buying takes a second press that shows the price), which events alert you, marketplace keys, and the auto-armed window defaults. |
 
-Also: a summary every Monday, quiet hours for minor alerts, an admin login (created on first run), dark and light themes with six colour sets, and a UTC clock on every screen. **Ctrl+K** finds any name, page or setting, **/** filters the list you're on, and ticking names (Shift-click for a range) brings up everything you can do with them. Click a column heading to sort.
+Also: a summary every Monday, quiet hours for minor alerts, an admin login (created on first run), 77 themes (the Original look, light or dark in six colour sets, and 76 others under the button at the top right; only the one you use is loaded), and a UTC clock on every screen. **Ctrl+K** finds any name, page or setting, **/** filters the list you're on, and ticking names (Shift-click for a range) brings up everything you can do with them. Click a column heading to sort.
 
 **Copying and pasting names.** Double-click any domain name to copy it. Every box that takes a list accepts messy text: tables, e-mails, web pages, links, emoji and prices are skipped, only the domain names are used, and the names found are shown before you start. A subdomain counts as its main name, and a dash at the start of a pasted line is read as a bullet.
 
@@ -261,4 +261,4 @@ frontend/         the console's source (React, TypeScript, Tailwind)
 
 MIT. The bundled word-frequency data (`dropcatch/scoring/data/words_*.tsv`) comes from wordfreq and is
 CC BY-SA 4.0; the phrase counts come from wordsegment (Apache 2.0); the city data comes from GeoNames and is
-CC BY 4.0. The console bundles open-source libraries and the Geist fonts; their licences are in `dropcatch/web/static/assets/licenses.md`. No sales data is bundled. See `dropcatch/scoring/data/NOTICE.md`.
+CC BY 4.0. The console bundles open-source libraries and the Geist fonts; their licences are in `dropcatch/web/static/assets/licenses.md`. The themes' fonts and their licences are in `dropcatch/web/static/themes` (see `FONT-LICENSES.txt`); the themes are written by `tools/gen_themes.py`. No sales data is bundled. See `dropcatch/scoring/data/NOTICE.md`.

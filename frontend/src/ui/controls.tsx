@@ -190,11 +190,11 @@ export function Stats({ items, className, loading, loud }: { items: StatItem[]; 
 }
 export function Figure({ label, value, tone, tip, loud, loading, className, big, onClick, on, to }: StatItem & { loud?: boolean; loading?: boolean; className?: string; big?: boolean }) {
   const chars = Math.max(3, (typeof value === "number" ? value.toLocaleString("en-US") : typeof value === "string" ? value : "").length); // long numbers shrink to fit narrow tiles
-  const look = cn("min-w-0 flex-1 overflow-hidden rounded-[1.75rem] border px-6 py-4 text-left shadow-panel sm:min-w-36", loud ? "tile-pop sm:flex-[1.35]" : "border-line bg-panel",
+  const look = cn("t-fig min-w-0 flex-1 overflow-hidden rounded-[1.75rem] border px-6 py-4 text-left shadow-panel sm:min-w-36", loud ? "tile-pop sm:flex-[1.35]" : "border-line bg-panel",
     (onClick || to) && "tile-tap block", on && "tile-on", className);
   const body = <>
-      <div className={cn("truncate font-medium", loud ? "opacity-75" : "text-ink-2")}>{label}</div>
-      <div className="@container"><div style={{ fontSize: `min(${big ? 4.25 : 2.5}rem, ${Math.floor(155 / chars)}cqw)` }} className={cn("num mt-0.5 truncate leading-[1.15] font-[650] tracking-[-0.05em]", big && "leading-[1.05]", !loud && tone && value ? TEXT[tone] : "")}>
+      <div className={cn("t-label truncate font-medium", loud ? "opacity-75" : "text-ink-2")}>{label}</div>
+      <div className="@container"><div style={{ fontSize: `min(${big ? 4.25 : 2.5}rem, ${Math.floor(155 / chars)}cqw)` }} className={cn("t-num num mt-0.5 truncate leading-[1.15] font-[650] tracking-[-0.05em]", big && "leading-[1.05]", !loud && tone && value ? TEXT[tone] : "")}>
         {loading ? <Skeleton className="my-2 h-7 w-20" /> : typeof value === "number" ? <NumberFlow value={value} locales="en-US" /> : <span className="inline-block py-[0.2em]">{value}</span>}
       </div></div></>;
   const said = loading ? label : `${label}: ${typeof value === "number" ? value.toLocaleString("en-US") : value}`; // or each rolling digit is read out by itself

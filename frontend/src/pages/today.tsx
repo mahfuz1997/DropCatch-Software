@@ -23,7 +23,7 @@ const More = ({ to, children }: { to: string; children: ReactNode }) => <Link hr
 function Countdown({ windows, jobs }: { windows: Win[]; jobs: Job[] }) {
   const { tlds, left } = nextRun(useNow()), text = hms(left).replace(/^0/, "");
   return (
-    <Panel className="flex min-h-80 flex-col justify-between overflow-hidden p-6 sm:p-7">
+    <Panel className="t-clock flex min-h-80 flex-col justify-between overflow-hidden p-6 sm:p-7">
       <div><p className="font-medium text-ink-2">{tlds} drop in about</p>
         <div className="@container"><div style={{ fontSize: "min(4.25rem, 23cqw)" }} className="num mt-1 leading-[1.1] font-[650] tracking-[-0.055em] whitespace-nowrap" role="timer">{[...text].map((c, i) => <span key={`${text.length - i}${c}`} className={/\d/.test(c) ? "digit" : ""}>{c}</span>)}</div></div></div>
       <DayRail bare windows={windows} jobs={jobs} />
@@ -36,10 +36,10 @@ type Pick = { domain: string; score: number; verdict: string; drop?: string; fre
 function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBuy: (d: string) => unknown }) {
   const [at, setAt] = useState(0), [, go] = useLocation(), p = picks[Math.min(at, picks.length - 1)], dot = p?.domain.indexOf(".");
   return (
-    <div data-tile className="tile-grad relative flex min-h-80 flex-col overflow-hidden rounded-[1.75rem] p-7 sm:p-8">
+    <div data-tile className="t-hero tile-grad relative flex min-h-80 flex-col overflow-hidden rounded-[1.75rem] p-7 sm:p-8">
       {p ? <>
         <div className="flex items-center justify-between gap-4"><span className="text-lg font-medium">{at ? "Also " : "Best name "}{p.free ? "free to register now" : p.drop ? `dropping ${longDay(p.drop)}` : "about to drop"}</span>
-          {picks.length > 1 && <span className="flex">{picks.map((x, i) => <button key={x.domain} type="button" aria-label={`Show ${x.domain}`} aria-pressed={i === at} onClick={() => setAt(i)} className="group grid h-8 w-7 place-items-center"><motion.i animate={{ width: i === at ? 22 : 10, opacity: i === at ? 1 : 0.5 }} className="h-2.5 rounded-full bg-white group-hover:opacity-100!" /></button>)}</span>}</div>
+          {picks.length > 1 && <span className="flex">{picks.map((x, i) => <button key={x.domain} type="button" aria-label={`Show ${x.domain}`} aria-pressed={i === at} onClick={() => setAt(i)} className="t-dot group grid h-8 w-7 place-items-center"><motion.i animate={{ width: i === at ? 22 : 10, opacity: i === at ? 1 : 0.5 }} className="h-2.5 rounded-full bg-white group-hover:opacity-100!" /></button>)}</span>}</div>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={p.domain} initial={{ opacity: 0, x: 44 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -44 }} transition={{ duration: 0.24, ease: [0.3, 0, 0.1, 1] }} className="my-auto py-4">
             <div className="fit" style={{ "--n": Math.max(9, p.domain.length), "--max": "6.25rem" } as CSSProperties}><h1 className="leading-[1.15] font-[650] tracking-[-0.055em]"><span title="Double-click to copy" className="domain-name whitespace-nowrap select-text">{p.domain.slice(0, dot)}<span className="opacity-60">{p.domain.slice(dot)}</span></span></h1></div>
@@ -57,12 +57,12 @@ function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBu
 }
 function List({ title, rows, to, loading, empty, action }: { title: string; rows: any[]; to: string; loading: boolean; empty: string; action: (r: any) => ReactNode }) {
   return (
-    <Panel className="min-w-0 p-6 pb-3 sm:px-7">
+    <Panel className="t-list min-w-0 p-6 pb-3 sm:px-7">
       <div className="mb-3 flex items-center justify-between"><h2 className="whitespace-nowrap text-2xl font-semibold tracking-[-0.04em]">{title}</h2><More to={to}>{rows.length ? `See all ${rows.length}` : "Open"}</More></div>
       {loading ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="mb-3 h-8" />) : !rows.length ? <p className="border-t border-line py-6 text-ink-2">{empty}</p> :
         <AnimatePresence initial={false} mode="popLayout">{rows.slice(0, 8).map((r) => (
-          <motion.div key={r.domain} data-tile layout="position" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="flex h-12 items-center gap-4 border-t border-line">
-            <span className="w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
+          <motion.div key={r.domain} data-tile layout="position" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="t-row flex h-12 items-center gap-4 border-t border-line">
+            <span className="t-score w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="t-est w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
           </motion.div>))}</AnimatePresence>}
     </Panel>
   );
@@ -104,13 +104,13 @@ export default function Today() {
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,2.05fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
         <Hero picks={picks} loading={!drops} onBuy={(d) => registerDrop(d, acct, label(acct))} />
         <Countdown windows={win ?? []} jobs={jobs} />
-        <div className="grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-6 xl:col-span-1 xl:grid-cols-2 xl:grid-rows-[1.25fr_1fr_1fr]">
+        <div className="t-figs grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-6 xl:col-span-1 xl:grid-cols-2 xl:grid-rows-[1.25fr_1fr_1fr]">
           <Figure loud big className="col-span-2" loading={wait} label="Free to register now" value={free.length} onClick={() => open("drops", { view: "free" })} />
           <Figure className={small} loading={wait} label="About to drop" value={soon.length} onClick={() => open("drops", { view: "expiring" })} /><Figure className={small} loading={wait} label="Watching" value={watching} onClick={() => open("watch", { st: "queued,taken,expired,redemption,pending_delete,available,error" })} />
           <Figure className={small} loading={!co} label="Closeouts 70+" value={cheap?.here ? cheap.counts[0] : (co?.state.godaddy?.rows ?? []).filter((r: any) => r.score >= 70).length} onClick={() => open("closeouts", { src: "godaddy", min: 70 })} /><Figure className={small} loading={!win} label="Next window" tip="Time until your next scheduled drop window" value={next ? until(next.start_at) : "–"} onClick={() => open("schedule", {})} />
         </div>
       </div>
-      {todo.length > 0 && <Panel className={`grid gap-x-12 px-6 py-2 sm:px-7 ${todo.length > 1 ? "lg:grid-cols-2" : ""}`}><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
+      {todo.length > 0 && <Panel className={`t-todo grid gap-x-12 px-6 py-2 sm:px-7 ${todo.length > 1 ? "lg:grid-cols-2" : ""}`}><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-2">
         <List title="Free now" to="/drops" rows={free} loading={!drops} empty="No kept name is free right now." action={(r) => <Button size="sm" className="w-22" variant="primary" onClick={() => registerDrop(r.domain, acct, label(acct))}>Register</Button>} />
         <List title="Dropping next" to="/drops" rows={soon} loading={!drops} empty="No kept name is about to drop." action={(r) => <Button size="sm" className="w-22" onClick={() => watchDrops([r.domain], acct)}>Watch</Button>} />

@@ -22,7 +22,7 @@ dropcatch = "dropcatch.cli:main"
 include = ["dropcatch*"]
 
 [tool.setuptools.package-data]
-"dropcatch.web" = ["static/*", "static/assets/*"]
+"dropcatch.web" = ["static/*", "static/assets/*", "static/themes/*"]
 "dropcatch.scoring" = ["data/*"]
 
 [tool.pytest.ini_options]
