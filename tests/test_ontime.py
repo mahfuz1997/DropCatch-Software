@@ -6,6 +6,7 @@ import statistics
 import time
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from conftest import FakePool, FakeReg, NullNotifier
 from dropcatch import follow, jobs
 from dropcatch.clock import utcnow
@@ -63,13 +64,36 @@ async def test_places_go_to_the_names_that_drop_now(db):
         assert reg.most <= 2  # never more names under way than the limit allows
 
 
-async def test_equal_names_take_turns_for_the_places(db):
+@pytest.mark.parametrize("takes", [0.02, 0.3, 1.5])  # seconds until an answer comes
+def test_equal_names_take_turns_for_the_places(db, monkeypatch, takes):
+    """A minute of racing on a clock of its own, so that a slow machine can't change what comes out."""
+    now = [100.0]
+    monkeypatch.setattr("dropcatch.money.time.monotonic", lambda: now[0])
     limits(db, max_day=25)  # two names of $10
+    s, reg, names = Spending.of(db), FakeReg(), [f"n{i}.com" for i in range(6)]
+    under, sent, last, longest = [], dict.fromkeys(names, 0), dict.fromkeys(names, 100.0), 0.0
+    while now[0] < 160:
+        for x in [x for x in under if x[0] <= now[0]]:
+            under.remove(x)
+            s.release(x[1], reg)
+        for d in names:
+            s.want(d, reg, 1.0)
+        for d in names:
+            if not s.why_not(d, reg) and s.turn(d, reg):
+                longest = max(longest, now[0] - last[d])
+                s.hold(d, reg)
+                under.append((now[0] + takes, d))
+                sent[d], last[d] = sent[d] + (now[0] > 110), now[0]  # the first two have one longer turn at the start
+        assert len({d for _, d in under}) <= 2
+        now[0] += 0.1
+    assert min(sent.values()) >= 0.7 * max(sent.values()) and longest < 8, (sent, longest)
+
+
+async def test_a_race_that_is_over_leaves_nothing_behind(db):
+    limits(db, max_day=25)
     reg, names = Noted(took=0.02), [f"n{i}.com" for i in range(6)]
-    await Racer(db, "race", 1, names, [reg], 20, utcnow() + timedelta(seconds=9)).run()
-    n = [sum(d == x for _, d in reg.log) for x in names]
-    assert min(n) >= 0.4 * max(n) and reg.most <= 2
-    assert not Spending.of(db)._want  # a race that is over leaves nothing behind
+    await Racer(db, "race", 1, names, [reg], 20, utcnow() + timedelta(seconds=1)).run()
+    assert 0 < reg.most <= 2 and not Spending.of(db)._want
 
 
 async def test_a_free_name_gets_a_place_at_once(db):
