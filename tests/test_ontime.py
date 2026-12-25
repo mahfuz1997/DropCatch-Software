@@ -208,7 +208,7 @@ def test_the_follower_finds_how_late_a_run_is():
                 off.append(abs(late.told()[0] - (real(p) - p * plan)))
                 sure.append(late.told()[1])
     off.sort()
-    assert statistics.median(off) < 4 and off[int(len(off) * 0.9)] < 9 and 1 < statistics.median(sure) < 4
+    assert statistics.median(off) < 4 and off[int(len(off) * 0.9)] < 9 and 1 < statistics.median(sure) < 6
 
 
 class Run:
@@ -220,8 +220,12 @@ class Run:
         self.asked += 1
         if self.full:
             raise RateLimited("60")
-        gone = utcnow() >= self.start + timedelta(seconds=self.late + self.places[d] * self.pace)
-        return DomainState(d, Stage.AVAILABLE if gone else Stage.PENDING_DELETE)
+        state = self.start + timedelta(seconds=9 + 15 * math.floor(((utcnow() - self.start).total_seconds() - 16) / 15))  # shown 7 s later
+        gone = state >= self.start + timedelta(seconds=self.late + self.places[d] * self.pace)
+        st = DomainState(d, Stage.AVAILABLE if gone else Stage.PENDING_DELETE)
+        if not gone:
+            st.raw = {"events": [{"eventAction": "last update of RDAP database", "eventDate": state.isoformat()}]}
+        return st
 
 
 async def test_the_windows_move_with_the_run(db, monkeypatch, tmp_path):
@@ -243,7 +247,7 @@ async def test_the_windows_move_with_the_run(db, monkeypatch, tmp_path):
          (start.isoformat(), end.isoformat()))
     assert f.due() and await f.prepare()
     plan = times.expect("n30000.com", start, end)
-    for _ in range(12):
+    for _ in range(18):
         await f.ask()
         now[0] += timedelta(seconds=10)
         tick[0] += 10

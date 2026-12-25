@@ -4,7 +4,9 @@ A name's place in the drop file and the usual pace tell its moment to within hal
 minutes at its end: each day has a pace of its own (2.5% between three days in December 2026), and it drifts by up to
 20 seconds along the way. So while names you race for are near, the app asks the registry every ten seconds about one
 name that should be deleted just now. Gone already, or still there? Each answer narrows down how early or late the run
-is today, and the windows of your names move with it. These are ordinary lookups, a few hundred on a busy day and none
+is today, and the windows of your names move with it. The registry writes its lookup data anew every 15 seconds and
+shows it 7 seconds later (measured in December 2026), so an answer tells how things stood 7 to 22 seconds ago. It says
+so itself for names that are still there, and for the others the same rhythm is counted on. These are ordinary lookups, a few hundred on a busy day and none
 when you race for nothing, and they stop as soon as the registry says it had enough.
 """
 from __future__ import annotations
@@ -16,6 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .clock import utcnow
+from .db import parse_dt
 from .lifecycle import Stage
 from .rdap import RateLimited
 
@@ -26,12 +29,15 @@ MOST = 300          # questions a day
 BEFORE, AFTER = 300, 45  # follow from this long before a name of yours should drop until this long after
 REACH = 150         # seconds the run can be early or late
 SPREAD = 0.03       # how much of the time since the start it may be off before anything is known
-DRIFT = 0.12        # and how fast it wanders off again (square seconds a second)
-ROUGH = 2.0         # seconds: names aren't deleted exactly in the order of the file
+DRIFT = 0.6         # and how fast it wanders off again (square seconds a second)
+AHEAD = 0.4         # the same for a moment still to come: with it, about 95% of 137 names on four real days fell inside
+FRESH, SHOWN = 15.0, 7.0  # seconds between two states of the lookup data, and from one until it is shown
+STALE = 90          # an answer about a state older than this says nothing about now
+ROUGH = 4.0         # seconds: names aren't deleted exactly in the order of the file
 ODD = 0.04          # answers that don't fit: a name renewed at the last moment, an old answer
 STEP = 25           # one name of so many is kept: about two for each second
 OLD = 60            # seconds after which the last answer no longer says enough
-LEAST = 6.0         # a window is never made narrower than this, on either side
+LEAST = 10.0        # a window is never made narrower than this, on either side
 STOP = 1800         # seconds of silence after the registry said it had enough
 
 
@@ -83,6 +89,7 @@ class Follower:
         self.quiet = 0.0
         self.names: list[str] = []
         self._of: tuple = ()
+        self._state: datetime | None = None  # the newest state of the lookup data an answer spoke of
 
     def on(self) -> bool:
         return self.times.on() and bool(self.db.setting("droptimes").get("live", True))
@@ -108,7 +115,7 @@ class Follower:
     @staticmethod
     def room(sure: float, ahead: float) -> float:
         """Seconds to either side of the told moment: more for one that is further off, as the run drifts until then."""
-        return max(LEAST, 3 * math.sqrt(sure ** 2 + DRIFT * max(0.0, ahead)))
+        return max(LEAST, 3 * math.sqrt(sure ** 2 + AHEAD * max(0.0, ahead)))
 
     def _read(self, day: str) -> list[str]:
         return [n for n, d, p in self.times._lines() if d == day and p % STEP == 0]
@@ -125,10 +132,16 @@ class Follower:
             self.day, self.asked, self.late = day, 0, None
         return bool(self.names)
 
+    def as_of(self, now: datetime) -> datetime:
+        """The moment that answers given now speak of."""
+        if self._state is None:
+            return now - timedelta(seconds=SHOWN + FRESH / 2)
+        return self._state + timedelta(seconds=FRESH * math.floor(((now - self._state).total_seconds() - SHOWN) / FRESH))
+
     async def ask(self) -> bool | None:
         """One question. True or False: that name is deleted or not. None: the answer says nothing."""
         start = datetime.fromisoformat(self.day).replace(hour=self.times.moment(self.day, 0).hour, tzinfo=timezone.utc)
-        passed = (utcnow() - start).total_seconds()
+        passed = (self.as_of(utcnow()) - start).total_seconds()
         now = time.monotonic()
         if self.late is None:
             self.late = Late(passed)
@@ -148,11 +161,16 @@ class Follower:
             return None
         except Exception:  # noqa: BLE001 - one answer less
             return None
-        passed = (utcnow() - start).total_seconds() if st.registered is None else passed
+        if at := parse_dt(next((e.get("eventDate") for e in (st.raw or {}).get("events", []) if "last update" in str(e.get("eventAction"))), None)):
+            if self.names[n].endswith(".com"):  # .net may be written at other moments
+                self._state = at
         if st.stage is Stage.AVAILABLE:
-            yes = True
+            yes, passed = True, (self.as_of(utcnow()) - start).total_seconds()
         elif st.stage is Stage.PENDING_DELETE:
-            yes = False
+            state = at or self.as_of(utcnow())
+            if (utcnow() - state).total_seconds() > STALE:
+                return None
+            yes, passed = False, (state - start).total_seconds()
         elif st.registered and st.registered >= start:
             yes, passed = True, (st.registered - start).total_seconds()  # someone was at once there: it was free by then
         else:
