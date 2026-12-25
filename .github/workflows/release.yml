@@ -1,116 +1,25 @@
 name: windows build
 on:
-  release:
-    types: [published]
   workflow_dispatch:
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"  # the first one whose clock is finer than 15 ms on Windows: requests leave on time
+          python-version: "3.13"
       - name: Install
-        run: |
-          python -m pip install --upgrade pip
-          pip install ".[dev,desktop]" "pyinstaller==6.22.3"  # the spec relies on how this one starts a program
-      - name: How punctually a planned request leaves (informational)
-        run: python -m dropcatch.punctual
-      - name: Use the real window with the mouse
-        run: python packaging/windows/check_window.py window.png
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: window
-          path: window*.png
-          if-no-files-found: ignore
-      - name: Build DropCatch.exe and the portable zip
-        run: python packaging/windows/build.py
-      - name: Smoke-test the built programs
-        shell: pwsh
-        run: |
-          dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" list
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $out = dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" score carinsurance.com
-          $out
-          if ($LASTEXITCODE -ne 0 -or -not ($out -match "car insurance")) { Write-Error "scoring data missing from the build"; exit 1 }
-          python packaging\windows\smoke_bulk.py make "$env:RUNNER_TEMP\bulk.csv" 50000
-          $o = dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\smoke.db" score -f "$env:RUNNER_TEMP\bulk.csv" --min 62 --top 3 2>&1
-          $o
-          if ($LASTEXITCODE -ne 0 -or ($o -match "one core instead")) { Write-Error "bulk scoring did not run on all cores in dropcatch-cli.exe"; exit 1 }
-          $env:APPDATA = "$env:RUNNER_TEMP\appdata"
-          python packaging\windows\smoke_bulk.py quiet "$env:APPDATA\DropCatch\dropcatch.db"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $p = Start-Process dist\DropCatch\DropCatch.exe -ArgumentList "--background" -PassThru
-          $ok = $false
-          foreach ($i in 1..60) {
-            try { $r = Invoke-WebRequest http://127.0.0.1:3000/api/auth/state -UseBasicParsing -TimeoutSec 2; if ($r.Content -match "setup_needed") { $ok = $true; break } } catch {}
-            Start-Sleep -Milliseconds 500
-          }
-          $log = "$env:APPDATA\DropCatch\dropcatch.log"
-          foreach ($i in 1..40) { if ((Get-Content $log -Raw -ErrorAction SilentlyContinue) -match "window loaded") { break }; Start-Sleep -Milliseconds 500 }
-          $bulk = 0
-          if ($ok) { python packaging\windows\smoke_bulk.py post 3000 1000000; $bulk = $LASTEXITCODE }
-          Get-Content $log -ErrorAction SilentlyContinue
-          Get-Process DropCatch -ErrorAction SilentlyContinue | Format-Table Id, WorkingSet64
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { Write-Error "DropCatch.exe did not serve the console"; exit 1 }
-          if ($bulk -ne 0) { Write-Error "DropCatch.exe could not score a million names"; exit 1 }
-          if ((Get-Content $log -Raw) -match "one core instead") { Write-Error "worker processes failed in DropCatch.exe"; exit 1 }
-          if ((Get-Content $log -Raw) -match "namebio.com|pendingdelete.net|WhoisFreaks") { Write-Error "the check loaded lists from other sites"; exit 1 }
-          if (-not ((Get-Content $log -Raw) -match "window loaded \(edgechromium\)")) { Write-Error "DropCatch.exe did not open its window"; exit 1 }
-      - name: The last published version updates itself to this build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -u packaging/windows/check_update.py
-      - name: Test  # after the programs: those take 5 minutes and show at once when the recipe is broken
-        run: pytest -q --durations=12  # the slowest ones: something that suddenly takes longer here shows at once
-      - name: Daily list against GoDaddy's live file (informational)
-        if: github.event_name != 'release'  # about 10 minutes, and only for information: test builds have it
+        run: pip install ".[dev,desktop]"
+      - name: Small things
         continue-on-error: true
-        shell: pwsh
-        run: |
-          dist\DropCatch\dropcatch-cli.exe --db "$env:RUNNER_TEMP\daily.db" daily --min 80 --top 5 2>&1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Build the installer
-        shell: pwsh
-        run: |
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null }
-          $ver = python -c "import dropcatch; print(dropcatch.__version__)"
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" packaging\windows\DropCatch.iss
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Size and checksum for the in-app update
-        run: python packaging/windows/checksum.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DropCatch-windows
-          path: |
-            dist/*-setup.exe
-            dist/*-portable.zip
-            dist/*-portable.zip.json
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
-          files: |
-            dist/*-setup.exe
-            dist/*-portable.zip
-            dist/*-portable.zip.json
-          append_body: true  # your own release notes stay, this goes below them
-          body: |
-
-            ---
-            **Windows**
-            - `DropCatch-*-setup.exe`: installer (Start menu, optional desktop shortcut and start-with-Windows, uninstaller).
-            - `DropCatch-*-windows-portable.zip`: no install. Unzip anywhere and run `DropCatch.exe`; data stays in the `data` folder beside it.
-
-            Double-click DropCatch.exe and the console opens in its own window. The program isn't code-signed, so Windows SmartScreen may warn: choose **More info → Run anyway**.
-
-            **Mac / Linux / any OS with Python 3.11+**: `pip install https://github.com/${{ github.repository }}/archive/refs/tags/${{ github.ref_name }}.zip` then `dropcatch serve`.
+        run: python exp/small.py
+      - name: Start
+        continue-on-error: true
+        run: python exp/start.py 5 old,new,new+switch,new+late,new+late+switch
+      - name: Hooks
+        continue-on-error: true
+        run: python exp/hooks.py

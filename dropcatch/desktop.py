@@ -18,13 +18,14 @@ when a file named `portable.txt` sits beside it (the zip version).
 """
 from __future__ import annotations
 
+import http.client
 import logging
 import os
+import re
 import socket
 import sys
 import threading
 import time
-import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -35,7 +36,7 @@ FIRST_PORT = 3000
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 log = logging.getLogger("dropcatch.desktop")
 LOG_MOST = 10_000_000  # bytes of log before a new file is begun, at the next start
-
+BEGAN = time.time()
 
 
 # The console keeps refreshing while its window is minimised or hidden in the tray: WebView2 would otherwise
@@ -49,6 +50,19 @@ def keep_running_in_background() -> None:
     add = [f for f in BACKGROUND_FLAGS if f not in have]
     if add:
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join([have, *add]).strip()
+
+
+def since_start() -> float:
+    """Seconds since you double-clicked: on Windows with what it takes to start Python."""
+    began = BEGAN
+    if os.name == "nt":
+        import ctypes
+        made, *others = [ctypes.c_uint64() for _ in range(4)]
+        k = ctypes.WinDLL("kernel32")
+        if k.GetProcessTimes(ctypes.c_void_p(-1), *map(ctypes.byref, (made, *others))):
+            began = made.value / 1e7 - 11_644_473_600  # counted from the year 1601
+    return time.time() - began
+
 
 def app_dir() -> Path:
     return Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -65,13 +79,19 @@ def data_dir() -> Path:
     return d
 
 
-def ours(port: int) -> bool:
-    """True when a DropCatch console already answers on this port."""
+def ours(port: int) -> bool | None:
+    """True when a DropCatch console answers on this port, False when something else does, None when nobody does."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/auth/state", timeout=1) as r:
-            return r.status == 200 and b"setup_needed" in r.read()
-    except Exception:  # noqa: BLE001
+        c.request("GET", "/api/auth/state")
+        r = c.getresponse()
+        return r.status == 200 and b"setup_needed" in r.read(10_000)
+    except http.client.HTTPException:
         return False
+    except OSError:
+        return None
+    finally:
+        c.close()
 
 
 def page(url: str) -> str:
@@ -80,13 +100,15 @@ def page(url: str) -> str:
     return f"{url}?v={__version__}"
 
 
-def free(port: int) -> bool:
-    with socket.socket() as s:
-        try:
-            s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False
+def hold(port: int) -> socket.socket | None:
+    """Takes the port for this copy, from now on. None when somebody has it."""
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        return s
+    except OSError:
+        s.close()
+        return None
 
 
 def is_cli() -> bool:
@@ -146,38 +168,124 @@ def open_log():
 
 
 # ---------------------------------------------------------------- one copy at a time
-def ask_running_copy_to_show() -> bool:
-    """Ask a DropCatch that is already running to bring its window forward."""
+def ask_running_copy(what: bytes = b"show") -> bool:
+    """Ask a DropCatch that is already running, or just starting, to bring its window forward. b"here": only whether it is there."""
     f = data_dir() / "control.txt"
     text = f.read_text().strip() if f.exists() else ""
     if not text.isdigit():
         return False
+    if s := hold(int(text)):  # nobody listens there: asking an empty port takes Windows two seconds
+        s.close()
+        return False
     try:
         with socket.create_connection(("127.0.0.1", int(text)), timeout=2) as c:
-            c.sendall(b"show\n")
+            c.sendall(what + b"\n")
             return c.recv(16).startswith(b"ok")
     except OSError:
         return False
 
 
-def listen_for_show(show) -> None:
-    srv = socket.socket()
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(4)
-    (data_dir() / "control.txt").write_text(str(srv.getsockname()[1]))
+class Control:
+    """Where a second copy finds this one, from its first moment on."""
 
-    def loop() -> None:
+    def __init__(self) -> None:
+        self._lock, self._show, self._asked = threading.Lock(), None, False
+        self._srv = socket.socket()
+        self._srv.bind(("127.0.0.1", 0))
+        self._srv.listen(4)
+        (data_dir() / "control.txt").write_text(str(self._srv.getsockname()[1]))
+        threading.Thread(target=self._loop, name="control", daemon=True).start()
+
+    def on_show(self, show) -> None:
+        """The window is there now. show(): bring it forward, at once if that was asked for meanwhile."""
+        with self._lock:
+            self._show, asked = show, self._asked
+        if asked:
+            show()
+
+    def _loop(self) -> None:
         while True:
-            conn, _ = srv.accept()
-            with conn:
-                if conn.recv(16).startswith(b"show"):
-                    conn.sendall(b"ok\n")
-                    try:
+            try:
+                conn, _ = self._srv.accept()
+                with conn:
+                    conn.settimeout(2)
+                    what = conn.recv(16)
+                    if what.startswith((b"show", b"here")):
+                        conn.sendall(b"ok\n")
+                if what.startswith(b"show"):
+                    with self._lock:
+                        show, self._asked = self._show, True
+                    if show:
                         show()
-                    except Exception:  # noqa: BLE001
-                        log.exception("could not show the window")
+            except Exception:  # noqa: BLE001 - the next one is answered all the same
+                log.exception("could not show the window")
+                time.sleep(0.1)
 
-    threading.Thread(target=loop, name="control", daemon=True).start()
+
+def running_copy(port: int, background: bool) -> bool:
+    """Whether the one who has this port is a DropCatch. Its window comes forward, unless you asked for the background."""
+    for _ in range(20):  # one that starts at this very moment can't be asked yet
+        if ask_running_copy(b"here" if background else b"show"):
+            return True
+        if (there := ours(port)) is not None:
+            if there and not background:
+                webbrowser.open(page(f"http://127.0.0.1:{port}/"))
+            return there
+        time.sleep(0.1)
+    return False
+
+
+# ---------------------------------------------------------------- the app itself
+class Console:
+    """The app and its web server. They get ready in a thread of their own, while the main one opens the window."""
+
+    def __init__(self, db: str, place: socket.socket) -> None:
+        self.db, self.place, self.port = db, place, place.getsockname()[1]
+        self.server = self.updates = self.quit = None
+        self.stopping = False
+        self.thread = threading.Thread(target=self._run, name="console", daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            import uvicorn
+
+            from .web.app import create_app
+            app = create_app(self.db)
+            self.updates = app.state.svc.updates
+            self.updates.quit = self.quit
+            self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning", log_config=None))
+            if not self.stopping:
+                self.server.run(sockets=[self.place])
+        except Exception:  # noqa: BLE001 - ready() says so
+            log.exception("DropCatch could not start")
+        finally:
+            self.place.close()
+
+    def on_quit(self, quit_app) -> None:
+        """How an update closes this copy."""
+        self.quit = quit_app
+        if self.updates is not None:
+            self.updates.quit = quit_app
+
+    def ready(self) -> bool:
+        """Waits until the console answers. False: it could not start, or was told to stop meanwhile."""
+        end = time.monotonic() + 170  # an update waits ten seconds longer before it puts the old version back
+        while time.monotonic() < end and not self.stopping:
+            if self.server is not None and self.server.started and ours(self.port):
+                from .updates import started as update_worked
+                update_worked()
+                log.info("console ready %.2f s after the start", since_start())
+                return True
+            if not self.thread.is_alive():
+                return False
+            time.sleep(0.01)
+        return False
+
+    def stop(self) -> None:
+        self.stopping = True
+        if self.server is not None:
+            self.server.should_exit = True
 
 
 # ---------------------------------------------------------------- main
@@ -202,80 +310,63 @@ def main() -> None:
     port_file = data_dir() / "port.txt"
     text = port_file.read_text().strip() if port_file.exists() else ""
     last = int(text) if text.isdigit() else FIRST_PORT
-    if ours(last):
-        if not background and not ask_running_copy_to_show():
-            webbrowser.open(page(f"http://127.0.0.1:{last}/"))
-        return
-    port = next(p for p in [last, *range(FIRST_PORT, FIRST_PORT + 50)] if free(p))
+    place = hold(last)
+    if place is None:
+        if running_copy(last, background):
+            return
+        place = next(s for p in range(FIRST_PORT, FIRST_PORT + 50) if (s := hold(p)))
+    control, port = Control(), place.getsockname()[1]
     port_file.write_text(str(port))
     url = f"http://127.0.0.1:{port}/"
     log.info("DropCatch %s starting: %s (data %s)", __version__, url, db)
-
-    import uvicorn
-
-    from .web.app import create_app
-    from .updates import started as update_worked
-    app = create_app(db)
-    updater = app.state.svc.updates
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
-                                          log_level="warning", log_config=None))
-    thread = threading.Thread(target=server.run, name="console", daemon=True)
-    thread.start()
-
-    def ready() -> bool:
-        for _ in range(150):
-            if ours(port):
-                update_worked()
-                return True
-            if not thread.is_alive():
-                return False
-            time.sleep(0.2)
-        return False
+    console = Console(db, place)
 
     def finish() -> None:
-        server.should_exit = True
-        thread.join(10)
+        console.stop()
+        console.thread.join(10)
 
     if has_app_window():
-        run_window(url, background, ready, server, updater)
+        run_window(url, background, console, control)
         return finish()
 
     # ---- fallbacks: tray + browser, or a plain console
     open_console = lambda *_: webbrowser.open(page(url))  # noqa: E731
     tray = None
     try:
-        tray = make_tray(url, open_console, lambda: setattr(server, "should_exit", True), "Open console")
+        tray = make_tray(url, open_console, console.stop, "Open console")
     except Exception as e:  # noqa: BLE001  no tray available (no desktop, or not Windows)
         log.info("no system tray (%s); running without one", e)
 
     def quit_for_update() -> None:
-        server.should_exit = True
+        console.stop()
         if tray is not None:
             tray.stop()
-    updater.quit = quit_for_update
+    console.on_quit(quit_for_update)
 
     if tray is None:
         if not windowless:
             print(f"DropCatch {__version__}\nConsole:  {url}\nData:     {db}\n\n"
                   "Keep this running: scheduled windows, auto-register and price alerts only run\n"
                   "while DropCatch is running. Press Ctrl+C to stop it.", flush=True)
-        if ready() and not background:
-            open_console()
+        if console.ready():
+            control.on_show(open_console)
+            if not background:
+                open_console()
         try:
-            while thread.is_alive():
-                thread.join(0.5)
+            while console.thread.is_alive():
+                console.thread.join(0.5)
         except KeyboardInterrupt:
             pass
         return finish()
 
-    listen_for_show(open_console)
-
     def setup(icon) -> None:
         icon.visible = True
-        if not ready():
-            could_not_start()
+        if not console.ready():
+            if not console.stopping:
+                could_not_start()
             icon.stop()
             return
+        control.on_show(open_console)
         if not background:
             open_console()
         tray_hint(icon)
@@ -306,20 +397,29 @@ def has_app_window() -> bool:
 
 
 LOADING = """<!doctype html><meta charset="utf-8"><body style="margin:0;height:100vh;display:grid;
-place-items:center;background:#0b0a12;font:15px system-ui,sans-serif;color:#8b93a3">Starting DropCatch…</body>"""
+place-items:center;background:%s;font:15px system-ui,sans-serif;color:#8b93a3">Starting DropCatch…</body>"""
 
 
 BASE = "#0b0a12"  # --bg of the dark theme in frontend/src
 
 
-def run_window(url: str, background: bool, ready, server, updater) -> None:
+def last_color() -> str:
+    """The background the page had last time: the empty window has it from the start, whatever theme you use."""
+    try:
+        text = (data_dir() / "color.txt").read_text().strip()
+    except OSError:
+        return BASE
+    return text if re.fullmatch(r"#[0-9a-fA-F]{6}", text) else BASE
+
+
+def run_window(url: str, background: bool, console: Console, control: Control) -> None:
     import webview
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
-    state = {"quitting": False, "tray": None}
-    window = webview.create_window(f"DropCatch {__version__}", html=LOADING, width=1320, height=860,
-                                   min_size=(960, 640), hidden=background, background_color=BASE)
+    state = {"quitting": False, "tray": None, "color": last_color()}
+    window = webview.create_window(f"DropCatch {__version__}", html=LOADING % state["color"], width=1320, height=860,
+                                   min_size=(960, 640), hidden=background, background_color=state["color"])
 
     def titlebar(color, own=True):
         """The page calls this when it opens and when you switch between light and dark. True: Windows' title bar is
@@ -329,6 +429,9 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
             painted = frame.paint(hwnd, str(color))
             gone = bool(own) and frame.remove_title_bar(hwnd)
             log.info("title bar %s: %s", color, "part of the page" if gone else "coloured" if painted else "as Windows draws it")
+            if own and color != state["color"]:
+                state["color"] = color
+                (data_dir() / "color.txt").write_text(str(color))
             return gone
         except Exception as e:  # noqa: BLE001 - only looks
             log.info("title bar left as it is: %s: %s", type(e).__name__, e)
@@ -349,38 +452,43 @@ def run_window(url: str, background: bool, ready, server, updater) -> None:
 
     def quit_app():
         state["quitting"] = True
-        server.should_exit = True
+        console.stop()
         window.destroy()
 
-    updater.quit = quit_app
+    console.on_quit(quit_app)
 
     def on_closing():
         if state["quitting"] or state["tray"] is None:
-            server.should_exit = True
+            console.stop()
             return True
         window.hide()
         tray_hint(state["tray"])
         return False
 
+    def on_shown():
+        log.info("window open %.2f s after the start", since_start())
+        titlebar(state["color"], own=False)  # until the page is there with its own buttons
+
     window.events.closing += on_closing
-    window.events.shown += lambda: titlebar(BASE, own=False)  # until the page is there with its own buttons
-    window.events.loaded += lambda: log.info("window loaded (%s)", webview.renderer)
-
-    try:
-        tray = make_tray(url, show, quit_app, "Open DropCatch")
-        tray.run_detached()
-        state["tray"] = tray
-    except Exception as e:  # noqa: BLE001
-        log.warning("no system tray (%s); closing the window will quit", e)
-
-    listen_for_show(show)
+    window.events.shown += on_shown
+    window.events.loaded += lambda: log.info("window loaded (%s) %.2f s after the start", webview.renderer, since_start())
 
     def started():
-        if ready():
-            window.load_url(page(url))
-        else:
-            could_not_start()
-            quit_app()
+        """In a thread of its own, while the window opens."""
+        if not console.ready():
+            if not console.stopping:  # you closed the window at once
+                could_not_start()
+                quit_app()
+            return
+        window.load_url(page(url))
+        control.on_show(show)
+        try:
+            tray = make_tray(url, show, quit_app, "Open DropCatch")
+            if not console.stopping:
+                tray.run_detached()
+                state["tray"] = tray
+        except Exception as e:  # noqa: BLE001
+            log.warning("no system tray (%s); closing the window will quit", e)
 
     store = data_dir() / "webview"
     store.mkdir(exist_ok=True)
