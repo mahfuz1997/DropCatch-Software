@@ -6,20 +6,33 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        id: a
         with:
           python-version: "3.13"
-      - name: Install
-        run: pip install ".[dev,desktop]"
-      - name: Small things
-        continue-on-error: true
-        run: python exp/small.py
-      - name: Start
-        continue-on-error: true
-        run: python exp/start.py 5 old,new,new+switch,new+late,new+late+switch
-      - name: Hooks
-        continue-on-error: true
-        run: python exp/hooks.py
+      - uses: actions/setup-python@v5
+        id: b
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-python@v5
+        id: c
+        with:
+          python-version: "3.15"
+      - name: Compare
+        shell: bash
+        run: |
+          i=0
+          for p in "${{ steps.a.outputs.python-path }}" "${{ steps.b.outputs.python-path }}" "${{ steps.c.outputs.python-path }}"; do
+            "$p" -m pip install -q . ".[desktop]" 2>&1 | tail -3 || true
+          done
+          for r in 1 2 3; do
+            "${{ steps.a.outputs.python-path }}" exp/py.py plain
+            "${{ steps.b.outputs.python-path }}" exp/py.py plain
+            "${{ steps.c.outputs.python-path }}" exp/py.py plain
+            PYTHON_JIT=1 "${{ steps.b.outputs.python-path }}" exp/py.py jit
+            PYTHON_JIT=1 "${{ steps.c.outputs.python-path }}" exp/py.py jit
+          done
+          "${{ steps.c.outputs.python-path }}" -c "import sys, sysconfig; print('SEEN', sys.version); print('SEEN', sysconfig.get_config_var('Py_TAIL_CALL_INTERP'), getattr(sys, '_jit', None) and (sys._jit.is_available(), sys._jit.is_enabled()))"
