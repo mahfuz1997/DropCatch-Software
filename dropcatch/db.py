@@ -18,7 +18,7 @@ from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import vault
 from .clock import utcnow
@@ -288,6 +288,14 @@ def _apart(value) -> tuple[Any, dict[str, list]]:
     return rest, cut
 
 
+def _rows(c: sqlite3.Connection, sql: str, args, plain: bool) -> list:
+    if not plain:
+        return [dict(r) for r in c.execute(sql, args)]
+    cur = c.cursor()
+    cur.row_factory = None
+    return cur.execute(sql, args).fetchall()
+
+
 def parse_dt(s: str | None) -> datetime | None:
     if not s:
         return None
@@ -297,6 +305,7 @@ def parse_dt(s: str | None) -> datetime | None:
 
 APART = "\0apart"  # marks a setting whose long lists are in setting_rows
 LOG = 4000  # rows written before the log is worth emptying: about 20 MB
+SIZE = "octet_length" if sqlite3.sqlite_version_info >= (3, 43) else "length"  # known without reading the text
 LINE = ("id", "at", "domain", "registrar", "status", "error_code", "http_status", "message", "ms")  # a request line as it is packed
 
 
@@ -320,7 +329,8 @@ class DB:
         self._emptied = self.conn.total_changes
         self._folding = threading.Lock()
         self._looked: dict[str, tuple] = {}
-        self.stamps: dict[str, int] = {}  # setting -> times it was saved since the start: a cheap "did it change"
+        self.stamps: dict[str, int] = {}  # setting, or some other data -> times it was saved since the start: a cheap "did it change"
+        self._kept: dict[str, tuple] = {}
         self._seal_keys()
         if new and self.path != ":memory:":
             try:
@@ -358,15 +368,16 @@ class DB:
             self.conn.execute("INSERT INTO settings(key, value) VALUES ('migrated_min95', 'true')")
 
     # ---- generic helpers ----
-    def q(self, sql: str, args: tuple | list = ()) -> list[dict]:
+    def q(self, sql: str, args: tuple | list = (), plain: bool = False) -> list:
+        """The rows as dicts. plain=True: as tuples, which takes half the time, for a long table that is only walked through."""
         # A background thread reads through its own connection: it sees everything saved so far, waits for nobody and
         # nobody waits for it. Not in the middle of its own writing, and not on the thread that runs the races.
         if self._readers is None or _get_running_loop() is not None or self.lock._is_owned() or sql.lstrip()[:6].upper() != "SELECT":
             with self.lock:
-                return [dict(r) for r in self.conn.execute(sql, args)]
+                return _rows(self.conn, sql, args, plain)
         c = self._reader()
         try:
-            return [dict(r) for r in c.execute(sql, args)]
+            return _rows(c, sql, args, plain)
         finally:
             self._readers.append(c)
 
@@ -480,6 +491,24 @@ class DB:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE {table} SET {cols} WHERE id=?", [*fields.values(), row_id])
 
+    # ---- what was worked out before ----
+    def saved(self, what: str) -> None:
+        """Raises its stamp. Call it after the write, never before: whoever sees the new number has to find the new data."""
+        self.stamps[what] = self.stamps.get(what, 0) + 1
+
+    def kept(self, name: str, key, work: Callable):
+        """What work() said last time, while the key is still the same. The key holds what the answer depends on, and is read
+        before the answer is worked out. Don't change what you get."""
+        had = self._kept.get(name)
+        if had is None or had[0] != key:
+            had = self._kept[name] = (key, work())
+        return had[1]
+
+    def last_request(self) -> int:
+        """Another number after each request line, for kept(). Lines are only added, pack() changes no sum and never deletes
+        the newest one, so no number comes twice."""
+        return self.one("SELECT MAX(id) n FROM attempts")["n"] or 0
+
     # ---- settings ----
     def look(self, key: str):
         """A short setting that is asked for name after name: read again only when it was saved. Don't change what you get."""
@@ -520,14 +549,13 @@ class DB:
         return val
 
     def set_setting(self, key: str, value) -> None:
-        self.stamps[key] = self.stamps.get(key, 0) + 1
         if isinstance(value, dict) and not SECRET_KEYS.isdisjoint(value):
             value = vault.seal_all(value, SECRET_KEYS)
         save = "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         value, lists = _apart(value)
         if not lists and not (isinstance(value, dict) and ("rows" in value or any(isinstance(v, dict) and "rows" in v for v in value.values()))):
             self.x(save, (key, json.dumps(value)))
-            return
+            return self.saved(key)
         # A list of names. Python makes one text of 800 KB without letting anyone else run, so it is made in pieces, and
         # only the pieces that differ are written.
         new = {(part, i // PIECE): json.dumps(rows[i:i + PIECE]) for part, rows in lists.items() for i in range(0, len(rows), PIECE)}
@@ -538,6 +566,7 @@ class DB:
             self.conn.executemany("INSERT INTO setting_rows(key, part, n, data) VALUES (?,?,?,?) ON CONFLICT(key, part, n) DO UPDATE SET data=excluded.data",
                                   [(key, *k, v) for k, v in new.items() if old.get(k) != v])
             self.conn.executemany("DELETE FROM setting_rows WHERE key=? AND part=? AND n=?", [(key, *k) for k in old.keys() - new.keys()])
+        self.saved(key)
 
     def all_settings(self) -> dict:
         return {k: self.setting(k, rows=False) for k in DEFAULT_SETTINGS}
@@ -574,7 +603,7 @@ class DB:
     def lost_keys(self) -> list[str]:
         """Accounts and settings with a key that was encrypted on another PC."""
         out = [r["registrar"] for r in self.q("SELECT registrar, config FROM accounts") if vault.lost(json.loads(r["config"]))]
-        for r in self.q("SELECT key, value FROM settings WHERE length(value) < 20000 AND value LIKE '%' || ? || '%'", (vault.MARK,)):
+        for r in self.q(f"SELECT key, value FROM settings WHERE {SIZE}(value) < 20000 AND value LIKE '%' || ? || '%'", (vault.MARK,)):
             if isinstance(v := json.loads(r["value"]), dict) and vault.lost(v):
                 out.append(r["key"])
         return out

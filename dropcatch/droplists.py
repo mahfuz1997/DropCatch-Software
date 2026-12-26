@@ -34,6 +34,7 @@ from .lifecycle import TLD_POLICIES
 from .minimum import Minimum
 from .namebio import DROP_ORDER_URL
 from .notify import Notifier
+from .scoring.bulk import get_ready
 from .shelf import Shelf
 from .whole import WholeLists
 
@@ -369,6 +370,7 @@ class DropListService:
 
     def _parse(self, raw: bytes) -> tuple[list[str], dict[str, tuple[str, int | None, str | None]]]:
         """(the names, what the list says about when they drop: day, place in that day's run, exact moment)"""
+        get_ready(len(raw))
         now = datetime.now(timezone.utc)
         if (found := parse_drop_order(raw, now)) is not None:
             if self.times:

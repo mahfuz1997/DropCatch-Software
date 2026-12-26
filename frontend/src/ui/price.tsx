@@ -10,31 +10,45 @@ import { ChecksPanels } from "./checks";
 import { Trademark } from "./trademark";
 
 type Short = [price: number, low: number, high: number, chance: number | null, strength: 1 | 2 | 3, income: number | null, cost: number | null] | null;
+/** The first screen starts with the prices it showed last: after the app opens, the first new ones take most of a second. They are asked for all the same. */
+const LAST = "dropcatch-prices";
+function last(): Record<string, Short> {
+  try { return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(LAST) ?? "{}")).filter(([, p]) => Array.isArray(p) && p.length === 7)) as Record<string, Short>; } catch { return {}; }
+}
+function keep(got: Record<string, Short>) {
+  if (location.pathname !== "/") return;
+  try { localStorage.setItem(LAST, JSON.stringify(Object.fromEntries([...Object.entries(last()).filter(([n]) => !(n in got)), ...Object.entries(got).filter(([, p]) => p)].slice(-80)))); } catch { /* then without */ }
+}
 /** Prices fetched so far. Lists ask for the names on screen, all in one request; sorting by price asks for the whole list. */
-export const usePrices = create<{ by: Record<string, Short>; at: number }>(() => ({ by: {}, at: Date.now() }));
+export const usePrices = create<{ by: Record<string, Short>; at: number }>(() => ({ by: last(), at: Date.now() }));
 const FRESH = 10 * 60e3; // new sales figures and offers show within this time
 const waiting = new Set<string>(), asked = new Map<string, number>();
 window.setInterval(() => usePrices.setState({ at: Date.now() }), FRESH);
-let timer = 0;
+let asking = false;
+/** One request at a time: the names that come into view meanwhile go together into the next one. */
+async function askPrices() {
+  while (waiting.size) {
+    const part = [...waiting].slice(0, 1000);
+    part.forEach((n) => waiting.delete(n));
+    try {
+      const got = await api<Record<string, Short>>("/api/estimates", { method: "POST", body: { domains: part } });
+      for (const n of part) got[n] ??= null; // not a name it can price
+      usePrices.setState((s) => ({ by: { ...s.by, ...got } }));
+      keep(got);
+    }
+    catch { part.forEach((n) => asked.delete(n)); } // asked again at the next refresh
+  }
+  asking = false;
+}
 export function wantPrices(names: string[]) {
   const now = Date.now();
   for (const n of names) if (n && now - (asked.get(n) ?? 0) > FRESH * 0.9) { asked.set(n, now); waiting.add(n); }
-  if (!waiting.size || timer) return;
-  timer = window.setTimeout(async () => {
-    const all = [...waiting]; waiting.clear(); timer = 0;
-    for (let i = 0; i < all.length; i += 1000) {
-      const part = all.slice(i, i + 1000);
-      try {
-        const got = await api<Record<string, Short>>("/api/estimates", { method: "POST", body: { domains: part } });
-        for (const n of part) got[n] ??= null; // not a name it can price
-        usePrices.setState((s) => ({ by: { ...s.by, ...got } }));
-      }
-      catch { part.forEach((n) => asked.delete(n)); } // asked again at the next refresh
-    }
-  }, 30);
+  if (!waiting.size || asking) return;
+  asking = true;
+  setTimeout(askPrices); // once every row of this moment has said what it wants
 }
 /** After something changed how prices are worked out: ask again for those on screen. */
-export const forgetPrices = () => { asked.clear(); usePrices.setState({ by: {}, at: Date.now() }); };
+export const forgetPrices = () => { asked.clear(); localStorage.removeItem(LAST); usePrices.setState({ by: {}, at: Date.now() }); };
 const useOpen = create<{ domain: string; open: boolean }>(() => ({ domain: "", open: false }));
 /** Opens the side screen with the suggested price of a name and the sales behind it. */
 export const openPrice = (domain: string) => useOpen.setState({ domain, open: true });

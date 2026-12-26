@@ -14,13 +14,15 @@ import math
 import re
 from datetime import datetime, timezone
 from functools import lru_cache
+from operator import eq
 
 from . import investor_lists as I
 from . import lexdata as X
 from . import lexicon as L
 from . import soldwords
 from . import text as T
-from .factors import _city, _find_brand, _metric, _phrase_strength, _position, _pts, factor
+from .factors import _BIG_BRANDS, _SHORT_BRANDS, _TRADES, _city, _find_brand, _metric, _phrase_strength, _position, _pts, doubles, factor, longs, threes
+from .ready import table
 
 YEAR = datetime.now(timezone.utc).year
 
@@ -34,67 +36,30 @@ def _head(c) -> str | None:
     return c.words[-1] if c.words else None
 
 
-_LONG: dict[int, tuple[frozenset, int]] = {}
-_ALL_LONG: set[str] = set()  # every 5+ letter entry of every set checked so far
-_START5: set[str] = set()    # their first five letters: most positions in a name can be skipped at once
-_MAXLEN = [5]
-
-
-def _long(words) -> tuple[frozenset, int]:
-    """The entries of 5+ letters in a word set, and the longest length (cached per set)."""
-    k = id(words)
-    if k not in _LONG:
-        big = frozenset(w for w in words if len(w) >= 5)
-        _LONG[k] = (big, max(map(len, big), default=0))
-        _ALL_LONG.update(big)
-        _START5.update(w[:5] for w in big)
-        _MAXLEN[0] = max(_MAXLEN[0], _LONG[k][1])
-    return _LONG[k]
-
-
-def _subs(c) -> list[str]:
-    """Substrings of 5+ letters that are in any checked word set, longest first (cached per name)."""
-    hit = c.cache.get("subs")
-    if hit is None or hit[0] != len(_LONG):
-        s, n, mx = c.letters, len(c.letters), _MAXLEN[0]
-        found = [] if n < 5 or _START5.isdisjoint(T.grams(s, 5)) else [x for i in range(n - 4) if s[i:i + 5] in _START5
-                 for k in range(5, min(mx, n - i) + 1) if (x := s[i:i + k]) in _ALL_LONG]
-        found.sort(key=len, reverse=True)  # longest first (stable: leftmost first among equals)
-        hit = (len(_LONG), found)
-        c.cache["subs"] = hit
-    return hit[1]
-
-
-def _in_letters(c, words) -> str | None:
-    """The longest 5+ letter entry of the set found inside the name, if any."""
-    big = (_LONG.get(id(words)) or _long(words))[0]
-    subs = c.cache.get("subs")
-    for x in (subs[1] if subs is not None and subs[0] == len(_LONG) else _subs(c)):
-        if x in big:
-            return x
-    return None
-
-
 def _has(c, words: set[str]) -> str | None:
     for w in c.words:
         if w in words:
             return w
-    return _in_letters(c, words)  # joined forms: nearme, sameday
+    T.LONG.add(words)
+    return next((x for x in longs(c) if x in words), None)  # joined forms: nearme, sameday
 
 
 # =========================================================================== meaning and semantics
+@lru_cache(maxsize=8192)
+def _thing(w: str) -> str:
+    """c: a noun for something you can see or touch, a: for an idea, o: for something else; "": no noun."""
+    e = X.wn(w)
+    return ("c" if e[2] in I.CONCRETE_LEX else "a" if e[2] in I.ABSTRACT_LEX else "o") if e and "n" in e[0] and e[2] else ""
+
+
 @factor("sem_concrete", "Meaning", "signals", "Concrete words",
         "Names made of things you can picture (apple, rocket, harbor) are recalled better than abstract ideas "
         "(notion, quality). Uses WordNet's noun classes.",
-        "+2 / -1", "S23 S34")
+        "+2 / -1", "S23 S34", kinds="word words")
 def _(c):
     if not _wordy(c):
         return None
-    kinds = []
-    for w in c.words:
-        e = X.wn(w)
-        if e and "n" in e[0] and e[2]:
-            kinds.append("c" if e[2] in I.CONCRETE_LEX else "a" if e[2] in I.ABSTRACT_LEX else "o")
+    kinds = [k for w in c.words if (k := _thing(w))]
     if not kinds:
         return None
     if kinds[-1] == "c" or kinds.count("c") * 2 > len(kinds):
@@ -107,7 +72,7 @@ def _(c):
 @factor("sem_valence", "Meaning", "signals", "Positive or negative tone",
         "Average sentiment of the words (VADER lexicon): positive, trustworthy words (bright, happy, trust) help; "
         "soft negatives (dull, lonely, gloomy) hurt even when they aren't offensive.",
-        "+1 / -3", "S23 S34")
+        "+1 / -3", "S23 S34", on=X.valence)
 def _(c):
     if not c.words:
         return None
@@ -124,7 +89,7 @@ def _(c):
 
 @factor("sem_dominance", "Meaning", "signals", "Strong or alarming words",
         "High-alarm words (panic, chaos) put off brand buyers. (Strength words like titan showed no lift in bid data.)",
-        "0 or -1", "S23")
+        "0 or -1", "S23", inside=I.HIGH_AROUSAL_NEG)
 def _(c):
     if (w := _has(c, I.HIGH_AROUSAL_NEG)):
         return -1, f"'{w}' is alarming"
@@ -134,7 +99,7 @@ def _(c):
 @factor("sem_pos_pattern", "Meaning", "signals", "Word-type pattern",
         "Noun + noun (coffeeshop), adjective + noun (bluesky) and verb + noun (paybill) are how products are named; "
         "noun + adjective or adjective + adjective (bluebright) read as broken English. Uses WordNet.",
-        "+2 / -2", "S22 S34")
+        "+2 / -2", "S22 S34", kinds="words")
 def _(c):
     if c.kind != "words" or len(c.words) != 2:
         return None
@@ -153,7 +118,7 @@ def _(c):
 
 @factor("sem_word_order", "Meaning", "signals", "Words in the wrong order",
         "People say 'red car', not 'car red': when the reverse order is far more common, buyers want that one.",
-        "0 or -3", "S1 S22")
+        "0 or -3", "S1 S22", kinds="words")
 def _(c):
     if c.kind != "words" or len(c.words) != 2:
         return None
@@ -167,7 +132,7 @@ def _(c):
 @factor("sem_category_head", "Meaning", "signals", "Ends in a category word",
         "Commercial names usually end in what the business is: -hub, -labs, -pay, -health, -capital, -group. These "
         "endings recur in reported sales.",
-        "+1 to +2", "S20")
+        "+1 to +2", "S20", on=I.CATEGORY_HEADS)
 def _(c):
     if c.kind != "words" or len(c.words) < 2:
         return None
@@ -182,7 +147,7 @@ def _(c):
 @factor("sem_compound", "Meaning", "signals", "A real compound word",
         "Joined words that form an established compound or term (sunflower, firewall, realestate) are worth more "
         "than an ad-hoc pair.",
-        "0 or +2", "S34")
+        "0 or +2", "S34", kinds="words")
 def _(c):
     if c.kind != "words" or len(c.words) < 2:
         return None
@@ -193,7 +158,7 @@ def _(c):
 @factor("sem_polysemy", "Meaning", "signals", "Many meanings, many buyers",
         "A word with several everyday senses (spring, bank, pilot) has buyers in several industries; a single "
         "technical sense narrows the market.",
-        "+1 / -1", "S34")
+        "+1 / -1", "S34", kinds="word words")
 def _(c):
     h = _head(c)
     if not h or not _wordy(c):
@@ -211,7 +176,7 @@ def _(c):
 @factor("sem_product_class", "Meaning", "signals", "Names a product category",
         "The main word is a thing people buy (shoes, coffee, boats, paint) rather than a feeling or quality. "
         "Retail and e-commerce are the largest group of domain buyers.",
-        "0 or +1", "S33 S34")
+        "0 or +1", "S33 S34", kinds="word words")
 def _(c):
     h = _head(c)
     e = X.wn(h) if h and _wordy(c) else None
@@ -222,7 +187,7 @@ def _(c):
         "The first or the last word stands there more often in .com names that sold to end users (6,940 sales since 2012, and "
         "those of the sales reports you paste) than in .com names that expire (248,501). Cloud, pay and energy lead; the, "
         "bet and studio sell no more often than they expire.",
-        "0 to +4.5", "S50")
+        "0 to +4.5", "S50", kinds="word words mixed")
 def _(c):
     hits = (c.sold or soldwords.usual()).find(c.words) if c.words else None
     if not hits:
@@ -234,7 +199,7 @@ def _(c):
 
 @factor("sem_agentic", "Meaning", "signals", "AI-agent vocabulary",
         "agent, agentic, copilot, workflow, llm: the fastest-growing AI words in registrations and sales.",
-        "0 or +1", "S20 S22")
+        "0 or +1", "S20 S22", inside=I.AGENTIC)
 def _(c):
     w = _has(c, I.AGENTIC)
     return (1, f"'{w}'") if w else None
@@ -242,7 +207,7 @@ def _(c):
 
 @factor("sem_ai_decay", "Meaning", "signals", "'AI' tacked onto a .com",
         "Explicit 'ai' in new startup names fell about 42% from 2023 to 2026: the bonus for word+ai.com is fading.",
-        "-1 to -2", "S22")
+        "-1 to -2", "S22", on={"ai"})
 def _(c):
     if c.tld != "com" or len(c.words) < 2 or "ai" not in c.words:
         return None
@@ -251,7 +216,7 @@ def _(c):
 
 @factor("sem_volatile_root", "Meaning", "signals", "Boom-and-bust keyword",
         "crypto, token, dao, defi, coin: prices swing with the market (bet went from 5th to 18th in a month).",
-        "0 or -2", "S20 S27")
+        "0 or -2", "S20 S27", on=I.VOLATILE_ROOTS)
 def _(c):
     w = next((x for x in c.words if x in I.VOLATILE_ROOTS and x not in L.FADING), None)
     return (-2, f"'{w}' sells in waves") if w else None
@@ -260,7 +225,7 @@ def _(c):
 @factor("dem_ad_restricted", "End-user demand", "signals", "Ad-restricted industry",
         "Pharmacy, loans, casino, CBD, crypto: these businesses can't easily buy search ads, so a keyword domain is "
         "worth more to them. (The regulated-industry risk still applies.)",
-        "0 or +2", "S21")
+        "0 or +2", "S21", inside=I.AD_RESTRICTED)
 def _(c):
     w = _has(c, I.AD_RESTRICTED)
     return (2, f"'{w}' businesses depend on organic traffic") if w else None
@@ -269,7 +234,7 @@ def _(c):
 @factor("dem_lead_value", "End-user demand", "signals", "Valuable service leads",
         "How much a lead for the service costs: roofing, solar and injury law leads cost $200+; cleaning leads "
         "a few dollars. Lead-gen buyers pay for names in expensive trades.",
-        "+1 to +4", "S21")
+        "+1 to +4", "S21", inside=I.LEAD_A | I.LEAD_B | I.LEAD_C)
 def _(c):
     if (w := _has(c, I.LEAD_A)):
         return 4, f"'{w}' leads are expensive"
@@ -282,23 +247,26 @@ def _(c):
 
 @factor("dem_emergency", "End-user demand", "signals", "Emergency service",
         "emergency / same-day / 24-hour plus a service: urgent calls pay the most per lead.",
-        "0 or +2", "S21")
+        "0 or +2", "S21", inside=I.SERVICE_WORDS)
 def _(c):
     e = _has(c, I.EMERGENCY) or ("247" in c.sld and "247")
     return (2, f"'{e}' + service") if e and _has(c, I.SERVICE_WORDS) else None
 
 
+_SERVES = I.SERVICE_WORDS | _TRADES.keys()
+
+
 @factor("dem_leadgen_intent", "End-user demand", "signals", "Buyer-intent word",
         "service + quotes / estimate / cost / near me: the words people type when ready to buy.",
-        "0 or +1", "S21")
+        "0 or +1", "S21", inside=I.LEADGEN_INTENT)
 def _(c):
     i = _has(c, I.LEADGEN_INTENT)
-    return (1, f"'{i}'") if i and _has(c, I.SERVICE_WORDS | {w for _, ws in L.INDUSTRIES.values() for w in ws}) else None
+    return (1, f"'{i}'") if i and _has(c, _SERVES) else None
 
 
 @factor("dem_portal", "End-user demand", "signals", "Directory or comparison site",
         "category + compare / finder / directory / reviews: lead-gen portals are steady buyers.",
-        "0 or +2", "S21")
+        "0 or +2", "S21", on=I.PORTAL_WORDS)
 def _(c):
     if c.kind != "words" or c.words[-1] not in I.PORTAL_WORDS or not c.industries():
         return None
@@ -307,7 +275,7 @@ def _(c):
 
 @factor("dem_high_ticket", "End-user demand", "signals", "High-ticket product",
         "mortgage, yacht, implants, luxury, realty: one customer is worth thousands, so buyers pay more for names.",
-        "0 or +1", "S21")
+        "0 or +1", "S21", inside=I.HIGH_TICKET)
 def _(c):
     w = _has(c, I.HIGH_TICKET)
     return (1, f"'{w}' is a big-ticket purchase") if w else None
@@ -315,7 +283,7 @@ def _(c):
 
 @factor("dem_b2b", "End-user demand", "words", "Industrial / B2B word",
         "Industrial firms (valves, forklifts, freight, packaging) buy exact-match names and rarely haggle.",
-        "0 or +1", "S33")
+        "0 or +1", "S33", inside=I.B2B)
 def _(c):
     w = _has(c, I.B2B)
     return (1, f"'{w}'") if w else None
@@ -323,7 +291,7 @@ def _(c):
 
 @factor("dem_wellness", "End-user demand", "signals", "Health and wellness tone",
         "health was in Afternic's top-20 sold keywords 11 months of 12; calm, sleep, therapy follow.",
-        "0 or +2", "S20")
+        "0 or +2", "S20", inside=I.WELLNESS)
 def _(c):
     if c.industries():
         return None  # the industry factor already counts it
@@ -333,7 +301,7 @@ def _(c):
 
 @factor("dem_family", "End-user demand", "signals", "Kids and family",
         "kids, baby, family, toys: a broad consumer market.",
-        "0 or +1", "S33")
+        "0 or +1", "S33", inside=I.FAMILY)
 def _(c):
     w = _has(c, I.FAMILY)
     return (1, f"'{w}'") if w else None
@@ -341,7 +309,7 @@ def _(c):
 
 @factor("dem_eco", "End-user demand", "signals", "Eco and green",
         "eco, green, carbon, renewable: steady demand from energy and consumer brands.",
-        "0 or +0.5", "S33")
+        "0 or +0.5", "S33", inside=I.ECO)
 def _(c):
     w = _has(c, I.ECO)
     return (0.5, f"'{w}'") if w else None
@@ -349,7 +317,7 @@ def _(c):
 
 @factor("sem_event", "Meaning", "signals", "Tied to a dated event",
         "worldcup2026, election2028: valuable before the event, worthless after it.",
-        "+1 / -3", "S11")
+        "+1 / -3", "S11", inside=I.EVENTS)
 def _(c):
     w = _has(c, I.EVENTS)
     if not w:
@@ -363,7 +331,7 @@ def _(c):
 
 @factor("dem_reg_opening", "End-user demand", "signals", "Newly legal market",
         "sportsbook, telehealth, psilocybin, stablecoin: new legal markets create new buyers.",
-        "0 or +1", "S33")
+        "0 or +1", "S33", inside=I.REG_OPENING)
 def _(c):
     w = _has(c, I.REG_OPENING)
     return (1, f"'{w}'") if w else None
@@ -372,29 +340,28 @@ def _(c):
 # =========================================================================== sound and spelling
 def _phones(c) -> str | None:
     if "phones" not in c.cache:
-        w = c.letters if c.letters in X.cmu() else (c.words[0] if c.words else None)
-        c.cache["phones"] = X.cmu().get(w) if w else None
+        cmu = X.cmu()
+        c.cache["phones"] = cmu.get(c.letters) or (cmu.get(c.words[0]) if c.words else None)
     return c.cache["phones"]
 
 
 @factor("snd_stress", "Sound & spelling", "signals", "Stress on the first syllable",
         "English brand names stressed up front (TAR-get, AP-ple) are easier to say and remember.",
-        "0 or +1", "S23 S34")
+        "0 or +1", "S23 S34", kinds="short word words brandable mixed idn")
 def _(c):
     ph = _phones(c)
-    if not ph:
-        return None
-    vowels = [p for p in ph.split() if p[-1].isdigit()]
-    if len(vowels) < 2:
-        return None
-    if vowels[0].endswith("1"):
-        return 1, "stressed on the first syllable"
-    return None  # later stress showed no penalty in bid data
+    first = _MARK.search(ph) if ph else None  # each vowel ends in a digit: 1 is the main stress
+    if first is None or first.group() != "1" or not _MARK.search(ph, first.end()):
+        return None  # later stress showed no penalty in bid data
+    return 1, "stressed on the first syllable"
+
+
+_MARK = re.compile(r"\d")
 
 
 @factor("snd_plosive", "Sound & spelling", "signals", "Strong opening sound",
         "Names that start with p, b, t, d, k or g (Pepsi, Kodak, Google) are punchy and memorable.",
-        "0 or +1", "S23")
+        "0 or +1", "S23", kinds="short word words brandable")
 def _(c):
     if c.kind not in ("brandable", "word", "words", "short") or not c.letters:
         return None
@@ -407,7 +374,7 @@ def _(c):
 @factor("snd_category_fit", "Sound & spelling", "signals", "Sound fits the industry",
         "Front vowels and soft sounds (i, e, f, s) feel small, fast and light; back vowels and stops (o, u, k, g) "
         "feel big and strong. A match with the industry helps.",
-        "+1 / -1", "S23")
+        "+1 / -1", "S23", on=_TRADES)
 def _(c):
     inds = {name for name, _, _ in c.industries()}
     if not inds or not c.letters:
@@ -426,7 +393,7 @@ def _(c):
 @factor("snd_vowel_ending", "Sound & spelling", "signals", "Open vowel ending",
         "Short invented names ending in a or o (Nokia, Volvo) are easy to say. Reported sales and companies hold about "
         "twice as many as chance would; longer ones, and names ending in i or u, are no more common than others.",
-        "0 or +1", "S23 S49")
+        "0 or +1", "S23 S49", kinds="brandable")
 def _(c):
     s = c.letters
     return (1, f"ends in '{s[-1]}'") if c.kind == "brandable" and len(s) <= 8 and s[-1:] in ("a", "o") else None
@@ -439,12 +406,13 @@ _AMBIG = ("ph", "ck", "ee", "ea", "ie", "ei", "ai", "ay", "ey", "ou", "ow", "oo"
 @factor("snd_spellings", "Sound & spelling", "signals", "One way to spell it",
         "Say it on the phone: how many ways could someone write it down? (ph/f, c/k, ee/ea, double letters...) Counts for "
         "names that can be said at all.",
-        "+0.5 / -1", "S23 S49")
+        "+0.5 / -1", "S23 S49", kinds="brandable")
 def _(c):
     if c.kind != "brandable":
         return None
     s = c.letters
-    n = sum(s.count(a) for a in _AMBIG) + len(re.findall(r"(.)\1", s)) + (1 if s.endswith("e") else 0)
+    twice = doubles(c)
+    n = sum(map(s.count, _AMBIG)) + (len(twice) if len(twice) < 2 and c.sld == s else len(re.findall(r"(.)\1", s))) + s.endswith("e")
     if n == 0:
         return (0.5, "spelled the way it sounds") if T.pronounceability(s) >= 0.7 else None
     if n >= 3:
@@ -452,25 +420,33 @@ def _(c):
     return None
 
 
+@table
+def _taken_for() -> dict[str, str]:
+    """A word -> the far more common one that sounds the same."""
+    out = {}
+    for same in X.homophones().values():
+        for w in same:
+            others = [o for o in same if o != w and T.zipf(o) > T.zipf(w) + 0.5]
+            if others:
+                out[w] = max(others, key=T.zipf)
+    return out
+
+
 @factor("snd_homophone", "Sound & spelling", "signals", "A more common word sounds the same",
         "If the name sounds like a more common word (pear / pair, nite / night), buyers type the other one.",
-        "0 or -2", "S23 S34")
+        "0 or -2", "S23 S34", kinds="short word words brandable mixed idn")
 def _(c):
-    for w in (c.words or [c.letters]):
-        ph = X.cmu().get(w)
-        if not ph:
-            continue
-        key = "".join(ch for ch in ph if not ch.isdigit())
-        others = [o for o in X.homophones().get(key, ()) if o != w and T.zipf(o) > T.zipf(w) + 0.5]
-        if others:
-            return -2, f"'{w}' sounds like '{max(others, key=T.zipf)}'"
+    likes = _taken_for()
+    for w in (c.words or (c.letters,)):
+        if w in likes:
+            return -2, f"'{w}' sounds like '{likes[w]}'"
     return None
 
 
 @factor("snd_fluency", "Sound & spelling", "signals", "Clunky letter sequence",
         "Easy-to-read names sell better (pronounceable stock tickers earned more on day one). Catches names in "
         "the grey zone between fluent and gibberish.",
-        "0 or +1", "S23")
+        "0 or +1", "S23", kinds="brandable")
 def _(c):
     if c.kind != "brandable":
         return None
@@ -484,7 +460,7 @@ def _(c):
         "A short invented name one letter away from a common word (klassroom, pictory, uboost) sounds familiar at once. "
         "Among reported sales and companies such names are many times more common than among random names of the same "
         "length, and bidders do not avoid them.",
-        "0, +3 or +4", "S23 S49")
+        "0, +3 or +4", "S23 S49", kinds="brandable")
 def _(c):
     s = c.letters
     if c.kind != "brandable" or not 5 <= len(s) <= 9:
@@ -502,20 +478,20 @@ def _(c):
     return (0.5, f"starts with '{c.letters[0]}'") if c.letters[:1] in ("a", "b", "c") else None
 
 
-_LEFT = set("qwertasdfgzxcvb")
-_FINGER = {**{k: 0 for k in "qaz"}, **{k: 1 for k in "wsx"}, **{k: 2 for k in "edc"}, **{k: 3 for k in "rfvtgb"},
-           **{k: 4 for k in "yhnujm"}, **{k: 5 for k in "ik"}, **{k: 6 for k in "ol"}, **{k: 7 for k in "p"}}
+_HANDS = str.maketrans({**dict.fromkeys("qwertasdfgzxcvb", "L"), **dict.fromkeys("yuiophjklnm", "R")})
+_FINGERS = str.maketrans({k: str(i) for i, keys in enumerate("qaz wsx edc rfvtgb yhnujm ik ol p".split()) for k in keys})
 
 
 @factor("str_keyboard", "Sound & spelling", "signals", "Easy to type",
         "Letters that alternate hands type fast; the same finger twice in a row (ce, my, ed) slows typing.",
-        "+1 / -1", "S23")
+        "+1 / -1", "S23", kinds="brandable")
 def _(c):
     if c.kind != "brandable" or len(c.letters) < 4:
         return None
     s = c.letters
-    alt = sum((a in _LEFT) != (b in _LEFT) for a, b in zip(s, s[1:])) / (len(s) - 1)
-    same = sum(a != b and _FINGER.get(a) == _FINGER.get(b) for a, b in zip(s, s[1:]))
+    hands, fingers = s.translate(_HANDS), s.translate(_FINGERS)
+    alt = (hands.count("LR") + hands.count("RL")) / (len(s) - 1)
+    same = sum(map(eq, fingers, fingers[1:])) - sum(map(eq, s, s[1:]))
     if same >= 2:
         return -1, f"{same} same-finger pairs"
     if alt >= 0.6:
@@ -525,10 +501,10 @@ def _(c):
 
 @factor("str_il_cluster", "Sound & spelling", "signals", "Hard-to-read i/l runs",
         "Three or more thin letters in a row (illi, lil1) blur together in logos and address bars.",
-        "0 or -2", "S12")
+        "0 or -2", "S12", kinds="numeric short brandable mixed idn")
 def _(c):
-    m = re.search(r"[ilj1t]{3,}", c.sld)
-    return (-2, f"'{m.group(0)}'") if m and not c.words else None
+    m = None if c.words else re.search(r"[ilj1t]{3,}", c.sld)
+    return (-2, f"'{m.group(0)}'") if m else None
 
 
 @factor("str_descenders", "Sound & spelling", "signals", "Wordmark shape",
@@ -538,7 +514,7 @@ def _(c):
     s = c.letters
     if len(s) < 4:
         return None
-    d = sum(s.count(x) for x in "gjpqy")
+    d = s.count("g") + s.count("j") + s.count("p") + s.count("q") + s.count("y")
     return (-1, f"{d} descending letters") if d / len(s) >= 0.5 else None
 
 
@@ -548,14 +524,14 @@ _ROT = {"b": "q", "q": "b", "d": "p", "p": "d", "n": "u", "u": "n", "m": "w", "w
 
 @factor("str_letter_palindrome", "Sound & spelling", "signals", "Letter palindrome or ambigram",
         "Reads the same backwards (level, abba) or upside down (suns, pod): memorable and logo-friendly.",
-        "0 or +2", "S12")
+        "0 or +2", "S12", kinds="short word words brandable mixed idn")
 def _(c):
     s = c.letters
     if len(s) < 4 or not s.isalpha():
         return None
     if s == s[::-1]:
         return 2, "reads the same backwards"
-    if all(ch in _ROT for ch in s) and "".join(_ROT[ch] for ch in reversed(s)) == s:
+    if _ROT.get(s[-1]) == s[0] and all(ch in _ROT for ch in s) and "".join(_ROT[ch] for ch in reversed(s)) == s:
         return 1, "reads the same upside down"
     return None
 
@@ -563,14 +539,14 @@ def _(c):
 # =========================================================================== structure and word-building
 @factor("str_segmentation", "Structure", "signals", "Splits two ways",
         "If the letters also split into other words (nowhere = now here / no where), people misread it.",
-        "0 or -2", "S12")
+        "0 or -2", "S12", kinds="word words")
 def _(c):
     if c.kind not in ("word", "words") or "-" in c.sld:
         return None
     s, best = c.letters, tuple(c.words)
     for i in range(3, len(s) - 2):
-        a, b = s[:i], s[i:]
-        if (a, b) != best and a not in best and T.zipf(a) >= 4.0 and T.zipf(b) >= 4.0 and len(b) >= 3:
+        a = s[:i]
+        if T.zipf(a) >= 4.0 and T.zipf(b := s[i:]) >= 4.0 and (a, b) != best and a not in best:
             if len(best) == 1 and T.zipf(s) >= 4.0 and T.phrase(a, b) < 4.0:
                 continue  # a common word with no real competing phrase
             return -2, f"also reads as '{a} {b}'"
@@ -579,7 +555,7 @@ def _(c):
 
 @factor("str_boundary_digraph", "Structure", "signals", "Letters blend at the join",
         "hothouse, pothole, mishap: the join forms 'th', 'sh', 'ph' or 'ng' and changes how it's read.",
-        "0 or -2", "S12")
+        "0 or -2", "S12", kinds="words")
 def _(c):
     if c.kind != "words" or X.wn(c.letters):
         return None
@@ -595,9 +571,10 @@ def _(c):
         "-0.5", "S22 S49")
 def _(c):
     s = c.letters
-    for suf in I.DATED_SUFFIXES:
-        if s.endswith(suf) and len(s) > len(suf) + 2 and T.zipf(s) < 3.0:
-            return -0.5, f"'-{suf}'"
+    if s.endswith(I.DATED_SUFFIXES) and T.zipf(s) < 3.0:
+        for suf in I.DATED_SUFFIXES:
+            if s.endswith(suf) and len(s) > len(suf) + 2:
+                return -0.5, f"'-{suf}'"
     if c.words and c.words[0] in I.DATED_PREFIXES and len(c.words) >= 2:
         return -0.5, f"'{c.words[0]}-' prefix"
     if c.kind == "brandable" and s.endswith("r") and T.zipf(s[:-1] + "er") >= 4.0:
@@ -608,7 +585,7 @@ def _(c):
 @factor("str_command_prefix", "Structure", "signals", "get- / try- / use- prefix",
         "Only about half of startups get their exact .com; prefixed names are the fallback and sell for roughly "
         "half of the bare word.",
-        "-1 to -2", "S22")
+        "-1 to -2", "S22", on=I.COMMAND_PREFIXES)
 def _(c):
     if len(c.words) < 2 or c.words[0] not in I.COMMAND_PREFIXES:
         return None
@@ -620,14 +597,14 @@ def _(c):
 
 @factor("str_article_prefix", "Structure", "signals", "'the' prefix",
         "'the' is the most frequent word in sold names (thebakery, theguide).",
-        "+1", "S20")
+        "+1", "S20", on={"the"})
 def _(c):
     return (1, "'the' + word") if len(c.words) == 2 and c.words[0] == "the" and T.zipf(c.words[1]) >= 4.0 else None
 
 
 @factor("str_filler", "Structure", "signals", "Filler words",
         "global, central, world, zone, 247, express: padding that adds length but no meaning.",
-        "-1 to -4", "S11 S49")
+        "-1 to -4", "S11 S49", on=I.FILLER_EXTRA)
 def _(c):
     fill = [w for w in c.words if w in I.FILLER_EXTRA]
     if len(fill) >= 2:
@@ -640,7 +617,7 @@ def _(c):
 @factor("str_blend", "Structure", "signals", "Clever blend",
         "An invented name built from two recognisable words (groupon = group + coupon) reads as a brand with "
         "meaning.",
-        "0 or +2", "S22")
+        "0 or +2", "S22", kinds="brandable")
 def _(c):
     if c.kind != "brandable" or len(c.letters) < 6:
         return None
@@ -648,10 +625,9 @@ def _(c):
     if s.endswith(I.DATED_SUFFIXES):
         return None
     for i in range(3, len(s) - 3):
-        right = s[i:]
-        if right.startswith(_GRAMMAR) or right in _GRAMMAR:
+        if T.zipf(s[:i]) < 4.0 or (right := s[i:]).startswith(_GRAMMAR):
             continue
-        if T.zipf(s[:i]) >= 4.0 and (s[i - 1:] in X.common_suffixes() or right in X.common_suffixes()):
+        if s[i - 1:] in X.common_suffixes() or right in X.common_suffixes():
             return 2, f"{s[:i]} + …{right}"
     return None
 
@@ -660,11 +636,14 @@ _GRAMMAR = ("ing", "ness", "tion", "sion", "ment", "able", "ible", "ally", "ings
             "est", "ers", "ity", "ive", "ism", "ist")
 
 
+_ROOTS = T.Inside(I.LATIN_ROOTS)
+
+
 @factor("str_latin_root", "Structure", "signals", "Latin or Greek root",
         "Coined names built on two roots like bio, terra, nova, lux, vita sound established.",
-        "0 or +1", "S22")
+        "0 or +1", "S22", kinds="brandable")
 def _(c):
-    if c.kind != "brandable":
+    if c.kind != "brandable" or not _ROOTS.may(threes(c)):
         return None
     roots = [r for r in I.LATIN_ROOTS if r in c.letters]
     if len(roots) >= 2:
@@ -674,7 +653,7 @@ def _(c):
 
 @factor("str_clipping", "Structure", "signals", "Natural or awkward short form",
         "Accepted clips (auto, info, promo, bio) are fine; chopped-off words (insura, financ) look like mistakes.",
-        "+1 / -1", "S12")
+        "+1 / -1", "S12", kinds="words brandable")
 def _(c):
     if c.words and any(w in I.CLIPS for w in c.words) and c.kind == "words":
         return 1, next(w for w in c.words if w in I.CLIPS)
@@ -688,6 +667,8 @@ def _(c):
         "0 or -2", "S11")
 def _(c):
     s = c.letters
+    if not s.endswith(I.NUMERAL_SUFFIXES):
+        return None
     for suf in I.NUMERAL_SUFFIXES:
         if s.endswith(suf) and len(s) > len(suf) + 2 and T.zipf(s[: -len(suf)]) >= 3.0:
             return -2, f"'-{suf}'"
@@ -708,8 +689,30 @@ def _(c):
 
 
 # =========================================================================== languages and markets
+def _never_pinyin() -> re.Pattern:
+    """A letter that is followed by one it never stands before in pinyin, inside a syllable or where two of them meet, or that
+    never ends one: a single look rules out nearly every name."""
+    after: dict[str, set[str]] = {a: set() for a in "abcdefghijklmnopqrstuvwxyz"}
+    last = {x[-1] for x in I.PINYIN}
+    for x in I.PINYIN:
+        for a, b in zip(x, x[1:]):
+            after[a].add(b)
+    for a in last:
+        after[a] |= {x[0] for x in I.PINYIN}
+    alike: dict[tuple, str] = {}
+    for a, then in after.items():
+        key = "".join(sorted(then)), a in last
+        alike[key] = alike.get(key, "") + a
+    return re.compile("|".join(f"[{a}]" + (f"(?=[^{then}])" if ends else f"(?![{then}])" if then else "") for (then, ends), a in alike.items()))
+
+
+_NEVER_PINYIN = _never_pinyin()
+
+
 def _pinyin_parse(s: str) -> list[str] | None:
     """Fewest legal pinyin syllables that spell s, or None."""
+    if _NEVER_PINYIN.search(s):
+        return None
     n = len(s)
     best: list = [None] * (n + 1)
     best[0] = []
@@ -723,7 +726,7 @@ def _pinyin_parse(s: str) -> list[str] | None:
 @factor("lang_pinyin", "Languages & markets", "signals", "Chinese pinyin name",
         "Spells one or two Mandarin syllables (yi, haoren, jinfu): Chinese buyers pay well for short pinyin, "
         "especially lucky syllables.",
-        "+1 to +5", "S32")
+        "+1 to +5", "S32", kinds="short brandable")
 def _(c):
     if c.kind not in ("brandable", "short") or c.tld not in ("com", "net", "cn", "cc", "co") or T.zipf(c.letters) >= 3:
         return None
@@ -739,7 +742,7 @@ def _(c):
 
 @factor("lang_cn_numbers", "Languages & markets", "signals", "Chinese lucky number pattern",
         "168 (prosperity all the way), 518, 520, 888: Chinese buyers pay up; 14 and 74 sound like 'death'.",
-        "+2 / -2", "S32")
+        "+2 / -2", "S32", kinds="numeric")
 def _(c):
     if c.kind != "numeric":
         return None
@@ -751,49 +754,62 @@ def _(c):
     return None
 
 
-@lru_cache(maxsize=4096)
-def _foreign_hits(word: str, min_z: float = 3.5) -> list[str]:
-    return [lang for lang in X.LANGS if X.foreign(lang).get(word, 0) >= min_z]
+@table
+def _abroad() -> dict[str, tuple[str, ...]]:
+    """An everyday word (3.8 or more) of another language -> the languages it is one in."""
+    out: dict[str, tuple[str, ...]] = {}
+    for lang in X.LANGS:
+        for w, z in X.foreign(lang).items():
+            if z >= 3.8:
+                out[w] = (*out.get(w, ()), lang)
+    return out
+
+
+@table
+def _german_halves() -> tuple[frozenset, frozenset]:
+    """Common German words, for the first (unless common in English too) and the second half of a compound."""
+    words = [w for w, z in X.foreign("de").items() if z >= 4.0 and len(w) >= 3]
+    return frozenset(w for w in words if T.zipf(w) < 4.0), frozenset(words)
 
 
 @factor("lang_euro_generic", "Languages & markets", "signals", "European generic word",
         "A common German, French, Italian, Portuguese or Dutch word that isn't English (ferienhaus, voyage, "
         "seguros). European end users buy their own language's generics; ferienhaus.de sold for $414,156.",
-        "+2 to +4", "S33 S34")
+        "+2 to +4", "S33 S34", kinds="short word words brandable mixed idn")
 def _(c):
     s = c.letters
     if not s or T.zipf(s) >= 3.0 or c.kind == "numeric":
         return None
     if s in I.EURO_COMMERCIAL:
         return 4, f"'{s}' is a commercial term"
-    langs = _foreign_hits(s, 3.8)
+    langs = _abroad().get(s)
     if langs and len(s) >= 4:
         return 2, f"'{s}' is a common {', '.join(langs)} word"
     # German compounds: two German words joined (autoversicherung)
-    de = X.foreign("de")
+    first, second = _german_halves()
     for i in range(3, len(s) - 3):
-        if de.get(s[:i], 0) >= 4.0 and de.get(s[i:], 0) >= 4.0 and T.zipf(s[:i]) < 4.0:
+        if s[:i] in first and s[i:] in second:
             return 2, f"German compound {s[:i]} + {s[i:]}"
     return None
 
 
 @factor("lang_foreign_vulgar", "Languages & markets", "risk", "Rude in another language",
         "Offensive in German, French, Italian, Portuguese, Dutch or Spanish: a problem for global buyers.",
-        "0 or -4", "S34")
+        "0 or -4", "S34", inside=X.bad_foreign)
 def _(c):
     bad = X.bad_foreign()
     parts = set(c.words) | {c.letters}
     hit = next((p for p in parts if p in bad and T.zipf(p) < 3.0), None)
     if not hit:
-        big, _ = _long(bad)
-        hit = next((x for x in _subs(c) if x in big and T.zipf(x) < 3.0), None)
+        T.LONG.add(bad)
+        hit = next((x for x in longs(c) if x in bad and T.zipf(x) < 3.0), None)
     return (-4, f"'{hit}' is offensive in another language") if hit else None
 
 
 @factor("lang_cognate", "Languages & markets", "signals", "Understood in many languages",
         "Words spelled the same in English and three or more major languages (hotel, taxi, radio, pizza) have a "
         "global buyer pool.",
-        "0 or +2", "S33 S34")
+        "0 or +2", "S33 S34", kinds="word")
 def _(c):
     if c.kind != "word":
         return None
@@ -874,7 +890,7 @@ def _(c):
 
 @factor("dem_obvious_term", "End-user demand", "signals", "Obvious search term",
         "Very common words and phrases (insurance, car rental) get unsolicited offers: buyers come to you.",
-        "0 or +0.5", "S1 S26")
+        "0 or +0.5", "S1 S26", kinds="word words")
 def _(c):
     if c.kind == "word" and T.zipf(c.words[0]) >= 5.0:
         return 0.5, f"'{c.words[0]}' is an everyday word"
@@ -1273,7 +1289,7 @@ def _(c):
         return None
     sensitive = {name for name, _, _ in c.industries()} & {"legal", "health", "finance", "insurance"}
     if sensitive:
-        return -5, "had email for a " + next(iter(sensitive)) + " business: sensitive mail will keep arriving"
+        return -5, "had email for a " + min(sensitive) + " business: sensitive mail will keep arriving"
     return 2, "had email: it was really used"
 
 
@@ -1427,8 +1443,8 @@ def _price(c) -> float | None:
         ws = _wstats(c)
         good = [_typical(n, a, m, s) for _, _, n, a, m, s in ws if n >= 3]
         if good:
-            p = math.exp(sum(math.log(max(g, 1.0)) for g in good) / len(good))
-            p *= 0.3 ** sum(1 for _, _, n, *_ in ws if n < 3)
+            p = math.exp(sum([math.log(max(g, 1.0)) for g in good]) / len(good))
+            p *= 0.3 ** (len(ws) - len(good))
             p *= _tld_factor(c)
             n = len(c.letters)
             p *= 0.5 if n > 20 else 0.7 if n > 15 else 1.0
@@ -1440,12 +1456,18 @@ def _price(c) -> float | None:
 
 def _str(c) -> float | None:
     """Expected yearly sell-through: 1.5% base, scaled by keyword depth, length and extension liquidity."""
+    if "str" not in c.cache:
+        c.cache["str"] = _find_str(c)
+    return c.cache["str"]
+
+
+def _find_str(c) -> float | None:
     p = _price(c)
     if p is None:
         return None
     base = 0.015
     ws = _wstats(c)
-    depth = min((n for _, _, n, *_ in ws), default=30 if _pattern(c) else 0)
+    depth = min([w[2] for w in ws]) if ws else 30 if _pattern(c) else 0
     base *= 2.0 if depth >= 100 else 1.5 if depth >= 30 else 1.0 if depth >= 10 else 0.6 if depth >= 3 else 0.3
     n = len(c.letters) or len(c.sld)
     base *= 1.3 if n <= 8 else 0.7 if n > 15 else 1.0
@@ -1460,7 +1482,7 @@ def _money(v: float) -> str:
 @factor("sal_depth", "Sales history", "econ", "Dollar depth of the weakest word",
         "Total reported sales (count x average) of the weakest word in its position. On a day's GoDaddy list, "
         "two-word .coms whose weaker word had $100k+ of sales drew bids 6 times as often as those under $10k.",
-        "-2 to +4", "S18 S35", kind="import")
+        "-2 to +4", "S18 S35", kind="import", kinds="word words mixed")
 def _(c):
     ws = _wstats(c)
     if not ws:
@@ -1476,7 +1498,7 @@ def _(c):
 @factor("sal_typical_price", "Sales history", "econ", "Typical price of each word",
         "The typical (median-like) sale price of each word in its position, ignoring the single record sale. The "
         "weakest word sets the level.",
-        "-1 to +3", "S18 S35", kind="import")
+        "-1 to +3", "S18 S35", kind="import", kinds="word words mixed")
 def _(c):
     ws = _wstats(c)
     if not ws:
@@ -1489,7 +1511,7 @@ def _(c):
 
 @factor("sal_record", "Sales history", "econ", "Record sale with these words",
         "The highest reported sale using these words in these positions: the upside a buyer can imagine.",
-        "-1 to +1", "S18 S35", kind="import")
+        "-1 to +1", "S18 S35", kind="import", kinds="word words mixed")
 def _(c):
     ws = _wstats(c)
     if not ws:
@@ -1503,7 +1525,7 @@ def _(c):
 @factor("sal_position_fit", "Sales history", "econ", "Word in its best position",
         "Some words sell at the start (pay-), others at the end (-hub). A word used where it rarely sells loses "
         "value; one used where it sells for more gains.",
-        "+1 / -2", "S18 S35", kind="import")
+        "+1 / -2", "S18 S35", kind="import", kinds="words")
 def _(c):
     if c.kind != "words" or not _has_kw(c):
         return None
@@ -1524,7 +1546,7 @@ def _(c):
 
 @factor("sal_exact_comps", "Sales history", "econ", "The word sold on its own",
         "A one-word name whose word has sold by itself (exact match) before: direct comparable sales.",
-        "+1 to +3", "S18", kind="import")
+        "+1 to +3", "S18", kind="import", kinds="word")
 def _(c):
     if c.kind != "word" or not _has_kw(c):
         return None
@@ -1540,18 +1562,19 @@ def _(c):
 @factor("sal_compound_comps", "Sales history", "econ", "The whole term has sold",
         "The joined term itself (realestate, carinsurance) appears in sales: comparables exist for this exact "
         "phrase.",
-        "0 or +3", "S18 S35", kind="import")
+        "0 or +3", "S18 S35", kind="import", kinds="words")
 def _(c):
     if c.kind != "words" or not _has_kw(c):
         return None
-    allp = c.sales.all_positions(c.letters)
-    n = sum(v[0] for v in allp.values())
+    if c.letters not in c.sales.keywords:
+        return None
+    n = sum(v[0] for v in c.sales.all_positions(c.letters).values())
     return (3, f"'{c.letters}' appears in {n:,.0f} sales") if n else None
 
 
 @factor("sal_upper_tail", "Sales history", "econ", "Chance of a $5,000+ sale",
         "Share of this word's sales estimated above $5,000, from the spread of its prices.",
-        "0 or +1", "S18 S26", kind="import")
+        "0 or +1", "S18 S26", kind="import", kinds="word words mixed")
 def _(c):
     ws = [x for x in _wstats(c) if x[2] >= 10]
     if not ws:
@@ -1568,7 +1591,7 @@ def _(c):
 @factor("sal_dispersion", "Sales history", "econ", "Big sales happen",
         "Prices for the word vary a lot (a few big sales among many small ones). On the auction list, wide "
         "spreads went with more bidding.",
-        "0 or +1", "S35", kind="import")
+        "0 or +1", "S35", kind="import", kinds="word words mixed")
 def _(c):
     ws = [x for x in _wstats(c) if x[2] >= 20 and x[3] > 0]
     if not ws:
@@ -1579,7 +1602,7 @@ def _(c):
 
 @factor("sal_buyer_breadth", "Sales history", "econ", "How many sales use the word",
         "Sales of the main word in any position: a broad buyer pool.",
-        "-1 to +1", "S18", kind="import")
+        "-1 to +1", "S18", kind="import", kinds="word words mixed")
 def _(c):
     h = _head(c)
     if not h or not _has_kw(c):
@@ -1594,7 +1617,7 @@ def _(c):
 @factor("sal_kw_momentum", "Sales history", "econ", "Word selling more than before",
         "Sales of the word in the last year against its 5-year average (needs a keyword file with yearly "
         "columns).",
-        "-3 to +3", "S27", kind="import")
+        "-3 to +3", "S27", kind="import", kinds="word words mixed")
 def _(c):
     if not _has_kw(c):
         return None
@@ -1611,7 +1634,7 @@ def _(c):
 @factor("eco_price", "Investment economics", "econ", "Estimated resale price",
         "What the name would typically sell for to an end user, estimated from its words' sales, the extension's "
         "price level and length (or a pattern floor for short .coms).",
-        "-2 to +4", "S18 S26", kind="import")
+        "-2 to +4", "S18 S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p = _price(c)
     if p is None:
@@ -1622,7 +1645,7 @@ def _(c):
 @factor("eco_sell_through", "Investment economics", "econ", "Expected yearly sell-through",
         "The chance it sells in a given year. Portfolios average 1-2% a year; deep keywords, short names and "
         "liquid extensions sell more often.",
-        "-2 to +2", "S26", kind="import")
+        "-2 to +2", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     s = _str(c)
     if s is None:
@@ -1632,7 +1655,7 @@ def _(c):
 
 @factor("eco_ev_year", "Investment economics", "econ", "Expected profit per year held",
         "Chance of selling x price after a 15% commission, minus the renewal fee.",
-        "-3 to +3", "S26", kind="import")
+        "-3 to +3", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p, s = _price(c), _str(c)
     if p is None or s is None:
@@ -1644,7 +1667,7 @@ def _(c):
 
 @factor("eco_break_even", "Investment economics", "econ", "Sell-through needed to break even",
         "Renewal fee divided by the net sale price: a $200 name needs about 4% a year just to pay its renewals.",
-        "-4 to +2", "S26", kind="import")
+        "-4 to +2", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p = _price(c)
     if not p:
@@ -1656,7 +1679,7 @@ def _(c):
 
 @factor("eco_payback", "Investment economics", "econ", "Payback multiple",
         "Estimated price divided by what it costs to get plus three years of renewals.",
-        "-3 to +2", "S26", kind="import")
+        "-3 to +2", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p = _price(c)
     if not p:
@@ -1667,7 +1690,7 @@ def _(c):
 
 @factor("eco_hold_years", "Investment economics", "econ", "Expected years to sell",
         "One divided by the sell-through rate: how long you're likely to hold it.",
-        "-2 to +1", "S26", kind="import")
+        "-2 to +1", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     s = _str(c)
     if s is None:
@@ -1678,7 +1701,7 @@ def _(c):
 
 @factor("eco_bin_band", "Investment economics", "econ", "Fits a Buy Now price",
         "Names worth $1,000-5,000 sell well at a fixed Buy Now price; under $300 barely covers fees.",
-        "-1 / +1", "S26", kind="import")
+        "-1 / +1", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p = _price(c)
     if p is None:
@@ -1689,7 +1712,7 @@ def _(c):
 @factor("eco_lease_to_own", "Investment economics", "econ", "Suits lease-to-own",
         "$2,500-25,000 commercial names in liquid extensions sell on payment plans, at about 35% higher average "
         "prices than Buy Now (59% of plans complete).",
-        "0 or +2", "S26", kind="import")
+        "0 or +2", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p = _price(c)
     if p is None or not (2500 <= p <= 25_000) or c.tld_info["liquidity"] < 2 or not c.industries():
@@ -1699,7 +1722,7 @@ def _(c):
 
 @factor("eco_liquidation", "Investment economics", "econ", "What you could dump it for",
         "Wholesale value (what other investors pay): the downside protection if no end user comes.",
-        "-1 to +2", "S26", kind="import")
+        "-1 to +2", "S26", kind="import", kinds="numeric short word words mixed idn")
 def _(c):
     p = _price(c)
     if p is None:
@@ -1721,7 +1744,7 @@ def _(c):
 
 @factor("eco_retail_spread", "Investment economics", "econ", "Retail over wholesale",
         "How much more end users pay than investors in this extension: a wide spread rewards holding for retail.",
-        "0 or -1", "S26", kind="import")
+        "0 or -1", "S26", kind="import", same=True)
 def _(c):
     t = _tld_stats(c)
     if not t or not t.get("wholesale_avg") or not t.get("retail_avg"):
@@ -1732,7 +1755,7 @@ def _(c):
 
 @factor("eco_floor_class", "Investment economics", "econ", "Liquid .com pattern",
         "LLL, NNN, NNNN, CVCV and premium LLLL .coms trade between investors at known floors: easy to resell.",
-        "0 or +2", "S26", kind="auto")
+        "0 or +2", "S26", kind="auto", kinds="numeric short word idn")
 def _(c):
     pat = _pattern(c)
     if not pat or pat in ("LLLL", "NNNNN"):
@@ -1750,7 +1773,7 @@ def _(c):
 
 @factor("eco_wholesale_market", "Investment economics", "econ", "Investor-only extension",
         "Most sales in this extension are cheap trades between investors: hard to reach end users.",
-        "0 or -2", "S26", kind="import")
+        "0 or -2", "S26", kind="import", same=True)
 def _(c):
     t = _tld_stats(c)
     if not t or not t.get("all_sale_count"):
@@ -1784,7 +1807,7 @@ def _(c):
 @factor("eco_tld_momentum", "Investment economics", "econ", "Extension sales trend",
         "Dollar sales in the extension last year against its yearly average over the 4 years before, compared "
         "with .com's own trend: falling behind .com is a warning sign.",
-        "-2 to 0", "S27", kind="import")
+        "-2 to 0", "S27", kind="import", same=True)
 def _(c):
     def ratio(t):
         if not t or not t.get("5y_price_sum"):
@@ -1803,7 +1826,7 @@ def _(c):
 
 @factor("eco_tld_recent", "Investment economics", "econ", "Extension hot right now",
         "Sales in the last 3 months (x4) against the last year: an extension that is cooling off.",
-        "0 or -1", "S27", kind="import")
+        "0 or -1", "S27", kind="import", same=True)
 def _(c):
     t = _tld_stats(c)
     if not t or t.get("1y_sale_count", 0) < 40:
@@ -1815,7 +1838,7 @@ def _(c):
 
 @factor("eco_tld_price_trend", "Investment economics", "econ", "Extension prices rising or falling",
         "Average sale price in the extension last year against its 5-year average.",
-        "-1 / +1", "S27", kind="import")
+        "-1 / +1", "S27", kind="import", same=True)
 def _(c):
     t = _tld_stats(c)
     if not t or not t.get("5y_price_avg") or t.get("1y_sale_count", 0) < 40:
@@ -1826,7 +1849,7 @@ def _(c):
 
 @factor("eco_tld_end_users", "Investment economics", "econ", "End users buy in this extension",
         "Share of the extension's sales that went to end users (retail) rather than investors.",
-        "-1 / +1", "S26", kind="import")
+        "-1 / +1", "S26", kind="import", same=True)
 def _(c):
     t = _tld_stats(c)
     if not t or t.get("all_sale_count", 0) < 50:
@@ -1838,7 +1861,7 @@ def _(c):
 @factor("eco_market_cycle", "Investment economics", "econ", "Market cycle",
         "The whole market's .com prices last year against the 5-year average: buy cheaper in downturns, expect "
         "less when it's hot... the index tracks tech stocks.",
-        "-1 / +1", "S27", kind="import")
+        "-1 / +1", "S27", kind="import", same=True)
 def _(c):
     com = _tld_stats(c, "com")
     if not com or not com.get("5y_price_avg"):
@@ -1886,7 +1909,7 @@ def _(c):
 @factor("pol_brand_commerce", "Policy & legal", "risk", "Brand plus login / shop / pay",
         "A famous brand next to login, shop, pay, wallet or support is a phishing pattern: certain to be lost in a "
         "dispute and often blocked.",
-        "-20", "S30")
+        "-20", "S30", on=_SHORT_BRANDS, inside=_BIG_BRANDS)
 def _(c):
     brand = _find_brand(c)
     if not brand:
@@ -1897,7 +1920,7 @@ def _(c):
 
 @factor("pol_authority", "Policy & legal", "risk", "Sounds official",
         "gov, police, passport, irs, dmv: impersonating authorities draws takedowns and complaints.",
-        "-6 to -10", "S29")
+        "-6 to -10", "S29", on=I.AUTHORITY_ACRONYMS, inside=I.AUTHORITY_WORDS)
 def _(c):
     w = next((x for x in c.words if x in I.AUTHORITY_ACRONYMS), None)
     if w or (c.kind == "short" and c.letters in I.AUTHORITY_ACRONYMS):
@@ -1908,7 +1931,7 @@ def _(c):
 
 @factor("pol_crypto_scam", "Policy & legal", "risk", "Crypto-scam wording",
         "airdrop, giveaway, recover, walletconnect with crypto words: classic scam names, blocked quickly.",
-        "-5 to -12", "S29 S30")
+        "-5 to -12", "S29 S30", inside=I.CRYPTO_SCAM)
 def _(c):
     w = _has(c, I.CRYPTO_SCAM)
     if not w or not _has(c, I.CRYPTO_CONTEXT):
@@ -1930,7 +1953,7 @@ def _(c):
 @factor("pol_sanctions", "Policy & legal", "risk", "Sanctioned place",
         "Names tied to embargoed regions (Crimea, North Korea, Iran, Syria): registrars and payment processors "
         "may refuse them.",
-        "0 or -6", "S30")
+        "0 or -6", "S30", inside=I.SANCTIONED)
 def _(c):
     w = _has(c, I.SANCTIONED)
     return (-6, f"'{w}'") if w else None
@@ -1938,7 +1961,7 @@ def _(c):
 
 @factor("pol_geo_indication", "Policy & legal", "risk", "Protected product name",
         "champagne, cognac, feta, parmigiano: protected geographic names whose owners police them.",
-        "0 or -6", "S30")
+        "0 or -6", "S30", inside=I.GEO_INDICATIONS)
 def _(c):
     w = _has(c, I.GEO_INDICATIONS)
     return (-6, f"'{w}' is a protected name") if w else None
@@ -1946,7 +1969,7 @@ def _(c):
 
 @factor("pol_regulated_claim", "Policy & legal", "risk", "Illegal claim or product",
         "'no prescription', 'cure', firearms, or gambling aimed where it's illegal.",
-        "-4 to -12", "S30")
+        "-4 to -12", "S30", inside=I.MEDICAL_CLAIMS | I.PROHIBITED_GAMBLING_PLACES | I.FIREARMS)
 def _(c):
     if (w := _has(c, I.MEDICAL_CLAIMS)):
         return -12, f"'{w}'"
@@ -1985,7 +2008,7 @@ def _(c):
 
 @factor("pol_registry_risk", "Policy & legal", "risk", "Registry price risk",
         "Extensions whose prices are uncapped and have been raised, or whose future is uncertain (.io).",
-        "-1 to -3", "S31")
+        "-1 to -3", "S31", same=True)
 def _(c):
     r = I.REGISTRY_PRICE_RISK.get(c.tld)
     return r if r else None
@@ -1994,7 +2017,7 @@ def _(c):
 @factor("pol_renewal_retention", "Policy & legal", "risk", "Few owners renew in this extension",
         "When most registrations aren't renewed (.xyz, .online, .top renew in the 20s% vs ~75% for .com), the "
         "aftermarket is thin.",
-        "0 or -2", "S31")
+        "0 or -2", "S31", same=True)
 def _(c):
     return (-2, f".{c.tld} has low renewal rates") if c.tld in I.LOW_RETENTION_TLDS else None
 
@@ -2002,7 +2025,7 @@ def _(c):
 @factor("pol_generic_defensible", "Policy & legal", "signals", "Safe generic word",
         "A plain dictionary word with no famous-brand overlap is hard to take in a dispute: reverse hijacking "
         "findings hit a record in 2025.",
-        "+1 to +2", "S30")
+        "+1 to +2", "S30", kinds="word")
 def _(c):
     if c.kind != "word" or c.words[0] in L.BRAND_WORDS or any(b == c.words[0] for b in L.BRANDS):
         return None

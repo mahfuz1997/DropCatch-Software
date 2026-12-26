@@ -6,17 +6,17 @@ from WordNet and published word-rating studies. The picture-word lists are in da
 from __future__ import annotations
 
 import gzip
-from functools import lru_cache
 
 from .. import investor_lists as I
 from .. import lexicon as L
+from ..ready import table
 from ..text import DATA
 from .lists import MEANING as LISTS
 
 NO_FACTS = ("", "", "", None)
 
 
-@lru_cache(maxsize=1)
+@table
 def facts() -> dict[str, tuple]:
     """word -> (main part of speech n/v/a/r, noun class, flags, (arousal, valence, age learned, familiarity))
 
@@ -49,7 +49,7 @@ def flag(w, k):
 def ratings(words, i):
     """Mean rating over the content words, or None unless every one of them has been rated."""
     v = [FACTS.get(w, NO_FACTS)[3] for w in words if w not in GRAMMAR]
-    return sum(x[i] for x in v) / len(v) if v and all(v) else None
+    return sum([x[i] for x in v]) / len(v) if v and None not in v else None
 
 
 IMAGE = {w: name for name, words in LISTS["images"].items() for w in words}  # word -> its theme
@@ -89,7 +89,16 @@ def single(id, points, test):
 
 
 def some(id, points, test):
-    rule(id, points, lambda w: any(x not in GRAMMAR and test(x) for x in w))
+    rule(id, points, lambda w: any([test(x) and x not in GRAMMAR for x in w]))
+
+
+def flagged(id, points, k):
+    def test(words):
+        for x in words:
+            if k in FACTS.get(x, NO_FACTS)[2] and x not in GRAMMAR:
+                return True
+        return False
+    rule(id, points, test)
 
 
 def head(id, points, test):
@@ -144,16 +153,14 @@ rule("dwelling_cliche", -0.5, lambda w: not DWELLINGS.isdisjoint(w))
 # what single words are like
 single("noun_and_verb", 1, lambda w: w not in GRAMMAR and flag(w, "n") and flag(w, "v"))
 single("balanced_senses", 1, lambda w: flag(w, "b"))
-some("ing_word", -0.5, lambda w: flag(w, "g"))
+flagged("ing_word", -0.5, "g")
 some("feeling_word", -0.5, lambda w: noun_class(w) == "feeling" and pos(w) == "n")
-some("visual_strength", 0.5, lambda w: flag(w, "V"))
-some("body_movement", 0.5, lambda w: flag(w, "F"))
-some("hand_action", 0.5, lambda w: flag(w, "H"))
-some("thinking_strength", 0.5, lambda w: flag(w, "T"))
-some("funny_word", -0.5, lambda w: flag(w, "h"))
-rule(
-    "gendered_word", -0.5, lambda w: GENDER_LISTED.isdisjoint(w) and any(x not in GRAMMAR and flag(x, "x") for x in w)
-)
+flagged("visual_strength", 0.5, "V")
+flagged("body_movement", 0.5, "F")
+flagged("hand_action", 0.5, "H")
+flagged("thinking_strength", 0.5, "T")
+flagged("funny_word", -0.5, "h")
+rule("gendered_word", -0.5, lambda w: any([flag(x, "x") and x not in GRAMMAR for x in w]) and GENDER_LISTED.isdisjoint(w))
 pair("idea_then_picture", 1, lambda a, b: flag(a, "a") and flag(b, "p"))
 rule("neutral_tone", 0.5, lambda w: (ratings(w, 0) or 9) <= 4 and 4.5 < (ratings(w, 1) or 0) <= 5.5)
 rule("learned_word", 0.5, lambda w: (ratings(w, 2) or 0) >= 4.6)

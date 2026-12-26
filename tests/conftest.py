@@ -4,6 +4,7 @@ import pytest
 
 from dropcatch.db import DB
 from dropcatch.registrars.base import CAUGHT, TAKEN, CheckResult, Registrar, RegisterResult
+from dropcatch.scoring import ready
 
 
 def pytest_collection_finish():
@@ -72,6 +73,14 @@ class NullNotifier:
     async def send(self, event, subject, body, force=False, buttons=None):
         self.sent.append((event, subject))
         self.buttons = buttons
+
+
+@pytest.fixture(autouse=True)
+def _no_word_tables_of_another_test(monkeypatch):
+    """An app that is started puts a file with the word tables into its folder and reads from it from then on."""
+    monkeypatch.setenv(ready.PLACE, "")
+    yield
+    ready._contents.cache_clear()
 
 
 @pytest.fixture(autouse=True)

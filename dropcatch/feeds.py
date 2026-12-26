@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import zipfile
 from array import array
@@ -19,6 +20,7 @@ from operator import itemgetter
 from .aside import in_order, politely
 from .db import DB, now_iso
 from .notify import Notifier
+from .scoring.bulk import get_ready
 from .shelf import Shelf
 from .whole import WholeLists
 
@@ -205,6 +207,8 @@ class AuctionMetrics:
 
 
 def read_metrics(path: str) -> AuctionMetrics:
+    """What the list says about each name, to score them with."""
+    get_ready(os.path.getsize(path))
     m = AuctionMetrics()
     for rec in read_records(path):
         m.add(rec)

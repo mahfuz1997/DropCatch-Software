@@ -43,6 +43,7 @@ class Spending:
         self._held: dict[str, float] = {}  # name -> expected price, for requests on their way
         self._count: dict[str, int] = {}
         self._cache: tuple[float, dict, dict] | None = None
+        self._turn = 0  # one more after each purchase or change of the limits
         self._want: dict[str, list] = {}  # name raced for -> [how much it matters now, until when that holds, price, last request]
         self._first: tuple[float, set[str]] = (0.0, set())
 
@@ -53,17 +54,21 @@ class Spending:
         return bool(self.db.setting("practice").get("on"))
 
     def fresh(self) -> None:
+        self._turn += 1
         self._cache = None
 
     def _now(self) -> tuple[dict, dict]:
         """Settings and totals; read at most twice a second, as a race asks for every name on every tick."""
-        if self._cache is None or time.monotonic() - self._cache[0] > 0.5:
-            tot = self.totals()
+        now = self._cache
+        if now is None or time.monotonic() - now[0] > 0.5:
+            turn, tot = self._turn, self.totals()
             if self.practice():  # names it would have bought today use up the day's limits like real ones
                 r = self.db.one("SELECT COUNT(*) n, COALESCE(SUM(price), 0) s FROM practice WHERE how='free' AND at >= ?", (utcnow().strftime("%Y-%m-%d"),))
                 tot = {**tot, "day_names": tot["day_names"] + r["n"], "day": tot["day"] + r["s"], "month": tot["month"] + r["s"]}
-            self._cache = (time.monotonic(), self.config(), tot)
-        return self._cache[1], self._cache[2]
+            now = (time.monotonic(), self.config(), tot)
+            if turn == self._turn:  # nothing was bought or changed while this was read
+                self._cache = now
+        return now[1], now[2]
 
     def totals(self) -> dict:
         now = utcnow()

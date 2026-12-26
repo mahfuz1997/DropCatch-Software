@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 from datetime import timedelta
+from pathlib import Path
 
 from . import __version__, auth
 from .db import DB, mask
@@ -76,9 +77,11 @@ def _read_domains(args) -> list[str]:
 
 
 def cmd_score(args):
+    from .scoring.ready import use
     from .scoring.service import ScoreService, extract_domains
 
     db = DB(args.db)
+    use(Path(args.db).resolve().parent)  # the ready-made word tables, if the app has put them there
     svc = ScoreService(db)
     names = list(args.domains or [])
     if args.file:
@@ -133,10 +136,12 @@ def cmd_watch(args):
 
 def cmd_daily(args):
     from .feeds import FeedService
+    from .scoring.ready import use
     from .scoring.service import ScoreService
     from .shelf import download
 
     db = DB(args.db)
+    use(Path(args.db).resolve().parent)
     feed = FeedService(db, ScoreService(db), None, None)
     cfg = feed.config()
     if args.min is not None:

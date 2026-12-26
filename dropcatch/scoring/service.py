@@ -13,7 +13,8 @@ from ..aside import in_order
 from ..db import DB, now_iso
 from ..findnames import find_names
 from . import lexicon as L
-from .engine import Score, score_domain, split_domain, valid
+from . import ready
+from .engine import Score, proper, score_domain, split_domain
 from .factors import FACTORS, PILLARS, default_weight
 from .learn import merge
 from .sales import SalesStats
@@ -133,10 +134,9 @@ def parse_metrics(text: str) -> dict[str, dict]:
     for r in rows[1:]:
         if len(r) <= dcol:
             continue
-        d = r[dcol].strip().lower()
-        if not valid(d):
+        d = proper(r[dcol])
+        if not d:
             continue
-        sld, tld = split_domain(d)
         vals = {}
         for i, key in cols.items():
             if i < len(r):
@@ -148,7 +148,7 @@ def parse_metrics(text: str) -> dict[str, dict]:
                     vals[key] = n
         vals = auction_metrics(vals)
         if vals:
-            out[f"{sld}.{tld}"] = vals
+            out[d] = vals
     return out
 
 
@@ -156,17 +156,18 @@ _SALES = threading.Lock()
 
 
 class tables:
-    """The word tables: about two seconds of reading, at the first name after a start."""
+    """The word tables: up to two seconds of work at the first name after a start (see ready.py)."""
     ready = False
     lock = threading.Lock()
 
 
 def load_tables() -> None:
-    """One name of each kind loads them all. Call it in a thread: the rest of the app goes on meanwhile."""
+    """All of them, and what one name of each kind needs besides. Call it in a thread: the rest of the app goes on meanwhile."""
     with tables.lock:
         if not tables.ready:
             for d in ("solarhome.com", "plumber.net", "kuvora.io", "best-pizza.org", "4821.com", "xkqz.com"):
                 score_domain(d)
+            ready.load()
             tables.ready = True
 
 
@@ -181,6 +182,7 @@ class ScoreService:
     def get_warm(self) -> None:
         load_tables()
         self.sales()
+        ready.save()
 
     # ---- the parameter database ----
     def weights(self) -> tuple[dict[str, float], dict[str, bool]]:
@@ -333,11 +335,7 @@ class ScoreService:
         whole: where every name of the list is written down (whole.py)."""
         from .bulk import score_many
         w, en = self.weights()
-        once = {}
-        for x in dict.fromkeys(x.strip().lower() for x in domains):
-            if valid(x):
-                sld, tld = split_domain(x)
-                once[f"{sld}.{tld}"] = None
+        once = {name: None for x in domains if (name := proper(x))}
         names = in_order(once)  # they are saved in this order, see DB.many. The result is in order of score anyway
         save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
         stamp = now_iso()

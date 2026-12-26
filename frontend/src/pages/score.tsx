@@ -25,10 +25,10 @@ export default function ScorePage() {
   const { data: cfg } = useData("/api/score/settings"), { scored, set: ui } = useUi(), [, go] = useLocation(), sel = useSelection();
   const [f, set, filters] = useFilters("score", { view: "score", min: 0, max: 0, type: "", tld: "", q: "", maxp: 0, sale: "", mintld: 0, day: "", ...ANY_ESTIMATE, ended: false }, ["view"]), [text, setText] = useState(""), found = useNames(text);
   // every name of a long list, or the rows at hand when they are all there is
-  const all = useWhole(scored.whole ?? null, "score", f, TILES.map(([, x]) => x)), whole = all.ready, deep = scored.deep;
+  const all = useWhole(scored.whole ?? null, scored.version, "score", f, TILES.map(([, x]) => x)), whole = all.ready, deep = scored.deep;
   const [best, bestOver] = useLive<any>(scored.rows, f.ended, shopOf), [pages] = useLive<any>(all.rows, f.ended, shopOf), rows = useMemo(() => (deep && whole ? pages.map((r) => (deep[r.domain] ? { ...r, ...deep[r.domain] } : r)) : whole ? pages : best), [whole, pages, best, deep]);
   const [priced, waiting] = usePriced(whole ? ANY_ESTIMATE : f, best), at = (r: any) => r.ends, bestDates = useDates(f.day, best, at), allDates = useDays(f.day, all.days, at), dates = whole ? allDates : bestDates;
-  const show = (r: any, list?: string) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null, whole: list ?? r.whole ?? null } }); sel.clear(); };
+  const show = (r: any, list?: string) => { ui({ scored: { rows: r.rows ?? [], total: r.total ?? r.rows?.length ?? 0, grades: r.grades ?? null, whole: list ?? r.whole ?? null, version: r.version } }); sel.clear(); };
   const fits = (r: any, x: Partial<typeof f>) => r.score >= (x.min ?? 0) && (!x.max || r.score <= x.max);
   const own = useMemo(() => best.filter((r) => dates.test(r) && priced(r) && fits(r, f) && (!f.type || r.type === f.type) && (!f.tld || r.domain.endsWith("." + f.tld)) && (!f.q || r.domain.includes(f.q)) && (!f.maxp || (num(r.price) ?? Infinity) <= f.maxp) && (!f.sale || SALE[r.auction]?.[0] === f.sale) && (!f.mintld || (r.tlds ?? -1) >= f.mintld)), [best, f, priced, dates]); // eslint-disable-line
   const shown = whole ? rows : own, over = whole ? all.over : bestOver, some = whole ? all.total : best.length;

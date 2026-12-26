@@ -62,7 +62,7 @@ interface Ui {
   score: string | null; from: DOMRect | null; palette: boolean; nav: boolean; themes: boolean;
   watchNames: string; lookup: string; window: { domain: string; drop?: string } | null;
   /** `whole`: where every name of the list is, when it is longer than `rows`. `deep`: what a deep check found out. */
-  scored: { rows: any[]; total: number; grades: Record<string, number> | null; whole?: string | null; deep?: Record<string, any> };
+  scored: { rows: any[]; total: number; grades: Record<string, number> | null; whole?: string | null; version?: string; deep?: Record<string, any> };
   set: (p: Partial<Ui>) => void;
 }
 export const useUi = create<Ui>((set) => ({
@@ -128,7 +128,7 @@ export function setLook(look: string, dark: boolean, at?: Spot) {
 /** At the start: a theme whose file is gone (an older version was put back) gives way to Original. */
 export async function firstLook() {
   const l = themeSheet();
-  if (l && !l.sheet && !(await arrived(l))) { l.remove(); usePrefs.getState().set({ look: "original" }); }
+  if (l ? !l.sheet && !(await arrived(l)) : usePrefs.getState().look !== "original") { l?.remove(); usePrefs.getState().set({ look: "original" }); }
   applyTheme();
 }
 

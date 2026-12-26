@@ -38,7 +38,7 @@ export default function Drops() {
   const c = data?.config, st = data?.state ?? {}, rows: any[] = st.rows ?? [];
   const free = rows.filter((r) => r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status)), soon = rows.filter((r) => r.kind === "expiring" && !r.hidden), left = free.filter((r) => r.left), hidden = rows.filter((r) => r.hidden);
   const dayAfter = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-  const all = useWhole(data ? "drops" : null, "drops", { ...f, mintld: 0, ended: true }, [{}]), every = f.view === "every", whole = every && all.ready; // every name on the lists, not only the best
+  const all = useWhole(data ? "drops" : null, st.version, "drops", { ...f, mintld: 0, ended: true }, [{}]), every = f.view === "every", whole = every && all.ready; // every name on the lists, not only the best
   const base = ({ free, left, expiring: soon, hidden, every: all.here ? rows : [] } as Record<string, any[]>)[f.view] ?? rows, now = f.view === "free" || f.view === "left", dropOf = (r: any) => day(r.drop_day || r.drop);
   const today = new Date().toISOString().slice(0, 10), ownDates = useDates(now ? "" : f.day, base, dropOf), allDates = useDays(f.day, all.days, dropOf), dates = whole ? allDates : ownDates, days = now ? [] : dates.days.filter(([d]) => d >= today); // free names have dropped already
   const dayOpts: [string, string, number][] = [["", "All days", whole ? all.total : base.length], ...days.map(([d, n]) => [d, dropDay(d), n] as [string, string, number])];

@@ -15,32 +15,12 @@ from .rivals import Rivals, Use
 from .scoring import investor as I
 from .scoring import price as P
 from .scoring.engine import context
+from .scoring.price import FEE, income, nice
 
 PLACE = {"exact": "as the whole name", "start": "at the start", "end": "at the end", "middle": "in the middle"}
-FEE = 0.15  # what a marketplace usually keeps
-YEARS = 5    # how long a name is kept waiting for a buyer, if keeping it pays
 CUTS = (0.10, 0.15, 0.20)  # what to take off the asking price after each half year without an offer
 CUT_AFTER = 182            # days
 LEARN = 20  # sales of your own before they correct the suggestions
-
-
-def nice(v: float) -> int:
-    """Two leading digits: anything finer would look more certain than it is."""
-    if v < 100:
-        return max(50, round(v / 10) * 10)
-    step = 10 ** (len(str(int(v))) - 2)
-    return int(round(v / step) * step)
-
-
-def income(chance: float, price: float, wanted: float, renew: float) -> tuple[int, float, int]:
-    """(what a name brings in on average, its chance to sell in a year, the years to keep it)"""
-    sells = chance * wanted
-    year = sells * price * (1 - FEE)
-    years, left, total = YEARS if year > renew else 1, 1.0, 0.0
-    for y in range(years):
-        total += left * (year - (renew if y else 0))
-        left *= 1 - sells
-    return round(total), sells, years
 
 
 class Advisor:
@@ -91,7 +71,7 @@ class Advisor:
         About 2% of the names investors hold sell in a year. That is no figure for any free name: most of them nobody wants
         to hold. So the chance counts for the share of such names that someone cared to register when they dropped."""
         from .jobs import known_scores
-        rivals, use, scores, usual = Rivals(self.db), Use(self.db), known_scores(self.db, domains), float(self.db.setting("spending")["usual_price"])
+        rivals, use, scores, usual = Rivals.of(self.db), Use(self.db), known_scores(self.db, domains), float(self.db.setting("spending")["usual_price"])
         out = {}
         for d in domains:
             p = self.price(d)
@@ -108,7 +88,7 @@ class Advisor:
 
     def for_all(self) -> dict:
         """What whole.py needs to work out the price and the likely profit of every name of a list, as `short` does."""
-        rivals = Rivals(self.db)
+        rivals = Rivals.of(self.db)
         return {"sales": self.scores.sales(), "lessons": self.lessons, "factor": self.learned()["factor"],
                 "wanted": [rivals.wanted(s, 0) for s in range(101)], "cost": float(self.db.setting("spending")["usual_price"])}
 

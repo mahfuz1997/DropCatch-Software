@@ -68,8 +68,11 @@ class Results:
             look = (start + timedelta(days=1)).isoformat() if r.get("drop_day") else final  # the day after the drop, then in three weeks
             plan = self.times.moment(r["drop_day"], r["drop_order"]) if self.times and r.get("drop_day") and r.get("drop_order") else None
             new.append((r["domain"], now.isoformat(), r.get("score"), look, final, r.get("tlds"), plan.isoformat() if plan else None))
-        return self.db.many("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at, final_at, tlds, expected_at) VALUES "
-                            "(?,?,?,'skipped',?,?,?,?)", new)
+        if new:
+            self.db.many("INSERT OR IGNORE INTO outcomes(domain, added_at, score, reason, check_at, final_at, tlds, expected_at) VALUES "
+                         "(?,?,?,'skipped',?,?,?,?)", new)
+            self.db.saved("outcomes")
+        return len(new)
 
     def note_lost(self) -> int:
         """Names requested in the last month without success, once the requests have stopped."""
@@ -79,10 +82,13 @@ class Results:
         known = {r["domain"] for r in self.db.q("SELECT domain FROM outcomes WHERE reason='lost'")}
         new = [r for r in lost if r["domain"] not in known]
         score = {r["domain"]: r["score"] for r in self.db.among("SELECT domain, score FROM domain_scores WHERE domain IN", [r["domain"] for r in new])}
-        return self.db.many("INSERT INTO outcomes(domain, added_at, score, reason, tries, check_at) VALUES (?,?,?,'lost',?,?) "
-                            "ON CONFLICT(domain) DO UPDATE SET added_at=excluded.added_at, reason='lost', tries=excluded.tries, "
-                            "check_at=excluded.check_at, checks=0, result=NULL",
-                            [(r["domain"], r["first"], score.get(r["domain"]), r["tries"], max(now, parse_dt(r["last"]) + SOON).isoformat()) for r in new])
+        if new:
+            self.db.many("INSERT INTO outcomes(domain, added_at, score, reason, tries, check_at) VALUES (?,?,?,'lost',?,?) "
+                         "ON CONFLICT(domain) DO UPDATE SET added_at=excluded.added_at, reason='lost', tries=excluded.tries, "
+                         "check_at=excluded.check_at, checks=0, result=NULL",
+                         [(r["domain"], r["first"], score.get(r["domain"]), r["tries"], max(now, parse_dt(r["last"]) + SOON).isoformat()) for r in new])
+            self.db.saved("outcomes")
+        return len(new)
 
     # ---------------------------------------------------------------- looking them up
     def _gap(self, domain: str, created: datetime) -> float | None:
@@ -148,6 +154,7 @@ class Results:
     def _found(self, domain: str, new: dict) -> None:
         with self.db.quick():
             self.db.x(f"UPDATE outcomes SET {', '.join(k + '=?' for k in new)} WHERE domain=?", (*new.values(), domain))
+        self.db.saved("outcomes")
 
     async def run(self, limit: int = 60) -> int:
         await asyncio.to_thread(self.note_lost)
@@ -175,6 +182,9 @@ class Results:
     # ---------------------------------------------------------------- the report
     def registrars(self, days: int) -> list[dict]:
         since = (utcnow() - timedelta(days=days)).date().isoformat()
+        return self.db.kept(f"registrars of {days} days", (self.db.last_request(), since), lambda: self._registrars(since))
+
+    def _registrars(self, since: str) -> list[dict]:
         out = self.db.q(
             "SELECT registrar, SUM(n) requests, COUNT(DISTINCT domain) names, SUM((status='caught') * n) caught, "
             "SUM((status='taken') * n) taken, SUM((status='rate_limited') * n) rate_limited, SUM((status='error') * n) errors, "

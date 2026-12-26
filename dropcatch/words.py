@@ -331,10 +331,11 @@ class WordService(GeoService):
         return cfg
 
     def index(self) -> WordIndex:  # type: ignore[override]
-        if self._index is None:
+        now = self._index
+        if now is None:
             cfg = self.config()
-            self._index = WordIndex(cfg["langs"], cfg["two_words"])
-        return self._index
+            now = self._index = WordIndex(cfg["langs"], cfg["two_words"])
+        return now
 
     def hit(self, domain: str) -> dict | None:
         m = self.index().match(domain.partition(".")[0])

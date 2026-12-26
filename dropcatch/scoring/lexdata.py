@@ -7,6 +7,7 @@ from __future__ import annotations
 import gzip
 from functools import lru_cache
 
+from .ready import table
 from .text import DATA, numbers
 
 LANGS = ("de", "fr", "it", "pt", "nl")
@@ -32,13 +33,16 @@ def _lines(name: str) -> list[str]:
     return _text(name).rstrip("\n").split("\n")
 
 
-@lru_cache(maxsize=1)
+@table
 def wordnet() -> dict[str, tuple[str, int, str, bool]]:
     """word -> (parts of speech 'anrv', number of senses, lexicographer file of first noun sense, multi-word entry)."""
-    out = {}
+    out, known = {}, {}  # a few hundred different entries for 143,000 words: each is kept once
     for line in _lines("wordnet.tsv.gz"):
-        w, pos, n, lex, phrase = line.split("\t")
-        out[w] = (pos, int(n), lex, phrase == "1")
+        w, _, rest = line.partition("\t")
+        if (entry := known.get(rest)) is None:
+            pos, n, lex, phrase = rest.split("\t")
+            entry = known[rest] = (pos, int(n), lex, phrase == "1")
+        out[w] = entry
     return out
 
 
@@ -46,13 +50,13 @@ def wn(word: str) -> tuple[str, int, str, bool] | None:
     return wordnet().get(word)
 
 
-@lru_cache(maxsize=1)
+@table
 def cmu() -> dict[str, str]:
     """word -> ARPAbet phones of its first pronunciation, with stress digits (0, 1, 2) on vowels."""
     return dict(line.split("\t", 1) for line in _lines("cmudict.tsv.gz"))
 
 
-@lru_cache(maxsize=1)
+@table
 def homophones() -> dict[str, tuple[str, ...]]:
     """phones (without stress) -> words pronounced that way."""
     idx: dict[str, list[str]] = {}
@@ -61,7 +65,7 @@ def homophones() -> dict[str, tuple[str, ...]]:
     return {k: tuple(v) for k, v in idx.items() if len(v) > 1}
 
 
-@lru_cache(maxsize=1)
+@table
 def valence() -> dict[str, float]:
     out = {}
     with open(DATA / "valence.tsv", encoding="utf-8") as f:
@@ -71,10 +75,12 @@ def valence() -> dict[str, float]:
     return out
 
 
-@lru_cache(maxsize=8)
+_FOREIGN = {lang: table(lambda lang=lang: numbers(_text(f"words_{lang}.tsv.gz")), f"lexdata.foreign {lang}") for lang in LANGS}
+
+
 def foreign(lang: str) -> dict[str, float]:
     """word (folded to ASCII) -> Zipf frequency, for de/fr/it/pt/nl."""
-    return numbers(_text(f"words_{lang}.tsv.gz"))
+    return _FOREIGN[lang]()
 
 
 def read_words(lang: str):
@@ -90,7 +96,7 @@ def bad_foreign() -> frozenset[str]:
     return frozenset((DATA / "bad_foreign.txt").read_text(encoding="utf-8").split())
 
 
-@lru_cache(maxsize=1)
+@table
 def common_suffixes() -> frozenset[str]:
     """Endings (4-6 letters) of common English words of 6+ letters: the second half of a blend (groupon)."""
     from .text import english
@@ -103,7 +109,7 @@ def common_suffixes() -> frozenset[str]:
     return frozenset(out)
 
 
-@lru_cache(maxsize=1)
+@table
 def common_prefixes() -> frozenset[str]:
     """Starts (5-7 letters) of common English words, to spot arbitrary truncations (insura)."""
     from .text import english

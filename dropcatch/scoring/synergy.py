@@ -8,10 +8,11 @@ words and for the kinds of word found before and after it in real phrases.
 from __future__ import annotations
 
 import gzip
-from array import array
+import math
 from functools import lru_cache
 from operator import mul
 
+from .ready import table
 from .text import DATA
 
 DIM = 48
@@ -21,30 +22,53 @@ _UNIT = SCALE * SCALE
 CLOSE, BESIDE = (0.188, 0.178), (0.372, 0.336)
 
 
-@lru_cache(maxsize=1)
-def _table() -> dict[str, tuple]:
-    """word -> (its vector, vectors of what follows it, vectors of what comes before it)"""
-    raw = gzip.decompress((DATA / "synergy.bin.gz").read_bytes())
-    cut = raw.index(b"\n\n")
-    vec, at, out = array("b", raw[cut + 2:]), 0, {}
+_dot = getattr(math, "sumprod", lambda a, b: sum(map(mul, a, b)))  # sumprod came with Python 3.12
 
-    def take(n: int) -> tuple:
-        nonlocal at
-        at += n * DIM
-        return tuple(vec[i:i + DIM] for i in range(at - n * DIM, at, DIM))
-    for line in raw[:cut].decode().split("\n"):
+
+def _file() -> list[bytes]:
+    """The words, one a line, and all vectors in one piece."""
+    return gzip.decompress((DATA / "synergy.bin.gz").read_bytes()).split(b"\n\n", 1)
+
+
+@table
+def _packed() -> bytes:
+    return _file()[1]
+
+
+@table
+def _spots() -> dict[str, tuple[int, int, int]]:
+    """word -> (which vector is its own, how many after it are of what follows the word, and how many after those of
+    what comes before it)"""
+    at, out = 0, {}
+    for line in _file()[0].decode().split("\n"):
         word, after, before = line.split(" ")
-        out[word] = take(1)[0], take(int(after)), take(int(before))
+        out[word] = at, int(after), int(before)
+        at += 1 + int(after) + int(before)
     return out
+
+
+@lru_cache(maxsize=1)
+def _numbers() -> memoryview:
+    return memoryview(_packed()).cast("b")
+
+
+@lru_cache(maxsize=8_000)
+def _vectors(word: str) -> tuple | None:
+    """(its vector, vectors of what follows it, vectors of what comes before it)"""
+    spot = _spots().get(word)
+    if spot is None:
+        return None
+    (at, after, before), numbers = spot, _numbers()
+    v = [tuple(numbers[i * DIM:(i + 1) * DIM]) for i in range(at, at + 1 + after + before)]
+    return v[0], v[1:1 + after], v[1 + after:]
 
 
 @lru_cache(maxsize=20_000)
 def pair(a: str, b: str) -> float | None:
     """How well `a b` holds together: 0 is an average two-word name, 2 is clearly related. None: a word isn't known."""
-    t = _table()
-    x, y = t.get(a), t.get(b)
+    x, y = _vectors(a), _vectors(b)
     if x is None or y is None:
         return None
-    close = sum(map(mul, x[0], y[0])) / _UNIT
-    beside = (max((sum(map(mul, v, y[0])) for v in x[1]), default=0) + max((sum(map(mul, v, x[0])) for v in y[2]), default=0)) / _UNIT
+    close = _dot(x[0], y[0]) / _UNIT
+    beside = (max([_dot(v, y[0]) for v in x[1]], default=0) + max([_dot(v, x[0]) for v in y[2]], default=0)) / _UNIT
     return (close - CLOSE[0]) / CLOSE[1] + (beside - BESIDE[0]) / BESIDE[1]

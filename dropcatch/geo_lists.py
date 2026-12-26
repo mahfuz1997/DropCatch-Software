@@ -326,26 +326,29 @@ SERVICES: dict[str, set[str]] = {
     },
 }
 
-SERVICE_CATEGORY: dict[str, str] = {}
-for _cat, _words in SERVICES.items():
-    for _w in _words:
-        SERVICE_CATEGORY.setdefault(_w, _cat)
-        if not _w.endswith(("s", "ing", "y", "ics", "ery")) and len(_w) > 3:
-            SERVICE_CATEGORY.setdefault(_w + "s", _cat)
 
 
-PHRASE_CATEGORY: dict[str, str] = {}  # "carrental" -> Auto & transport: the category of a known two-word phrase
-
-
-def _drop_joined_phrases() -> None:
-    """A joined phrase ("carrental", "privatechef") whose last part is itself a service word is left out, so the
-    match reads "car rental" with its parts. Real one-word services stay ("carpet", "seafood", "preschool")."""
+def _categories() -> tuple[dict[str, str], dict[str, str]]:
+    """(SERVICE_CATEGORY: service word -> its category, PHRASE_CATEGORY: "carrental" -> Auto & transport, the category of a
+    known two-word phrase). A joined phrase ("carrental", "privatechef") whose last part is itself a service word is left
+    out of the first, so the match reads "car rental" with its parts. Real one-word services stay ("carpet", "seafood",
+    "preschool")."""
     from .scoring import text as T
-    eng = T.english()
-    for w in [w for w in SERVICE_CATEGORY if w not in eng]:
-        if any(w[i:] in SERVICE_CATEGORY and w[:i] in eng for i in range(3, len(w) - 2)):
-            PHRASE_CATEGORY[w] = SERVICE_CATEGORY.pop(w)
+    eng, one, joined = T.english(), {}, {}
+    for cat, words in SERVICES.items():
+        for w in words:
+            one.setdefault(w, cat)
+            if not w.endswith(("s", "ing", "y", "ics", "ery")) and len(w) > 3:
+                one.setdefault(w + "s", cat)
+    for w in [w for w in one if w not in eng]:
+        if any(w[i:] in one and w[:i] in eng for i in range(3, len(w) - 2)):
+            joined[w] = one.pop(w)
+    return one, joined
 
 
-_drop_joined_phrases()
-
+def __getattr__(name: str):
+    """Both are worked out when they are first asked for: they need the word list, which the start of the app shouldn't wait for."""
+    if name not in ("SERVICE_CATEGORY", "PHRASE_CATEGORY"):
+        raise AttributeError(name)
+    globals().update(zip(("SERVICE_CATEGORY", "PHRASE_CATEGORY"), _categories()))
+    return globals()[name]

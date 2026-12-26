@@ -66,6 +66,14 @@ def in_order(items, key=str) -> list:
     return [x for k in sorted(parts) for x in sorted(parts[k], key=key)]
 
 
+class Raw:
+    """Something whose JSON was made before: to_json() puts the text in as it is."""
+    __slots__ = ("text",)
+
+    def __init__(self, x):
+        self.text = to_json(x)
+
+
 def _text(x) -> str:
     return json.dumps(x, separators=(",", ":"), default=str)
 
@@ -76,7 +84,9 @@ def to_json(x, some: int = 50) -> str:
     out: list[str] = []
 
     def write(x) -> None:
-        if isinstance(x, dict) and any(isinstance(v, (dict, list)) for v in x.values()) and all(type(k) is str for k in x):
+        if isinstance(x, Raw):
+            out.append(x.text)
+        elif isinstance(x, dict) and any(isinstance(v, (dict, list, Raw)) for v in x.values()) and all(type(k) is str for k in x):
             start = "{"
             for k, v in x.items():
                 out.append(f"{start}{_text(k)}:")

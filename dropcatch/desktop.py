@@ -18,6 +18,7 @@ when a file named `portable.txt` sits beside it (the zip version).
 """
 from __future__ import annotations
 
+import gc
 import http.client
 import logging
 import os
@@ -247,6 +248,7 @@ class Console:
         self.thread.start()
 
     def _run(self) -> None:
+        gc.disable()  # it would walk everything that is loaded now again and again
         try:
             import uvicorn
 
@@ -255,11 +257,13 @@ class Console:
             self.updates = app.state.svc.updates
             self.updates.quit = self.quit
             self.server = uvicorn.Server(uvicorn.Config(app, log_level="warning", log_config=None))
+            gc.enable()
             if not self.stopping:
                 self.server.run(sockets=[self.place])
         except Exception:  # noqa: BLE001 - ready() says so
             log.exception("DropCatch could not start")
         finally:
+            gc.enable()
             self.place.close()
 
     def on_quit(self, quit_app) -> None:
@@ -412,8 +416,30 @@ def last_color() -> str:
     return text if re.fullmatch(r"#[0-9a-fA-F]{6}", text) else BASE
 
 
+def requests_past_python() -> None:
+    """The window library shows every request of the page to Python, twice, in case a program wants to change it. Nobody
+    here does, and while the app works in the background each look waits its turn: a page then took ten times as long."""
+    from webview.platforms.edgechromium import CoreWebView2WebResourceContext, EdgeChrome
+    was = EdgeChrome.on_webview_ready
+
+    def on_webview_ready(self, sender, args):
+        was(self, sender, args)
+        try:
+            core = sender.CoreWebView2
+            core.RemoveWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
+            core.WebResourceResponseReceived -= self.on_web_resource_response
+            log.info("page requests go straight to the console")
+        except Exception as e:  # noqa: BLE001 - it works either way
+            log.info("page requests go through the window library: %s: %s", type(e).__name__, e)
+    EdgeChrome.on_webview_ready = on_webview_ready
+
+
 def run_window(url: str, background: bool, console: Console, control: Control) -> None:
     import webview
+    try:
+        requests_past_python()
+    except (ImportError, AttributeError) as e:
+        log.info("page requests go through the window library: %s: %s", type(e).__name__, e)
 
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True

@@ -1,11 +1,10 @@
 import { BellRing, ChartLine, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { useFilters } from "@/lib/store";
-import { ago, cn, dt } from "@/lib/util";
+import { ago, cn } from "@/lib/util";
 import { Button, Empty, Field, Input, Panel, Section, Select, Sheet, Stats, Tabs, Textarea, Tip, type Opt } from "@/ui/controls";
 import { DomainName, Status } from "@/ui/domain";
 import { Found, useNames } from "@/ui/list";
@@ -13,7 +12,7 @@ import { type Col, DataTable } from "@/ui/table";
 import { priceCol } from "@/ui/price";
 import { ServiceSwitch } from "./schedule";
 
-const fmt = (v: any, cur = "") => (v === null || v === undefined ? "–" : `${Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 })} ${cur ?? ""}`.trim());
+export const fmt = (v: any, cur = "") => (v === null || v === undefined ? "–" : `${Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 })} ${cur ?? ""}`.trim());
 const change = (r: any) => (r.price != null && r.prev_price ? ((r.price - r.prev_price) / r.prev_price) * 100 : null);
 export const Pct = ({ v }: { v: number | null }) => <span className={cn("num font-medium", v === null || v === 0 ? "text-ink-3" : v < 0 ? "text-bad" : "text-ok")}>{v === null ? "–" : `${v > 0 ? "+" : ""}${v.toFixed(1)}%`}</span>;
 function Spark({ v }: { v: number[] }) {
@@ -21,7 +20,11 @@ function Spark({ v }: { v: number[] }) {
   const lo = Math.min(...v), d = Math.max(...v) - lo || 1, y = (p: number) => 21 - ((p - lo) / d) * 18;
   return <svg viewBox="0 0 90 24" className={cn("h-6 w-[90px]", v[v.length - 1] >= v[0] ? "text-ok" : "text-bad")}><polyline fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" points={v.map((p, i) => `${(i / (v.length - 1)) * 88 + 1},${y(p)}`).join(" ")} /></svg>;
 }
+/** The chart library is half as big as all the rest of the app, so it is read only for this page. */
+const readChart = () => import("@/ui/price-chart").catch(() => ({ default: (_: { hist: any[]; currency?: string }) => <p className="text-ink-3">The chart could not be loaded. Reload the page to try again.</p> }));
+const PriceChart = lazy(readChart);
 export default function Prices() {
+  useEffect(() => { readChart(); }, []);
   const { data: s } = useSummary(), { data: rowsD } = useData<any[]>("/api/prices", 5000), { data: alerts } = useData<any[]>("/api/alerts", 5000), { data: src } = useData<any[]>("/api/price-sources"), rows = rowsD ?? [];
   const [f, set, filters] = useFilters("prices", { st: "", source: "sedo", every: 60 as number | "", pct: 10 as number | "", dir: "both" }, ["source", "every", "pct", "dir"]), [names, setNames] = useState(""), [chart, setChart] = useState<any>(null);
   const { data: hist } = useData<any[]>(chart ? `/api/prices/${chart.id}/history` : null), c = (k: string) => rows.filter((r) => r.status === k).length, found = useNames(names), n = found.total;
@@ -58,11 +61,7 @@ export default function Prices() {
         <DataTable loading={!rowsD} id="prices" className="flex-1" cols={cols} rows={rows.filter((r) => !f.st || r.status === f.st)} rowKey={(r) => String(r.id)} empty={<Empty icon={BellRing} title={rows.length ? "Nothing in this state" : "No listings watched"}>{rows.length ? "" : "Add names above. Sedo and GoDaddy need their keys under Settings."}</Empty>} />
       </Panel>
       <Sheet wide open={!!chart} onClose={() => setChart(null)} title={chart && <span className="domain-name select-text">{chart.domain}</span>} sub={chart && `${chart.source}, now ${fmt(chart.price, chart.currency)}`}>
-        {(hist?.length ?? 0) < 2 ? <Empty icon={ChartLine} title="Not enough history yet">The chart appears after the second price check.</Empty> : <div className="h-80"><ResponsiveContainer><AreaChart data={hist} margin={{ left: 4, right: 8, top: 8 }}>
-          <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity={0.35} /><stop offset="1" stopColor="var(--accent)" stopOpacity={0} /></linearGradient></defs>
-          <CartesianGrid vertical={false} stroke="var(--line)" /><XAxis dataKey="at" tickFormatter={(v) => String(v).slice(5, 10)} stroke="var(--ink-3)" fontSize={11} tickLine={false} axisLine={false} minTickGap={40} /><YAxis stroke="var(--ink-3)" fontSize={11} tickLine={false} axisLine={false} width={64} domain={["auto", "auto"]} tickFormatter={(v) => Number(v).toLocaleString("en-US")} />
-          <Tooltip contentStyle={{ background: "var(--raised)", border: "1px solid var(--line-strong)", borderRadius: 10, fontSize: 12 }} labelStyle={{ color: "var(--ink-3)" }} itemStyle={{ color: "var(--ink)" }} labelFormatter={(v) => dt(String(v))} formatter={(v) => [fmt(v, chart?.currency), "Price"]} />
-          <Area dataKey="price" type="stepAfter" stroke="var(--accent-text)" strokeWidth={2} fill="url(#fill)" animationDuration={700} /></AreaChart></ResponsiveContainer></div>}
+        {(hist?.length ?? 0) < 2 ? <Empty icon={ChartLine} title="Not enough history yet">The chart appears after the second price check.</Empty> : <Suspense fallback={<div className="h-80" />}><PriceChart hist={hist!} currency={chart?.currency} /></Suspense>}
       </Sheet>
     </>
   );

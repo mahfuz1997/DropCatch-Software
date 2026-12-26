@@ -41,6 +41,8 @@ _NUMBERS = frozenset("1 2 3 4 5 6 7 8 9 10 11 12 20 21 22 23 24 30 33 40 44 50 5
 USUAL = {"exact": math.log(2500), "start": math.log(2000), "end": math.log(2000)}  # when there are too few statistics to know
 PULL = {"exact": 2, "start": 20, "end": 20}  # this many sales of its own weigh as much as the usual price of the place
 THIN = 30           # sales to end users an extension needs before a name in it gets a price
+FEE = 0.15          # what a marketplace usually keeps
+YEARS = 5           # how long a name is kept waiting for a buyer, if keeping it pays
 
 _VOWELS, _RARE = frozenset("aeiou"), frozenset("jqxzvkwuy")
 _LENGTHS = {"word": (3, 4, 5, 6, 8, 10, 13), "two": (6, 9, 12, 15, 19), "more": (9, 13, 17, 22, 28),
@@ -78,6 +80,12 @@ def kind(c) -> str | None:
     """word, two, more, coined, mixed (letters and digits), L1-L4 (letters), N1-N6 (digits; 6 or more); None for IDNs."""
     if c.kind == "idn":
         return None
+    if (g := c.cache.get("group")) is None:
+        g = c.cache["group"] = _group(c)
+    return g
+
+
+def _group(c) -> str:
     s = c.sld.replace("-", "")
     if s.isdigit():
         return f"N{min(6, len(s))}"
@@ -97,6 +105,14 @@ def with_a_market(c, g: str) -> bool:
 
 def usual_of(sales) -> dict[str, float]:
     """The usual price of a word in each place: the middle one of all words sold 10 times or more (3 for whole names)."""
+    if sales is None:
+        return _usual(None)
+    if sales.usual is None:
+        sales.usual = _usual(sales)
+    return sales.usual
+
+
+def _usual(sales) -> dict[str, float]:
     logs: dict[str, list[float]] = {p: [] for p in USUAL}
     for v in sales.keywords.values() if sales else ():
         for pos, got in logs.items():
@@ -340,6 +356,24 @@ class Model:
         price, sold = floor * RETAIL, {"N3": 60.0, "N4": 25.0}.get(g, 5.0)
         return Estimate(price, price / 1.95, price * 1.95, sold, PER_YEAR * sold, g, price)
 
+
+def nice(v: float) -> int:
+    """Two leading digits: anything finer would look more certain than it is."""
+    if v < 100:
+        return max(50, round(v / 10) * 10)
+    step = 10 ** (len(str(int(v))) - 2)
+    return int(round(v / step) * step)
+
+
+def income(chance: float, price: float, wanted: float, renew: float) -> tuple[int, float, int]:
+    """(what a name brings in on average, its chance to sell in a year, the years to keep it)"""
+    sells = chance * wanted
+    year = sells * price * (1 - FEE)
+    years, left, total = YEARS if year > renew else 1, 1.0, 0.0
+    for y in range(years):
+        total += left * (year - (renew if y else 0))
+        left *= 1 - sells
+    return round(total), sells, years
 
 
 @lru_cache(maxsize=1)

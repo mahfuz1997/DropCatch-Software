@@ -1,6 +1,9 @@
 import random
+import threading
+import types
 
 import pytest
+from fastapi.testclient import TestClient
 
 from dropcatch.scoring import bulk
 from dropcatch.scoring.service import ScoreService
@@ -115,6 +118,77 @@ def test_a_failed_save_lets_the_workers_go(db, parallel, fresh_pool):
         bulk.score_many(names(400), {}, {}, None, lambda p: ({}, {}), fail, None, 0)
     assert fresh_pool.users == 0
     assert bulk.score_many(names(100), {}, {}, None, lambda p: ({}, {}), lambda r: None, None, 0)["total"] == 103
+
+
+def started():
+    for t in threading.enumerate():
+        if t.name == "workers":
+            t.join(30)
+
+
+def test_a_long_list_wakes_the_workers_before_it_is_read(db, parallel, fresh_pool):
+    bulk.get_ready(bulk.LONG - 1)
+    started()
+    assert fresh_pool.pool is None  # a short list is scored without them
+    bulk.get_ready(bulk.LONG)
+    started()
+    pool = fresh_pool.pool
+    assert pool is not None and len(pool._processes) == 2
+    assert fresh_pool.users == 0 and fresh_pool.timer  # they close again if no list comes
+    assert ScoreService(db).score_bulk(names(100), save=False, keep=None)["total"] == 103
+    assert fresh_pool.pool is pool
+
+
+def test_one_core_needs_no_workers(fresh_pool, monkeypatch):
+    monkeypatch.setenv("DROPCATCH_WORKERS", "1")
+    bulk.get_ready(bulk.LONG)
+    started()
+    assert fresh_pool.pool is None
+
+
+def test_a_failed_head_start_changes_nothing(db, parallel, fresh_pool, monkeypatch):
+    class Dead:
+        def __init__(self, *a, **k):
+            pass
+
+        def submit(self, *a):
+            raise bulk.BrokenExecutor("a worker died")
+
+        def shutdown(self, **k):
+            pass
+    with monkeypatch.context() as m:
+        m.setattr(bulk, "ProcessPoolExecutor", Dead)
+        bulk.get_ready(bulk.LONG)
+        started()
+    assert fresh_pool.pool is None and fresh_pool.users == 0
+    assert ScoreService(db).score_bulk(names(100), save=False, keep=None)["total"] == 103 and fresh_pool.pool is not None
+
+
+def test_every_way_a_long_list_comes_in_gives_the_head_start(db, tmp_path, monkeypatch):
+    from test_feeds import godaddy_zip
+
+    from dropcatch import droplists, feeds
+    from dropcatch.web import app
+    seen = []
+    for where in (droplists, feeds, app):
+        monkeypatch.setattr(where, "get_ready", seen.append)
+    droplists.DropListService._parse(types.SimpleNamespace(times=None), b"foo.com\nbar.net\n")
+    (f := tmp_path / "list.zip").write_bytes(godaddy_zip(["FOO.COM"]))
+    feeds.read_metrics(str(f))
+    client = TestClient(app.create_app(str(tmp_path / "x.db"), start_services=False), headers={"X-Requested-With": "dropcatch"})
+    who = {"username": "admin", "password": "correct horse"}
+    client.post("/api/auth/setup", json=who), client.post("/api/auth/login", json=who)
+    assert client.post("/api/score", json={"text": "foo.com"}).json()["total"] == 1
+    assert client.post("/api/score", json={"b64": "Zm9vLmNvbQ=="}).json()["total"] == 1
+    assert seen == [16, f.stat().st_size, 7, 12]
+
+
+def test_a_name_in_plain_form_is_known_at_a_look():
+    from dropcatch.scoring.engine import proper
+    for d in ("foo.com", "a.io", "1.com", "www.com", "co.uk", "foo.co.uk", "a--b.net", "-a.com", "a-.com", "-.com", f"{'x' * 63}.com", f"{'x' * 64}.com",
+              "foo.c", "foo.c0m", "foo", ".com", "xn--p1ai.com", f"a.{'b' * 24}", f"a.{'b' * 25}", "Foo.COM", " foo.com", "foo_bar.com", "foo.com\n"):
+        assert proper(d) == proper(f"{d.strip()}."), d  # with a dot at its end it is looked at with care
+    assert proper("foo.com") == proper("https://www.Foo.com/shop") == "foo.com" and proper("a-.com") == ""
 
 
 def test_word_lists_inside_a_name_match_a_plain_search():

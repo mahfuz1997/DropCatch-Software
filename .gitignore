@@ -9,4 +9,6 @@ build/
 dist/
 *.db-wal
 *.db-shm
+tables-*.bin
+tables-*.new
 node_modules/

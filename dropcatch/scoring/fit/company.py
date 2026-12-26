@@ -383,7 +383,7 @@ def f_plural(k, w, s):
 def f_beat(k, w, s):
     return (
         1
-        if W2(k, w) and all((T.syllables(x) == 1 and len(x) >= 3 for x in w)) and (w[0] not in L.FUNCTION_WORDS)
+        if W2(k, w) and all([len(x) >= 3 and T.syllables(x) == 1 for x in w]) and (w[0] not in L.FUNCTION_WORDS)
         else 0
     )
 
@@ -401,28 +401,28 @@ def f_theco(k, w, s):
 
 
 def f_hype(k, w, s):
-    return -1 if k == "words" and any((x in HYPE for x in w)) else 0
+    return -1 if k == "words" and not HYPE.isdisjoint(w) else 0
 
 
 def anyin(F, p):
-    return lambda k, w, s: p if k == "words" and any((x in F for x in w)) else 0
+    return lambda k, w, s: p if k == "words" and not F.isdisjoint(w) else 0
 
 
 def f_resp(k, w, s):
-    return 0.5 if any((g(k, w, s) for g in (f_vdrop, f_y, f_kz, f_dbl))) else 0
+    return 0.5 if k == "brandable" and len(s) <= 9 and (f_vdrop(k, w, s) or f_y(k, w, s) or f_kz(k, w, s) or f_dbl(k, w, s)) else 0
 
 
 def f_vdrop(k, w, s):
     if k != "brandable" or not 4 <= len(s) <= 8:
         return 0
-    if re.search("[bcdfgkmpstvz](r|l|n)$", s):
+    if s[-1] in "rln" and s[-2] in "bcdfgkmpstvz":
         if Z(s[:-1] + "e" + s[-1]) >= 3 or Z(s[:-1] + "o" + s[-1]) >= 3:
             return -1
     return 0
 
 
 def f_y(k, w, s):
-    if k != "brandable" or not 4 <= len(s) <= 8:
+    if k != "brandable" or not 4 <= len(s) <= 8 or "y" not in s:
         return 0
     for i, c in enumerate(s):
         if c == "y" and 0 < i < len(s) - 1 and (Z(s[:i] + "i" + s[i + 1 :]) >= 3.3):
@@ -434,6 +434,8 @@ def f_kz(k, w, s):
     if k != "brandable" or not 4 <= len(s) <= 9:
         return 0
     for a, b in (("k", "c"), ("z", "s"), ("x", "cks"), ("k", "ck")):
+        if a not in s:
+            continue
         for i, c in enumerate(s):
             if c == a and Z(s[:i] + b + s[i + 1 :]) >= 3.3:
                 return -1
@@ -486,6 +488,7 @@ def f_tpre(k, w, s):
     return (
         1
         if k in ("brandable", "words")
+        and s.startswith(("hyper", "omni", "neo", "poly", "proto", "syn", "meta", "para", "inter", "super"))
         and re.match("(hyper|omni|neo|poly|proto|syn|meta|para|inter|super)[a-z]{3,7}$", s)
         else 0
     )
@@ -499,10 +502,14 @@ def f_her(k, w, s):
     return 1 if W2(k, w) and w[0] in HERIT and nr(w[1]) and (w[1] not in SOLO) else 0
 
 
+GROW_ALONE = METAPHOR | CLEARV | EVOC | BODY | FOOD1 - ALLH
+GROW_FIRST, GROW_LAST = BM | EVOC, (METAPHOR | BODY) - ALLH
+
+
 def grow(k, w, s):
-    if k == "word" and len(s) <= 9 and (s in METAPHOR | CLEARV | EVOC | BODY | FOOD1 - ALLH):
+    if k == "word" and len(s) <= 9 and s in GROW_ALONE:
         return 2
-    if W2(k, w) and w[0] in BM | EVOC and (w[1] in METAPHOR | BODY) and (w[1] not in ALLH) and (len(s) <= 12):
+    if W2(k, w) and w[0] in GROW_FIRST and w[1] in GROW_LAST and len(s) <= 12:
         return 2
     return 0
 
@@ -521,7 +528,7 @@ def f_geo(k, w, s):
             (x in pl or (x in c and c[x][0] >= 300000))
             and x not in BM
             and (Z(x) < 5.2)
-            and (not any((y in L.GEO_SERVICES for y in w)))
+            and L.GEO_SERVICES.isdisjoint(w)
             and local.find(w) is None
         ):
             return -1
@@ -538,7 +545,7 @@ def f_coinup(k, w, s):
 
 def f_flu(k, w, s):
     sc = 0
-    if k in ("word", "words") and all((Z(x) >= 3 for x in w)):
+    if k in ("word", "words") and all([Z(x) >= 3 for x in w]):
         sc += 1
     nw = len(w) if w else 1
     sc += (nw == 1) * 2 + (nw == 2)
@@ -554,8 +561,11 @@ def f_pg(k, w, s):
     return -1 if k == "words" and len(w) >= 3 and (w[0] == "the") and (w[-1] not in ("company", "co")) else 0
 
 
+FADING = S_("hub verse zone mania genie buddy ninja guru wizard geek nation")
+
+
 def f_dashverse(k, w, s):
-    return -1 if k == "words" and w[-1] in S_("hub verse zone mania genie buddy ninja guru wizard geek nation") else 0
+    return -1 if k == "words" and w[-1] in FADING else 0
 
 
 def f_labs(k, w, s):
@@ -568,15 +578,11 @@ def f_labs(k, w, s):
     return 0
 
 
+IMAGES, TECH_ENDS = (METAPHOR | FOOD1 | EVOC | COLOR) - ALLH, H_DEV | H_FIN | S_("ai")
+
+
 def f_unl(k, w, s):
-    return (
-        1
-        if W2(k, w)
-        and w[0] in METAPHOR | FOOD1 | EVOC | COLOR
-        and (w[1] in H_DEV | H_FIN | S_("ai"))
-        and (w[0] not in ALLH)
-        else 0
-    )
+    return 1 if W2(k, w) and w[0] in IMAGES and w[1] in TECH_ENDS else 0
 
 
 def f_xword(k, w, s):
@@ -600,7 +606,7 @@ def f_and(k, w, s):
 
 
 def f_listw(k, w, s):
-    return 1 if W2(k, w) and any((x in LISTW for x in w)) and (w[0] not in GENERIC) else 0
+    return 1 if W2(k, w) and (w[0] in LISTW or w[1] in LISTW) and (w[0] not in GENERIC) else 0
 
 
 def f_aff2(k, w, s):

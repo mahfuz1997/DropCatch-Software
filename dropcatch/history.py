@@ -131,8 +131,7 @@ def enrich(db, names: list[str], now: str | None = None, rates: dict | None = No
     for d in names:
         h = rows.get(d)
         m: dict = {}
-        seg = rates.get(segment(d))
-        if seg and seg[1] >= 30 and base:
+        if base and (seg := rates.get(segment(d))) and seg[1] >= 30:
             m["seg_caught"], m["seg_followed"] = seg
             m["seg_base"] = base
         if not h:
@@ -184,8 +183,13 @@ def enrich(db, names: list[str], now: str | None = None, rates: dict | None = No
 
 def siblings(names: list[str]) -> dict[str, int]:
     """How many other extensions of each name are on the same list (lapsing in the same window)."""
-    by: dict[str, int] = defaultdict(int)
+    seen: set[str] = set()
+    others: dict[str, int] = {}  # only of the few that are there more than once
     for d in names:
-        by[d.split(".", 1)[0]] += 1
-    return {d: by[d.split(".", 1)[0]] - 1 for d in names if by[d.split(".", 1)[0]] > 1}
+        label = d.partition(".")[0]
+        if label in seen:
+            others[label] = others.get(label, 0) + 1
+        else:
+            seen.add(label)
+    return {d: others[label] for d in names if (label := d.partition(".")[0]) in others} if others else {}
 

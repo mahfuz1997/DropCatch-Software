@@ -1,0 +1,94 @@
+"""The top of the real window on Windows, in every theme: small, stretched and maximised. One-off test. top.py PROGRAM_DIR LOOK_JS themes.json [ids]"""
+import base64, ctypes, io, json, os, subprocess, sys, tempfile, time, urllib.request
+from ctypes import wintypes as w
+from pathlib import Path
+import numpy as np, psutil, websocket
+from PIL import Image, ImageGrab
+
+u = ctypes.WinDLL("user32"); u.SetProcessDPIAware()
+for f in ("FindWindowW", "GetWindow", "GetTopWindow"): getattr(u, f).restype = w.HWND
+class DEVMODE(ctypes.Structure):
+    _fields_ = [("name", w.WCHAR * 32), ("v", w.WORD), ("dv", w.WORD), ("size", w.WORD), ("extra", w.WORD), ("fields", w.DWORD), ("u", ctypes.c_byte * 16), ("a", w.SHORT * 5), ("form", w.WCHAR * 32), ("logp", w.WORD),
+                ("bits", w.DWORD), ("width", w.DWORD), ("height", w.DWORD), ("flags", w.DWORD), ("freq", w.DWORD), ("rest", w.DWORD * 8)]
+def screen(width, height):
+    d = DEVMODE(); d.size = ctypes.sizeof(DEVMODE); d.width, d.height, d.fields = width, height, 0x80000 | 0x100000
+    return u.ChangeDisplaySettingsW(ctypes.byref(d), 0)
+print("screen before", u.GetSystemMetrics(0), u.GetSystemMetrics(1), "change says", screen(1920, 1080), flush=True); time.sleep(2)
+print("screen now", u.GetSystemMetrics(0), u.GetSystemMetrics(1), flush=True)
+
+prog, look, themes = Path(sys.argv[1]), Path(sys.argv[2]).read_text(encoding="utf-8").split("=", 1)[1].strip().rstrip(";"), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
+themes = [("original", True), *((t["id"], t["dark"]) for t in themes)]
+if len(sys.argv) > 4: themes = [t for t in themes if t[0] in sys.argv[4].split(",")]
+data = Path(tempfile.mkdtemp(prefix="dc-")).resolve(); (prog / "portable.txt").unlink(missing_ok=True)
+subprocess.run([sys.executable, "packaging/windows/smoke_bulk.py", "quiet", str(data / "DropCatch" / "dropcatch.db")], check=True)
+log = data / "DropCatch" / "dropcatch.log"
+p = subprocess.Popen([str(prog / "DropCatch.exe")], env={**os.environ, "APPDATA": str(data), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333 --remote-allow-origins=*"})
+text = ""
+for _ in range(240):
+    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    if "part of the page" in text: break
+    time.sleep(0.25)
+time.sleep(3)
+from importlib.metadata import version
+title = next((l for l in (f"DropCatch {v}" for v in (os.environ.get("VER", ""), "0.20.1", "0.20.2")) if u.FindWindowW(None, l)), None)
+H = w.HWND(u.FindWindowW(None, title) or 0); print("window", title, "part of the page" in text, flush=True)
+page = next(x for x in json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=10).read()) if x["type"] == "page" and "127.0.0.1" in x["url"])
+ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=30)
+n = 0
+def cdp(method, **params):
+    global n
+    n += 1; ws.send(json.dumps({"id": n, "method": method, "params": params}))
+    while True:
+        m = json.loads(ws.recv())
+        if m.get("id") == n:
+            if "error" in m: raise RuntimeError(m["error"])
+            return m["result"]
+def js(code):
+    r = cdp("Runtime.evaluate", expression=code, awaitPromise=True, returnByValue=True)
+    if "exceptionDetails" in r: raise RuntimeError(str(r["exceptionDetails"])[:500])
+    return r["result"].get("value")
+print("page", js("navigator.userAgent"), js("[innerWidth, innerHeight, devicePixelRatio].join()"), flush=True)
+who = "{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'dropcatch'},body:JSON.stringify({username:'admin',password:'correct horse'})}"
+js(f"(async()=>{{for (const x of ['setup','login']) await fetch('/api/auth/'+x,{who})}})()")
+def rect(h, client=False):
+    r = w.RECT()
+    if not client: u.GetWindowRect(h, ctypes.byref(r)); return r.left, r.top, r.right, r.bottom
+    q = w.POINT(0, 0); u.GetClientRect(h, ctypes.byref(r)); u.ClientToScreen(h, ctypes.byref(q)); return q.x, q.y, q.x + r.right, q.y + r.bottom
+def ready():
+    for _ in range(100):
+        if js("document.documentElement.classList.contains('frameless') && !!document.querySelector('.t-today') && document.fonts.status === 'loaded' && (document.getElementById('look') ? !!document.getElementById('look').sheet : true)"): return
+        time.sleep(0.05)
+    print("  page did not get ready", js("document.body.innerText.slice(0,200)"))
+def children():
+    out = []
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(h, _):
+        c = ctypes.create_unicode_buffer(64); u.GetClassNameW(w.HWND(h), c, 64); out.append((c.value[:30], rect(w.HWND(h)))); return True
+    u.EnumChildWindows(H, each, 0); return out
+CALM = "(()=>{const s=document.createElement('style');s.id='calm';s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';document.head.append(s)})()"
+bad = {}
+def state(name, id_, told={}):
+    c, win = rect(H, True), rect(H); inner = js("[innerWidth, innerHeight, scrollX, scrollY, document.body.scrollTop, document.documentElement.scrollTop, devicePixelRatio]")
+    if name not in told: told[name] = 1; print(f"  {name}: window {win}, page area {c}, page thinks {inner}", *children(), sep="\n     ", flush=True)
+    if (c[2] - c[0], c[3] - c[1]) != (round(inner[0] * inner[6]), round(inner[1] * inner[6])): print(f"  {id_} {name}: page area {c} is not what the page thinks: {inner}", flush=True)
+    r = js(f"({look})()"); top = 170
+    shot = np.asarray(Image.open(io.BytesIO(base64.b64decode(cdp("Page.captureScreenshot", format="png", clip={"x": 0, "y": 0, "width": inner[0], "height": top, "scale": 1})["data"]))).convert("L"), dtype=np.int16)
+    seen = np.asarray(ImageGrab.grab((c[0], c[1], c[2], c[1] + top)).convert("L"), dtype=np.int16); W = min(shot.shape[1], seen.shape[1])
+    best = min(range(-16, 17), key=lambda k: np.abs(shot[max(0, k):top + min(0, k), :W] - seen[max(0, -k):top - max(0, k), :W]).mean())
+    diff = np.abs(shot[:, :W] - seen[:, :W]).mean()
+    if best or diff > 4: r["bad"].append(f"the screen shows it {best} px moved (difference {diff:.1f})")
+    if c[1] < 0 or (win[1] < 0 and c[1] != 0): r["bad"].append(f"window {win} page area {c}")
+    if r["bad"]: bad.setdefault(name, []).append(id_); print(f"  {id_:16} {name:9} menu {r['nav']}: " + " | ".join(r["bad"])[:700], flush=True)
+    return seen
+t0 = time.time()
+for i, (id_, dark) in enumerate(themes):
+    u.ShowWindow(H, 9); u.SetWindowPos(H, w.HWND(-1), 60, 20, 1296, 828, 0x40)
+    js("localStorage.setItem('dropcatch-ui', " + json.dumps(json.dumps({"state": {"theme": "dark", "look": id_, "lookDark": dark}, "version": 2})) + ")"); js("location.reload()"); time.sleep(0.5); ready(); js(CALM); time.sleep(0.35)
+    state("small", id_)
+    u.SetWindowPos(H, w.HWND(-1), 20, 10, 1720, 1000, 0x40); time.sleep(0.45); state("stretched", id_)
+    u.ShowWindow(H, 3); time.sleep(0.6); state("maximised", id_)
+print(f"{len(themes)} themes in {time.time() - t0:.0f} s"); print("with something wrong:", {k: len(v) for k, v in bad.items()}); print({k: " ".join(v) for k, v in bad.items()})
+me = psutil.Process(p.pid)
+for x in [me, *me.children(recursive=True)]:
+    try: x.kill()
+    except psutil.NoSuchProcess: pass

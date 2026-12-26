@@ -47,7 +47,7 @@ def main(vectors: str, wordnet: str) -> None:
     x = x @ np.linalg.eigh(x.T @ x)[1][:, -DIM:]
     x /= np.linalg.norm(x, axis=1, keepdims=True)
     at = {w: i for i, w in enumerate(words)}
-    pairs = {tuple(k.split(" ")) for k in T.phrases()}
+    pairs = {(a, b) for a, after in T.phrases().items() for b in after}
     for part in ("noun", "adj", "verb"):
         for line in open(Path(wordnet) / f"index.{part}", encoding="utf-8"):
             w = tuple(line.split(" ")[0].split("_"))
