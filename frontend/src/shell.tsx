@@ -5,7 +5,7 @@ import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, Cal
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { api, useData } from "@/lib/api";
@@ -129,7 +129,7 @@ function SideNav({ onGo }: { onGo: () => void }) {
 
 function Clock({ tight }: { tight: boolean }) {
   const { data: s } = useSummary(), c = s?.clock, off = c?.offset ?? 0, t = new Date(useNow(5000) + off * 1000).toISOString();
-  return <Tip text={`${t.slice(0, 10)}, all drop times are UTC. ${c?.ok ? `Checked against internet ${c.source}: this PC is ${Math.abs(off).toFixed(2)} s ${off >= 0 ? "behind" : "ahead"}, and DropCatch corrects for it.` : "Not yet checked against internet time."}`} side="bottom"><span className={cn("num hidden h-10 cursor-default items-center gap-1 rounded-full border border-line px-4 text-ink-2", tight ? "2xl:flex" : "xl:flex")}><b className="font-semibold text-ink">{t.slice(11, 16)}</b> UTC</span></Tip>;
+  return <Tip text={`${t.slice(0, 10)}, all drop times are UTC. ${c?.ok ? `Checked against internet ${c.source}: this PC is ${Math.abs(off).toFixed(2)} s ${off >= 0 ? "behind" : "ahead"}, and DropCatch corrects for it.` : "Not yet checked against internet time."}`} side="bottom"><span className={cn("t-time num hidden h-10 cursor-default items-center gap-1 rounded-full border border-line px-4 text-ink-2", tight ? "2xl:flex" : "xl:flex")}><b className="font-semibold text-ink">{t.slice(11, 16)}</b> UTC</span></Tip>;
 }
 function Appearance() {
   const { accent, theme, look, set } = usePrefs(), { data: s } = useSummary(), stopped = s?.spending.stopped;
@@ -214,9 +214,33 @@ function Palette() {
   );
 }
 
+/** The top section always fits its window, in every theme and with every button it can show. What gives way, step by step
+ * and only as far as needed, is in index.css (data-fit). Measured as laid out: a button that is still growing counts in full. */
+function useFit() {
+  const top = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const head = top.current!, [logo, menu, tools] = [".t-logo", ".t-nav", ".t-tools"].map((q) => head.querySelector<HTMLElement>(q)!);
+    type Box = { left: number; right: number; top: number; bottom: number };
+    const clear = (a: Box, b: Box) => a.right + 6 <= b.left || b.right + 6 <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+    const fit = () => {
+      for (let n = 0; n < 7; n++) {
+        head.dataset.fit = "123456".slice(0, n);
+        const l = logo.getBoundingClientRect(), m = menu.getBoundingClientRect(), t = tools.getBoundingClientRect();
+        const wide = [...tools.children].reduce((w, e) => w + ((e as HTMLElement).offsetWidth || -6) + 6, -6);
+        const r = { left: t.right - wide, right: t.right, top: t.top, bottom: t.bottom };
+        if (clear(l, r) && (!m.width || (clear(l, m) && clear(m, r)))) return;
+      }
+    };
+    const size = new ResizeObserver(fit), inside = new MutationObserver(fit), off = usePrefs.subscribe((s, o) => { if (s.look !== o.look) fit(); });
+    size.observe(head); inside.observe(head, { childList: true, characterData: true, subtree: true }); document.fonts.addEventListener("loadingdone", fit); fit();
+    return () => { size.disconnect(); inside.disconnect(); off(); document.fonts.removeEventListener("loadingdone", fit); };
+  }, []);
+  return top;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const [at] = useLocation(), ui = useUi(), look = usePrefs((p) => p.look), { data: s } = useSummary(), qc = useQueryClient();
-  const page = PAGES.find((p) => p.to === at);
+  const page = PAGES.find((p) => p.to === at), top = useFit();
   useCatches(s, useLabels());
   useEffect(() => { loadStars().catch(() => {}); }, []);
   useEffect(() => { document.title = page ? `${page.label} · DropCatch` : "DropCatch"; }, [page]);
@@ -238,22 +262,22 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="t-shell glow flex h-full flex-col">
       <Dialog.Root open={ui.nav} onOpenChange={(nav) => ui.set({ nav })}>
-        <Dialog.Portal><Dialog.Overlay className="a-overlay fixed inset-0 z-40 bg-black/50 lg:hidden" />
-          <Dialog.Content aria-describedby={undefined} className="a-nav fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-line bg-panel outline-none lg:hidden">
+        <Dialog.Portal><Dialog.Overlay className="a-overlay fixed inset-0 z-40 bg-black/50" />
+          <Dialog.Content aria-describedby={undefined} className="a-nav fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-line bg-panel outline-none">
             <Dialog.Title className="flex h-18 items-center gap-2.5 px-5 text-lg font-semibold tracking-tight"><Mark />DropCatch</Dialog.Title><SideNav onGo={() => ui.set({ nav: false })} />
           </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
-      <header className="t-head grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10 frameless:pr-38 frameless:sm:pr-40 frameless:xl:pr-44 frameless:select-none frameless:lg:grid-cols-[auto_minmax(0,1fr)_auto]">
+      <header ref={top} data-fit="" className="t-head grid h-20 shrink-0 grid-cols-[1fr_auto] items-center gap-4 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:px-10 frameless:pr-38 frameless:sm:pr-40 frameless:xl:pr-44 frameless:select-none frameless:lg:grid-cols-[auto_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Button variant="ghost" size="icon" className="-ml-1 lg:hidden" aria-label="Menu" onClick={() => ui.set({ nav: true })}><Menu className="size-5" /></Button>
-          <Link href="/" className="t-logo flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="text-xl font-semibold tracking-[-0.03em] max-sm:hidden max-xl:lg:hidden">DropCatch</span></Link>
+          <Button variant="ghost" size="icon" className="t-menu -ml-1 lg:hidden" aria-label="Menu" onClick={() => ui.set({ nav: true })}><Menu className="size-5" /></Button>
+          <Link href="/" className="t-logo flex items-center gap-2.5" aria-label="DropCatch, go to Today"><Mark /><span className="t-name text-xl font-semibold tracking-[-0.03em] max-sm:hidden max-xl:lg:hidden">DropCatch</span></Link>
         </div>
         <TopNav />
         <div className="t-tools flex items-center justify-end gap-1.5">
-          <AnimatePresence>{!!s?.active_runs && <motion.span initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} transition={spring} title={`${s.active_runs} running now`} className="tile-grad num flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap"><Zap className="size-3.5 fill-current" />{s.active_runs}<span className="max-2xl:hidden">running</span></motion.span>}</AnimatePresence>
-          <button type="button" aria-label="Look up a domain or jump to a page" onClick={() => ui.set({ palette: true })} className="flex h-10 items-center gap-2 rounded-full border border-line px-3.5 text-ink-2 transition-colors hover:border-line-strong hover:text-ink"><Search className="size-4" /><span className="max-2xl:hidden">Search</span><Kbd className="whitespace-nowrap max-2xl:hidden">Ctrl K</Kbd></button>
-          {s?.practice && <Tip text="Practice mode: DropCatch buys nothing by itself." side="bottom"><Link href="/decisions" onClick={() => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, decisions: { ...p.filters.decisions, tab: "practice" } } }); }} aria-label="Practice mode is on" className="flex h-10 items-center gap-2 rounded-full bg-accent/14 px-3.5 font-medium whitespace-nowrap text-accent-text"><FlaskConical className="size-4" /><span className="max-2xl:hidden">Practice</span></Link></Tip>}
-          {s?.spending.stopped && <Tip text="All buying is stopped. Press to resume." side="bottom"><span><Button size="sm" variant="danger" aria-label="Resume buying" className="h-10 max-2xl:w-10 max-2xl:px-0" onClick={() => stopBuying(false)}><OctagonX className="size-4" /><span className="max-2xl:hidden">Resume buying</span></Button></span></Tip>}
+          <AnimatePresence>{!!s?.active_runs && <motion.span initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} transition={spring} title={`${s.active_runs} running now`} className="tile-grad num flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-semibold whitespace-nowrap"><Zap className="size-3.5 fill-current" />{s.active_runs}<span className="t-word max-2xl:hidden">running</span></motion.span>}</AnimatePresence>
+          <button type="button" aria-label="Look up a domain or jump to a page" onClick={() => ui.set({ palette: true })} className="flex h-10 items-center gap-2 rounded-full border border-line px-3.5 text-ink-2 transition-colors hover:border-line-strong hover:text-ink"><Search className="size-4" /><span className="t-word max-2xl:hidden">Search</span><Kbd className="t-word whitespace-nowrap max-2xl:hidden">Ctrl K</Kbd></button>
+          {s?.practice && <Tip text="Practice mode: DropCatch buys nothing by itself." side="bottom"><Link href="/decisions" onClick={() => { const p = usePrefs.getState(); p.set({ filters: { ...p.filters, decisions: { ...p.filters.decisions, tab: "practice" } } }); }} aria-label="Practice mode is on" className="flex h-10 items-center gap-2 rounded-full bg-accent/14 px-3.5 font-medium whitespace-nowrap text-accent-text"><FlaskConical className="size-4" /><span className="t-word max-2xl:hidden">Practice</span></Link></Tip>}
+          {s?.spending.stopped && <Tip text="All buying is stopped. Press to resume." side="bottom"><span><Button size="sm" variant="danger" aria-label="Resume buying" className="t-wordy h-10 max-2xl:w-10 max-2xl:px-0" onClick={() => stopBuying(false)}><OctagonX className="size-4" /><span className="t-word max-2xl:hidden">Resume buying</span></Button></span></Tip>}
           <UpdatePill u={s?.update} />
           <Clock tight={!!s?.spending.stopped} />
           {look === "original" && <Button variant="ghost" size="icon" aria-label="Switch light or dark" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); }}><Moon className="size-4.5 dark:hidden" /><Sun className="hidden size-4.5 dark:block" /></Button>}

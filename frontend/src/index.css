@@ -178,6 +178,14 @@
 .a-fold[data-state="open"] { animation: open-down 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
 .a-fold[data-state="closed"] { animation: close-up 0.2s ease-in; }
 
+/* The top section gives way in steps until it fits (useFit in shell.tsx adds one figure at a time): room between the menu's
+   entries, the words beside icons, more of that room, the name beside the logo, the clock; at last a button stands for the menu. */
+@media (min-width: 80rem) { .t-head[data-fit*="1"] .t-nav > a { padding-inline: 0.75rem !important; } }
+.t-head[data-fit*="3"] .t-nav > a { padding-inline: 0.5rem !important; }
+.t-head[data-fit*="2"] .t-word, .t-head[data-fit*="4"] .t-name, .t-head[data-fit*="5"] .t-time, .t-head[data-fit*="6"] > nav { display: none; }
+.t-head[data-fit*="2"] .t-wordy { width: 2.5rem; padding-inline: 0; }
+.t-head[data-fit*="6"] .t-menu { display: inline-flex; }
+
 /* Theme change: the new theme opens as a circle from the button you pressed. */
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 ::view-transition-new(root) { animation: reveal 0.55s cubic-bezier(0.4, 0, 0.1, 1); }
