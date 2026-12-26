@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { THEMES } from "./themes";
 
 export type Sort = { col: string; dir: 1 | -1 };
 type Theme = "dark" | "light" | "system";
@@ -103,6 +104,8 @@ function reveal(go: () => unknown, at?: Spot) {
   document.startViewTransition(async () => { await go(); });
 }
 const themeSheet = () => document.getElementById("look") as HTMLLinkElement | null;
+/** A theme's stylesheet or picture. Its address changes with what is in the files, so after an update the new ones show at once. */
+export const themeFile = (name: string) => `/static/themes/${name}?v=${import.meta.env.THEMES}`;
 /** Resolves once the sheet and the letters it uses are there, so nothing jumps. A slow disk is waited for a moment only. */
 const arrived = (l: HTMLLinkElement) => Promise.race([
   new Promise<boolean>((done) => { l.onload = () => { document.body?.offsetHeight; document.fonts.ready.then(() => done(true)); }; l.onerror = () => done(false); }),
@@ -117,7 +120,7 @@ export function setLook(look: string, dark: boolean, at?: Spot) {
     if (mine !== asked) return;
     const old = themeSheet();
     if (look !== "original") {
-      const l = Object.assign(document.createElement("link"), { rel: "stylesheet", href: `/static/themes/${look}.css` }), there = arrived(l);
+      const l = Object.assign(document.createElement("link"), { rel: "stylesheet", href: themeFile(`${look}.css`) }), there = arrived(l);
       document.head.append(l);
       if (!(await there) || mine !== asked) { l.remove(); return; }
       old?.remove(); l.id = "look";
@@ -125,10 +128,11 @@ export function setLook(look: string, dark: boolean, at?: Spot) {
     usePrefs.getState().set({ look, lookDark: dark }); applyTheme();
   }, at);
 }
-/** At the start: a theme whose file is gone (an older version was put back) gives way to Original. */
+/** At the start: a theme that was taken out gives way to Original, also where an installer left its file behind. */
 export async function firstLook() {
-  const l = themeSheet();
-  if (l ? !l.sheet && !(await arrived(l)) : usePrefs.getState().look !== "original") { l?.remove(); usePrefs.getState().set({ look: "original" }); }
+  const l = themeSheet(), { look, set } = usePrefs.getState();
+  const there = l && THEMES.some(([id]) => id === look) && (l.sheet || await arrived(l));
+  if (!there && look !== "original") { l?.remove(); set({ look: "original" }); }
   applyTheme();
 }
 

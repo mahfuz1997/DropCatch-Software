@@ -9,14 +9,16 @@
       // Set the theme before first paint, so the window never flashes the wrong one.
       try {
         const s = JSON.parse(localStorage.getItem("dropcatch-ui") || "{}").state || {};
-        const t = s.theme || "dark";
+        const t = s.theme || "dark", own = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        const dark = (on) => document.documentElement.classList.toggle("dark", !!on);
+        dark(own);
         if (/^[\w-]+$/.test(s.look || "") && s.look !== "original") {
-          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css`, onerror: () => l.remove() });
+          // A theme that is no longer there gives way to Original, in Original's own light or dark
+          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css?v=%THEMES%`, onerror: () => { l.remove(); dark(own); } });
           l.setAttribute("blocking", "render");
           document.head.append(l);
+          dark(s.lookDark);
         }
-        const dark = document.getElementById("look") ? s.lookDark : t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
       } catch { document.documentElement.classList.add("dark"); }
       // Ask for what the first screen shows while the program is still being read. lib/api.ts takes the answers from here.
       window.early = {};

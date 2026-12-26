@@ -2177,10 +2177,12 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     # ------------------------------------------------------------------ UI
     class Files(StaticFiles):
-        def file_response(self, full_path, *args, **kw):
-            answer = super().file_response(full_path, *args, **kw)
-            if HASHED.search(str(full_path)):  # such a file never changes, a new version has new names: never ask again
-                answer.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        def file_response(self, full_path, stat_result, scope, *args, **kw):
+            answer = super().file_response(full_path, stat_result, scope, *args, **kw)
+            # Such a file never changes, a new version has a new name or address: never ask again. Any other is asked for each time:
+            # without a rule the window guesses, and goes on showing the old one for hours after an update
+            same = HASHED.search(str(full_path)) or scope["query_string"].startswith(b"v=")
+            answer.headers["Cache-Control"] = "public, max-age=31536000, immutable" if same else "no-cache"
             return answer
 
     app.mount("/static", Files(directory=STATIC), name="static")

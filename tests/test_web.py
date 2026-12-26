@@ -157,3 +157,13 @@ def test_spending_portfolio_results_and_updates_over_http(client):
 def test_files_that_never_change_are_kept_by_the_browser(client):
     for f in re.findall(r'(?:src|href)="(/static/[^"]+)"', client.get("/").text):
         assert ("immutable" in client.get(f).headers.get("cache-control", "")) == ("/assets/" in f), f
+
+
+def test_the_browser_never_guesses_how_long_a_file_is_good(client):
+    """A theme's stylesheet keeps its name. Without a rule the window went on using the old one for hours after an update."""
+    for f in ("paper.css", "paper.webp"):
+        assert "immutable" in client.get(f"/static/themes/{f}?v=0123456789").headers["cache-control"]
+        plain = client.get(f"/static/themes/{f}")
+        assert plain.headers["cache-control"] == "no-cache" and plain.headers["etag"]
+        assert client.get(f"/static/themes/{f}", headers={"If-None-Match": plain.headers["etag"]}).status_code == 304
+    assert client.get("/static/themes/taxi.css?v=0123456789").status_code == 404

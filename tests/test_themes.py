@@ -1,4 +1,5 @@
 """The themes: every file is there and up to date, nothing slow is in them, and Original stays as it is."""
+import hashlib
 import json
 import re
 import subprocess
@@ -17,9 +18,25 @@ def test_stylesheets_and_list_are_up_to_date():
     assert done.returncode == 0, done.stderr
 
 
-def test_seventy_six_themes_beside_original():
-    assert len({t["id"] for t in THEMES}) == len({t["name"] for t in THEMES}) == 76 and "original" not in {t["id"] for t in THEMES}
-    assert (BUILT / "original.webp").exists()
+def test_seventy_four_themes_beside_original_and_nothing_left_of_others():
+    ids = {t["id"] for t in THEMES}
+    assert len(ids) == len({t["name"] for t in THEMES}) == 74 and "original" not in ids
+    for folder in (SRC, BUILT):
+        assert {p.stem for p in folder.glob("*.css")} == ids and {p.stem for p in folder.glob("*.webp")} == ids | {"original"}
+
+
+def test_a_changed_theme_has_a_new_address():
+    """The window keeps the themes' files. After an update it went on showing the old ones for hours, until their address had
+    this mark of what is in them (vite.config.ts): a theme can't be changed without the console being built again."""
+    mark = hashlib.sha256()
+    for p in sorted((p for p in BUILT.iterdir() if p.suffix in (".css", ".webp")), key=lambda p: p.name):
+        mark.update(p.name.encode())
+        mark.update(p.read_bytes() if p.suffix == ".webp" else p.read_bytes().replace(b"\r\n", b"\n"))
+    page = (BUILT.parent / "index.html").read_text(encoding="utf-8")
+    script = (BUILT.parent / re.search(r'src="/static/(assets/index-[\w-]+\.js)"', page)[1]).read_text(encoding="utf-8")
+    assert f".css?v={mark.hexdigest()[:10]}`" in page and "/static/themes/${" in script and f"}}?v={mark.hexdigest()[:10]}`" in script
+    source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "frontend/src").rglob("*.ts*"))
+    assert source.count("/static/themes/${") == 1, "ask themeFile() for the address"
 
 
 @pytest.mark.parametrize("theme", [t["id"] for t in THEMES])

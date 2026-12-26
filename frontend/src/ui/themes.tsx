@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { setLook, usePrefs, useUi } from "@/lib/store";
+import { setLook, themeFile, usePrefs, useUi } from "@/lib/store";
 import { THEMES } from "@/lib/themes";
 import { cn } from "@/lib/util";
 import { Sheet, Tabs } from "./controls";
@@ -18,7 +18,7 @@ export function ThemesHost() {
         {ALL.filter(([id, , dark]) => kind === "all" || id === "original" || dark === (kind === "dark")).map(([id, name, dark]) => (
           <button key={id} ref={id === look ? here : undefined} type="button" aria-pressed={id === look} className="group text-left font-medium" onClick={(e) => setLook(id, dark, { x: e.clientX || innerWidth / 2, y: e.clientY })}>
             <span className={cn("relative block overflow-hidden rounded-lg border-2 transition-transform group-hover:scale-[1.02]", id === look ? "border-accent-text" : "border-line-strong")}>
-              <img src={`/static/themes/${id}.webp`} alt="" width={400} height={250} loading="lazy" decoding="async" className="block h-auto w-full" />
+              <img src={themeFile(`${id}.webp`)} alt="" width={400} height={250} loading="lazy" decoding="async" className="block h-auto w-full" />
               {id === look && <span className="absolute top-2 right-2 grid size-6 place-items-center rounded-full bg-ink text-bg"><Check className="size-3.5" strokeWidth={3} /></span>}
             </span>
             <span className="mt-1.5 block truncate">{name}</span>

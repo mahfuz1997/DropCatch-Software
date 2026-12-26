@@ -15,6 +15,9 @@ A theme in themes.json:
   busy   the background has a strong pattern: what is written straight on it gets a plain ground
   foot   how high the strip is that is painted along the bottom of the big tile: its buttons stand above it
   panel, pop, hero, heroPanel, buttons   the tiles             grid      where Today's tiles stand, twelve columns
+  gap    the space between them, 16 if it says nothing         lines     Today's two lists: 0 a thin line between the names as in Original,
+         1 every second name tinted, 2 a tile for each, 3 dotted lines, 4 no lines and less high
+  A theme's look never depends on its place in the list: one can be added or taken out and all others stay as they are.
   form   first word: how the top of the window is laid out (T menu in the middle, L menu first and the logo in the middle,
          R menu at the right, B one bar with everything in it, S menu under a centred logo, C beside the logo, Z full-width
          strip, F folder tabs), then the shapes, see `forms`. It stays at the top, whole, in every window size: nothing may
@@ -152,14 +155,14 @@ def skin(t):
     return s + t["extra"]
 
 
-def forms(t, no):
+def forms(t):
     """What the top of the window and Today's tiles look like. Only in a window with room for it."""
     nav, *o = t["form"].split()
     o, g = set(o), t["grid"].split("/")
     assert all(len(r) == 12 for r in g), t["id"]
     size = {k: box(g, k) for k in "hcpqrstfd"}
     u = 108 if o & {"fo", "arch"} else 90
-    gap = 0 if "seam" in o else 22 if o & {"tilt", "stackp", "stag"} else 10 if no % 3 == 0 else 16
+    gap = 0 if "seam" in o else 22 if o & {"tilt", "stackp", "stag"} else t.get("gap", 16)
     H, C, N, L, W = ("html body " + k for k in (".t-hero", ".t-clock", ".t-figs>.t-fig", ".t-today .t-list", ".t-shell"))
     HD, NAV, LOGO, TOOLS = W + ">.t-head", W + ">.t-head .t-nav", W + ">.t-head .t-logo", W + ">.t-head>.t-tools"
     ALL = f"{H},{C},{N},{L}"
@@ -278,10 +281,10 @@ def forms(t, no):
     # Today's two lists
     row = L + " .t-row"
     s += ["", f"{row}:nth-child(odd){{background:var(--hover)}}{row}{{border:0;padding:0 10px}}", f"{row}{{border:1px solid var(--line-strong);border-radius:{capped(t.get('round', '12px'), 12)};margin-bottom:6px;padding:0 12px;background:var(--raised)}}",
-          f"{row}{{border-top:2px dotted var(--line-strong)}}", f"{row}{{border:0;height:40px}}"][no % 5]
+          f"{row}{{border-top:2px dotted var(--line-strong)}}", f"{row}{{border:0;height:40px}}"][t["lines"]]
     flat = [f"{L}:nth-child({i})" for i, k in enumerate("fd", 1) if size[k][1] == 2 and g[-1] != k * 12]
     if flat:  # a low list: lower rows, so it shows three names instead of two
-        s += ",".join(flat) + "{padding-top:" + ("34" if "win" in o else "36" if "tab" in o else "14") + "px;padding-bottom:4px}" + ",".join(f"{x}>:first-child" for x in flat) + "{margin-bottom:4px}" + ",".join(f"{x} .t-row" for x in flat) + "{height:" + ("35" if no % 5 == 2 else "39") + "px" + (";margin-bottom:4px" if no % 5 == 2 else "") + "}"
+        s += ",".join(flat) + "{padding-top:" + ("34" if "win" in o else "36" if "tab" in o else "14") + "px;padding-bottom:4px}" + ",".join(f"{x}>:first-child" for x in flat) + "{margin-bottom:4px}" + ",".join(f"{x} .t-row" for x in flat) + "{height:" + ("35" if t["lines"] == 2 else "39") + "px" + (";margin-bottom:4px" if t["lines"] == 2 else "") + "}"
     small = ",".join(f"{L}:nth-child({i})" for i, k in enumerate("fd", 1) if size[k][0] < 4)
     if small:
         s += f"{small}{{padding-left:18px;padding-right:18px}}"
@@ -294,14 +297,14 @@ def forms(t, no):
     return f"@media (min-width:1200px){{{s}}}" + (f"@media (min-width:1200px) and (max-width:1279px){{{tight}}}" if tight else "")
 
 
-def sheet(t, no):
+def sheet(t):
     used = [x for x in dict.fromkeys((t.get("font"), t.get("headFont"))) if x]
-    return "".join(faces(x) for x in used) + skin(t) + forms(t, no) + "\n"
+    return "".join(faces(x) for x in used) + skin(t) + forms(t) + "\n"
 
 
 def write():
     themes = json.loads((ROOT / "tools/themes.json").read_text(encoding="utf-8"))
-    files = {OUT / f"{t['id']}.css": sheet(t, no) for no, t in enumerate(themes)}
+    files = {OUT / f"{t['id']}.css": sheet(t) for t in themes}
     rows = ",\n".join(f'  ["{t["id"]}", "{t["name"]}", {str(t["dark"]).lower()}]' for t in themes)
     files[LIST] = f"// Written by tools/gen_themes.py from tools/themes.json.\n/** Every theme beside Original: its file, its name, and whether it is dark. */\nexport const THEMES: [id: string, name: string, dark: boolean][] = [\n{rows},\n];\n"
     return files
