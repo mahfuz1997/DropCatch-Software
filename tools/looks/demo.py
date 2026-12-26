@@ -299,6 +299,8 @@ def serve(port: int) -> None:
         svc = shown.state.svc
         svc.server.last, svc.server.at = server_state(svc, "0.0.0"), utcnow().isoformat()  # My server shows a copy of this one
         svc.db.checkpoint()
+        keep = known.remember  # what a look finds out is shown on every list from then on. Here each opening has to be like the last one
+        known.remember = lambda db, *said: None if db is svc.db else keep(db, *said)
         apps = {"shown": shown, "pressed": app("pressed", folder / "shown"), "fresh": app("fresh")}
 
         # sent as a change, but they only answer a question

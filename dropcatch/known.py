@@ -49,9 +49,11 @@ def news(db: DB) -> News:
             out[d] = (WATCHED[status], at)
         if status == "secured":
             bought.add(d)
-    for d, status, at in db.q("SELECT domain, status, at FROM seen WHERE at > ?", (since,), plain=True):
-        if d not in out or at > out[d][1]:
-            out[d] = (status, at)
+    for sql in ("SELECT domain, 'taken', MAX(at) FROM purchases WHERE at > ? GROUP BY domain",  # really bought: also when it left your Portfolio since
+                "SELECT domain, status, at FROM seen WHERE at > ?"):
+        for d, status, at in db.q(sql, (since,), plain=True):
+            if d not in out or at > out[d][1]:
+                out[d] = (status, at)
     for d, status in db.q("SELECT domain, status FROM portfolio", plain=True):
         if status == "owned":
             out[d] = ("secured", "")

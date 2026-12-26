@@ -36,7 +36,7 @@ export default function Watch() {
     { id: "status", head: "Status", w: "146px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Estimated drop", w: "142px", sort: (r) => r.estimated_drop, cell: (r) => <span className="num text-ink-2" title={r.confidence ? `Confidence: ${String(r.confidence).toLowerCase()}` : undefined}>{dt(r.estimated_drop)}</span> },
     { id: "next", head: "Next check", w: "100px", sort: (r) => (CLOSED.includes(r.status) ? null : r.next_check), cell: (r) => <span className="num text-ink-2" title={`Every ${r.every_min} min. ${r.checks} checks, last ${ago(r.last_checked)}`}>{CLOSED.includes(r.status) ? "–" : ago(r.next_check)}</span> },
-    { id: "registrar", head: "Registrar", w: "140px", sort: (r) => label(r.registrar), cell: (r) => label(r.registrar) },
+    { id: "registrar", head: "Registrar", w: "140px", sort: (r) => label(r.caught_by ?? r.registrar), cell: (r) => label(r.caught_by ?? r.registrar) },
     { id: "mode", head: "Mode", w: "116px", sort: (r) => r.mode, cell: (r) => (r.mode === "auto" ? "Auto-register" : "Alert only") },
     { id: "note", head: "Note", w: "minmax(150px,1.4fr)", dim: true, cell: (r) => <span title={r.note} className={cn(["error", "needs_attention"].includes(r.status) && "text-warn")}>{r.rejections ? `${r.rejections} of 5 account errors. ` : ""}{r.note}</span> },
     { id: "act", head: "", w: "178px", right: true, cell: (r) => <span className="flex justify-end gap-1">
@@ -80,7 +80,7 @@ export default function Watch() {
               }}>Watch {n > 1 ? `${n} names` : "name"}</Button></div>
           </div>
         </div>
-        <div className="mt-5"><Fold title="How retries work"><p className="max-w-[80ch] text-ink-2">Checks use RDAP, then WHOIS, and a failed lookup never counts as free. While a name is free, automatic mode retries every 10 seconds: "taken" answers, rate limits and timeouts don't stop it. Five account errors in a row pause that name. A name only counts as lost once someone else holds it.</p></Fold></div>
+        <div className="mt-5"><Fold title="How retries work"><p className="max-w-[80ch] text-ink-2">Checks use RDAP, then WHOIS, and a failed lookup never counts as free. While a name is free, automatic mode retries every 10 seconds: "taken" answers, rate limits and timeouts don't stop it. Five account errors in a row pause that name. A name only counts as lost once someone else holds it. If an order got no answer, that account is asked first whether the name is there: it may be yours.</p></Fold></div>
       </Section>
       <Panel className="flex h-0 min-h-[26rem] grow basis-0 flex-col overflow-hidden">
         <div id="w-filters" className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-4"><SearchBox value={f.q} onChange={(q) => set({ q })} />

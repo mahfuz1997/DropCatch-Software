@@ -662,8 +662,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ registry watches
     @app.get("/api/watches")
     def list_watches():
-        return db.q("SELECT * FROM watches ORDER BY CASE status WHEN 'available' THEN 0 WHEN 'registering' THEN 1 "
+        rows = db.q("SELECT * FROM watches ORDER BY CASE status WHEN 'available' THEN 0 WHEN 'registering' THEN 1 "
                     "WHEN 'pending_delete' THEN 2 ELSE 3 END, estimated_drop IS NULL, estimated_drop, domain")
+        if got := [r for r in rows if r["status"] == "secured"]:  # where it is now: "Best for the name" doesn't say
+            by = dict(db.q("SELECT domain, registrar FROM purchases ORDER BY id", plain=True))
+            for r in got:
+                r["caught_by"] = by.get(r["domain"], "dryrun")
+        return rows
 
     @app.post("/api/watches")
     def add_watches(body: dict = Body(...)):

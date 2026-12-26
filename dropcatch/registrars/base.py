@@ -474,6 +474,18 @@ class Registrar(ABC):
             self._unsure.discard(domain)
         return mine
 
+    async def after_all(self, domain: str) -> bool | None:
+        """Someone has the name now. Is it you, by an order sent here that got no answer or isn't finished yet? None: that
+        can't be said now. Sends no other order."""
+        if domain in self.following:
+            return None
+        started, poll = self._orders.get(domain, (0.0, None))
+        if poll and time.monotonic() - started < ORDER_MEMORY:
+            res = await self.follow(domain, poll)
+            if res.status == CAUGHT or res.error_code == "PENDING":
+                return True if res.status == CAUGHT else None
+        return await self.settle(domain)
+
     async def follow(self, domain: str, poll: Poll, what: str = "order", every: float | None = None) -> RegisterResult:
         """Wait for an accepted order to finish. `poll` returns the final result, or None while pending.
 

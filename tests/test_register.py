@@ -14,12 +14,13 @@ from test_web import login as sign_in
 from dropcatch import jobs, known, quotes
 from dropcatch.clock import utcnow
 from dropcatch.db import now_iso
+from dropcatch.engine import Racer
 from dropcatch.finder import Finder, clean_rules
 from dropcatch.jobs import Scheduler, Watcher
 from dropcatch.lanes import Lane
 from dropcatch.lifecycle import DomainState, Stage
 from dropcatch.money import Spending
-from dropcatch.registrars.base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, CheckResult, RegisterResult
+from dropcatch.registrars.base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, TIMEOUT, CheckResult, RegisterResult
 from dropcatch.shortlist import Rejected, Shortlist
 from dropcatch.tidy import Tidy
 
@@ -67,8 +68,11 @@ def test_what_is_known_about_names_by_now(db):
     db.many("INSERT INTO seen(domain, status, at) VALUES (?,?,?)", [("freelamp.com", "taken", ago(minutes=5)), ("lostlamp.com", "available", ago(hours=5)),
                                                                    ("starlamp.com", "redemption", ago(days=1)), ("yearold.com", "taken", ago(days=300))])
     db.many("INSERT INTO portfolio(domain, status) VALUES (?,?)", [("minelamp.com", "owned"), ("soldlamp.com", "sold"), ("bought.com", "owned")])
+    db.many("INSERT INTO purchases(domain, at, registrar) VALUES (?,?,'fake')", [("minelamp.com", ago(minutes=59)), ("removed.com", ago(minutes=59)), ("raced.com", ago(days=2)),
+                                                                               ("starlamp.com", ago(days=5)), ("longago.com", ago(days=90))])
+    db.x("INSERT INTO watches(domain, registrar, mode, status, last_checked) VALUES ('removed.com','fake','auto','secured',?)", (ago(hours=1),))
     got = {d: x[0] for d, x in known.news(db).items()}
-    assert got == {"lostlamp.com": "taken", "freelamp.com": "taken", "simulated.com": "available", "starlamp.com": "redemption", "minelamp.com": "secured", "bought.com": "secured"}
+    assert got == {"removed.com": "taken", "raced.com": "taken", "lostlamp.com": "taken", "freelamp.com": "taken", "simulated.com": "available", "starlamp.com": "redemption", "minelamp.com": "secured", "bought.com": "secured"}
 
 
 def test_the_newest_answer_counts_and_a_name_you_own_always(db):
@@ -357,6 +361,139 @@ async def test_the_simulator_does_not_buy_what_nobody_calls_free(db):
     assert not got["ok"] and got["status"] == "unknown" and "nobody knows whether it is free" in got["message"] and sim.calls == 0 and "bluelamp.com" not in known.news(db)
 
 
+class Silent(FakeReg):
+    """Its orders get no answer. `mine`: what it says about your account afterwards, one answer after the other."""
+
+    def __init__(self, key="fake", mine=(True,), outcomes=(TIMEOUT,)):
+        super().__init__(key, outcomes)
+        self.mine, self.asked = list(mine), 0
+
+    async def _owned(self, domain):
+        self.asked += 1
+        x = self.mine.pop(0) if len(self.mine) > 1 else self.mine[0]
+        if isinstance(x, Exception):
+            raise x
+        return x
+
+
+def yours(db, name="bluelamp.com"):
+    return watch(db, name)["status"], [x["registrar"] for x in db.q("SELECT registrar FROM purchases WHERE domain=?", (name,))], bool(Spending.of(db)._held)
+
+
+async def test_an_order_without_an_answer_may_have_gone_through(db):
+    reg = Silent()
+    w, note = watcher(db, reg, registry=Registry(bluelamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    got = await w.buy("bluelamp.com", "fake")
+    assert not got["ok"] and got["tries"] and reg.calls == 1 and reg.asked == 0
+    await w.check(watch(db)["id"])
+    assert yours(db) == ("secured", ["fake"], False) and reg.calls == 1 and note.sent == [("caught", "Caught bluelamp.com")]
+    assert known.news(db)["bluelamp.com"] == ("secured", "") and "after all" in watch(db)["note"]
+
+
+async def test_an_order_without_an_answer_that_did_not_go_through(db):
+    reg = Silent(mine=(False,))
+    w, note = watcher(db, reg, registry=Registry(bluelamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    w.add(["bluelamp.com"], 15, "fake", min_score=0)
+    for _ in range(3):
+        await w.check(watch(db)["id"])
+    assert yours(db) == ("lost", [], False) and reg.asked == 1 and note.sent == [("lost", "Lost bluelamp.com")]
+
+
+async def test_an_account_that_cannot_say_yet_is_asked_again(db):
+    reg = Silent(mine=(RuntimeError("down"), None, True))
+    w, note = watcher(db, reg, registry=Registry(bluelamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    w.add(["bluelamp.com"], 15, "fake", min_score=0)
+    for _ in range(3):  # ordered, then asked twice for nothing
+        await w.check(watch(db)["id"])
+    assert yours(db) == ("taken", [], False) and note.sent == [("caught", "bluelamp.com may be yours")]
+    assert watch(db)["note"] == "registered now, maybe by you: Fake doesn't say what became of the order. Look in your account there"
+    await w.check(watch(db)["id"])
+    assert yours(db)[:2] == ("secured", ["fake"]) and reg.calls == 1 and note.sent[1:] == [("caught", "Caught bluelamp.com")]
+
+    late = Silent("late", mine=(None, False))  # or it says no in the end: then the name is lost, and you hear that too
+    w, note = watcher(db, late, registry=Registry(greenlamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    w.add(["greenlamp.com"], 15, "late", min_score=0)
+    for _ in range(3):
+        await w.check(watch(db, "greenlamp.com")["id"])
+    assert yours(db, "greenlamp.com") == ("lost", [], False) and note.sent == [("caught", "greenlamp.com may be yours"), ("lost", "Lost greenlamp.com")]
+
+
+async def test_another_account_does_not_hide_the_order_without_an_answer(db):
+    first, second = Silent("first"), FakeReg("second", (TAKEN,))
+    w, note = watcher(db, first, second, registry=Registry(bluelamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    await w.buy("bluelamp.com", "first")
+    db.log_attempt("watch", 1, "bluelamp.com", "first", RATE_LIMITED)  # a later refusal says nothing about the order before it
+    got = await w.buy("bluelamp.com", "second", free=True)
+    assert got["ok"] and got["status"] == "secured" and got["label"] == "Fake" and yours(db) == ("secured", ["first"], False)
+    third = Silent("third", mine=(None,))
+    w, _ = watcher(db, third, second, registry=Registry(redlamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    await w.buy("redlamp.com", "third")
+    got = await w.buy("redlamp.com", "second")
+    assert not got["ok"] and got["status"] == "taken" and got["message"].startswith("registered now, maybe by you") and not got["tries"]
+
+
+async def test_an_order_nobody_said_anything_about_is_looked_at_soon(db):
+    reg = Silent()
+    w, note = watcher(db, reg, registry=Registry(RuntimeError("down"), bluelamp_com=[RuntimeError("down"), Stage.ACTIVE]))
+    got = await w.buy("bluelamp.com", "fake")
+    assert not got["ok"] and got["message"] == "Fake: timeout. It may have gone through: DropCatch asks again in a minute"
+    assert watch(db)["next_check"] < (utcnow() + timedelta(seconds=70)).isoformat() and "bluelamp.com" not in known.news(db)
+    await w.check(watch(db)["id"])
+    assert yours(db) == ("secured", ["fake"], False) and note.sent == [("caught", "Caught bluelamp.com")]
+    db.set_setting("watch_enabled", False)
+    assert (await w.buy("redlamp.com", "fake"))["message"].endswith("It may have gone through: look in your account there")
+
+
+async def test_a_name_that_may_be_yours_does_not_end_as_lost(db):
+    raced, second, test = Silent("raced", mine=(None,)), FakeReg("second", (TAKEN,)), Silent("test")
+    test.config["ote"] = True
+    w, note = watcher(db, raced, second, test, registry=Registry(Stage.ACTIVE))
+    for name, reg in (("bluelamp.com", raced), ("greenlamp.com", test)):  # by hand, so neither is on Auto-register
+        db.log_attempt("race", 1, name, reg.key, TIMEOUT)
+    got = await w.buy("bluelamp.com", "second", free=True)
+    assert got["status"] == "taken" and "maybe by you: Fake doesn't say" in got["message"] and watch(db)["status"] == "taken"
+    raced.mine = [True]
+    await w.check(watch(db)["id"])
+    assert yours(db)[:2] == ("secured", ["raced"])
+    got = await w.buy("greenlamp.com", "second", free=True)  # a test system's word is none
+    assert got["message"] == "someone else has it" and yours(db, "greenlamp.com")[:2] == ("lost", []) and test.asked == 0
+
+
+async def test_an_order_that_is_not_finished_is_followed_not_repeated(db):
+    class Slow(Silent):
+        looks = 0
+
+        async def _register(self, domain, years, coupon=""):
+            self.calls += 1
+
+            async def poll():
+                self.looks += 1
+                return RegisterResult(CAUGHT, "registered") if self.done else None
+            return await self.follow(domain, poll)
+        done = False
+    reg = Slow(mine=(False,))  # it isn't in the account before it is finished
+    w, note = watcher(db, reg, registry=Registry(bluelamp_com=[Stage.AVAILABLE, Stage.ACTIVE]))
+    w.add(["bluelamp.com"], 15, "fake", min_score=0)
+    await w.check(watch(db)["id"])
+    await w.check(watch(db)["id"])
+    assert watch(db)["status"] == "taken" and note.sent == [("caught", "bluelamp.com may be yours")]
+    reg.done = True
+    await w.check(watch(db)["id"])
+    assert watch(db)["status"] == "secured" and reg.calls == 1 and [x["domain"] for x in db.q("SELECT domain FROM portfolio")] == ["bluelamp.com"]
+
+
+async def test_the_last_request_of_a_race_may_have_bought_the_name(db):
+    async def race(reg, *names):
+        r = Racer(db, "race", 1, list(names), [reg], 30, utcnow() + timedelta(seconds=0.1))
+        return await r.run()
+    assert await race(Silent(), "bluelamp.com") == {"bluelamp.com": "fake"}
+    assert [x["domain"] for x in db.q("SELECT domain FROM purchases")] == ["bluelamp.com"] and not Spending.of(db)._held
+    down = Silent(mine=(RuntimeError("down"),))
+    assert await race(down, "greenlamp.com", "redlamp.com") == {} and down.asked == 1  # no answer for one: it isn't asked for the others
+    no = Silent(mine=(False,))
+    assert await race(no, "greenlamp.com", "redlamp.com") == {} and no.asked == 2 and not no._unsure
+
+
 async def test_a_name_that_is_not_free_yet_is_not_ordered(db):
     reg = FakeReg(outcomes=(CAUGHT,))
     w, _ = watcher(db, reg, registry=Registry(Stage.PENDING_DELETE))
@@ -575,3 +712,12 @@ def test_the_lookup_history_says_where_a_name_stands_now(client):  # noqa: F811
     known.remember(svc.db, ("bluelamp.com", "taken", None))
     assert {r["domain"]: (r["stage"], r["state"]) for r in client.get("/api/lookups").json()["rows"]} == {
         "bluelamp.com": ("available", "taken"), "greenlamp.com": ("active", "taken"), "redlamp.com": ("available", "available")}
+
+
+def test_a_name_you_bought_says_where_it_is(client):  # noqa: F811
+    login(client)
+    db = client.app.state.svc.db
+    for d, status in (("bluelamp.com", "secured"), ("greenlamp.com", "secured"), ("redlamp.com", "queued")):
+        db.x("INSERT INTO watches(domain, registrar, mode, status) VALUES (?,'auto','auto',?)", (d, status))
+    Spending.of(db).record("bluelamp.com", "namesilo", 9.95)
+    assert {r["domain"]: r.get("caught_by") for r in client.get("/api/watches").json()} == {"bluelamp.com": "namesilo", "greenlamp.com": "dryrun", "redlamp.com": None}

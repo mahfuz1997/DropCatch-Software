@@ -16,7 +16,7 @@ from .db import DB
 from .lanes import DROP, SENT, SKIP, Lane
 from .money import BLOCKED, Spending, is_real
 from .registrars import REGISTRARS, Registrar, RegisterResult
-from .registrars.base import ERROR
+from .registrars.base import CAUGHT, ERROR
 
 log = logging.getLogger("dropcatch.engine")
 
@@ -316,4 +316,18 @@ class Racer:
             Lane.of(reg).forget(self)
         if self._tasks:
             await asyncio.wait(set(self._tasks), timeout=100)  # long enough for an open order to finish
+        await self._unanswered()
         return self.caught
+
+    async def _unanswered(self) -> None:
+        """A last request that got no answer may have bought its name."""
+        for reg in self.registrars:
+            for d in [d for d in self.pending if d in reg._unsure and is_real(reg)]:
+                mine = await reg.settle(d)
+                if mine is None:
+                    break  # this account doesn't answer now
+                if mine:
+                    self.spending.record(d, reg.key, None, self.kind)
+                    self.db.log_attempt(self.kind, self.ref_id, d, reg.key, CAUGHT, "", None, "the last request got no answer, but it went through")
+                    self.pending.remove(d)
+                    self.caught[d] = reg.key

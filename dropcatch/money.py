@@ -242,9 +242,6 @@ class Spending:
             open_order = res.error_code == "PENDING"  # accepted, not finished: it may still be charged
             if res.status == CAUGHT:
                 self.record(domain, reg.key, res.price, source)
-                self._held.pop(domain, None)  # counted as bought from here on
-                self._count.pop(domain, None)
-                self.unwant(domain)
             return res
         finally:
             if open_order:
@@ -253,6 +250,9 @@ class Spending:
                 self.release(domain, reg)
 
     def record(self, domain: str, registrar: str, price: float | None, source: str = "", at: str | None = None) -> None:
+        self._held.pop(domain, None)  # counted as bought from here on
+        self._count.pop(domain, None)
+        self.unwant(domain)
         cost = round(price if price is not None else self.expected(domain, registrar), 2)
         at = at or now_iso()
         with self.db.lock:

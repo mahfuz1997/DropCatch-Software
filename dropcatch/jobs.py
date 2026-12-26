@@ -95,14 +95,21 @@ async def recover_names(db: DB, pool: RegistrarPool, notifier: Notifier, names: 
             if len(names) > 10 and not db.one("SELECT 1 FROM attempts WHERE domain=? AND registrar=? AND at > ?", (d, reg.key, since)):
                 continue  # many names: only the accounts that asked for this one
             if await reg.settle(d):
-                Spending.of(db).record(d, reg.key, None, source)
                 got[d] = reg.key
-                db.x("UPDATE watches SET status='secured', note=? WHERE domain=?", (f"registered through {reg.label} just before DropCatch stopped", d))
-                db.x("UPDATE schedules SET status='caught', caught_by=? WHERE domain=? AND status IN ('running', 'missed') AND end_at > ?", (reg.key, d, since))
-                db.decide(d, "bought", f"The last request before DropCatch stopped went through: it is in your {reg.label} account", registrar=reg.key)
-                await notifier.send("caught", f"Caught {d}", f"{d} is in your {reg.label} account. The request went through just before DropCatch stopped.")
+                await came_through(db, notifier, reg, d, source, "The last request before DropCatch stopped went through")
                 break
     return got
+
+
+async def came_through(db: DB, notifier: Notifier, reg, name: str, source: str, how: str) -> None:
+    """A name is yours by an order whose answer never came."""
+    Spending.of(db).record(name, reg.key, None, source)
+    how += f": it is in your {reg.label} account"
+    db.x("UPDATE watches SET status='secured', note=? WHERE domain=?", (how, name))
+    db.x("UPDATE schedules SET status='caught', caught_by=? WHERE domain=? AND status IN ('running', 'missed') AND end_at > ?",
+         (reg.key, name, (utcnow() - timedelta(days=2)).isoformat()))
+    db.decide(name, "bought", how, registrar=reg.key)
+    await notifier.send("caught", f"Caught {name}", f"{name} is yours. {how}.")
 
 
 # --------------------------------------------------------------------------- manual race
@@ -678,15 +685,18 @@ class Watcher:
                 back = {"max_price": max(had["max_price"], price or 0)} if had["max_price"] is not None else {}
             else:
                 state = "taken" if w["status"] in ("taken", "lost") else w["status"]
-                say = "someone else has it" if state == "taken" else f"it isn't free yet ({state.replace('_', ' ')})"
+                say = (got.get("unsure") or "someone else has it") if state == "taken" else f"it isn't free yet ({state.replace('_', ' ')})"
                 back = {k: old[k] for k in SET_UP} if old else {"mode": "notify"}  # one that drops later: you are told when it is free
-                if state == "taken" and had["status"] in STOPPED:
+                if state == "taken" and had["status"] in STOPPED and not got.get("unsure"):
                     back |= {"status": "lost"}
             if back:
                 self.db.update("watches", wid, **back)
-            tries = state == "available" == w["status"] and not got.get("ask") and bool(self.db.setting("watch_enabled"))
+            on = bool(self.db.setting("watch_enabled"))
+            tries = state == "available" == w["status"] and not got.get("ask") and on
+            if got.get("silent") and not tries:
+                say += f". It may have gone through: {'DropCatch asks again in a minute' if on else 'look in your account there'}"
             # account: it is the account that refuses. ask: press once more if you want it all the same. tries: DropCatch goes on by itself
-            return {"ok": w["status"] == "secured", "status": state, "message": say, "label": reg.label, "account": got.get("account", False),
+            return {"ok": w["status"] == "secured", "status": state, "message": say, "label": got.get("label", reg.label), "account": got.get("account", False),
                     "ask": got.get("ask", False), "tries": tries}
         finally:
             self._busy.discard(wid)
@@ -716,10 +726,14 @@ class Watcher:
                 fields = self._heard({**w, "status": "available"} if told else w, st)
                 told = True
                 if fields["status"] in ("taken", "lost"):
+                    if late := await self._after_all(w, fields):
+                        return {**late, "told": True}
                     self._too_late(w, **fields)
                 else:
                     self.db.update("watches", w["id"], **(free if fields["status"] == "available" else fields))
         if not told and not res["ok"]:
+            if res.get("silent"):
+                later["next_check"] = (utcnow() + timedelta(seconds=RETRY_HELD_SECONDS)).isoformat()
             self.db.update("watches", w["id"], status=w["status"] if w["status"] in ("taken", *DROPPING) else "error", available_since=None, **later,
                            note=(f"the registry doesn't answer; {res['from']}: {res['message']}" if res.get("from") else f"not ordered: {res['message']}")[:300])
         return {**res, "told": told or res["ok"]}
@@ -731,6 +745,39 @@ class Watcher:
             status = "lost"
         return dict(checks=w["checks"] + 1, last_checked=now_iso(), next_check=(utcnow() + timedelta(minutes=w["every_min"])).isoformat(), source=st.source,
                     estimated_drop=st.estimated_drop.isoformat() if st.estimated_drop else None, confidence=st.confidence, note=st.note, status=status)
+
+    async def _after_all(self, w: dict, fields: dict) -> dict | None:
+        """Someone has the name now, says the registry. It may be you: an order that got no answer, or isn't finished, can
+        have gone through. So its account is asked before a name is called lost. None: it isn't there."""
+        name, unsure = w["domain"], ""
+        if any(name in r.pending for r in self.scheduler.racers.values()):
+            return None  # its window is still open, and finds out by itself
+        for r in self.db.q("SELECT registrar, MAX(CASE WHEN status='timeout' THEN id END) sent, MAX(CASE WHEN status IN ('taken', 'caught') THEN id END) told "
+                           "FROM attempts WHERE domain=? AND at > ? GROUP BY registrar", (name, (utcnow() - timedelta(days=2)).isoformat())):
+            try:
+                reg = self.pool.get(r["registrar"])
+            except (KeyError, ValueError):
+                continue  # that account is gone
+            if not is_real(reg) or (r["sent"] or 0) <= (r["told"] or 0) and name not in reg._unsure:
+                continue
+            mine = await reg.after_all(name)
+            if mine is None:
+                unsure = unsure or reg.label
+                continue
+            self.db.log_attempt("watch", w["id"], name, reg.key, CAUGHT if mine else TAKEN, "", None, f"asked again: {'' if mine else 'not '}in your account")
+            if mine:
+                await came_through(self.db, self.notifier, reg, name, "watch", "The order went through after all")
+                return {"ok": True, "message": "registered", "label": reg.label}
+            if w["available_since"]:
+                fields["status"] = "lost"
+        if not unsure:
+            return None
+        say = f"registered now, maybe by you: {unsure} doesn't say what became of the order. Look in your account there"
+        self.db.update("watches", w["id"], **{**fields, "status": "taken", "note": say})
+        if w["status"] != "taken":  # told once. The account is asked again each time the name is looked at
+            self.db.decide(name, "failed", say[0].upper() + say[1:], w["score"])
+            await self.notifier.send("caught", f"{name} may be yours", f"{name} is {say}.")
+        return {"ok": False, "unsure": say}
 
     def _too_late(self, w: dict, **fields) -> None:
         self.db.update("watches", w["id"], **{**fields, "note": TOO_LATE})
@@ -759,6 +806,8 @@ class Watcher:
             return
 
         fields = self._heard(w, st)
+        if fields["status"] in ("taken", "lost") and (late := await self._after_all(w, fields)):
+            return late
         status = fields["status"]
         if manual:
             if status == "available":
@@ -928,7 +977,8 @@ class Watcher:
             # Not counted: keep trying for as long as the registry shows the name free.
             self.db.update("watches", wid, status="available", rejections=0,
                            note=f"{res.status.replace('_', ' ')}: {res.message}; trying again"[:300])
-            return {"ok": False, "message": res.message, "next": res.status == RATE_LIMITED, "status": res.status, "from": reg.label}
+            return {"ok": False, "message": res.message, "next": res.status == RATE_LIMITED, "status": res.status, "from": reg.label,
+                    "silent": res.status == TIMEOUT and res.error_code != "PENDING"}
         rejections = w["rejections"] + 1
         if rejections >= MAX_REJECTIONS:
             self.db.update("watches", wid, status="needs_attention", rejections=rejections,
