@@ -1,6 +1,6 @@
 import { ArrowRight, BellRing, CalendarClock, CircleCheck, Clock, Download, FileSpreadsheet, Hourglass, KeyRound, OctagonX, ShieldCheck, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { openScore, usePrefs, useUi } from "@/lib/store";
@@ -8,7 +8,7 @@ import { useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
 import { ago, hms, longDay, until } from "@/lib/util";
 import { Button, Figure, Panel, Skeleton } from "@/ui/controls";
-import { DomainName, ScoreBadge } from "@/ui/domain";
+import { BigName, DomainName, ScoreBadge } from "@/ui/domain";
 import { Price } from "@/ui/price";
 import { useAccount, useAccounts, useLabels } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
@@ -34,7 +34,7 @@ function Countdown({ windows, jobs }: { windows: Win[]; jobs: Job[] }) {
 type Pick = { domain: string; score: number; verdict: string; drop?: string; free: boolean };
 /** The best name of the day on the big tile; the squares step through the next ones. */
 function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBuy: (d: string) => unknown }) {
-  const [at, setAt] = useState(0), [, go] = useLocation(), p = picks[Math.min(at, picks.length - 1)], dot = p?.domain.indexOf(".");
+  const [at, setAt] = useState(0), [, go] = useLocation(), p = picks[Math.min(at, picks.length - 1)];
   return (
     <div data-tile className="t-hero tile-grad relative flex min-h-80 flex-col overflow-hidden rounded-[1.75rem] p-7 sm:p-8">
       {p ? <>
@@ -42,7 +42,7 @@ function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBu
           {picks.length > 1 && <span className="flex">{picks.map((x, i) => <button key={x.domain} type="button" aria-label={`Show ${x.domain}`} aria-pressed={i === at} onClick={() => setAt(i)} className="t-dot group grid h-8 w-7 place-items-center"><motion.i animate={{ width: i === at ? 22 : 10, opacity: i === at ? 1 : 0.5 }} className="h-2.5 rounded-full bg-white group-hover:opacity-100!" /></button>)}</span>}</div>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={p.domain} initial={{ opacity: 0, x: 44 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -44 }} transition={{ duration: 0.24, ease: [0.3, 0, 0.1, 1] }} className="my-auto py-4">
-            <div className="fit" style={{ "--n": Math.max(9, p.domain.length), "--max": "6.25rem" } as CSSProperties}><h1 className="leading-[1.15] font-[650] tracking-[-0.055em]"><span title="Double-click to copy" className="domain-name whitespace-nowrap select-text">{p.domain.slice(0, dot)}<span className="opacity-60">{p.domain.slice(dot)}</span></span></h1></div>
+            <BigName as="h1" dim name={p.domain} most="6.25rem" />
           </motion.div>
         </AnimatePresence>
         <div className="flex flex-wrap gap-2.5">
@@ -62,7 +62,7 @@ function List({ title, rows, to, loading, empty, action }: { title: string; rows
       {loading ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="mb-3 h-8" />) : !rows.length ? <p className="border-t border-line py-6 text-ink-2">{empty}</p> :
         <AnimatePresence initial={false} mode="popLayout">{rows.slice(0, 8).map((r) => (
           <motion.div key={r.domain} data-tile layout="position" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="t-row flex h-12 items-center gap-4 border-t border-line">
-            <span className="t-score w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="t-est w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
+            <span className="t-score w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="t-est w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="t-kind w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
           </motion.div>))}</AnimatePresence>}
     </Panel>
   );

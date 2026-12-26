@@ -117,7 +117,7 @@
     var(--bg);
 }
 /* A name as large as its tile allows: --n is its length in characters. */
-@utility fit { container-type: inline-size; & > * { font-size: min(var(--max, 5.5rem), calc(100cqw / (var(--n) * 0.555))); } }
+@utility fit { container-type: inline-size; & > * { font-size: min(var(--max, 5.5rem), calc(100cqw / (var(--n) * 0.555)), calc(100cqw / var(--w, 1))); } }
 
 /* A tile that opens its names: it lifts under the pointer, gives under the finger, and keeps a ring while its names are shown. */
 .tile-tap { cursor: pointer; transition: translate 0.18s cubic-bezier(0.16, 1, 0.3, 1), scale 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.15s, box-shadow 0.15s;

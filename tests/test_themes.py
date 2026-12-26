@@ -63,6 +63,53 @@ def test_the_top_of_the_window_gives_way_in_steps_until_it_fits():
     assert all(re.search(rf"[\"' ]{k}[\"' ]", shell) for k in re.findall(r'data-fit\*="\d"\] (?:> )?\.(t-[a-z]+)', css))
 
 
+def light(colour):
+    """How bright a colour is, 0 to 1, the way WCAG counts it."""
+    h = colour[1:] if len(colour) == 7 else "".join(x * 2 for x in colour[1:])
+    r, g, b = ((c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4) for c in (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)))
+    return .2126 * r + .7152 * g + .0722 * b
+
+
+def contrast(one, other):
+    low, high = sorted((light(one), light(other)))
+    return (high + .05) / (low + .05)
+
+
+@pytest.mark.parametrize("theme", [t["id"] for t in THEMES])
+def test_every_text_can_be_read_on_every_ground(theme):
+    """Faint small print, a green that vanished on a green tile, and the "Caught" screen's dark letters on a dark colour."""
+    css = (BUILT / f"{theme}.css").read_text(encoding="utf-8")
+    v = dict(re.findall(r"--([\w-]+):(#\w+)", re.search(r"html:root\{([^}]*)\}", css)[1]))
+    texts, grounds = ("ink", "ink-2", "ink-3", "ok", "warn", "bad", "info", "accent-text"), ("bg", "panel", "raised", "field")
+    assert not {(t, g): contrast(v[t], v[g]) for t in texts for g in grounds if contrast(v[t], v[g]) < 4.3}
+    assert contrast(v["pop"], v["pop-ink"]) >= 4.5
+
+
+@pytest.mark.parametrize("theme", [t["id"] for t in THEMES])
+def test_the_big_name_stays_inside_its_tile(theme):
+    """A theme may draw the name in other letters or larger, but never without the width that was measured (--w)."""
+    css = (BUILT / f"{theme}.css").read_text(encoding="utf-8")
+    assert all("100cqw/var(--w,1)" in body for body in re.findall(r"\.fit>\*\{([^}]*)\}", css) if "font-size" in body)
+
+
+def test_big_names_are_measured_and_the_caught_screen_takes_the_themes_colours():
+    names, css, caught = ((ROOT / "frontend/src" / f).read_text(encoding="utf-8") for f in ("ui/domain.tsx", "index.css", "fx/caught.tsx"))
+    assert '"--w"' in names and "loadingdone" in names and re.search(r"@utility fit \{[^@]*var\(--w, 1\)", css)
+    fixed = re.findall(r'\S+ \? "(#[0-9a-f]{6})" : "(var\(--[\w-]+\))"', caught)  # only practice has colours of its own
+    assert fixed == [("#141a02", "var(--pop-ink)"), ("#ffb35a", "var(--pop)")] and len(re.findall(r"#[0-9a-f]{6}", caught)) == 2
+
+
+@pytest.mark.parametrize("theme", [t["id"] for t in THEMES])
+def test_the_clock_costs_nothing_around_it(theme):
+    """Its digits move every second. Without a layer of its own everything under and over it was painted again each time."""
+    css = (BUILT / f"{theme}.css").read_text(encoding="utf-8")
+    assert ".t-clock{will-change:transform;position:relative;z-index:1}" in css
+    panels = re.search(r"\.bg-panel:where\(\.shadow-panel\):where\(:not\(\[role=group\]\)\)\{([^}]*)\}", css)
+    round_ = [int(x) for x in re.findall(r"\.rounded-2xl[^{}]*\{border-radius:(\d+)px", css)]
+    if panels and (line := re.search(r"outline:[^;]*dashed[^;]*;outline-offset:-(\d+)px", panels[1])):
+        assert round_ and max(round_) <= int(line[1]), "round dashed lines are slow to draw: paint them, as Linen does"
+
+
 def test_every_font_is_used_and_its_licence_is_there():
     used = set(re.findall(r"url\(([\w.-]+\.woff2)\)", "".join(p.read_text(encoding="utf-8") for p in SRC.glob("*.css"))))
     names = set(re.findall(r'font-family:"([^"]+)";font-weight', "".join(p.read_text(encoding="utf-8") for p in SRC.glob("*.css"))))

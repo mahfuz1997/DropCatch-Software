@@ -10,8 +10,10 @@ behind panels (backdrop-filter) and no animation of their own: a table has thous
 
 A theme in themes.json:
   v      colour tokens, `tint` the colour of its thin lines    font, headFont, head, fit, size   letters and their scale
+  rows   smaller letters in tables, where they are wider than Original's: the columns are as wide in every theme
   round  corners                                               back      the window's background
   busy   the background has a strong pattern: what is written straight on it gets a plain ground
+  foot   how high the strip is that is painted along the bottom of the big tile: its buttons stand above it
   panel, pop, hero, heroPanel, buttons   the tiles             grid      where Today's tiles stand, twelve columns
   form   first word: how the top of the window is laid out (T menu in the middle, L menu first and the logo in the middle,
          R menu at the right, B one bar with everything in it, S menu under a centred logo, C beside the logo, Z full-width
@@ -53,6 +55,17 @@ def for_white(colour, least):
     return c
 
 
+def blend(a, b, part):
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) * (1 - part) + int(b[i:i + 2], 16) * part):02x}" for i in (1, 3, 5))
+
+
+def for_text(colour, ink, grounds, least=4.5):
+    """The colour, moved towards the letters' own until words in it can be read on every one of these grounds."""
+    def seen(c):
+        return min((max(light(c), light(g)) + .05) / (min(light(c), light(g)) + .05) for g in grounds)
+    return next((c for c in (blend(colour, ink, k / 20) for k in range(20)) if seen(c) >= least), ink)
+
+
 def loud(decl):
     """A theme's own declarations, so they win over the app's classes."""
     parts = re.split(r";(?![^(]*\))", decl.replace('";', '"\0'))  # a picture written into the sheet has semicolons too
@@ -72,10 +85,14 @@ def faces(name):
 
 def skin(t):
     """Colours, letters, corners and surfaces: the same on every page and in every window size."""
-    v, dark = t["v"], t["dark"]
+    v, dark = dict(t["v"]), t["dark"]
+    for k in ("ink-3", "ok", "warn", "bad", "info"):  # small and coloured words, on every surface and on their own faint tint
+        v[k] = for_text(v[k], v["ink"], [v[w] for w in ("bg", "panel", "raised", "field", "sunk")] + [blend(v["raised"], v[k], .1)] * (k != "ink-3"))
     a, b, c = (for_white(v[k], 3.6) for k in ("accent", "g2", "g3"))
     tokens = {**v, "hover": f"rgb({t['tint']}/.07)", "line": f"rgb({t['tint']}/{.12 if dark else .14})", "line-strong": f"rgb({t['tint']}/.26)",
-              "grad": f"linear-gradient(135deg,{a},{b} 60%,{c})", "accent-ink": "#ffffff" if 1.05 / (light(v["accent"]) + .05) >= 4.5 else "#0b0b0b"}
+              "grad": f"linear-gradient(135deg,{a},{b} 60%,{c})", "accent-text": for_text(v["accent"], v["ink"], [v[w] for w in ("bg", "panel", "raised", "field")]),
+              "accent-ink": "#ffffff" if 1.05 / (light(v["accent"]) + .05) >= 4.5 else "#0b0b0b",
+              "names": "10.5rem" if t.get("rows") else "9.25rem"}  # the column of names in the score sheet
     s = "html:root{" + ";".join(f"--{k}:{x}" for k, x in tokens.items()) + ";font-synthesis-weight:none}"
     if t.get("font"):
         s += f'body,.font-sans,[data-sonner-toast]{{font-family:"{t["font"]}",{FALLBACK}!important}}'
@@ -84,7 +101,7 @@ def skin(t):
         s += f'{head}{{font-family:"{t["headFont"]}",{FALLBACK};{loud(t.get("head", ""))}}}'
     fit = t.get("fit", 1)
     if fit != 1:
-        s += f".fit>*{{font-size:calc(min(var(--max,5.5rem),100cqw/(var(--n)*.555))*{fit})!important}}"
+        s += f".fit>*{{font-size:min(min(var(--max,5.5rem),100cqw/(var(--n)*.555))*{fit},100cqw/var(--w,1))!important}}"
         much = max(.6, min(1.15, fit))
         s += f".t-title{{font-size:{2.5 * much:.3f}rem!important}}" + "".join(f"h1{k},h2{k},h3{k}{{font-size:{n * much:.3f}rem!important}}" for k, n in SIZES.items())
     if t.get("size"):
@@ -95,11 +112,15 @@ def skin(t):
               f".rounded-\\[1\\.25rem\\],.rounded-\\[1\\.5rem\\],.rounded-\\[1\\.75rem\\],.rounded-\\[2\\.25rem\\]{{border-radius:{capped(r, 44) if 'big' not in t else t['big']}}}"
               f".rounded,.rounded-md,.rounded-lg,.rounded-\\[0\\.625rem\\],.rounded-\\[6px\\],.rounded-\\[5px\\]{{border-radius:{capped(r, 6)}}}.t-nav{{border-radius:{capped(r, 30)}}}.rounded-l-full{{border-radius:{capped(r, 22)}}}")
     if t.get("back"):
-        s += f".glow{{{loud(t['back'])}}}"
+        s += f".glow{{{loud(t['back'])}}}.t-acts>:is(.bg-hover,.text-ink-2,.border),.page>p{{background-color:var(--panel)}}.page>p{{padding:8px 16px;border-radius:12px;align-self:flex-start}}.t-sub a{{color:var(--ink-2)}}"
     if t.get("busy"):
-        s += ".t-login{background:var(--panel);box-shadow:0 0 0 32px var(--panel)}.t-said,.t-sub>span,.t-acts>:is(.bg-hover,.text-ink-2,.border){background-color:var(--panel)}.t-said{padding:8px 18px 10px;border-radius:" + capped(t.get("round", "14px"), 18) + "}.t-sub{gap:0}.t-sub>span:first-child{border-radius:12px 0 0 12px}.t-sub>span:last-child{border-radius:0 12px 12px 0}.t-sub>span a{color:var(--ink-2)}"
+        s += ".t-login{background:var(--panel);box-shadow:0 0 0 32px var(--panel)}.t-said,.t-sub>span{background-color:var(--panel)}.t-said{padding:8px 18px 10px;border-radius:" + capped(t.get("round", "14px"), 18) + "}.t-sub{gap:0}.t-sub>span:first-child{border-radius:12px 0 0 12px}.t-sub>span:last-child{border-radius:0 12px 12px 0}"
+    if t.get("rows"):
+        s += f".group\\/row,.t-label{{font-size:{t['rows']}em}}"
     if t.get("font") in MONO:
-        s += ".t-label{letter-spacing:-.06em;font-size:.8rem}"
+        s += ".t-label{letter-spacing:-.06em;font-size:.8rem}.group\\/row{letter-spacing:-.045em}"
+    if t.get("font") in MONO | {"Sora"}:  # wide letters: a button at the end of a table's row keeps clear of the edge
+        s += ".group\\/row button.px-3\\.5{padding-left:.5rem;padding-right:.5rem}"
     if t["panel"]:
         s += f"{PANEL}{{{loud(t['panel'])}}}"
         if " " in capped(t.get("round", ""), 44):  # uneven corners cut a scrolling table out by hand; even ones are free
@@ -111,11 +132,21 @@ def skin(t):
         s += f".tile-pop{{{loud(t['pop'])}}}"
     if t.get("popAll"):
         s += f".tile-pop *{{color:{re.findall(r'(?<![-a-z])color:([^;]+)', t['pop'])[-1]}!important}}"
-    s += f".t-hero{{{loud(t['heroPanel'])}}}.t-hero{{{loud(t['hero'])}}}.t-dot i{{background:currentColor}}"
+    s += f".t-hero{{{loud(t['heroPanel'])}}}.t-hero{{{loud(t['hero'])}}}.t-dot i{{background:currentColor}}.t-hero h1 .opacity-60{{opacity:.74}}"
     if t.get("buttons"):
         s += f".t-hero button.h-12{{{loud(t['buttons'])}}}"
+    if t.get("foot"):
+        s += f"html body .t-hero.t-hero{{padding-bottom:{26 + t['foot']}px}}"
+    # the clock's digits move every second: with a layer of its own nothing around it is painted again. It is painted last,
+    # or a tilted tile above it would need a layer too, and lose its smooth edge and sharp letters
+    s += ".t-clock{will-change:transform;position:relative;z-index:1}"
+    # the buttons at the top right stand on the window's own background, which may have a pattern: each has a plain ground
+    s += (".t-tools>:is(button,a,.t-time):not(.t-wordy){background:var(--panel);color:var(--ink)}.t-tools>span>.t-wordy{background:var(--panel)}.t-tools>a{box-shadow:inset 0 0 0 2px var(--accent-text)}"
+          ".t-tools>:is(button,a):not(.t-wordy):hover,.t-tools>span>.t-wordy:hover{background:var(--raised)}")
     if 1.05 / (light(v["g2"]) + .05) < 3:  # the small counts in the menu are white on this colour
         s += ".bg-\\(--g2\\).text-white{color:#0b0b0b}"
+    # figures, grades and accounts that are off: Original dims them on black, on a colour that much would hide them
+    s += ".num.opacity-65,.num>.opacity-70{opacity:.9}.opacity-55{opacity:.78}"
     # a tile whose names are shown keeps its ring, also where the corners are cut off
     s += ".t-fig.tile-on{outline:3px solid currentColor!important;outline-offset:-6px}.t-clock .digit{min-width:.52em;text-align:center}"
     return s + t["extra"]
@@ -134,18 +165,18 @@ def forms(t, no):
     ALL = f"{H},{C},{N},{L}"
     areas = " ".join(f'"{" ".join(r)}"' for r in ["n" * 12, *g])
     # Today: the first row is for things that need you; without any it takes no room
-    s = (f"html body .t-today{{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-areas:{areas};grid-template-rows:auto repeat({len(g)},{u}px);gap:{gap}px;align-content:start;padding-top:{max(0, 14 - gap)}px}}"
+    # a list across the whole bottom is as long as its names; all others show the names that fit
+    rows = f"auto repeat({len(g) - 1},{u}px) minmax({u}px,auto)" if g[-1] in ("f" * 12, "d" * 12) else f"auto repeat({len(g)},{u}px)"
+    s = (f"html body .t-today{{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-areas:{areas};grid-template-rows:{rows};gap:{gap}px;align-content:start;padding-top:{max(0, 14 - gap)}px}}"
          f"html body .t-today>.tiles,html body .t-figs{{display:contents}}html body .t-todo{{grid-area:n;{'margin-bottom:14px' if gap == 0 else ''}}}")
     for sel, k in ((H, "h"), (C, "c"), (L + ":nth-child(1)", "f"), (L + ":nth-child(2)", "d"), *((f"{N}:nth-child({i})", k) for i, k in enumerate("pqrst", 1))):
         s += f"{sel}{{grid-area:{k};min-height:0;min-width:0}}"
     s += (f"{N}{{animation:tile-in .32s cubic-bezier(.16,1,.3,1) .06s backwards;padding:10px 20px;display:flex;flex-direction:column;justify-content:center}}{N}>*{{width:100%;flex-shrink:0}}"
-          f"{L}{{overflow:hidden auto;scrollbar-width:none}}{H}{{padding:26px 30px}}{C}{{padding:22px 26px}}")
-    tall = ",".join(f"{N}:nth-child({i}) .t-label" for i, k in enumerate("pqrst", 1) if size[k][1] > 1)
-    if tall:
-        s += f"{tall}{{white-space:normal;line-height:1.25}}"
+          f"{L}{{display:flex;flex-flow:column wrap;align-content:flex-start;column-gap:99px;overflow:hidden;container-type:inline-size}}{L}>*{{flex:none;width:100%}}{H}{{padding:26px 30px}}{C}{{padding:22px 26px}}")
+    s += f"{N} .t-label{{white-space:normal;line-height:1.2}}"
     low = ",".join(f"{N}:nth-child({i})" for i, k in enumerate("pqrst", 1) if size[k][1] == 1)
     if low:
-        s += f"{low}{{padding-top:5px;padding-bottom:5px}}" + ",".join(x + " .t-num" for x in low.split(",")) + "{font-size:1.95rem!important}"
+        s += f"{low}{{padding-top:5px;padding-bottom:5px}}" + ",".join(x + " .t-num" for x in low.split(",")) + "{font-size:min(1.95rem,var(--most))!important}"
     if size["c"][1] <= 2:
         s += f"{C}{{flex-direction:row;align-items:center;gap:44px;padding:8px 34px}}{C}>*{{flex:1;min-width:0}}"
     # the top of the window. The desktop window's own buttons are 40px high and 20px from its edge: all of it is in line with them
@@ -154,7 +185,7 @@ def forms(t, no):
     if nav not in "ZB":
         tight += f"{LOGO}{{padding:4px 5px}}"
         s += f"{HD}[data-fit*='4'] .t-logo{{padding:4px 5px!important}}"
-        s += f"{LOGO}{{background:var(--panel);padding:4px 16px 4px 5px;border-radius:14px}}{TOOLS}>:is(button,span):not(.tile-grad){{background:var(--panel);color:var(--ink)}}"
+        s += f"{LOGO}{{background:var(--panel);padding:4px 16px 4px 5px;border-radius:14px}}"
     if nav == "L":
         s += f"{HD}{{grid-template-columns:auto minmax(0,1fr) auto}}{HD}>nav{{order:-1}}{HD}>div:first-child{{justify-content:center}}"
     if nav == "R":
@@ -184,8 +215,11 @@ def forms(t, no):
         s += f"{top}{{flex-direction:row-reverse}}{mid}{{text-align:right}}{bot}{{justify-content:flex-end}}"
     if "hb" in o:
         s += f"{mid}{{margin:auto 0 0;padding:0 0 10px}}"
-    if "hg" in o:
-        s += f"{H} .fit{{--max:11rem!important}}"
+    # never higher than its tile allows: less the edges, the line above the name, the buttons below it and some air
+    high, most = u * size["h"][1] + gap * (size["h"][1] - 1) - 170 - t.get("foot", 0) - (24 if o & {"hc", "arch"} else 0), 176 if "hg" in o else 100
+    room = round(high / 1.15 / t.get("fit", 1))
+    if "hg" in o or room < most:
+        s += f"{H} .fit{{--max:{min(room, most)}px!important}}"
     if "hs" in o:
         s += f"{H}{{display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) auto;column-gap:30px}}{top}{{grid-column:1/-1}}{mid}{{grid-area:2/1;align-self:center}}{bot}{{grid-area:2/2;flex-direction:column;align-self:end;align-items:stretch}}"
     if "hf" in o:
@@ -201,17 +235,19 @@ def forms(t, no):
         s += f"{time}{{color:transparent;-webkit-text-stroke:1.6px var(--ink);font-size:min(4.6rem,20cqw)!important}}"
     if o & {"cc", "arch"}:
         s += f"{C}{{text-align:center}}"
+    if t.get("font") in MONO:  # ".io" and ".org" stand close together on the day line
+        s += f"{C} .text-2xs.font-medium{{font-size:10px;letter-spacing:-.1em}}"
     # the numbers
     if "fr" in o:
         s += f"{N}{{flex-direction:column-reverse}}"
     if "fi" in o:
-        s += f"{N}{{flex-direction:row;align-items:center;gap:10px}}{N}>:first-child{{width:auto;flex-shrink:1;white-space:normal;line-height:1.2}}{N}>:last-child{{flex:1;width:auto;min-width:58px;text-align:right}}"
+        s += f"{N}{{flex-direction:row;align-items:center;gap:8px}}{N}>:first-child{{width:auto;flex-shrink:1;font-size:.8rem}}{N}>:last-child{{flex:1;width:auto;min-width:46%;text-align:right}}"
     if "fp" in o:
         s += f"{N}{{border-radius:999px;padding:8px 34px}}"
     if "fn" in o:
         s += f"{N}{{background:transparent!important;color:var(--ink)!important;border:0!important;border-top:3px solid var(--ink)!important;border-radius:0;box-shadow:none!important;outline:0;padding:8px 4px}}{N} *{{color:inherit!important}}"
     if "fo" in o:
-        s += f"{N}{{border-radius:50%;aspect-ratio:1;height:min(100%,190px);width:auto;justify-self:center;align-self:center;padding:6px;text-align:center;flex:none}}{N}>:first-child{{white-space:normal;font-size:11px;line-height:1.15;order:2;padding:0 8px;overflow:visible}}{N} .t-num{{font-size:1.9rem!important}}"
+        s += f"{N}{{border-radius:50%;aspect-ratio:1;height:min(100%,190px);width:auto;justify-self:center;align-self:center;padding:6px;text-align:center;flex:none}}{N}>:first-child{{white-space:normal;font-size:11px;line-height:1.15;order:2;padding:0 8px;overflow:visible}}{N} .t-num{{font-size:min(1.9rem,var(--most))!important}}"
     # the shape of the tiles
     if "seam" in o:
         rest = f"{N}:nth-child(n+2),{L}" + ("" if "cr" in o else f",{C}")
@@ -234,21 +270,28 @@ def forms(t, no):
         s += f"{H},{C},{L}{{border-radius:0;clip-path:polygon(0 8px,8px 0,34% 0,calc(34% + 18px) 18px,100% 18px,100% 100%,0 100%);padding-top:38px}}"
     if "win" in o:
         s += (f'{ALL}{{position:relative;padding-top:40px}}{N}{{padding-top:20px}}{ALL.replace(",", "::before,")}::before{{content:"";position:absolute;inset:0 0 auto;height:22px;width:auto;background:linear-gradient(var(--panel),var(--panel)) right 5px top 5px/12px 12px no-repeat,linear-gradient(var(--panel),var(--panel)) right 22px top 5px/12px 12px no-repeat,var(--accent)}}'
-              f"{N}::before{{height:12px;background:var(--accent)}}")
+              f"{N}::before{{height:12px;background:var(--accent)}}" + (f"{low}{{padding-top:17px}}" if low else ""))
     if "perf" in o:  # a ticket's punched edges
         edge = "transparent 98%,#000"
         # not the clock: every tick would have to be punched again. For the same reason no clock is tilted
         s += f"{H},{N},{L}{{mask:radial-gradient(circle 7px at 0 10px,{edge}) 0 0/51% 20px repeat-y,radial-gradient(circle 7px at 100% 10px,{edge}) 100% 0/51% 20px repeat-y}}"
     # Today's two lists
     row = L + " .t-row"
-    if min(size["d"][0], size["f"][0]) < 5:
-        s += f"{row}{{gap:10px}}"
-    slim = "".join(f"{L}:nth-child({i}) .t-est{{display:none}}{L}:nth-child({i}) .t-score{{width:3rem}}" for i, k in enumerate("fd", 1) if size[k][0] < 5)
-    s += f"{L} .t-est{{width:5.75rem}}"
     s += ["", f"{row}:nth-child(odd){{background:var(--hover)}}{row}{{border:0;padding:0 10px}}", f"{row}{{border:1px solid var(--line-strong);border-radius:{capped(t.get('round', '12px'), 12)};margin-bottom:6px;padding:0 12px;background:var(--raised)}}",
           f"{row}{{border-top:2px dotted var(--line-strong)}}", f"{row}{{border:0;height:40px}}"][no % 5]
-    # where a narrow list has no room for both, the name stays whole and its price is a click away
-    return f"@media (min-width:1200px){{{s}}}" + "".join(f"@media (min-width:1200px) and (max-width:{to}px){{{x}}}" for to, x in ((1279, tight), (1699, slim)) if x)
+    flat = [f"{L}:nth-child({i})" for i, k in enumerate("fd", 1) if size[k][1] == 2 and g[-1] != k * 12]
+    if flat:  # a low list: lower rows, so it shows three names instead of two
+        s += ",".join(flat) + "{padding-top:" + ("34" if "win" in o else "36" if "tab" in o else "14") + "px;padding-bottom:4px}" + ",".join(f"{x}>:first-child" for x in flat) + "{margin-bottom:4px}" + ",".join(f"{x} .t-row" for x in flat) + "{height:" + ("35" if no % 5 == 2 else "39") + "px" + (";margin-bottom:4px" if no % 5 == 2 else "") + "}"
+    small = ",".join(f"{L}:nth-child({i})" for i, k in enumerate("fd", 1) if size[k][0] < 4)
+    if small:
+        s += f"{small}{{padding-left:18px;padding-right:18px}}"
+    more = 60 if t.get("font") in MONO else 0  # typewriter letters are wide
+    # as wide as its tile, whatever the window's size: the name stays whole, what has no room beside it is one click away
+    s += (f"{L} .t-est{{width:5.75rem}}@container (max-width:{more + 640}px){{{L} .t-kind{{display:none}}}}@container (max-width:520px){{{row}{{gap:10px}}{L} .t-score{{width:3rem}}}}"
+          f"@container (max-width:{more + 450}px){{{L} .t-est{{display:none}}}}"
+          f"@container (max-width:345px){{{row}{{gap:6px;padding:0 6px}}{L} .t-score{{width:1.6rem}}{L} .t-score .opacity-70{{display:none}}{L} .domain-name{{font-size:{'.86' if t.get('font') in MONO else '1'}rem}}}}"
+          f"@container (max-width:290px){{{L} .domain-name{{font-size:{'.78' if t.get('font') in MONO else '.9'}rem}}{row}>button{{padding:0 9px}}}}")
+    return f"@media (min-width:1200px){{{s}}}" + (f"@media (min-width:1200px) and (max-width:1279px){{{tight}}}" if tight else "")
 
 
 def sheet(t, no):
