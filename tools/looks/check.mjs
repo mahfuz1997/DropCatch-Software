@@ -63,7 +63,8 @@ async function demo() {
 
 /** One browser: the app's page, and a page that judges the pictures of it meanwhile. */
 async function lane(url) {
-  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }); // no other computer can be reached
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'], args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1', // no other computer can be reached
+    '--font-render-hinting=none'] }); // letters as wide as in the desktop window, on every computer: not rounded to whole pixels
   let p, q, cx, cdp, busy, last, mine, changed;
   const L = {
     browser, errors: new Set(),
@@ -315,7 +316,8 @@ async function sameAsTheApp(L, l) {
 mkdirSync(ask.out, { recursive: true });
 const { url, stop } = await demo(), lanes = await Promise.all(Array.from({ length: Number(ask.lanes) }, () => lane(url)));
 await lanes[0].open({ at: '/' });
-const [part, parts] = ask.part.split('/').map(Number), pages = (await lanes[0].p.evaluate(() => looks.pages())).filter((at) => !ask.page || ask.page.split(',').includes(at)).filter((_, i) => parts === 1 || part === (i && 1 + ((i - 1) % (parts - 1))) + 1); // Today, which takes longest, is a part of its own
+const [part, parts] = ask.part.split('/').map(Number), rest = parts - 1; // Today, which takes longest, is a part of its own, and the quick pages at the end of the menu go with the long ones at its start
+const pages = (await lanes[0].p.evaluate(() => looks.pages())).filter((at) => !ask.page || ask.page.split(',').includes(at)).filter((_, i) => !rest || part === (i <= rest ? i + 1 : parts - ((i - 1) % rest)));
 const themes = looks.filter((l) => l.css).length, WHERE = `${looks.some((l) => !l.css) ? 'Original (dark and light) and ' : ''}${themes} ${themes === 1 ? 'theme' : 'themes'}`;
 said(`${pages.length} pages in ${WHERE}, ${lanes.length} browsers`);
 const { views, presses } = await explore(pages);

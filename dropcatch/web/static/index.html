@@ -14,7 +14,7 @@
         dark(own);
         if (/^[\w-]+$/.test(s.look || "") && s.look !== "original") {
           // A theme that is no longer there gives way to Original, in Original's own light or dark
-          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css?v=a748263032`, onerror: () => { l.remove(); dark(own); } });
+          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css?v=c26efc15bd`, onerror: () => { l.remove(); dark(own); } });
           l.setAttribute("blocking", "render");
           document.head.append(l);
           dark(s.lookDark);
@@ -26,7 +26,7 @@
         "/api/closeouts?rows=true", "/api/watches", "/api/registrars", "/api/geo", "/api/words", "/api/feed", `/api/whole/godaddy_closeouts/counts?f=${encodeURIComponent('[{"min":70}]')}`] : [])])
         (window.early[p] = fetch(p).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))).catch(() => {});
     </script>
-    <script type="module" crossorigin src="/static/assets/index-C9Ou7UpY.js"></script>
+    <script type="module" crossorigin src="/static/assets/index-1zog9alE.js"></script>
     <link rel="stylesheet" crossorigin href="/static/assets/index-CNZdgV6h.css">
   </head>
   <body>

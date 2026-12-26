@@ -29,12 +29,12 @@ jobs:
       - run: npm run build
       - name: The committed console matches its source
         run: test -z "$(git status --porcelain ../dropcatch/web/static)" || { git status --short ../dropcatch/web/static; exit 1; }
-  looks: # every page in every theme and window size, in ten parts side by side: what is cut off, overlaps or can't be read
+  looks: # every page in every theme and window size, in parts side by side: what is cut off, overlaps or can't be read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     defaults:
       run:
         working-directory: frontend
@@ -53,7 +53,7 @@ jobs:
       - run: pip install -e ..
       - run: npm ci
       - run: npx playwright install --only-shell chromium
-      - run: npm run looks -- --part ${{ matrix.part }}/10
+      - run: npm run looks -- --part ${{ matrix.part }}/13
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

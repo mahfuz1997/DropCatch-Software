@@ -133,7 +133,7 @@ def skin(t):
     if t.get("rows"):
         s += f".group\\/row,.t-label{{font-size:{t['rows']}em}}"
     if t.get("font") in MONO:
-        s += ".t-label{letter-spacing:-.06em;font-size:.8rem}.group\\/row{letter-spacing:-.045em}.t-clock .text-2xs{letter-spacing:-.06em}[role=combobox]{letter-spacing:-.045em}"
+        s += ".t-label{letter-spacing:-.06em;font-size:.8rem}.group\\/row{letter-spacing:-.045em}.t-clock .text-2xs{letter-spacing:-.06em}[role=combobox]{letter-spacing:-.06em}"
     if t.get("font") in MONO | {"Sora"}:  # wide letters: a button at the end of a table's row keeps clear of the edge
         s += ".group\\/row button.px-3\\.5{padding-left:.5rem;padding-right:.5rem}"
     if t["panel"]:
