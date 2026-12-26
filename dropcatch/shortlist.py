@@ -5,6 +5,7 @@ The taste bonus is shown beside the score and helps sorting. It never lowers any
 from __future__ import annotations
 
 import math
+import threading
 from collections import Counter
 
 from .clock import utcnow
@@ -63,23 +64,20 @@ class Rejected:
 
     def __init__(self, db: DB):
         self.db = db
-        self._names: set[str] | None = None
 
     def names(self) -> set[str]:
-        if self._names is None:
-            self._names = {r["domain"] for r in self.db.q("SELECT domain FROM rejected")}
-        return self._names
+        return self.db.kept("rejected", self.db.stamps.get("rejected", 0), lambda: {r["domain"] for r in self.db.q("SELECT domain FROM rejected")})
 
     def add(self, domains: list[str]) -> int:
         got = [n for d in domains if (n := normalize(d))]
         self.db.many("DELETE FROM shortlist WHERE domain=?", [(d,) for d in got])
         self.db.many("INSERT OR IGNORE INTO rejected(domain, at) VALUES (?,?)", [(d, now_iso()) for d in got], safe=True)
-        self._names = None
+        self.db.saved("rejected")
         return len(got)
 
     def remove(self, domains: list[str]) -> None:
         self.db.many("DELETE FROM rejected WHERE domain=?", [(str(d).lower(),) for d in domains], safe=True)
-        self._names = None
+        self.db.saved("rejected")
 
     def rows(self) -> list[dict]:
         return self.db.q("SELECT r.domain, r.at, d.score, d.grade, d.type, d.words FROM rejected r LEFT JOIN domain_scores d ON d.domain=r.domain "
@@ -102,6 +100,7 @@ class Taste:
 
     def __init__(self, db: DB):
         self.db = db
+        self._learning = threading.Lock()  # two lists asked for at once learn it once
         self._of: tuple = ()
         self._points: dict[str, float] = {}
 
@@ -109,26 +108,27 @@ class Taste:
         return bool(self.db.setting("taste").get("enabled", True))
 
     def _learn(self) -> dict[str, float]:
-        key = tuple(self.db.one("SELECT (SELECT COUNT(*) FROM shortlist) a, (SELECT MAX(added_at) FROM shortlist) b, (SELECT COUNT(*) FROM portfolio) c").values())
-        if key == self._of:
-            return self._points
-        q = ("SELECT l.domain, d.type, d.words FROM (SELECT domain FROM shortlist UNION SELECT domain FROM portfolio) l LEFT JOIN "
-             "domain_scores d ON d.domain=l.domain")
-        mine, points = self.db.q(q), {}
-        if len(mine) >= LEARN:
-            base = self.db.q("SELECT domain, type, words FROM domain_scores WHERE score >= 50 AND domain NOT IN (SELECT domain FROM shortlist UNION "
-                             "SELECT domain FROM portfolio) ORDER BY rowid DESC LIMIT ?", (SAMPLE,))
-            count = lambda rows: Counter(t for r in rows for t in set(_traits(r["domain"], r["type"], r["words"])))  # noqa: E731
-            a, b = count(mine), count(base)
-            for t, n in a.items():
-                word = t[0] == '"'
-                if n < (2 if word else 3):
-                    continue
-                lift = ((n + .5) / (len(mine) + 1)) / ((b[t] + .5) / (len(base) + 1)) if base else 1
-                if lift > 1.3:
-                    points[t] = round(min(1.5 if word else 1.0, math.log2(lift) * (.4 if word else .5)), 2)
-        self._of, self._points = key, points
-        return points
+        with self._learning:
+            key = tuple(self.db.one("SELECT (SELECT COUNT(*) FROM shortlist) a, (SELECT MAX(added_at) FROM shortlist) b, (SELECT COUNT(*) FROM portfolio) c").values())
+            if key == self._of:
+                return self._points
+            q = ("SELECT l.domain, d.type, d.words FROM (SELECT domain FROM shortlist UNION SELECT domain FROM portfolio) l LEFT JOIN "
+                 "domain_scores d ON d.domain=l.domain")
+            mine, points = self.db.q(q), {}
+            if len(mine) >= LEARN:
+                base = self.db.q("SELECT domain, type, words FROM domain_scores WHERE score >= 50 AND domain NOT IN (SELECT domain FROM shortlist UNION "
+                                 "SELECT domain FROM portfolio) ORDER BY rowid DESC LIMIT ?", (SAMPLE,))
+                count = lambda rows: Counter(t for r in rows for t in set(_traits(r["domain"], r["type"], r["words"])))  # noqa: E731
+                a, b = count(mine), count(base)
+                for t, n in a.items():
+                    word = t[0] == '"'
+                    if n < (2 if word else 3):
+                        continue
+                    lift = ((n + .5) / (len(mine) + 1)) / ((b[t] + .5) / (len(base) + 1)) if base else 1
+                    if lift > 1.3:
+                        points[t] = round(min(1.5 if word else 1.0, math.log2(lift) * (.4 if word else .5)), 2)
+            self._of, self._points = key, points
+            return points
 
     def version(self) -> tuple:
         return self.on(), self._learn() and self._of

@@ -1,4 +1,4 @@
-import { ANY_ESTIMATE, PriceSheet } from "@/ui/price";
+import { ANY_ESTIMATE, forgetPrices, PriceSheet } from "@/ui/price";
 import { ThemesHost } from "@/ui/themes";
 import { useQueryClient } from "@tanstack/react-query";
 import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Palette as Palette2, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
@@ -143,7 +143,7 @@ function Appearance() {
           <span className="relative block h-12 overflow-hidden rounded-xl transition-transform group-hover:scale-[1.04]" style={{ background: `linear-gradient(135deg, ${a}, ${b} 60%, ${c})` }}><i className="absolute right-1.5 bottom-1.5 size-3.5 rounded-[5px]" style={{ background: pop }} />{(COLOURS[accent] ? accent : "sunset") === k && <Check className="absolute top-1.5 left-1.5 size-4 text-white" strokeWidth={3} />}</span>{name}</button>))}</div>
       <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label></>}
       <PopClose asChild><Button variant={stopped ? "plain" : "danger"} className="mt-4 w-full" onClick={() => stopBuying(!stopped)}><OctagonX className="size-4" />{stopped ? "Resume buying" : "Stop all buying"}</Button></PopClose>
-      <PopClose asChild><Button variant="ghost" className="mt-1 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
+      <PopClose asChild><Button variant="ghost" className="mt-1 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); forgetPrices(); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
       <div className="mt-2 border-t border-line pt-3 text-xs text-ink-3">DropCatch {useSession((s) => s.version)}</div>
     </Popover>
   );

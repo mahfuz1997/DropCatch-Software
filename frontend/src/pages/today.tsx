@@ -1,6 +1,6 @@
 import { ArrowRight, BellRing, CalendarClock, CircleCheck, Clock, Download, FileSpreadsheet, Hourglass, KeyRound, OctagonX, ShieldCheck, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type CSSProperties, type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { openScore, usePrefs, useUi } from "@/lib/store";
@@ -71,7 +71,10 @@ function List({ title, rows, to, loading, empty, action }: { title: string; rows
 export default function Today() {
   const { data: s } = useSummary(), { data: drops } = useData("/api/drops?rows=true", (d) => (d?.state.running ? 3000 : 60_000)), { data: co } = useData("/api/closeouts?rows=true", 60_000), { data: win } = useData<any[]>("/api/schedules", 5000), { data: watches } = useData<any[]>("/api/watches", 5000);
   const { data: geo } = useData("/api/geo", 60_000), { data: words } = useData("/api/words", 60_000), { data: feed } = useData("/api/feed", 60_000), acc = useAccounts(), label = useLabels(), acct = useAccount()(drops?.config.registrar);
-  const st = drops?.state ?? {}, rows: any[] = [...(st.rows ?? [])].sort((a, b) => b.score - a.score), free = rows.filter((r) => r.kind === "dropped" && r.status === "available"), soon = rows.filter((r) => r.kind === "expiring" && r.status === "pending_delete");
+  const st = drops?.state ?? {}, [free, soon] = useMemo(() => {
+    const rows: any[] = [...(st.rows ?? [])].sort((a, b) => b.score - a.score);
+    return [rows.filter((r) => r.kind === "dropped" && r.status === "available"), rows.filter((r) => r.kind === "expiring" && r.status === "pending_delete")];
+  }, [st.rows]);
   const picks: Pick[] = (soon.length ? soon : free).slice(0, 5).map((r) => ({ domain: r.domain, score: r.score, verdict: r.verdict, drop: r.drop, free: !soon.length }));
   const jobs: Job[] = [[drops, "Daily drops"], [co, "Closeouts"], [geo, "City + service scan"], [words, "Dictionary scan"], [feed, "GoDaddy auctions"]].filter(([d]) => (d as any)?.config.enabled).map(([d, l]) => ({ hour: (d as any).config.hour_utc, label: l as string }));
   const [, go] = useLocation(), { data: cheap } = useData(`/api/whole/godaddy_closeouts/counts?f=${encodeURIComponent('[{"min":70}]')}`, 60_000);

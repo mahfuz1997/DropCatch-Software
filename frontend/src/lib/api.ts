@@ -5,8 +5,21 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 5_000, refetchOnWindowFocus: "always", placeholderData: keepPreviousData } },
 });
 
+/** What index.html asked for ahead, while this program was still being read. Each answer is used once, and only at the start. */
+const early: Record<string, Promise<any>> = (window as any).early ?? {};
+setTimeout(() => Object.keys(early).forEach((p) => delete early[p]), 10_000);
+/** Puts those answers in place, so that the first screen comes in one go. A slow one is waited for a moment only: api() hands it over later. */
+export const firstData = () => Promise.race([new Promise((done) => setTimeout(done, 80)), Promise.allSettled(Object.entries(early).map(async ([p, answer]) => {
+  const got = await answer;
+  if (p in early) { delete early[p]; queryClient.setQueryData([p], got); }
+}))]);
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   let r: Response;
+  if (!opts.method && path in early) {
+    const answer = early[path]; delete early[path];
+    try { return await answer; } catch { /* asked again below, which says what is wrong */ }
+  }
   try {
     r = await fetch(path, {
       method: opts.method || "GET",

@@ -11,15 +11,20 @@
         const s = JSON.parse(localStorage.getItem("dropcatch-ui") || "{}").state || {};
         const t = s.theme || "dark";
         if (/^[\w-]+$/.test(s.look || "") && s.look !== "original") {
-          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css` });
+          const l = Object.assign(document.createElement("link"), { id: "look", rel: "stylesheet", href: `/static/themes/${s.look}.css`, onerror: () => l.remove() });
           l.setAttribute("blocking", "render");
           document.head.append(l);
         }
         const dark = document.getElementById("look") ? s.lookDark : t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.classList.toggle("dark", dark);
       } catch { document.documentElement.classList.add("dark"); }
+      // Ask for what the first screen shows while the program is still being read. lib/api.ts takes the answers from here.
+      window.early = {};
+      for (const p of ["/api/auth/state", "/api/summary", ...(location.pathname === "/" ? ["/api/drops?rows=true", "/api/schedules", "/api/accounts",
+        "/api/closeouts?rows=true", "/api/watches", "/api/registrars", "/api/geo", "/api/words", "/api/feed", `/api/whole/godaddy_closeouts/counts?f=${encodeURIComponent('[{"min":70}]')}`] : [])])
+        (window.early[p] = fetch(p).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))).catch(() => {});
     </script>
-    <script type="module" crossorigin src="/static/assets/index-Dg9Cbsva.js"></script>
+    <script type="module" crossorigin src="/static/assets/index-BE4RV8lh.js"></script>
     <link rel="stylesheet" crossorigin href="/static/assets/index-SDs3MxLM.css">
   </head>
   <body>

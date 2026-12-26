@@ -30,6 +30,11 @@ def cell(score: float, tlds: int) -> tuple[int, int]:
 
 
 class Rivals:
+    @classmethod
+    def of(cls, db: DB) -> "Rivals":
+        """What is known now. Read again only after another result was saved (results.py)."""
+        return db.kept("rivals", db.stamps.get("outcomes", 0), lambda: cls(db))
+
     def __init__(self, db: DB):
         self.seen: dict[tuple[int, int], list[int]] = {}
         for r in db.q("SELECT score, tlds, result, registered_at, expected_at FROM outcomes WHERE reason='skipped' AND tlds IS NOT NULL "

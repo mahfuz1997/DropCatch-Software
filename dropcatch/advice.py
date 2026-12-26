@@ -71,7 +71,7 @@ class Advisor:
         About 2% of the names investors hold sell in a year. That is no figure for any free name: most of them nobody wants
         to hold. So the chance counts for the share of such names that someone cared to register when they dropped."""
         from .jobs import known_scores
-        rivals, use, scores, usual = Rivals(self.db), Use(self.db), known_scores(self.db, domains), float(self.db.setting("spending")["usual_price"])
+        rivals, use, scores, usual = Rivals.of(self.db), Use(self.db), known_scores(self.db, domains), float(self.db.setting("spending")["usual_price"])
         out = {}
         for d in domains:
             p = self.price(d)
@@ -88,7 +88,7 @@ class Advisor:
 
     def for_all(self) -> dict:
         """What whole.py needs to work out the price and the likely profit of every name of a list, as `short` does."""
-        rivals = Rivals(self.db)
+        rivals = Rivals.of(self.db)
         return {"sales": self.scores.sales(), "lessons": self.lessons, "factor": self.learned()["factor"],
                 "wanted": [rivals.wanted(s, 0) for s in range(101)], "cost": float(self.db.setting("spending")["usual_price"])}
 

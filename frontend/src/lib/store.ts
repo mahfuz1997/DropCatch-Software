@@ -128,7 +128,7 @@ export function setLook(look: string, dark: boolean, at?: Spot) {
 /** At the start: a theme whose file is gone (an older version was put back) gives way to Original. */
 export async function firstLook() {
   const l = themeSheet();
-  if (l && !l.sheet && !(await arrived(l))) { l.remove(); usePrefs.getState().set({ look: "original" }); }
+  if (l ? !l.sheet && !(await arrived(l)) : usePrefs.getState().look !== "original") { l?.remove(); usePrefs.getState().set({ look: "original" }); }
   applyTheme();
 }
 

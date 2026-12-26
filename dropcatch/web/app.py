@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, auth, backup, link, proxy, punctual, selling
-from ..aside import Answering, politely, to_json
+from ..aside import Answering, Raw, politely, to_json
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, unmask
 from ..engine import RegistrarPool, utcnow
@@ -151,6 +152,7 @@ class Services:
         self.whole = WholeLists.of(db)
         self._own_warm = False
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
+        self._making_rows = threading.Lock()
         self.tasks: list[asyncio.Task] = []
 
     async def extensions(self, domain: str) -> list[str]:
@@ -172,9 +174,45 @@ class Services:
             known[r["domain"]] = {k: r[k] for k in ("listed", "taste") if k in r}
         return [{**r, **m} if (m := known.get(r["domain"])) else r for r in rows]
 
+    def with_rivals(self, rows: list[dict]) -> list[dict]:
+        """Names of Daily drops for the screens: with the marks, and how likely someone else wants each one."""
+        rivals = Rivals.of(self.db)
+        return [{**r, "rivals": rivals.chance(r["domain"], r["score"], r.get("tlds"))} if r.get("status") == "pending_delete" else r
+                for r in self.mark(rows)]
+
+    def rows_of(self, key: str, saved=None) -> dict[str, Raw]:
+        """The names of a saved list as the pages show them, ready to be sent: part of the list ("" for a list without parts)
+        -> its names. The pages ask again every minute, and a megabyte of text takes a while to make. So that is done once
+        for each change: another list, star, hidden name or blocklist, and for Daily drops a result of a name that dropped."""
+        drops = key == "droplists_state"
+        with self._making_rows:  # whoever asks while it is made gets the same one
+            now = (self.db.stamps.get(key), drops and self.db.stamps.get("outcomes"), self.blocklist.version(), self.taste.version(), self.rejected.names())
+
+            def make() -> dict[str, Raw]:
+                st = (saved() if saved else self.db.setting(key)) or {}
+                parts = {"": st} if drops else {k: x for k, x in st.items() if isinstance(x, dict)}
+                return {k: Raw((self.with_rivals if drops else self.mark)(x["rows"])) for k, x in parts.items() if isinstance(x.get("rows"), list)}
+            return self.db.kept(f"rows of {key}", now, make)
+
+    def with_rows(self, st: dict, making: dict, key: str, saved=None) -> dict:
+        """The state of a list in parts, with the names in each. The order matters: once `st` says that a run is over, that
+        run's names are saved. While it is going on they are in `making`, and leave it only after they were saved."""
+        now = {k: x["rows"] for k, x in list(making.items()) if "rows" in x}
+        kept, out = self.rows_of(key, saved), {}
+        for k, x in st.items():
+            rows = self.mark(now[k]) if k in now else kept.get(k)
+            out[k] = {**{f: v for f, v in x.items() if f != "rows"}, **({"rows": rows} if rows is not None else {})}
+        return out
+
     async def warm(self) -> None:
-        """Read the sales figures before anyone asks for a price: it takes seconds. Again after each new set."""
-        await asyncio.sleep(2 if not (self.races.racers or self.scheduler.racers) else 0)  # the window first
+        """What someone will ask for soon. First the longest answer of the first screen, while the window still opens. Then the
+        sales figures, before anyone asks for a price: it takes seconds. Again after each new set."""
+        if not self.races.racers and not self.scheduler.racers:
+            try:
+                await asyncio.to_thread(self.rows_of, "droplists_state")
+            except Exception:  # noqa: BLE001 - it is made when it is asked for
+                log.exception("could not get the first screen ready")
+            await asyncio.sleep(2)
         while True:
             try:
                 if not self.scores.warm():
@@ -183,6 +221,7 @@ class Services:
                 if not self._own_warm and not self.races.racers and not self.scheduler.racers:
                     self._own_warm = True
                     await asyncio.to_thread(self._warm_names)
+                    await asyncio.to_thread(self.geo.lists_summary)
             except Exception:  # noqa: BLE001 - the first price is then as slow as it was
                 log.exception("could not read the sales figures ahead of time")
             await asyncio.sleep(30)
@@ -822,7 +861,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         names, _ = clean(lines(body.get("domains", "")))
         if not 2 <= len(names) <= 5:
             raise HTTPException(400, "choose 2 to 5 names to compare")
-        use, rivals, offers, worth, out = Use(db), Rivals(db), svc.offers.by_name(), svc.advisor.worths(names), []
+        use, rivals, offers, worth, out = Use(db), Rivals.of(db), svc.offers.by_name(), svc.advisor.worths(names), []
         for d in names:
             s = svc.scores.score(d, save=False)
             t = use.taken(d)
@@ -1725,11 +1764,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ expired closeouts (GoDaddy, Dynadot)
     @app.get("/api/closeouts")
     def closeouts_get(rows: bool = False):
-        st = svc.closeouts.state(rows=rows)
-        if not rows:
-            st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
+        st = svc.closeouts.state(rows=False)
+        if rows:
+            st = svc.with_rows(st, svc.closeouts.making, "closeouts_state", svc.closeouts.saved)
         else:
-            st = {k: {**x, "rows": svc.mark(x["rows"])} if x.get("rows") else x for k, x in st.items()}
+            st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
         return _fast_json({"config": svc.closeouts.config(), "state": st, "sources": CLOSEOUT_SOURCES,
                            "dynadot_account": bool(db.account("dynadot"))})
 
@@ -1780,15 +1819,17 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def _geo_err(e):
         return HTTPException(404 if isinstance(e, KeyError) else 400, str(e).strip("'"))
 
-    def marked(st: dict) -> dict:
-        return {k: {**x, "rows": svc.mark(x["rows"])} if x.get("rows") else x for k, x in st.items()}
+    def found(s, rows: bool) -> dict:
+        st = s.state(rows=False)
+        return svc.with_rows(st, s.making, s.STATE_KEY) if rows else st
 
     @app.get("/api/geo")
     def geo_get(rows: bool = False):
-        from ..geo_lists import SERVICES
-        return _fast_json({"config": svc.geo.config(), "state": marked(svc.geo.state(rows=rows)), "sources": GEO.FIND_SOURCES,
-                           "dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(),
-                           "categories": list(SERVICES), "kinds": list(GEO.KINDS)})
+        about = {"config": svc.geo.config(), "state": found(svc.geo, rows), "sources": GEO.FIND_SOURCES}
+        if rows:  # its own page. Today only wants to know how the search went
+            from ..geo_lists import SERVICES
+            about |= {"dynadot_account": bool(db.account("dynadot")), "lists": svc.geo.lists_summary(), "categories": list(SERVICES), "kinds": list(GEO.KINDS)}
+        return _fast_json(about)
 
     @app.put("/api/geo")
     def geo_put(body: dict = Body(...)):
@@ -1820,7 +1861,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ dictionary-word names
     @app.get("/api/words")
     def words_get(rows: bool = False):
-        return _fast_json({"config": svc.words.config(), "state": marked(svc.words.state(rows=rows)),
+        return _fast_json({"config": svc.words.config(), "state": found(svc.words, rows),
                            "sources": GEO.FIND_SOURCES, "dynadot_account": bool(db.account("dynadot")),
                            "lists": svc.words.lists_summary(), "langs": WORDS.LANGS})
 
@@ -1855,7 +1896,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def kind_routes(path: str, s):
         @app.get(f"/api/{path}")
         def kind_get(rows: bool = False):
-            return _fast_json({"config": s.config(), "state": marked(s.state(rows=rows)), "sources": GEO.FIND_SOURCES,
+            return _fast_json({"config": s.config(), "state": found(s, rows), "sources": GEO.FIND_SOURCES,
                                "dynadot_account": bool(db.account("dynadot")), "lists": s.lists_summary()})
 
         @app.put(f"/api/{path}")
@@ -2053,13 +2094,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ daily drops (hand-register lists)
     @app.get("/api/drops")
     def drops_get(rows: bool = False):
-        st = svc.drops.state(rows=rows)
-        if not rows:
-            st.pop("rows", None)
-        elif st.get("rows"):
-            rivals = Rivals(db)
-            st = {**st, "rows": [{**r, "rivals": rivals.chance(r["domain"], r["score"], r.get("tlds"))} if r.get("status") == "pending_delete"
-                                 else r for r in svc.mark(st["rows"])]}
+        st = svc.drops.state(rows=False)  # before the names: once it says that a run is over, that run's list is saved
+        now = st.pop("rows", None)  # those of a run that is going on
+        if rows:
+            st["rows"] = svc.with_rivals(now) if now is not None else svc.rows_of("droplists_state").get("", [])
         return _fast_json({"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()})
 
     @app.put("/api/drops")

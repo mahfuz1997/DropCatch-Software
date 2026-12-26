@@ -77,11 +77,11 @@ class SalesStats:
     def load(cls, db) -> "SalesStats":
         kws: dict = {}
         last = 0  # in parts: reading all of it at once would keep every request and race waiting for the database
-        while rows := db.q("SELECT rowid id, keyword, position, n, avg, mx, sd FROM sales_keywords WHERE rowid > ? "
-                           "ORDER BY rowid LIMIT 4000", (last,)):
-            last = rows[-1]["id"]
-            for r in rows:
-                kws.setdefault(r["keyword"], {})[r["position"]] = (r["n"], r["avg"], r["mx"] or r["avg"], r["sd"] or 0.0)
+        while rows := db.q("SELECT rowid, keyword, position, n, avg, mx, sd FROM sales_keywords WHERE rowid > ? "
+                           "ORDER BY rowid LIMIT 4000", (last,), plain=True):
+            last = rows[-1][0]
+            for _, word, position, n, avg, mx, sd in rows:
+                kws.setdefault(word, {})[position] = (n, avg, mx or avg, sd or 0.0)
         tlds = {}
         for r in db.q("SELECT * FROM sales_tlds"):
             t = json.loads(r["data"]) if r.get("data") else {}
@@ -114,6 +114,7 @@ class SalesStats:
             if not data:
                 raise ValueError("no keyword sales columns found (expected e.g. start_sale_count, start_price_avg)")
             db.refill("sales_keywords", "keyword, position, n, avg, mx, sd", data)
+            db.saved("sales figures")
             return {"kind": "keywords", "rows": len({d[0] for d in data})}
         if "extension" in head or "tld" in head:
             data = []
@@ -126,18 +127,21 @@ class SalesStats:
                                  _f(r.get("all_retail_price_avg")), _f(r.get("all_wholesale_price_avg")),
                                  json.dumps(full)))
             db.refill("sales_tlds", "tld, n_1y, avg_1y, n_all, retail_avg, wholesale_avg, data", data)
+            db.saved("sales figures")
             return {"kind": "extensions", "rows": len(data)}
         raise ValueError("unrecognised file: expected a 'keyword' or an 'extension' column")
 
     @staticmethod
     def summary(db) -> dict:
-        return {"keywords": db.one("SELECT COUNT(DISTINCT keyword) n FROM sales_keywords")["n"],
-                "extensions": db.one("SELECT COUNT(*) n FROM sales_tlds")["n"]}
+        return db.kept("sales figures", db.stamps.get("sales figures", 0), lambda: {
+            "keywords": db.one("SELECT COUNT(DISTINCT keyword) n FROM sales_keywords")["n"],
+            "extensions": db.one("SELECT COUNT(*) n FROM sales_tlds")["n"]})
 
     @staticmethod
     def clear(db) -> None:
         db.x("DELETE FROM sales_keywords")
         db.x("DELETE FROM sales_tlds")
+        db.saved("sales figures")
 
 
 def sales_dirs(db_path: str | Path) -> list[Path]:

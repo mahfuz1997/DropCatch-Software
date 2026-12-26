@@ -43,12 +43,16 @@ class Planner:
 
     def record(self) -> dict[str, tuple[int, int]]:
         """extension -> (names caught, names raced) by you in the last three months; "" for all."""
+        since = (utcnow() - timedelta(days=DAYS)).date().isoformat()
+        return self.db.kept("names raced for", (self.db.last_request(), since), lambda: self._record(since))
+
+    def _record(self, since: str) -> dict[str, tuple[int, int]]:
         out: dict[str, tuple[int, int]] = {"": (0, 0)}
         for r in self.db.q(
                 "SELECT substr(domain, instr(domain, '.') + 1) tld, COUNT(DISTINCT domain) n, COUNT(DISTINCT CASE WHEN "
                 "status='caught' THEN domain END) won FROM requests WHERE day > ? AND kind IN ('schedule', 'race') AND "
                 "registrar NOT IN ('dryrun', '-') AND error_code != 'LIMIT' GROUP BY tld",
-                ((utcnow() - timedelta(days=DAYS)).date().isoformat(),)):
+                (since,)):
             out[r["tld"]] = (r["won"], r["n"])
             out[""] = (out[""][0] + r["won"], out[""][1] + r["n"])
         return out
@@ -113,7 +117,7 @@ class Planner:
         day, rows = self.names()
         minimum = float(self.scores.settings().get("min_score") or 95)
         record, rates = self.record(), history.catch_rates(self.db) if rows else {}
-        rivals = Rivals(self.db)
+        rivals = Rivals.of(self.db)
         orders = {r["domain"] for r in self.db.q("SELECT domain FROM backorders WHERE status IN ('placed', 'caught')")}
         pace = self.times.pace()[0] if self.times else 0.0244
         for r in rows:

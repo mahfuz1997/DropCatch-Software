@@ -144,10 +144,14 @@ class CloseoutService:
     def config(self) -> dict:
         return {**DEFAULTS, **(self.db.setting("closeouts") or {})}
 
-    def state(self, source: str | None = None, rows: bool = True) -> dict:
+    def saved(self, rows: bool = True) -> dict:
         st = self.db.setting("closeouts_state", rows=rows) or {}
         for r in st.get("dynadot", {}).get("rows") or []:  # lists saved before the app added links
             r.setdefault("link", DYNADOT_PAGE_URL + r["domain"])
+        return st
+
+    def state(self, source: str | None = None, rows: bool = True) -> dict:
+        st = self.saved(rows)
         now = lambda s: {**st.get(s, {}), **self.making.get(s, {}), "running": s in self.running,  # noqa: E731
                          "progress": self.progress.get(s, "")}
         return now(source) if source else {s: now(s) for s in SOURCES}
