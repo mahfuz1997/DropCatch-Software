@@ -34,15 +34,20 @@ def stop(p):
     psutil.wait_procs(all_, 10); time.sleep(1.5)
 for k in PROG: p, o = start(k); time.sleep(6); stop(p); print(k, "first start ever:", {a: round(b, 2) for a, b in o.items()}, flush=True)
 seen = {k: [] for k in PROG}
-for i in range(7):
+for i in range(5):
     for k in (list(PROG) if i % 2 else list(PROG)[::-1]): p, o = start(k); seen[k].append(o); time.sleep(0.5); stop(p)
 for k, rows in seen.items(): print(f"{k:8} start to window {st.median(r['window'] for r in rows):.2f} s, to the page on the screen {st.median(r['page'] for r in rows):.2f} s   (page: {sorted(round(r['page'], 2) for r in rows)})", flush=True)
 buf = io.BytesIO()
 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z: z.writestr("drops.csv", "domain\n" + "\n".join(names(1_000_000)))
 up = {"b64": base64.b64encode(buf.getvalue()).decode(), "filename": "drops.zip", "limit": 5000}; first, who, took = True, {"username": "admin", "password": "correct horse"}, {k: [] for k in PROG}
+day = {"b64": base64.b64encode(("domain\n" + "\n".join(names(100_000))).encode()).decode(), "filename": "day.csv", "limit": 5000}
 for i, k in enumerate(["0.20.0", "new", "new", "0.20.0"]):
     p, _ = start(k); time.sleep(5); ask("/api/auth/setup", who) if i < 2 else ask("/api/auth/login", who)
     t = time.time(); r = ask("/api/score", up); s = time.time() - t; me = psutil.Process(p.pid); kids = [x for x in me.children(recursive=True) if x.name() == "DropCatch.exe"]
     cpu = [sum(x.cpu_times()[:2]) for x in (me, *kids)]; took[k].append(s)
     print(f"{k:8} {r['total']:,} names in {s:.1f} s; grades {r['grades']}; processor time: main {cpu[0]:.0f} s, {len(kids)} workers {sum(cpu[1:]):.0f} s; memory {me.memory_info().rss / 1e6:.0f} + {sum(x.memory_info().rss for x in kids) / 1e6:.0f} MB; first row {r['rows'][0]['domain'] if isinstance(r['rows'][0], dict) else r['rows'][0]}", flush=True)
+    time.sleep(20); print(f"{k:8} memory 20 s later {me.memory_info().rss / 1e6:.0f} MB", flush=True); stop(p)
+    p, _ = start(k); time.sleep(5); ask("/api/auth/login", who); quick = []
+    for _ in range(3): t = time.time(); ask("/api/score", day); quick.append(round(time.time() - t, 1))
+    print(f"{k:8} 100,000 names just after a start: {quick[0]} s, again: {quick[1:]} s", flush=True)
     stop(p)

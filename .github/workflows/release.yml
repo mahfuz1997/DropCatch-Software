@@ -20,7 +20,7 @@ jobs:
         run: |
           pip install -q psutil ".[desktop]" 2>&1 | tail -2
           gh release download v0.20.0 -R "$GITHUB_REPOSITORY" -p '*-windows-portable.zip' -D dl/old
-          gh run download 51883985010 -R "$GITHUB_REPOSITORY" -n DropCatch-windows -D dl/new
+          gh run download 51892676895 -R "$GITHUB_REPOSITORY" -n DropCatch-windows -D dl/new
           python -c "import zipfile, glob; [zipfile.ZipFile(glob.glob(f'dl/{k}/*-portable.zip')[0]).extractall(f'prog/{k}') for k in ('old', 'new')]"
           ls prog/old prog/new
       - name: Compare
