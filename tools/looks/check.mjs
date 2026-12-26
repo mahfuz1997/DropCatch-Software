@@ -204,7 +204,8 @@ const FULLEST = { '/api/summary': json(everything), '/api/updates': json((u) => 
 const OFFERS = [{ trademark: 'NORTHERN LANTERN is a registered EU trademark of Northern Lantern Trading and Shipping GmbH', price: 1480, premium: true, warning: 'A premium name: the registry sets its own price, often every year again', twins: [{ domain: 'northern-lantern.com', how: 'with a hyphen', state: 'yours' }] },
   { available: null, state: null, price: null, renewal: null, message: 'The price could not be read: the account gave no answer in time' }, { price_guess: true, twins: [{ domain: 'harbourlights.com', how: 'the British spelling', state: 'watched' }] }, { price: 1289.5, renewal: 1289.5, renewal_usual: false, currency: 'EUR' },
   { available: false, state: 'taken' }, { available: false, state: 'pending_delete' }, { available: false, state: 'available' }, { owned: true }];
-const ORDERS = [{ ok: true, status: 'secured', message: 'registered', label: 'NameSilo' }, { ok: false, status: 'taken', message: 'someone else has it', label: 'NameSilo' }, { ok: false, status: 'available', message: 'NameSilo: the registry is busy with maintenance until 14:00 UTC, send the order again after that', label: 'NameSilo', tries: true }];
+const ORDERS = [{ ok: true, status: 'secured', message: 'registered', label: 'NameSilo' }, { ok: false, status: 'taken', message: 'someone else has it', label: 'NameSilo' }, { ok: false, status: 'available', message: 'NameSilo: the registry is busy with maintenance until 14:00 UTC, send the order again after that', label: 'NameSilo', tries: true },
+  { ok: false, status: 'unknown', message: 'NameSilo: the request timed out. It may have gone through: DropCatch asks again in a minute', label: 'NameSilo', open: true }];
 const offers = { 'GET /api/quote/': (r, L) => { const o = OFFERS[L.n++]; return o && json((q) => { Object.assign(q, o); })(r, L); }, '/api/shortlist': json((s) => { s.rows.slice(0, 10).forEach((r, i) => Object.assign(r, { state: 'available', ordered: null, watch: null }, i < LONG.length && { domain: LONG[i] })); }) };
 /** Presses Register: for the first free name of the list, or for all of them together. */
 const buy = (all, until) => async (L) => {
@@ -232,7 +233,7 @@ const SITUATIONS = [
   { at: '/shortlist', name: 'names being ordered', sizes: [WINDOW, SMALL], most: 300, answers: { '/api/shortlist': offers['/api/shortlist'], 'POST /api/drops/register': (r, L) => L.n < ORDERS.length && r.fulfill({ json: ORDERS[L.n++] }) }, async after(L) {
     await buy(true)(L);
     await L.p.getByRole('button', { name: /^Register \d/ }).click();
-    await L.p.getByText(/^3 of \d+ done/).waitFor();
+    await L.p.getByText(/^4 of \d+ done/).waitFor();
     await L.settle();
   } },
   { at: '/race', name: 'after a race', prefs: { filters: { race: { run: 1 } } }, sizes: [TALL, WINDOW] },

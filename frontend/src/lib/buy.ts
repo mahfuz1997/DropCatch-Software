@@ -10,8 +10,8 @@ import { day, int, statusOf } from "./util";
 const MOST = 50, AT_ONCE = 3; // names in one go; questions, or orders, under way at the same time
 
 /** `on`: ticked. `q`: what the account and the registry say, once they have. `sure`: you were told about a trademark.
- *  `step` and `say`: what became of the order. `tries`: not yours, but DropCatch goes on trying by itself. */
-export type Buy = { domain: string; on: boolean; touched?: boolean; sure?: boolean; q?: any; step?: "waits" | "ordered" | "yours" | "simulated" | "no"; say?: string; tries?: boolean };
+ *  `step` and `say`: what became of the order. `open`: nobody knows yet. `tries`: not yours, but DropCatch goes on by itself. */
+export type Buy = { domain: string; on: boolean; touched?: boolean; sure?: boolean; q?: any; step?: "waits" | "ordered" | "yours" | "simulated" | "open" | "no"; say?: string; tries?: boolean };
 /** The names of one press of Register. `left`: what is said about the others you had ticked. `stop`: why the rest isn't ordered. */
 export type Lot = { id: number; phase: "pick" | "buy" | "over"; rows: Buy[]; account: string; left: string; stop: string | null; started?: () => void };
 export const useBuy = create<{ open: boolean; id: number; lots: Lot[] }>(() => ({ open: false, id: 0, lots: [] }));
@@ -86,7 +86,7 @@ export function close() {
   useBuy.setState({ open: false });
   if (lot(id)?.phase === "buy") note(id); else turn++;
 }
-const undone = (r: Buy) => r.step === "waits" || r.step === "ordered";
+const undone = (r: Buy) => r.step === "waits" || r.step === "ordered", not = (r: Buy) => r.step === "no" || r.step === "open";
 /** The orders go on while the window is closed. */
 function note(id: number) {
   const go = lot(id).rows.filter((r) => r.step), done = go.filter((r) => !undone(r)).length;
@@ -108,24 +108,24 @@ export async function order(id: number) {
     const x: any = await api("/api/drops/register", { method: "POST", body: { domain, registrar: account, account: q?.registrar, price: q?.price, free: q?.available === true, sure: sure || !!q?.trademark } })
       .catch((e) => ({ ok: false, status: "unknown", message: e.message }));
     const fake = x.ok && x.status !== "secured", gone = !x.ok && !["available", "unknown"].includes(x.status);
-    put(id, domain, x.ok ? { step: fake ? "simulated" : "yours" } : { step: "no", say: x.message || statusOf(x.status)[0], tries: x.tries, sure: sure || x.ask, ...(gone && { q: { twins: [], ...q, available: false, state: x.status } }) });
+    put(id, domain, x.ok ? { step: fake ? "simulated" : "yours" } : { step: x.open ? "open" : "no", say: x.message || statusOf(x.status)[0], tries: x.tries, sure: sure || x.ask, ...(gone && { q: { twins: [], ...q, available: false, state: x.status } }) });
     restate({ [domain]: x.status });
     if (x.account && many) set(id, { stop: `Not ordered: ${x.label} refuses every order now` });
     if (many) { if (!watched(id)) note(id); return; }
     toast.dismiss(`buy${id}`);
     if (x.ok) { if (watched(id)) useBuy.setState({ open: false }); celebrate(domain, account, x.label, fake); }
-    else if (!watched(id)) toast.error(`${domain} was not registered`, { description: x.message });
+    else if (!watched(id)) toast[x.open ? "message" : "error"](x.open ? `No answer yet for ${domain}` : `${domain} was not registered`, { description: x.message });
   });
-  const got = lot(id).rows.filter((r) => r.step === "yours" || r.step === "simulated").length;
+  const got = lot(id).rows.filter((r) => r.step === "yours" || r.step === "simulated").length, open = lot(id).rows.filter((r) => r.step === "open").length;
   set(id, { phase: many || got ? "over" : "pick" });
   if (many) {
-    hush(lot(id).rows.filter((r) => r.step === "no").map((r) => r.domain), true);
-    if (!watched(id)) toast[got ? "success" : "error"](`${got} of ${go.length} names registered`, { id: `buy${id}`, duration: 10_000, action: { label: "Show", onClick: () => show(id) } });
+    hush(lot(id).rows.filter(not).map((r) => r.domain), true);
+    if (!watched(id)) toast[got ? "success" : open ? "message" : "error"](`${got} of ${go.length} names registered${open ? `, ${open} without an answer yet` : ""}`, { id: `buy${id}`, duration: 10_000, action: { label: "Show", onClick: () => show(id) } });
   } else if (!got && watched(id) && !lot(id).rows[0].q) void ask(id, true);
   void refresh("/api/drops", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/shortlist", "/api/filters", "/api/watches", "/api/summary", "/api/score/domain");
 }
 /** Those that weren't bought once more, with new prices. */
-export const missed = (rows: Buy[]) => rows.filter((r) => r.step === "no" && (!r.q || canBuy(r.q)));
+export const missed = (rows: Buy[]) => rows.filter((r) => not(r) && (!r.q || canBuy(r.q)));
 export function again(id: number) {
   set(id, { phase: "pick", stop: null, left: "", started: undefined, rows: missed(lot(id).rows).map(({ domain, sure }) => ({ domain, sure, on: true, touched: true })) });
   void ask(id);

@@ -31,12 +31,12 @@ function One({ r }: { r: Buy }) {
   return (
     <div className="mt-4 min-h-19 space-y-1.5 rounded-2xl border border-line px-4 py-3 text-ink-2" aria-busy={!q}>
       {q ? <>{line("First year", first(q))}{line("Every year after", usually(q))}<Notes q={q} one /></> : <p className="text-ink-3">Reading the price…</p>}
-      {r.say && !(q && !canBuy(q, true)) && <div role="alert"><p className="text-bad">{big(r.say)}</p>{r.tries && <p>DropCatch goes on trying: see Auto-register.</p>}</div>}
+      {r.say && !(q && !canBuy(q, true)) && <div role="alert"><p className={r.step === "open" ? "text-warn" : "text-bad"}>{big(r.say)}</p>{r.tries && <p>DropCatch goes on trying: see Auto-register.</p>}</div>}
     </div>
   );
 }
 
-const STEP = { waits: ["Waiting", Clock, "text-ink-3"], ordered: ["Ordering", LoaderCircle, "text-ink-2"], yours: ["Registered", Check, "text-ok"], simulated: ["Simulated", Check, "text-accent-text"], no: ["Not registered", X, "text-bad"] } as const;
+const STEP = { waits: ["Waiting", Clock, "text-ink-3"], ordered: ["Ordering", LoaderCircle, "text-ink-2"], yours: ["Registered", Check, "text-ok"], simulated: ["Simulated", Check, "text-accent-text"], open: ["No answer yet", Clock, "text-warn"], no: ["Not registered", X, "text-bad"] } as const;
 /** One of several names. */
 function Line({ id, r, picking, auto }: { id: number; r: Buy; picking: boolean; auto: boolean }) {
   const { q } = r, [step, Icon, tone] = STEP[r.step ?? "waits"];
@@ -67,9 +67,9 @@ function Body({ lot: { id, phase, rows, account, left, stop } }: { lot: Lot }) {
   const { data: s } = useData("/api/summary", 2000), { on } = useAccounts(), key = useAccount()(account), label = useLabels();
   const one = rows.length === 1 && rows[0], picking = phase === "pick", fake = key === "dryrun", held = !fake && !!s?.spending.stopped;
   const chosen = one ? [one] : rows.filter((r) => r.on), read = rows.filter((r) => r.q).length, waits = chosen.some((r) => !r.q);
-  const go = rows.filter((r) => r.step), tries = go.filter((r) => r.tries).length, done = go.filter((r) => r.step !== "waits" && r.step !== "ordered").length, got = go.filter((r) => r.step === "yours" || r.step === "simulated").length, more = missed(go).length;
+  const go = rows.filter((r) => r.step), tries = go.filter((r) => r.tries && r.step === "no").length, done = go.filter((r) => r.step !== "waits" && r.step !== "ordered").length, got = go.filter((r) => r.step === "yours" || r.step === "simulated").length, more = missed(go).length;
   const open = rows.filter((r) => !r.q || canBuy(r.q)), ticks = open.filter((r) => r.on).length;
-  const title = one ? `Register ${one.domain}?` : picking ? "Register these names?" : phase === "buy" ? "Registering names" : !got ? "No name was registered" : got === go.length ? `All ${got} names are ${fake ? "simulated" : "yours"}` : `${got} of ${go.length} names are ${fake ? "simulated" : "yours"}`;
+  const title = one ? `Register ${one.domain}?` : picking ? "Register these names?" : phase === "buy" ? "Registering names" : !got ? (go.some((r) => r.step === "open") ? "No name is yours yet" : "No name was registered") : got === go.length ? `All ${got} names are ${fake ? "simulated" : "yours"}` : `${got} of ${go.length} names are ${fake ? "simulated" : "yours"}`;
   const busy = !!one && phase === "buy";
   return (
     <>
@@ -92,7 +92,7 @@ function Body({ lot: { id, phase, rows, account, left, stop } }: { lot: Lot }) {
       </div>
       {!one && picking && <Sum rows={chosen} />}
       <div className="mt-6 flex shrink-0 flex-wrap justify-end gap-2">
-        {phase === "over" ? <>{more > 0 && <Button onClick={() => again(id)}>{more === 1 ? "Try the other one again" : `Try the other ${more} again`}</Button>}<Button variant="primary" onClick={close}>Done</Button></>
+        {phase === "over" ? <>{more > 0 && <Button onClick={() => again(id)}>{more === go.length ? "Try again" : more === 1 ? "Try the other one again" : `Try the other ${more} again`}</Button>}<Button variant="primary" onClick={close}>Done</Button></>
           : phase === "buy" && !one ? <><Button disabled={stop !== null} onClick={() => halt(id)}>{stop !== null ? "Stopping" : "Stop"}</Button><Button variant="primary" onClick={close}>Close</Button></>
           : <><Button onClick={close}>{busy ? "Close" : "Cancel"}</Button>
             <Button variant="primary" busy={busy} disabled={held || (one ? !!one.q && !canBuy(one.q, true) : !chosen.length || waits)} onClick={() => { void order(id); }}>

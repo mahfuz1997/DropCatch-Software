@@ -693,11 +693,12 @@ class Watcher:
                 self.db.update("watches", wid, **back)
             on = bool(self.db.setting("watch_enabled"))
             tries = state == "available" == w["status"] and not got.get("ask") and on
-            if got.get("silent") and not tries:
+            if got.get("silent"):
                 say += f". It may have gone through: {'DropCatch asks again in a minute' if on else 'look in your account there'}"
-            # account: it is the account that refuses. ask: press once more if you want it all the same. tries: DropCatch goes on by itself
+            # account: it is the account that refuses. ask: press once more if you want it all the same. tries: DropCatch goes on by itself.
+            # open: nobody knows yet what became of the order
             return {"ok": w["status"] == "secured", "status": state, "message": say, "label": got.get("label", reg.label), "account": got.get("account", False),
-                    "ask": got.get("ask", False), "tries": tries}
+                    "ask": got.get("ask", False), "tries": tries, "open": got.get("status") == TIMEOUT or bool(got.get("unsure"))}
         finally:
             self._busy.discard(wid)
 
