@@ -12,3 +12,4 @@ dist/
 tables-*.bin
 tables-*.new
 node_modules/
+tools/looks/out/

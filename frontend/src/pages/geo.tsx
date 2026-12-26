@@ -125,7 +125,7 @@ function Lists({ data }: { data: any }) {
           <div className="space-y-3">
             <Field label="Kind when a line has none"><Select value={add.kind} onChange={(kind) => setAdd({ ...add, kind })} options={data.kinds.map((k: string) => [k, k] as Opt)} /></Field>
             <Input placeholder="Country code (optional)" value={add.cc} onChange={(e) => setAdd({ ...add, cc: e.target.value })} aria-label="Country code" />
-            <div className="flex gap-2"><Button variant="primary" className="flex-1" disabled={!add.text.trim()} onClick={() => addPlaces(add.text)}><Plus className="size-4" />Add places</Button><FileButton accept=".csv,.txt" onFiles={async ([x]) => addPlaces(await x.text())}><Upload className="size-4" />CSV</FileButton></div>
+            <div className="flex flex-wrap gap-2"><Button variant="primary" className="flex-1" disabled={!add.text.trim()} onClick={() => addPlaces(add.text)}><Plus className="size-4" />Add places</Button><FileButton accept=".csv,.txt" onFiles={async ([x]) => addPlaces(await x.text())}><Upload className="size-4" />CSV</FileButton></div>
           </div>
         </div>
       </Panel>

@@ -43,7 +43,7 @@ export function Found({ of: { total, names, none } }: { of: ReturnType<typeof us
     <div aria-live="polite" className="mt-3 flex min-h-8 flex-wrap items-center gap-1.5">
       {none ? <span className="text-warn">No domain names in this text yet</span> : total > 0 ? <>
         <b className="num mr-1.5 font-semibold">{total.toLocaleString("en-US")} {total === 1 ? "name" : "names"} found</b>
-        {names.slice(0, 10).map((n) => <span key={n} title="Double-click to copy" className="domain-name inline-block max-w-64 animate-[pop-in_0.25s_ease-out] truncate rounded-full border border-line-strong bg-field px-3 py-1 text-[0.8125rem] font-medium select-text">{n}</span>)}
+        {names.slice(0, 10).map((n) => <span key={n} title="Double-click to copy" className="domain-name inline-block max-w-full animate-[pop-in_0.25s_ease-out] truncate rounded-full border border-line-strong bg-field px-3 py-1 text-[0.8125rem] font-medium select-text">{n}</span>)}
         {total > 10 && <span className="num ml-1 text-ink-3">and {(total - 10).toLocaleString("en-US")} more</span>}
       </> : <span className="text-ink-3">Paste anything: tables, e-mails, web pages. Only the domain names are used.</span>}
     </div>

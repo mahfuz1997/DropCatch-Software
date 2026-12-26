@@ -69,7 +69,8 @@ export const Mark = ({ className }: { className?: string }) => (
     <path d="M7.5 15.5a8.5 8.5 0 0 0 17 0" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
   </svg>
 );
-const Live = () => <span className="relative size-2 shrink-0 rounded-full bg-(--g2)"><span className="absolute inset-0 animate-[ping-soft_1.8s_ease-out_infinite] rounded-full bg-(--g2)" /></span>;
+/** `on`: it stands on the chosen tab, which has the colour of the letters. A theme says --dot and --dot-on where its own colour could hardly be seen there. */
+const Live = ({ on }: { on?: boolean }) => <span className={cn("relative size-2 shrink-0 rounded-full", on ? "bg-(--dot-on,var(--g2))" : "bg-(--dot,var(--g2))")}><span className="absolute inset-0 animate-[ping-soft_1.8s_ease-out_infinite] rounded-full bg-inherit" /></span>;
 const Count = ({ n }: { n: number }) => <span className="num shrink-0 rounded-full bg-(--g2) px-1.5 text-2xs leading-4.5 font-bold text-white">{n}</span>;
 
 /** The five groups in one pill, and the pages of the open group under it. */
@@ -85,7 +86,7 @@ function TopNav() {
           return (
             <Link key={head} href={last.current[head] ?? items[0].to} aria-current={on ? "true" : undefined} className={cn("relative flex h-10 items-center gap-2 rounded-full px-2.5 text-[0.9375rem] xl:px-3.5 font-medium whitespace-nowrap transition-colors duration-200 2xl:px-5", on ? "text-bg" : "text-ink-2 hover:text-ink")}>
               {on && <motion.span layoutId="nav" transition={spring} className="absolute inset-0 rounded-full bg-ink" />}
-              <span className="relative">{head || "Today"}</span><span className="relative flex empty:hidden">{live ? <Live /> : n ? <Count n={n} /> : null}</span>
+              <span className="relative">{head || "Today"}</span><span className="relative flex empty:hidden">{live ? <Live on={on} /> : n ? <Count n={n} /> : null}</span>
             </Link>);
         })}
       </div>
@@ -120,7 +121,7 @@ function SideNav({ onGo }: { onGo: () => void }) {
           {head && <div className="mb-1 px-3.5 text-[0.8125rem] text-ink-3">{head}</div>}
           {items.map(({ to, label, icon: Icon, badge, live }) => {
             const on = at === to, n = s && badge?.(s);
-            return <Link key={to} href={to} onClick={onGo} aria-current={on ? "page" : undefined} aria-label={label} className={cn("flex h-11 items-center gap-3 rounded-full px-3.5 font-medium", on ? "bg-ink text-bg" : "text-ink-2 hover:bg-hover hover:text-ink")}><Icon className="size-4.5" /><span className="flex-1">{label}</span>{s && live?.(s) ? <Live /> : n ? <Count n={n} /> : null}</Link>;
+            return <Link key={to} href={to} onClick={onGo} aria-current={on ? "page" : undefined} aria-label={label} className={cn("flex h-11 items-center gap-3 rounded-full px-3.5 font-medium", on ? "bg-ink text-bg" : "text-ink-2 hover:bg-hover hover:text-ink")}><Icon className="size-4.5" /><span className="flex-1">{label}</span>{s && live?.(s) ? <Live on={on} /> : n ? <Count n={n} /> : null}</Link>;
           })}
         </div>))}
     </nav>
@@ -137,11 +138,11 @@ function Appearance() {
     <Popover align="end" className="w-80" trigger={<Button variant="ghost" size="icon" aria-label="Account and appearance"><CircleUserRound className="size-4.5" /></Button>}>
       <div className="text-xs text-ink-3">Signed in as <b className="text-ink">{useSession((s) => s.user)}</b></div>
       <PopClose asChild><Button className="mt-4 w-full justify-between" onClick={() => useUi.getState().set({ themes: true })}><span className="flex items-center gap-2"><Palette2 className="size-4" />Themes</span><span className="font-medium text-ink-2">{look === "original" ? "Original" : THEMES.find(([id]) => id === look)?.[1]}</span></Button></PopClose>
-      {look === "original" && <><div className="mt-4 mb-2 font-medium">Colours</div>
+      {look === "original" && <div data-original><div className="mt-4 mb-2 font-medium">Colours</div>
       <div className="grid grid-cols-3 gap-2">{Object.entries(COLOURS).map(([k, [name, a, b, c, pop]]) => (
         <button key={k} type="button" aria-label={`${name} colours`} aria-pressed={(COLOURS[accent] ? accent : "sunset") === k} onClick={() => { set({ accent: k }); applyTheme(); }} className="group text-left text-xs text-ink-2">
           <span className="relative block h-12 overflow-hidden rounded-xl transition-transform group-hover:scale-[1.04]" style={{ background: `linear-gradient(135deg, ${a}, ${b} 60%, ${c})` }}><i className="absolute right-1.5 bottom-1.5 size-3.5 rounded-[5px]" style={{ background: pop }} />{(COLOURS[accent] ? accent : "sunset") === k && <Check className="absolute top-1.5 left-1.5 size-4 text-white" strokeWidth={3} />}</span>{name}</button>))}</div>
-      <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label></>}
+      <label className="mt-4 flex items-center gap-2 text-ink-2"><input type="checkbox" className="accent-[var(--accent)]" checked={theme === "system"} onChange={(e) => { set({ theme: e.target.checked ? "system" : document.documentElement.classList.contains("dark") ? "dark" : "light" }); applyTheme(); }} />Follow Windows' light or dark mode</label></div>}
       <PopClose asChild><Button variant={stopped ? "plain" : "danger"} className="mt-4 w-full" onClick={() => stopBuying(!stopped)}><OctagonX className="size-4" />{stopped ? "Resume buying" : "Stop all buying"}</Button></PopClose>
       <PopClose asChild><Button variant="ghost" className="mt-1 w-full justify-start px-2" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); forgetPrices(); useSession.getState().setUser(null); }}><LogOut className="size-4" />Log out</Button></PopClose>
       <div className="mt-2 border-t border-line pt-3 text-xs text-ink-3">DropCatch {useSession((s) => s.version)}</div>
@@ -203,7 +204,7 @@ function Palette() {
                 <Command.Item className={row} onSelect={start("/api/short/find", "/short", "Scanning today's lists…")}><Activity />Scan for short names</Command.Item>
                 <Command.Item className={row} onSelect={start("/api/brands/find", "/brands", "Scanning today's lists…")}><Activity />Scan for brand names</Command.Item>
                 {ask.length < 2 && themes}
-                {look === "original" && <Command.Item className={row} onSelect={pick(() => toggleTheme())}><Sun />Switch light / dark</Command.Item>}
+                {look === "original" && <Command.Item data-original className={row} onSelect={pick(() => toggleTheme())}><Sun />Switch light / dark</Command.Item>}
               </Command.Group>
               {hits("Scored before", scored)}
             </Command.List>
@@ -280,7 +281,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {s?.spending.stopped && <Tip text="All buying is stopped. Press to resume." side="bottom"><span><Button size="sm" variant="danger" aria-label="Resume buying" className="t-wordy h-10 max-2xl:w-10 max-2xl:px-0" onClick={() => stopBuying(false)}><OctagonX className="size-4" /><span className="t-word max-2xl:hidden">Resume buying</span></Button></span></Tip>}
           <UpdatePill u={s?.update} />
           <Clock tight={!!s?.spending.stopped} />
-          {look === "original" && <Button variant="ghost" size="icon" aria-label="Switch light or dark" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); }}><Moon className="size-4.5 dark:hidden" /><Sun className="hidden size-4.5 dark:block" /></Button>}
+          {look === "original" && <Button data-original variant="ghost" size="icon" aria-label="Switch light or dark" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); toggleTheme({ x: b.x + b.width / 2, y: b.y + b.height / 2 }); }}><Moon className="size-4.5 dark:hidden" /><Sun className="hidden size-4.5 dark:block" /></Button>}
           <Appearance />
         </div>
       </header>

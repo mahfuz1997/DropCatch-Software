@@ -15,7 +15,7 @@ import { Trademark } from "./trademark";
 const EASE = [0.16, 1, 0.3, 1] as const;
 const rise = (i: number) => ({ initial: { opacity: 0, y: 36 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.55, delay: 0.12 + i * 0.06, ease: EASE } });
 /** The big number's tile takes the grade's colour. */
-const GRADE: Record<string, string> = { "A+": "var(--pop)", A: "var(--pop)", B: "#b99bff", C: "#ffb35a" };
+const GRADE: Record<string, [ground: string, letters?: string]> = { "A+": ["var(--pop)", "var(--pop-ink)"], A: ["var(--pop)", "var(--pop-ink)"], B: ["#b99bff"], C: ["#ffb35a"] };
 function Total({ score }: { score: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => { if (calm()) return; const c = animate(0, score, { duration: 1, delay: 0.15, ease: EASE, onUpdate: (v) => { if (ref.current) ref.current.textContent = String(Math.round(v)); }, onComplete: () => { if (ref.current) ref.current.textContent = String(score); } }); return () => c.stop(); }, [score]);
@@ -67,7 +67,7 @@ function Page({ domain }: { domain: string }) {
             </div>
           </motion.div>
         </div>
-        <motion.div {...rise(0)} className="relative flex min-h-64 flex-col justify-between rounded-[1.75rem] p-7 text-[#141a02] sm:p-8" style={{ background: ready ? GRADE[g] ?? "#ff8d9f" : "var(--panel)" }}>
+        <motion.div {...rise(0)} className="relative flex min-h-64 flex-col justify-between rounded-[1.75rem] p-7 sm:p-8" style={ready ? { background: GRADE[g]?.[0] ?? "#ff8d9f", color: GRADE[g]?.[1] ?? "#141a02" } : { background: "var(--panel)" }}>
           {ready && <><div className="flex justify-between text-lg font-medium"><span>Score</span><span className="text-4xl leading-none font-[650] tracking-tight">{g}</span></div><div className="num text-[min(15rem,42vw)] leading-[0.86] font-[650] tracking-[-0.045em] lg:text-[min(15rem,17vw)]"><Total score={r.score} /></div></>}
         </motion.div>
         {error ? <p className="text-bad">{error.message}</p> : !ready ? <><Skeleton className="h-80 rounded-[1.75rem]" /><Skeleton className="h-80 rounded-[1.75rem]" /></> : <>

@@ -99,7 +99,43 @@ def test_every_text_can_be_read_on_every_ground(theme):
     v = dict(re.findall(r"--([\w-]+):(#\w+)", re.search(r"html:root\{([^}]*)\}", css)[1]))
     texts, grounds = ("ink", "ink-2", "ink-3", "ok", "warn", "bad", "info", "accent-text"), ("bg", "panel", "raised", "field")
     assert not {(t, g): contrast(v[t], v[g]) for t in texts for g in grounds if contrast(v[t], v[g]) < 4.3}
-    assert contrast(v["pop"], v["pop-ink"]) >= 4.5
+    assert contrast(v["pop"], v["pop-ink"]) >= 4.5 and contrast(v["bad"], v["bad-ink"]) >= 3
+
+
+# Colours that are the same in every theme. Each stands on a ground of its own that is the same in every theme too, on the
+# big tile's colours, or behind an open sheet. The pages have none.
+FIXED = {
+    "lib/store.ts": "24 #",  # Original's six sets of colours
+    "shell.tsx": "#fff #fff bg-black/45 bg-black/50 text-white text-white",  # the logo, behind sheets, counts in the menu, the tick on a set of colours
+    "ui/controls.tsx": "#17122a bg-black/22 bg-black/34 bg-black/45 bg-black/50 bg-white bg-white bg-white/88 text-white",  # buttons on the big tile, the knob of a switch
+    "ui/score-sheet.tsx": "#141a02 #b99bff #ff8d9f #ffb35a",  # the grades below A
+    "ui/rail.tsx": "bg-white/70",  # the hours that have passed, on the bar of the day
+    "fx/caught.tsx": "#141a02 #ffb35a",  # a practice catch
+}
+SHADES = "slate gray zinc neutral stone red orange amber yellow lime green emerald teal cyan sky blue indigo violet purple fuchsia pink rose".split()
+COLOUR = re.compile(r"#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|\b(?:rgb|hsl|hwb|lab|lch|oklab|oklch)a?\((?!from)[^)]*\)|"
+                    r"(?<=[\s\"'`:!])[a-z]+(?:-[a-z]+)*-(?:(?:white|black)(?![\w-])|(?:" + "|".join(SHADES) + r")-\d{2,3})(?:/\d+)?|"
+                    r"\b(?:\w*color|fill|stroke|background)[\"']?\s*[:=]\s*\{?\s*[\"'`](?:white|black|" + "|".join(SHADES) + r")(?=[\"'`])", re.I)
+
+
+def fixed_colours(source):
+    return " ".join(sorted(COLOUR.findall(re.sub(r"//.*|/\*[\s\S]*?\*/", "", source))))
+
+
+def test_new_features_take_their_colours_from_the_theme():
+    """A colour of its own fits the look it was made in and is wrong in most others. Every look has the ones in index.css:
+    bg-panel, bg-raised, text-ink, text-ink-2, text-ok, bg-bad with --bad-ink, tile-grad, tile-pop, --accent, --g2, …"""
+    source = ROOT / "frontend/src"
+    found = {p.relative_to(source).as_posix(): c for p in source.rglob("*.ts*") if p.name != "themes.ts" and (c := fixed_colours(p.read_text(encoding="utf-8")))}
+    found["lib/store.ts"] = f"{len(found['lib/store.ts'].split())} #"
+    assert found == FIXED, "take a colour from index.css, or add it to FIXED if it stands on a ground of its own"
+
+
+def test_a_colour_of_its_own_is_noticed():
+    for x in ('className="bg-white p-4"', 'className="mt-1 hover:text-red-500"', 'className="border-t-black/20"', 'style={{ color: "#1a2b3c" }}', 'fill="black"', '"bg-[#fff]"', 'background: "rgb(1 2 3 / 0.4)"', '`from-sky-400`', '"text-[oklch(0.7_0.1_200)]"'):
+        assert fixed_colours(x), x
+    for x in ('className="bg-panel text-ink-2 border-line"', '"whitespace-nowrap"', '"Not white, black or blue"', 'href="#main"', "// like #fff", '"text-(--bad-ink)"', '"bg-(--g2)/50"', '`#${id}`', '"color-mix(in oklab, var(--g2) 40%, var(--accent))"'):
+        assert not fixed_colours(x), x
 
 
 @pytest.mark.parametrize("theme", [t["id"] for t in THEMES])

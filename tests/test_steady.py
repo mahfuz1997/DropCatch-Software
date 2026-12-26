@@ -341,7 +341,7 @@ def test_the_new_pages_answer(client):  # noqa: F811
     client.post("/api/portfolio", json={"domains": "bluefox.com"}, headers=H)
     pid = get("/api/portfolio")["rows"][0]["id"]
     assert send("POST", "/api/portfolio/prices", rows=[{"id": pid, "asking": 2000, "floor": 3000}]).status_code == 400
-    assert send("POST", "/api/portfolio/prices", rows=[{"id": pid, "asking": 2000, "floor": 1200}]).json()["saved"] == 1
+    assert send("POST", "/api/portfolio/prices", rows=[{"id": pid + 1, "asking": 9, "floor": 1}, {"id": pid, "asking": 2000, "floor": 1200}]).json()["saved"] == 1  # the other was removed meanwhile
     assert send("POST", "/api/portfolio/prices/preview", only_empty=True).json()["skipped"]["priced"] == 1
     oid = send("POST", "/api/offers", domain="bluefox.com", amount=900).json()["id"]
     assert get(f"/api/offers/{oid}/counter")["counter"]["price"] and get(f"/api/offers/{oid}/events")

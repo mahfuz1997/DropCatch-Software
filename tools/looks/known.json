@@ -1,0 +1,6 @@
+[
+  { "rule": "hard to read", "looks": ["original"], "from": 1.9, "why": "Original stays as it was drawn: white on the pink and orange end of its big tiles, small counts and grade letters in light mode" },
+  { "at": "/", "rule": "hard to read", "text": "^.$", "looks": ["pixel-dungeon"], "from": 2.5, "why": "The ending of a caught name is fainter than the name in every look; here its letters are only just too low to count as large ones" },
+  { "at": "/race", "rule": "is empty", "why": "A race shows once you started one: after and during a race are situations of their own in check.mjs" },
+  { "at": "/score", "rule": "is empty", "why": "Names show once you scored some or opened a list, and both are pressed" }
+]

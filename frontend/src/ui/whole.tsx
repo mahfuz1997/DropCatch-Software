@@ -26,7 +26,8 @@ export function useWhole(list: string | null, version: string | undefined, id: s
   const sort = s && sorts.includes(s.col) ? `&sort=${s.col}&down=${s.dir < 0}` : "", query = `f=${encodeURIComponent(asked)}${sort}`;
   const path = `/api/whole/${list}?${query}&v=${c?.made ?? 0}-${!!c?.priced}`;
   const q = useInfiniteQuery({
-    queryKey: [path], enabled: ready, initialPageParam: 0, refetchOnWindowFocus: false, staleTime: 5 * 60_000,
+    queryKey: [path], enabled: ready && c.key === list, initialPageParam: 0, // not with the numbers of the list before, which stay until the new ones are here
+    refetchOnWindowFocus: false, staleTime: 5 * 60_000,
     queryFn: ({ pageParam }) => api<{ rows: any[]; more: boolean }>(`${path}&start=${pageParam}`),
     getNextPageParam: (last, pages) => (last.more ? pages.length * 500 : undefined),
   });

@@ -7,7 +7,7 @@ import { cn } from "@/lib/util";
 import { Button, Empty, Panel, Skeleton, Tick } from "@/ui/controls";
 import { DomainName } from "@/ui/domain";
 
-const DOT: Record<string, string> = { renewal: "bg-warn", drop: "bg-ok", closeout: "bg-info", offer: "bg-accent" };
+const DOT: Record<string, string> = { renewal: "bg-warn", drop: "bg-ok", closeout: "bg-info", offer: "bg-(--dot,var(--accent))" };
 const iso = (d: Date) => d.toISOString().slice(0, 10), utc = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d));
 export default function CalendarPage() {
   const { data } = useData("/api/calendar", 60_000), [f, set] = useFilters("calendar", { off: [] as string[] }), today = iso(new Date()), [pick, setPick] = useState(today), [[y, m], go] = useState(() => [+today.slice(0, 4), +today.slice(5, 7) - 1]);
@@ -25,9 +25,9 @@ export default function CalendarPage() {
             <span className="flex flex-wrap gap-x-5 gap-y-2 sm:ml-auto">{kinds.map(([k, l]) => <Tick key={k} checked={!f.off.includes(k)} onChange={(v) => set({ off: v ? f.off.filter((x) => x !== k) : [...f.off, k] })}><span className="inline-flex items-center gap-2"><i className={cn("size-2 rounded-full", DOT[k])} />{l}</span></Tick>)}</span></div>
           <div className="grid grid-cols-7 text-xs text-ink-3">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <span key={d} className="pb-2 pl-2">{d}</span>)}</div>
           <div className="grid grid-cols-7 overflow-hidden rounded-2xl border border-line">{cells.map((d, i) => { const k = iso(d), got = by[k] ?? [], out = d.getUTCMonth() !== m; return (
-            <button key={k} type="button" aria-pressed={k === pick} aria-label={`${k}, ${got.length} ${got.length === 1 ? "entry" : "entries"}`} onClick={() => setPick(k)} className={cn("flex min-h-16 min-w-0 flex-col gap-1 border-line p-1.5 text-left transition-colors hover:bg-hover sm:min-h-24 sm:p-2", i % 7 < 6 && "border-r", i < cells.length - 7 && "border-b", k === pick && "bg-hover")}>
-              <span className={cn("num grid size-6 place-items-center rounded-full text-[0.8125rem]", k === today ? "bg-ink font-semibold text-bg" : out ? "text-ink-3/60" : "text-ink-2")}>{d.getUTCDate()}</span>
-              {got.slice(0, 2).map((r) => <span key={r.id} className="flex min-w-0 items-center gap-1.5 text-xs max-sm:hidden"><i className={cn("size-1.5 shrink-0 rounded-full", DOT[r.kind])} /><span className="truncate">{r.domain}</span></span>)}
+            <button key={k} type="button" aria-pressed={k === pick} aria-label={`${k}, ${got.length} ${got.length === 1 ? "entry" : "entries"}`} onClick={() => setPick(k)} className={cn("flex min-h-16 min-w-0 flex-col gap-1 border-line p-1.5 text-left transition-colors hover:bg-hover sm:min-h-24 sm:px-1.5 sm:py-2", i % 7 < 6 && "border-r", i < cells.length - 7 && "border-b", k === pick && "bg-hover")}>
+              <span data-off={out || undefined} className={cn("num grid size-6 place-items-center rounded-full text-[0.8125rem]", k === today ? "bg-ink font-semibold text-bg" : out ? "text-ink-3/60" : "text-ink-2")}>{d.getUTCDate()}</span>
+              {got.slice(0, 2).map((r) => { const [name, ...end] = r.domain.split("."); return <span key={r.id} className="flex min-w-0 gap-1 text-xs leading-[1.2] max-sm:hidden"><i className={cn("mt-1 size-1.5 shrink-0 rounded-full", DOT[r.kind])} /><span className="min-w-0 wrap-anywhere">{name}<wbr />.{end.join(".")}</span></span>; })}
               {got.length > 2 && <span className="num text-xs text-ink-3 max-sm:hidden">{got.length - 2} more</span>}
               {got.length > 0 && <span className="flex gap-1 sm:hidden">{[...new Set(got.map((r) => r.kind))].map((x) => <i key={x} className={cn("size-1.5 rounded-full", DOT[x])} />)}</span>}
             </button>); })}</div>

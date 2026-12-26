@@ -16,5 +16,6 @@ Run everything from the root of the repository. Never buy anything: use only the
    Run it in the background and wait until http://127.0.0.1:3990 answers (up to half a minute the first time). When the change is in a background service, call that service directly, or test it against a local stand-in server.
 3. Look for edge cases and try to break the change, in the browser (Playwright) and through the API: odd or huge input, a pasted list full of noise, Escape halfway, the same thing twice, a reload in the middle, an empty database, a restart with the same database, the setting switched off, a narrow window. The number on a tile must equal the names shown after tapping it.
 4. When the change could slow a race or a page, measure it before and after.
-5. Run the tests: `python -m pytest -q`. They must not touch the network.
-6. Stop the app you started. Say what you ran and what it showed. If it didn't build or start, give the error. Say what you didn't check.
+5. When the change can be seen, look at it in every theme: `(cd frontend && npm run looks -- --page /sales)`, with the pages you changed. It starts an app of its own with made-up names and says what is cut off, overlaps or can't be read. Give a new page something to show in `tools/looks/demo.py`.
+6. Run the tests: `python -m pytest -q`. They must not touch the network.
+7. Stop the app you started. Say what you ran and what it showed. If it didn't build or start, give the error. Say what you didn't check.

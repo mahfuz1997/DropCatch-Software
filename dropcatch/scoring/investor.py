@@ -185,7 +185,7 @@ def _(c):
 
 @factor("sem_proven_root", "Meaning", "signals", "Word that keeps selling",
         "The first or the last word stands there more often in .com names that sold to end users (6,940 sales since 2012, and "
-        "those of the sales reports you paste) than in .com names that expire (248,501). Cloud, pay and energy lead; the, "
+        "those under Sales reports) than in .com names that expire (248,501). Cloud, pay and energy lead; the, "
         "bet and studio sell no more often than they expire.",
         "0 to +4.5", "S50", kinds="word words mixed")
 def _(c):

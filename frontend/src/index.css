@@ -21,7 +21,7 @@
   --ink-3: #6f6986;
   --ok: #3f7600;
   --warn: #9a5400;
-  --bad: #c9264a;
+  --bad: #c9264a; --bad-ink: #ffffff;
   --info: #6a35e8;
   --glow: 26%;
   --shadow: 0 1px 2px rgb(40 24 90 / 0.04), 0 16px 40px -24px rgb(40 24 90 / 0.22);
@@ -125,11 +125,16 @@
   &:active { scale: 0.975; }
   &:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; } }
 .tile-on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-text); }
-/* What you can do with a name lies over the end of its cell while you point at it, so the name itself has the whole width. */
+/* What you can do with a name lies over the end of its cell while you point at it, so the name itself has the whole width.
+   Where that would hide the arrow to the listing, it lies before the arrow. */
 .name-acts { display: flex; align-items: center;
-  @media (hover: hover) { position: absolute; right: 0; border-radius: 0.5rem;
-    &:has([aria-pressed="true"]) { position: static; & > :not([aria-pressed="true"]) { display: none; } }
-    [class~="group/name"]:hover &, &:focus-within { position: absolute; background: var(--panel); & > * { display: grid; opacity: 1; } } } }
+  @media (hover: hover) { position: absolute; right: 0; border-radius: 0.5rem; pointer-events: none;
+    &:has([aria-pressed="true"]) { position: static; pointer-events: auto; & > :not([aria-pressed="true"]) { display: none; } }
+    [class~="group/name"]:hover &, &:focus-within { position: absolute; pointer-events: auto; background: var(--panel); & > * { display: grid; opacity: 1; }
+      position-anchor: --link; left: anchor(right); justify-self: end; position-try-fallbacks: --before-link; } } }
+[class~="group/name"] { anchor-scope: --link; }
+.name-link { anchor-name: --link; }
+@position-try --before-link { left: auto; right: anchor(left); }
 
 /* A page's tiles glide into place one after the other. */
 @keyframes tile-in { from { opacity: 0; transform: translateY(1.75rem) scale(0.975); } }

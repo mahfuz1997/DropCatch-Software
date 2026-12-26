@@ -63,7 +63,7 @@ export function DomainName({ name, link, children }: { name: string; link?: stri
   return (
     <span className="group/name relative flex max-w-full min-w-0 items-center gap-1">
       <span title="Double-click to copy" className="domain-name truncate text-[1.03em] font-medium select-text">{name.slice(0, dot)}<span className="text-ink-3">{name.slice(dot)}</span></span>
-      {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
+      {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open listing for ${name}`} title="Open listing" className="name-link grid size-6 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-hover hover:text-accent-text"><ArrowUpRight className="size-3.5" /></a>}
       {children}
       <span className="name-acts"><StarButton name={name} />
       {canHide() && <HideButton name={name} />}

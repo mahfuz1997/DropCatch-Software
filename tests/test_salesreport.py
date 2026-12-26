@@ -169,7 +169,7 @@ def test_closest_sales_come_from_every_list_and_each_once(svc):
     assert len(got) == 8 and got[0]["domain"] == "blueharbor.com" and got[0]["venue"] == "NameBio + Elsewhere" and got[0]["price"] == 21500  # about the same price: one sale
     assert ("blueharborspa.net", salesreport.OWN, "2026-12-21") in [(r["domain"], r["venue"], r["sold_at"]) for r in got]
     assert [r["fit"] for r in got] == sorted((r["fit"] for r in got), reverse=True) and comps.near("blueharbor.net", 1)[0] == got[0]
-    assert comps.totals() == {"report": 2, "own": 1, "import": 11, "sold": 0, "reports": "NameBio"}
+    assert comps.totals() == {"report": 2, "own": 1, "hot": 0, "import": 11, "sold": 0, "reports": "NameBio"}
     svc.add("bluemill.com $700", "2026-12-20", "DNJournal")
     assert comps.totals()["reports"] == "Daily reports" and comps.near("12.com") == []
 
@@ -258,6 +258,18 @@ async def test_nothing_is_learned_without_a_reason_or_with_too_little(svc):
     before = svc.advisor.price("greenkite.com")["price"]
     await svc.learn()
     assert .85 * before < svc.advisor.price("greenkite.com")["price"] < 1.15 * before
+
+
+def test_a_handful_of_sales_proves_nothing(svc):
+    names, stats, usual = [f"{a}{b}.com" for a in WORDS for b in WORDS if a != b], svc.scores.sales(), svc.advisor.usual()
+
+    def study(*sold):  # how many names sold on each day, the newest day last
+        left = iter(names)
+        return lessons.study([(next(left), 5000 + 10 * n, day, 2000) for day, many in enumerate(sold) for n in range(many)], stats, usual, {})
+    assert study(150, 2, 2, 2, 2)["what"] == "wait"
+    res = study(60, 60, 60, 3, 3)  # two quiet days: the day before them helps with the proof
+    assert res["what"] != "wait" and (res["learned_from"], res["tested_on"]) == (120, 66)
+    assert (res := study(40, 40, 40, 40, 40))["tested_on"] == 80 and res["learned_from"] == 120
 
 
 async def test_a_source_that_wants_to_be_asked_teaches_nothing_until_you_say_so(svc):

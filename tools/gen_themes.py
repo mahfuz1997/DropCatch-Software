@@ -50,10 +50,15 @@ def light(colour):
                for f, x in zip((.2126, .7152, .0722), (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)), strict=True))
 
 
+def apart(a, b):
+    """The contrast of two colours: 1 for the same, 21 for black and white."""
+    return (max(light(a), light(b)) + .05) / (min(light(a), light(b)) + .05)
+
+
 def for_white(colour, least):
     """The colour, darkened until white letters on it can be read."""
     c = colour
-    while 1.05 / (light(c) + .05) < least:
+    while apart("#ffffff", c) < least:
         c = "#" + "".join(f"{int(int(c[i:i + 2], 16) * .94):02x}" for i in (1, 3, 5))
     return c
 
@@ -64,9 +69,7 @@ def blend(a, b, part):
 
 def for_text(colour, ink, grounds, least=4.5):
     """The colour, moved towards the letters' own until words in it can be read on every one of these grounds."""
-    def seen(c):
-        return min((max(light(c), light(g)) + .05) / (min(light(c), light(g)) + .05) for g in grounds)
-    return next((c for c in (blend(colour, ink, k / 20) for k in range(20)) if seen(c) >= least), ink)
+    return next((c for c in (blend(colour, ink, k / 20) for k in range(20)) if min(apart(c, g) for g in grounds) >= least), ink)
 
 
 def loud(decl):
@@ -94,9 +97,18 @@ def skin(t):
     a, b, c = (for_white(v[k], 3.6) for k in ("accent", "g2", "g3"))
     tokens = {**v, "hover": f"rgb({t['tint']}/.07)", "line": f"rgb({t['tint']}/{.12 if dark else .14})", "line-strong": f"rgb({t['tint']}/.26)",
               "grad": f"linear-gradient(135deg,{a},{b} 60%,{c})", "accent-text": for_text(v["accent"], v["ink"], [v[w] for w in ("bg", "panel", "raised", "field")]),
-              "accent-ink": "#ffffff" if 1.05 / (light(v["accent"]) + .05) >= 4.5 else "#0b0b0b",
+              "accent-ink": "#ffffff" if apart("#ffffff", v["accent"]) >= 4.5 else "#0b0b0b", "bad-ink": "#ffffff" if apart("#ffffff", v["bad"]) >= 3 else "#0b0b0b",
               "names": "10.5rem" if t.get("rows") else "9.25rem"}  # the column of names in the score sheet
+    # small dots: in a colour that stands out on the theme's grounds, and on the chosen tab, which has the colour of the letters
+    if min(apart(v[k], g) for k in ("accent", "g2") for g in [v["bg"], v["panel"], *re.findall("#[0-9a-f]{6}", "" if t.get("busy") else t.get("back", ""))]) < 1.8:
+        tokens["dot"] = "var(--accent-text)"
+    if apart(v["g2"], v["ink"]) < 1.8:
+        tokens["dot-on"] = "currentColor"
     s = "html:root{" + ";".join(f"--{k}:{x}" for k, x in tokens.items()) + ";font-synthesis-weight:none}"
+    if "dot" in tokens:  # the line below the open page too
+        s += ".t-sub .h-0\\.75{background:var(--dot)}"
+    # warnings stand on the page itself, which may have a pattern; .io and .org lie two hours apart on a narrow bar
+    s += ".t-note{background-color:color-mix(in srgb,var(--warn) 8%,var(--panel))}.t-clock [data-run='15']{translate:-78% 0}.t-clock [data-run='17']{translate:-22% 0}"
     if t.get("font"):
         s += f'body,.font-sans,[data-sonner-toast]{{font-family:"{t["font"]}",{FALLBACK}!important}}'
     head = "h1,h2,h3,.fit,.t-hero>:first-child .text-lg,.text-xl,.text-2xl,.text-3xl,.text-4xl,.text-5xl"
@@ -115,13 +127,13 @@ def skin(t):
               f".rounded-\\[1\\.25rem\\],.rounded-\\[1\\.5rem\\],.rounded-\\[1\\.75rem\\],.rounded-\\[2\\.25rem\\]{{border-radius:{capped(r, 44) if 'big' not in t else t['big']}}}"
               f".rounded,.rounded-md,.rounded-lg,.rounded-\\[0\\.625rem\\],.rounded-\\[6px\\],.rounded-\\[5px\\]{{border-radius:{capped(r, 6)}}}.t-nav{{border-radius:{capped(r, 30)}}}.rounded-l-full{{border-radius:{capped(r, 22)}}}")
     if t.get("back"):
-        s += f".glow{{{loud(t['back'])}}}.t-acts>:is(.bg-hover,.text-ink-2,.border),.page>p{{background-color:var(--panel)}}.page>p{{padding:8px 16px;border-radius:12px;align-self:flex-start}}.t-sub a{{color:var(--ink-2)}}"
+        s += f".glow{{{loud(t['back'])}}}.t-acts>:is(.bg-hover,.text-ink-2,.border),.page>p,.t-line{{background-color:var(--panel)}}.page>p,.t-line{{padding:8px 16px;border-radius:12px}}.page>p{{align-self:flex-start}}.t-sub a{{color:var(--ink-2)}}"
     if t.get("busy"):
         s += ".t-login{background:var(--panel);box-shadow:0 0 0 32px var(--panel)}.t-said,.t-sub>span{background-color:var(--panel)}.t-said{padding:8px 18px 10px;border-radius:" + capped(t.get("round", "14px"), 18) + "}.t-sub{gap:0}.t-sub>span:first-child{border-radius:12px 0 0 12px}.t-sub>span:last-child{border-radius:0 12px 12px 0}"
     if t.get("rows"):
         s += f".group\\/row,.t-label{{font-size:{t['rows']}em}}"
     if t.get("font") in MONO:
-        s += ".t-label{letter-spacing:-.06em;font-size:.8rem}.group\\/row{letter-spacing:-.045em}"
+        s += ".t-label{letter-spacing:-.06em;font-size:.8rem}.group\\/row{letter-spacing:-.045em}.t-clock .text-2xs{letter-spacing:-.06em}[role=combobox]{letter-spacing:-.045em}"
     if t.get("font") in MONO | {"Sora"}:  # wide letters: a button at the end of a table's row keeps clear of the edge
         s += ".group\\/row button.px-3\\.5{padding-left:.5rem;padding-right:.5rem}"
     if t["panel"]:
@@ -135,7 +147,7 @@ def skin(t):
         s += f".tile-pop{{{loud(t['pop'])}}}"
     if t.get("popAll"):
         s += f".tile-pop *{{color:{re.findall(r'(?<![-a-z])color:([^;]+)', t['pop'])[-1]}!important}}"
-    s += f".t-hero{{{loud(t['heroPanel'])}}}.t-hero{{{loud(t['hero'])}}}.t-dot i{{background:currentColor}}.t-hero h1 .opacity-60{{opacity:.74}}"
+    s += f".t-hero{{{loud(t['heroPanel'])}}}.t-hero{{{loud(t['hero'])}}}.t-hero h1 .opacity-60{{opacity:.74}}"
     if t.get("buttons"):
         s += f".t-hero button.h-12{{{loud(t['buttons'])}}}"
     if t.get("foot"):
@@ -176,7 +188,7 @@ def forms(t):
         s += f"{sel}{{grid-area:{k};min-height:0;min-width:0}}"
     s += (f"{N}{{animation:tile-in .32s cubic-bezier(.16,1,.3,1) .06s backwards;padding:10px 20px;display:flex;flex-direction:column;justify-content:center}}{N}>*{{width:100%;flex-shrink:0}}"
           f"{L}{{display:flex;flex-flow:column wrap;align-content:flex-start;column-gap:99px;overflow:hidden;container-type:inline-size}}{L}>*{{flex:none;width:100%}}{H}{{padding:26px 30px}}{C}{{padding:22px 26px}}")
-    s += f"{N} .t-label{{white-space:normal;line-height:1.2}}"
+    s += f"{N} .t-label{{line-height:1.2;padding:0}}"
     low = ",".join(f"{N}:nth-child({i})" for i, k in enumerate("pqrst", 1) if size[k][1] == 1)
     if low:
         s += f"{low}{{padding-top:5px;padding-bottom:5px}}" + ",".join(x + " .t-num" for x in low.split(",")) + "{font-size:min(1.95rem,var(--most))!important}"
@@ -292,7 +304,7 @@ def forms(t):
     # as wide as its tile, whatever the window's size: the name stays whole, what has no room beside it is one click away
     s += (f"{L} .t-est{{width:5.75rem}}@container (max-width:{more + 640}px){{{L} .t-kind{{display:none}}}}@container (max-width:520px){{{row}{{gap:10px}}{L} .t-score{{width:3rem}}}}"
           f"@container (max-width:{more + 450}px){{{L} .t-est{{display:none}}}}"
-          f"@container (max-width:345px){{{row}{{gap:6px;padding:0 6px}}{L} .t-score{{width:1.6rem}}{L} .t-score .opacity-70{{display:none}}{L} .domain-name{{font-size:{'.86' if t.get('font') in MONO else '1'}rem}}}}"
+          f"@container (max-width:345px){{{row}{{gap:6px;padding:0 6px}}{L} .t-score{{width:1.95rem}}{L} .t-score .opacity-70{{display:none}}{L} .domain-name{{font-size:{'.86' if t.get('font') in MONO else '1'}rem}}}}"
           f"@container (max-width:290px){{{L} .domain-name{{font-size:{'.78' if t.get('font') in MONO else '.9'}rem}}{row}>button{{padding:0 9px}}}}")
     return f"@media (min-width:1200px){{{s}}}" + (f"@media (min-width:1200px) and (max-width:1279px){{{tight}}}" if tight else "")
 

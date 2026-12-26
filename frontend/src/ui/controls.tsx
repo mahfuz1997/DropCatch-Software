@@ -184,7 +184,7 @@ export function Stats({ items, className, loading, loud }: { items: StatItem[]; 
   const pop = loud ?? items.find((s) => s.tone === "ok" && s.value)?.label;
   return (
     <div className={cn("tiles grid grid-cols-2 gap-4 sm:flex sm:flex-wrap", className)}>
-      {items.map((s) => <Figure key={s.label} {...s} loading={loading} loud={!loading && s.label === pop} />)}
+      {items.map((s) => <Figure key={s.label} {...s} loading={loading} loud={!loading && s.label === pop} className="flex flex-col justify-between" />)}
     </div>
   );
 }
@@ -193,7 +193,7 @@ export function Figure({ label, value, tone, tip, loud, loading, className, big,
   const look = cn("t-fig min-w-0 flex-1 overflow-hidden rounded-[1.75rem] border px-6 py-4 text-left shadow-panel sm:min-w-36", loud ? "tile-pop sm:flex-[1.35]" : "border-line bg-panel",
     (onClick || to) && "tile-tap block", on && "tile-on", className);
   const body = <>
-      <div className={cn("t-label truncate font-medium", loud ? "opacity-75" : "text-ink-2")}>{label}</div>
+      <div className={cn("t-label -mr-4 py-[0.125em] leading-[1.25] font-medium", loud ? "opacity-75" : "text-ink-2")}>{label}</div>
       <div className="@container"><div style={{ "--most": `${Math.floor(155 / chars)}cqw`, fontSize: `min(${big ? 4.25 : 2.5}rem, var(--most))` } as React.CSSProperties} className={cn("t-num num mt-0.5 truncate leading-[1.15] font-[650] tracking-[-0.05em]", big && "leading-[1.05]", !loud && tone && value ? TEXT[tone] : "")}>
         {loading ? <Skeleton className="my-2 h-7 w-20" /> : typeof value === "number" ? <NumberFlow value={value} locales="en-US" /> : <span className="inline-block py-[0.2em]">{value}</span>}
       </div></div></>;
@@ -214,7 +214,7 @@ export function Fold({ title, children, open }: { title: ReactNode; children: Re
 }
 export function Empty({ icon: Icon, title, children, action }: { icon: React.ComponentType<{ className?: string }>; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center px-6 py-14 text-center">
+    <div data-empty className="flex flex-col items-center px-6 py-14 text-center">
       <span className="tile-grad grid size-14 place-items-center rounded-[1.25rem]"><Icon className="size-6" /></span>
       <div className="mt-4 text-xl font-semibold tracking-[-0.03em]">{title}</div>
       {children && <p className="mt-1 max-w-[46ch] text-ink-3">{children}</p>}

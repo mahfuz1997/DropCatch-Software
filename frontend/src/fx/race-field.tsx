@@ -33,7 +33,7 @@ export function RaceField({ id, domains, registrars, label, live }: { id: number
         if (back && hits[s.to].at < s.t + 620) { hits[s.to] = { at: s.t + 620, tone: s.tone }; if (s.caught) won.add(s.to); }
         for (let k = 0; k < 9; k++) { const q = back ? t + k * 0.014 : t - k * 0.014; if (q < 0 || q > 1) continue; const [px, py] = P(s.from, s.to, q); x.globalAlpha = (1 - k / 9) * 0.95; x.fillStyle = ink; x.beginPath(); x.arc(px, py, 5 * (1 - k / 11), 0, 7); x.fill(); }
       }
-      x.globalAlpha = 1; x.font = `600 15px ${css.getPropertyValue("--font-sans") || "Geist Variable"}, sans-serif`; x.textBaseline = "middle";
+      x.globalAlpha = 1; x.font = `600 15px ${getComputedStyle(c).fontFamily}`; x.textBaseline = "middle";
       registrars.forEach((r, i) => { x.fillStyle = col(lane(i)); x.beginPath(); x.arc(lx, ay(i), 8, 0, 7); x.fill(); x.fillStyle = col("--ink"); x.textAlign = "right"; x.fillText(label(r), lx - 20, ay(i), lx - 24); });
       left.forEach((n, i) => {
         const p = (now - hits[i].at) / 700, y = by(i), yes = won.has(i), ink = yes ? col("--ok") : col(hits[i].tone);

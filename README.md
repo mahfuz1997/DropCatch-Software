@@ -43,7 +43,7 @@ own registrar account.
 | **Only buy the best by itself** | The score gate is on by default, at **95**: Auto-register and Daily drops only buy a name on their own when it scores 95 or more (each watch can set its own minimum). Everything below is listed for you to review. Skipped names are still watched, and you're emailed when they drop. Beside the setting you see how many names a day each minimum would have let through on the lists so far, and which ones. **Catch dropping names by themselves** (Daily drops, List settings; off at first) puts the best names of the next drop on Auto-register each day: at your minimum, taken in at least one other extension, and at most 5 a day unless you change it. |
 | **Never buy by itself** | Settings: tick topics (adult, swear words, gambling, drugs, weapons, dark) or add your own words. Auto-register, the daily run and planned windows leave such names to you. Scores don't change, and your own Register button still works. Adult and swear words are ticked at first. |
 | **Scoring rules** | The parameter database: every parameter with how it's measured, its points, its sources, an on/off switch and a weight you can change. See [docs/domain-scoring.md](docs/domain-scoring.md). |
-| **Sales reports** | Paste what sold on a day, such as the table of a daily sales report. The app finds the names and prices in it, whatever else the text holds, keeps the 100 highest of each day and shows how close its own price estimates were. It can also learn from them: small corrections to the prices, kept only when they price the newest days better, and a small bonus in the score for words that begin to sell. For NameBio's sales that is off until you have its permission; one switch turns it on. **Sales I found** takes sales you came across yourself, from any site and any day; one that is in a daily report too is kept only once. Every day at the time you choose (19:00 at first) it reminds you to paste the sales of the day before, until they are in: in the menu, on Today and, if you use them, by Telegram or email. Your reports stay on your PC. |
+| **Sales reports** | Paste what sold on a day, such as the table of a daily sales report. The app finds the names and prices in it, whatever else the text holds, keeps the 100 highest of each day and shows how close its own price estimates were. It can also learn from them: small corrections to the prices, kept only when they price the newest days better, and a small bonus in the score for words that begin to sell. For NameBio's sales that is off until you have its permission; one switch turns it on. **Sales I found** takes sales you came across yourself, from any site and any day; one that is in a daily report too is kept only once. **Sales from NameHot** come by themselves: every day the app reads the new ones at [namehot.com](https://namehot.com), whose rules allow it, with where each was sold, who reported it and how sure the price is. One that is in your own reports or finds counts there and not again. They stand beside names like them under *Closest real sales*, with a link to their page. Every day at the time you choose (19:00 at first) it reminds you to paste the sales of the day before, until they are in: in the menu, on Today and, if you use them, by Telegram or email. Your reports stay on your PC. |
 | **Price alerts** | Watch Sedo asking prices, GoDaddy Auctions bids, or the registration price at any of your registrar accounts. Every change is emailed; your threshold (either way, drops only or rises only) decides which are flagged as an alert. Sparklines and a full price chart per listing. |
 | **Availability checker** | A plain verdict (available, taken, expired, redemption, pending delete), an estimated drop date with a confidence label, the lifecycle timeline with what each stage means, and the registry record: registrar and IANA ID, created/expiry/changed dates, nameservers, DNSSEC, the server that answered, and the raw RDAP/WHOIS answer. Every lookup is kept in a history table with totals; send any result straight to a watch, a scheduled window or a manual race. |
 | **Coupons** | Registrars and marketplaces hand out promo codes now and then. Dynadot, Namecheap, NameSilo, Name.com, Openprovider, Alibaba Cloud and Internet.bs take them through their APIs (marked *coupons* on the accounts screen). Set a default coupon on the account, or a coupon on any one race, window or watch. If the registrar refuses a code, DropCatch retries straight away at the normal price, so an expired coupon can't cost you the drop (switch that off per account if you'd rather not buy without the discount). Other registrars' APIs have no coupon field: GoDaddy, Spaceship, Porkbun, Gandi, Enom, Joker, Route 53, GNAME, ConnectReseller, Above.com and EPP. |
@@ -215,6 +215,15 @@ cd frontend && npm ci && npm run dev   # live reload, talks to a DropCatch runni
 npm run build                          # writes dropcatch/web/static; commit the result
 ```
 
+A new page, sheet or button needs nothing for Original and the 74 themes as long as it takes its colours from `frontend/src/index.css`. A
+check opens the whole app in every theme and window size, presses every button, and says what is cut off, overlaps or can't be
+read. GitHub runs it on every push. Here it runs with made-up names (`tools/looks/demo.py`), and only for what you changed:
+
+```bash
+cd frontend && npx playwright install --only-shell chromium   # once
+npm run looks -- --page /sales         # one page and all it opens, in every theme; without --page: everything
+```
+
 ```
 dropcatch/
   registrars/     one adapter per registrar (base.py defines the interface)
@@ -244,6 +253,8 @@ dropcatch/
   aside.py        lets background reading pause while a page is being answered
   shelf.py        each list is downloaded once and shared by every tab
   catchers.py     who catches the day's names
+  salesreport.py  the sales you add and the ones it reads, checked against the estimates
+  namehot.py      reads the new sales on NameHot.com's public pages once a day
   shortlist.py    starred names, and what they have in common
   blocklist.py pastuse.py comps.py  phishing list, Wayback Machine, closest sales
   report.py weekly.py               profit report, Monday summary
@@ -253,8 +264,9 @@ dropcatch/
                   splitting, pronounceability), lexicon.py (word lists), service.py (app glue), data/
   auth.py db.py   admin login, SQLite storage
   web/            FastAPI app; static/ holds the built console
-frontend/         the console's source (React, TypeScript, Tailwind)
   cli.py
+frontend/         the console's source (React, TypeScript, Tailwind)
+tools/            what writes the themes and the scoring docs; looks/ checks every page in every theme
 ```
 
 ## License

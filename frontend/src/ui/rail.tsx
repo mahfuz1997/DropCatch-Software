@@ -38,7 +38,7 @@ export function DayRail({ windows = [], jobs = [], bare }: { windows?: Win[]; jo
         {RUNS.map(([h, l]) => (
           <div key={h} className="absolute inset-y-0" style={{ left: `${(h / 24) * 100}%` }}>
             <span className={cn("absolute inset-y-0 w-0.5 -translate-x-1/2 rounded", h <= hour ? "bg-white/70" : "bg-warn")} />
-            <span className={cn("absolute bottom-full mb-1.5 -translate-x-1/2 text-2xs font-medium whitespace-nowrap", h <= hour ? "text-ink-3" : "text-ink")}>{l.split(" ")[0]}<span className={bare ? "hidden" : "max-sm:hidden"}>{l.slice(l.split(" ")[0].length)}</span></span>
+            <span data-run={h} className={cn("absolute bottom-full mb-1.5 -translate-x-1/2 text-2xs font-medium whitespace-nowrap", h <= hour ? "text-ink-3" : "text-ink")}>{l.split(" ")[0]}<span className={bare ? "hidden" : "max-sm:hidden"}>{l.slice(l.split(" ")[0].length)}</span></span>
           </div>
         ))}
         {today.map((w) => {

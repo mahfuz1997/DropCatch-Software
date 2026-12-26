@@ -39,7 +39,7 @@ function Hero({ picks, loading, onBuy }: { picks: Pick[]; loading: boolean; onBu
     <div data-tile className="t-hero tile-grad relative flex min-h-80 flex-col overflow-hidden rounded-[1.75rem] p-7 sm:p-8">
       {p ? <>
         <div className="flex items-center justify-between gap-4"><span className="text-lg font-medium">{at ? "Also " : "Best name "}{p.free ? "free to register now" : p.drop ? `dropping ${longDay(p.drop)}` : "about to drop"}</span>
-          {picks.length > 1 && <span className="flex">{picks.map((x, i) => <button key={x.domain} type="button" aria-label={`Show ${x.domain}`} aria-pressed={i === at} onClick={() => setAt(i)} className="t-dot group grid h-8 w-7 place-items-center"><motion.i animate={{ width: i === at ? 22 : 10, opacity: i === at ? 1 : 0.5 }} className="h-2.5 rounded-full bg-white group-hover:opacity-100!" /></button>)}</span>}</div>
+          {picks.length > 1 && <span className="flex">{picks.map((x, i) => <button key={x.domain} type="button" aria-label={`Show ${x.domain}`} aria-pressed={i === at} onClick={() => setAt(i)} className="t-dot group grid h-8 w-7 place-items-center"><motion.i animate={{ width: i === at ? 22 : 10, opacity: i === at ? 1 : 0.5 }} className="h-2.5 rounded-full bg-current group-hover:opacity-100!" /></button>)}</span>}</div>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={p.domain} initial={{ opacity: 0, x: 44 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -44 }} transition={{ duration: 0.24, ease: [0.3, 0, 0.1, 1] }} className="my-auto py-4">
             <BigName as="h1" dim name={p.domain} most="6.25rem" />
@@ -62,7 +62,7 @@ function List({ title, rows, to, loading, empty, action }: { title: string; rows
       {loading ? Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="mb-3 h-8" />) : !rows.length ? <p className="border-t border-line py-6 text-ink-2">{empty}</p> :
         <AnimatePresence initial={false} mode="popLayout">{rows.slice(0, 8).map((r) => (
           <motion.div key={r.domain} data-tile layout="position" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }} className="t-row flex h-12 items-center gap-4 border-t border-line">
-            <span className="t-score w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="t-est w-16 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="t-kind w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
+            <span className="t-score w-16 shrink-0"><ScoreBadge score={r.score} domain={r.domain} /></span><span className="min-w-0 flex-1 text-[1.0625rem]"><DomainName name={r.domain} /></span><span className="t-est w-24 shrink-0 text-right max-sm:hidden"><Price domain={r.domain} /></span><span className="t-kind w-28 shrink-0 text-ink-3 max-2xl:hidden">{r.type}</span>{action(r)}
           </motion.div>))}</AnimatePresence>}
     </Panel>
   );

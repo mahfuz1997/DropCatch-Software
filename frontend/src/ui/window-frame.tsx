@@ -32,7 +32,7 @@ export function WindowFrame() {
       <div role="group" aria-label="Window" className="pointer-events-auto fixed top-5 right-4 z-[100] sm:right-6 xl:right-10 flex h-10 rounded-full border border-line bg-panel p-0.75 shadow-panel" onPointerDown={(e) => e.stopPropagation()}>
         <button type="button" tabIndex={-1} aria-label="Minimise" className={btn} onClick={() => ask("minimize")}><Minus className="size-4" /></button>
         <button type="button" tabIndex={-1} aria-label={max ? "Restore" : "Maximise"} className={btn} onClick={() => ask("toggle")}>{max ? <Copy className="size-3.5 -scale-x-100" /> : <Square className="size-3" />}</button>
-        <button type="button" tabIndex={-1} aria-label="Close window" className={cn(btn, "hover:bg-bad hover:text-white")} onClick={() => ask("close")}><X className="size-4" /></button>
+        <button type="button" tabIndex={-1} aria-label="Close window" className={cn(btn, "hover:bg-bad hover:text-(--bad-ink)")} onClick={() => ask("close")}><X className="size-4" /></button>
       </div>
     </>
   );

@@ -30,7 +30,7 @@ export function PasteBox({ kind, p, hint, placeholder, found: what, checkTop }: 
     toast(`Evaluating ${r.names.toLocaleString()} names…`); await refresh(`/api/${kind}?`); setEdit(false);
   };
   const line = <RunLine st={p} working={p.progress || "Working."} idle="" done={<><b className="num font-medium text-ink">{(p.total ?? 0).toLocaleString()}</b> names, <b className="num font-medium text-ink">{(p.found ?? 0).toLocaleString()}</b> {what}.</>} />;
-  if (!edit) return <div className="flex flex-wrap items-center justify-between gap-3">{line}<Button size="sm" onClick={() => setEdit(true)}>Evaluate another list</Button></div>;
+  if (!edit) return <div className="t-line flex flex-wrap items-center justify-between gap-3">{line}<Button size="sm" onClick={() => setEdit(true)}>Evaluate another list</Button></div>;
   return (
     <Section title="Paste a list to evaluate" sub={hint} action={!!p.rows?.length && <Button size="sm" variant="ghost" onClick={() => setEdit(false)}><ArrowLeft className="size-3.5" />Back to results</Button>}>
       <Textarea onKeyDown={enter.onKeyDown} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} className="min-h-44" aria-label="Names to evaluate" /><Found of={found} />

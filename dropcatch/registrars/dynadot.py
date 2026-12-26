@@ -126,7 +126,10 @@ class DynadotRegistrar(Registrar):
     async def backorders(self) -> list[dict]:
         if not self.config["api_secret"]:
             raise ValueError("reading your Dynadot backorders needs the secret key: add it to your Dynadot account")
-        code, d, why = await self._v2("GET", "/restful/v2/aftermarket/backorders/requests")
+        try:
+            code, d, why = await self._v2("GET", "/restful/v2/aftermarket/backorders/requests")
+        except httpx.HTTPError as e:
+            raise ValueError(f"Dynadot didn't answer ({type(e).__name__}): try again in a moment") from e
         if not 200 <= code < 300:
             raise ValueError(f"Dynadot: {why}")
         from ..backorders import dynadot_orders

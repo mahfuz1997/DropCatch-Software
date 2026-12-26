@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS shortlist (domain TEXT PRIMARY KEY, added_at TEXT NOT
 CREATE TABLE IF NOT EXISTS past_use (domain TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);  -- Wayback Machine (pastuse.py)
 CREATE TABLE IF NOT EXISTS comps (                       -- sales you imported (comps.py)
     domain TEXT NOT NULL, price REAL NOT NULL, sold_at TEXT, venue TEXT, words TEXT NOT NULL, PRIMARY KEY(domain, price));
-CREATE TABLE IF NOT EXISTS reports (                    -- daily sales reports you pasted (salesreport.py)
+CREATE TABLE IF NOT EXISTS reports (                    -- a day's sales from one source: pasted, found by you, or read at NameHot (salesreport.py)
     id INTEGER PRIMARY KEY, day TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, UNIQUE(day, source));
 CREATE TABLE IF NOT EXISTS report_sales (               -- est, low, high: what the app said before it knew the price; 0 for nothing
     report INTEGER NOT NULL, domain TEXT NOT NULL, price REAL NOT NULL, auction INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +255,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "report_reminder": {"on": True, "time": "19:00"},  # when a report comes out, on this PC's own clock; it covers the day before
     "report_reminder_state": {"sent": "", "skipped": []},
     "price_lessons": {"weights": {}, "log": []},  # what the reports taught the price estimates
+    "namehot": {"enabled": True},  # NameHot's new sales, read every day (namehot.py)
+    "namehot_state": {},
     "droplists": {},
     "droplists_state": {},
     "sales_files": {},
@@ -349,13 +351,20 @@ class DB:
                      ("portfolio", "listed", "TEXT"), ("offers", "remind_at", "TEXT"), ("offers", "answered_at", "TEXT"), ("offers", "reminded", "TEXT"),
                      ("purchases", "confirmed", "TEXT"), ("purchases", "confirmed_at", "TEXT"), ("purchases", "looks", "INTEGER"),
                      ("offers", "agreed", "REAL"), ("offers", "moved_at", "TEXT"),
-                     ("watches", "top", "INTEGER")]  # goes first when names drop together (plan.py)
+                     ("watches", "top", "INTEGER"),  # goes first when names drop together (plan.py)
+                     # what NameHot says of a sale: where it was, seen|reported|confirmed, and by whom. twin: also in 1 your reports or finds, 2 files you imported
+                     ("report_sales", "venue", "TEXT NOT NULL DEFAULT ''"), ("report_sales", "level", "TEXT NOT NULL DEFAULT ''"),
+                     ("report_sales", "reporter", "TEXT NOT NULL DEFAULT ''"), ("report_sales", "twin", "INTEGER NOT NULL DEFAULT 0")]
 
     def _migrate(self) -> None:
         for table, col, decl in self.ADDED_COLUMNS:
             have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if col not in have:
-                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                try:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e):  # another program opened it at the same moment, and has added it
+                        raise
         # 0.6.3: the auto-buy minimum went from 62 to 95. Move databases still on the old default, once.
         done = self.conn.execute("SELECT 1 FROM settings WHERE key='migrated_min95'").fetchone()
         if not done:
@@ -365,7 +374,7 @@ class DB:
                 if isinstance(val, dict) and val.get("min_score") == 62:
                     val["min_score"] = 95
                     self.conn.execute("UPDATE settings SET value=? WHERE key='scoring'", (json.dumps(val),))
-            self.conn.execute("INSERT INTO settings(key, value) VALUES ('migrated_min95', 'true')")
+            self.conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('migrated_min95', 'true')")
 
     # ---- generic helpers ----
     def q(self, sql: str, args: tuple | list = (), plain: bool = False) -> list:

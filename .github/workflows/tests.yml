@@ -29,3 +29,34 @@ jobs:
       - run: npm run build
       - name: The committed console matches its source
         run: test -z "$(git status --porcelain ../dropcatch/web/static)" || { git status --short ../dropcatch/web/static; exit 1; }
+  looks: # every page in every theme and window size, in ten parts side by side: what is cut off, overlaps or can't be read
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -e ..
+      - run: npm ci
+      - run: npx playwright install --only-shell chromium
+      - run: npm run looks -- --part ${{ matrix.part }}/10
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: themes-part-${{ matrix.part }}
+          path: tools/looks/out
+          retention-days: 7

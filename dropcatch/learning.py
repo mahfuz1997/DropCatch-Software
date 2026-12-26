@@ -7,7 +7,7 @@ Every day the app
 3. takes a sample of GoDaddy's expired auctions that end soon: which had bids?
 4. works out which parameters were trusted too much or too little, and moves their weights a small step
    (scoring/learn.py). The change is kept only if it ranks the newest days better, days it did not learn from, in the
-   drops and in the auctions alike. Names from the sales reports you paste join in as a third group, from sources you
+   drops and in the auctions alike. Names from the sales reports join in as a third group, from sources you
    allowed it to learn from (salesreport.py).
 
 All of it is counting on this computer; no AI service is asked anything. Weights you set yourself are never touched, nor

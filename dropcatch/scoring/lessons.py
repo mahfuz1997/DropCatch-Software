@@ -21,6 +21,7 @@ PULL = {"all": 0.2, "g": 0.15, "t": 0.2, "in": 0.12, "better": 0.15}  # how far 
 LIMIT = 0.7              # and never further than this: half the price, or double
 HALF = 180               # days after which a sale counts half
 NEWEST = 0.3             # share of the days that is only for the proof
+PROOF = 30               # sales it takes at least: with fewer, more days are
 SURE = 0.8               # share of the bootstrap runs that must agree a change is an improvement
 MOST = 12_000            # the newest sales looked at
 ROUNDS = 40
@@ -121,9 +122,13 @@ def study(rows: list[tuple], stats: SalesStats, usual: dict, now: dict) -> dict:
     days = sorted({x.day for x in sales})
     if len(days) < DAYS or len(sales) < SALES:
         return {"lessons": {}, "what": "wait", "days": len(days), "sales": len(sales)}
-    start = days[-max(1, round(len(days) * NEWEST))]
-    new = fit([x for x in sales if x.day < start])
-    test = [x for x in sales if x.day >= start]
+    cut = len(days) - max(1, round(len(days) * NEWEST))
+    while cut > 1 and sum(x.day >= days[cut] for x in sales) < PROOF:
+        cut -= 1
+    test = [x for x in sales if x.day >= days[cut]]
+    if len(test) < PROOF:
+        return {"lessons": {}, "what": "wait", "days": len(days), "sales": len(sales)}
+    new = fit([x for x in sales if x.day < days[cut]])
     none, used, got = ([x.cost(t) for x in test] for t in ({}, now, new))
     out, what, sure = now, "same", _better(used, got)
     if new != now and sure >= SURE:

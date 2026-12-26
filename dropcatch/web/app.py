@@ -63,6 +63,7 @@ from ..buyers import Buyers
 from ..catchers import Catchers
 from ..comps import Comps
 from ..salesreport import SalesReports
+from ..namehot import NameHotService
 from ..pace import Pace
 from ..pastuse import PastUse
 from ..precheck import PreCheck
@@ -88,7 +89,7 @@ HASHED = re.compile(r"-[\w-]{8}\.(?:js|css|woff2)$")
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
 OVER = 200  # finished windows on the Schedule page until you ask for the older ones
-PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn", "report_", "price_lessons")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn", "report_", "price_lessons", "namehot")  # settings with their own routes
 
 
 class Services:
@@ -142,13 +143,14 @@ class Services:
         self.pastuse, self.comps = PastUse(db), Comps(db)
         self.reports = SalesReports(db, self.scores, self.advisor, busy=Hold(self.calm), notifier=self.notifier)
         self.learning.sold = self.reports.sold
+        self.namehot = NameHotService(db, self.reports)
         self.shortlist, self.taste = Shortlist(db, self.scores), Taste(db)
         self.weekly = Weekly(db, self.notifier, self.results, busy=racing)
         self.watcher.on_out = self.drops.fell_out
         self.practice, self.confirm = Practice(db, self.rdap), Confirm(db, self.pool, self.rdap, self.notifier)
         self.rejected = Rejected(db)
         self.finder = Finder(db, self.notifier, self.rejected, racing, self.advisor.strengths)
-        for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist):
+        for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist, self.namehot):
             s.hold = Hold(self.calm)
         self.whole = WholeLists.of(db)
         self._own_warm = False
@@ -280,7 +282,7 @@ class Services:
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.times.live, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
                                                          self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy,
-                                                         self.reports)] + [
+                                                         self.reports, self.namehot)] + [
             warm, asyncio.create_task(self.offers.loop(self.notifier)), asyncio.create_task(self.reports.reminders()), asyncio.create_task(self.price_lists())]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
@@ -762,19 +764,25 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/comps")
     async def comps_add(body: dict = Body(...)):
         try:
-            return {"added": await asyncio.to_thread(svc.comps.add, base64.b64decode(body["b64"])), "total": svc.comps.total()}
+            added = await asyncio.to_thread(svc.comps.add, base64.b64decode(body["b64"]))
+            await asyncio.to_thread(svc.reports.pair)
+            return {"added": added, "total": svc.comps.total()}
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
 
     @app.delete("/api/comps")
     def comps_clear():
         svc.comps.clear()
+        svc.reports.pair()
         return {"ok": True}
 
     # ------------------------------------------------------------------ sales reports
+    def all_reports() -> dict:
+        return {**svc.reports.state(), "namehot": svc.namehot.state()}
+
     @app.get("/api/reports")
     def reports_state():
-        return svc.reports.state()
+        return all_reports()
 
     @app.post("/api/reports/read")
     def reports_read(body: dict = Body(...)):
@@ -791,7 +799,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.put("/api/reports/source")
     async def reports_source(body: dict = Body(...)):
         svc.reports.allow(str(body.get("source") or ""), bool(body.get("learns")))
-        return svc.reports.state()
+        return all_reports()
 
     @app.put("/api/reports/reminder")
     def reports_reminder(body: dict = Body(...)):
@@ -799,7 +807,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             svc.reports.remind_at(bool(body.get("on")), str(body.get("time") or ""))
         except ValueError as e:
             raise HTTPException(400, "the time must look like 19:00") from e
-        return svc.reports.state()
+        return all_reports()
 
     @app.post("/api/reports/skip")
     def reports_skip(body: dict = Body(...)):
@@ -808,12 +816,30 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             svc.reports.skip(str(body.get("day") or ""), body.get("skip", True) is not False)
         except ValueError as e:
             raise HTTPException(400, "which day?") from e
-        return svc.reports.state()
+        return all_reports()
 
     @app.post("/api/reports/forget")
     def reports_forget():
         svc.reports.forget()
-        return svc.reports.state()
+        return all_reports()
+
+    @app.post("/api/reports/namehot")
+    async def namehot_now():
+        """Read NameHot's new sales now. The page asks again until it is done."""
+        svc.namehot.now()
+        return all_reports()
+
+    @app.put("/api/reports/namehot")
+    async def namehot_switch(body: dict = Body(...)):
+        """{"on"}: read NameHot's sales every day, or no longer. What is here stays."""
+        svc.namehot.enable(bool(body.get("on")))
+        return all_reports()
+
+    @app.delete("/api/reports/namehot")
+    def namehot_clear():
+        """Remove every sale read at NameHot, and read no more."""
+        svc.namehot.clear()
+        return all_reports()
 
     @app.get("/api/reports/{rid}")
     def report_sales(rid: int):
@@ -823,8 +849,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.delete("/api/reports/{rid}")
     async def report_remove(rid: int):
-        if not svc.reports.remove(rid):
-            raise HTTPException(404, "no such report")
+        try:
+            if not svc.reports.remove(rid):
+                raise HTTPException(404, "no such report")
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
         return {"ok": True}
 
     # ------------------------------------------------------------------ shortlist, compare, search
@@ -1188,6 +1217,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             raise HTTPException(400, "prices must be numbers") from e
         if not rows or any(not 0 < a < 1e9 or (f is not None and not 0 <= f <= a) for _, a, f in rows):
             raise HTTPException(400, "each name needs a price, and a lowest price that isn't above it" if rows else "choose at least one name")
+        have = {r["id"] for r in db.q("SELECT id FROM portfolio")}  # one of them may have been removed since the list was made
+        rows = [r for r in rows if r[0] in have]
         for pid, ask, floor in rows:
             svc.portfolio.edit(pid, {"asking": ask, "floor": floor})
         return {"saved": len(rows)}
@@ -1733,7 +1764,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         about, counts = svc.whole.about(key), svc.whole.counts(key, filters, hidden)
         if not about or counts is None:
             return {"here": False}
-        return _fast_json({"here": True, "counts": counts, "total": about["total"], "made": about["made"], "priced": about["priced"],
+        return _fast_json({"here": True, "key": key, "counts": counts, "total": about["total"], "made": about["made"], "priced": about["priced"],
                            "tlds": [t for t, _ in about["tlds"]], "types": about["types"], "days": svc.whole.days(key)})
 
     @app.get("/api/whole/{key}/names.csv")

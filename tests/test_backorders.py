@@ -114,6 +114,9 @@ async def test_orders_placed_on_dynadots_site_are_added(db, bo):
     assert await bo.sync() == {"found": 1, "added": 0}
     [r] = bo.rows()
     assert r["domain"] == "testdrop.com" and r["drop_at"].startswith("2030")
+    respx.get(URL).mock(side_effect=httpx.ConnectError("no connection"))
+    with pytest.raises(ValueError, match="Dynadot didn't answer"):  # words you can read, not an error 500
+        await bo.sync()
 
 
 @respx.mock

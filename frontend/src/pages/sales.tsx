@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
-import { cn, int, usd } from "@/lib/util";
+import { cn, HOW_SURE, hotPage, int, usd } from "@/lib/util";
 import { act, Button, confirm, Empty, Field, FileButton, Fold, Input, Panel, Section, Sheet, Stats, SwitchRow, Tabs, Textarea, Working } from "@/ui/controls";
 import { DomainName, Tag } from "@/ui/domain";
+import { NameHot } from "@/ui/namehot";
 import { forgetPrices } from "@/ui/price";
 import { dayName, Missing, Reminder } from "@/ui/reports";
 import { type Col, DataTable } from "@/ui/table";
@@ -82,19 +83,21 @@ function Learned({ s }: { s: any }) {
 }
 function Words({ words }: { words: any[] }) {
   const [all, setAll] = useState(false), few = 10;
-  if (!words.length) return null;
   return (
-    <Section title="Words your sales added to the score" sub="They stand more often in names that sell than in names that expire. Names that begin or end with them now score a little higher. The newest 3,000 .com sales of your reports count.">
-      <ul className="divide-y divide-line">{(all ? words : words.slice(0, few)).map((x) => <li key={x.place + x.word} className="flex items-baseline justify-between gap-4 py-1.5"><span className="min-w-0 truncate"><span className="font-medium">{x.word}</span> <span className="text-ink-3">{x.place === "first" ? "in front" : "at the end"}</span></span><span className="num shrink-0 text-ink-2">{sales(x.sales)}</span></li>)}</ul>
+    <Section title="Words your sales added to the score" sub="They stand more often in names that sell than in names that expire. Names that begin or end with them now score a little higher. The newest 3,000 .com sales here count.">
+      <ul className="grid gap-x-10 sm:grid-cols-2">{(all ? words : words.slice(0, few)).map((x) => <li key={x.place + x.word} className="flex items-baseline justify-between gap-4 border-b border-line py-1.5"><span className="min-w-0 truncate"><span className="font-medium">{x.word}</span> <span className="text-ink-3">{x.place === "first" ? "in front" : "at the end"}</span></span><span className="num shrink-0 text-ink-2">{sales(x.sales)}</span></li>)}</ul>
       {words.length > few && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${words.length}`}</Button>}
     </Section>
   );
 }
-const verdict = (r: any): [string, "ok" | "warn" | "info" | "neutral"] => r.auction ? ["Auction", "neutral"] : !r.est ? ["No estimate", "neutral"] : r.price < 2000 ? ["Under $2,000", "neutral"] : r.price < r.low ? ["Sold for less", "warn"] : r.price > r.high ? ["Sold for more", "info"] : ["In the range", "ok"];
+const verdict = (r: any): [string, "ok" | "warn" | "info" | "neutral"] => r.auction ? ["Auction", "neutral"] : r.posted ? ["Posted", "neutral"] : !r.est ? ["No estimate", "neutral"] : r.price < 2000 ? ["Under $2,000", "neutral"] : r.price < r.low ? ["Sold for less", "warn"] : r.price > r.high ? ["Sold for more", "info"] : ["In the range", "ok"];
+/** What NameHot says of a sale: where it was, and how sure the price is. */
+const told = (x: any) => [x.venue, x.level === "reported" && x.reporter ? `reported by ${x.reporter}` : HOW_SURE[x.level]].filter(Boolean).join(", ") || "See it on NameHot";
 function Report({ id, onClose }: { id: number | null; onClose: () => void }) {
-  const { data } = useData(id ? `${PATH}/${id}` : null), r = data?.id === id ? data : null;
+  const { data } = useData(id ? `${PATH}/${id}` : null), r = data?.id === id ? data : null, hot = r?.source === "NameHot";
   const cols: Col[] = [
-    { id: "domain", head: "Domain", w: "minmax(180px,1.6fr)", sort: (x) => x.domain, cell: (x) => <DomainName name={x.domain} /> },
+    { id: "domain", head: "Domain", w: "minmax(180px,1.6fr)", sort: (x) => x.domain, cell: (x) => !hot ? <DomainName name={x.domain} /> : <span className="block min-w-0 leading-snug"><DomainName name={x.domain} />
+      <a href={hotPage(x.domain)} target="_blank" rel="noopener noreferrer" aria-label={`${x.domain} on NameHot`} className="block truncate text-xs text-ink-3 underline decoration-line-strong underline-offset-2 hover:text-ink">{told(x)}</a></span> },
     { id: "price", head: "Sold for", w: "92px", first: -1, sort: (x) => x.price, cell: (x) => <b className="num font-semibold">{usd(x.price)}</b> },
     { id: "est", head: "Estimate", w: "160px", first: -1, sort: (x) => x.est || null, cell: (x) => x.est ? <span className="num text-ink-2">{brief(x.est)} <span className="ml-1 text-xs text-ink-3">{brief(x.low)} to {brief(x.high)}</span></span> : <span className="text-ink-3">–</span> },
     { id: "verdict", head: "Result", w: "108px", sort: (x) => verdict(x)[0], cell: (x) => <Tag tone={verdict(x)[1]}>{verdict(x)[0]}</Tag> },
@@ -102,14 +105,14 @@ function Report({ id, onClose }: { id: number | null; onClose: () => void }) {
   return (
     <Sheet wide open={!!id} onClose={onClose} title={r ? date(r.day) : ""} sub={r && `${r.source || "No source"}, ${sales(r.sales.length)}`}>
       {r && <div className="flex h-full min-h-0 flex-col gap-4">
-        <p className="text-ink-2">{r.checked ? `Half of the ${r.checked} estimates compared were less than ${off(r.miss)} off, and ${pct(r.inside)} of the prices were in the range shown. ` : "No sale here could be compared with an estimate. "}Every estimate was made as if this sale were unknown.{r.sales.some((x: any) => x.auction) && " Auctions between investors don't count."}</p>
+        <p className="text-ink-2">{r.checked ? `Half of the ${r.checked} estimates compared were less than ${off(r.miss)} off, and ${pct(r.inside)} of the prices were in the range shown. ` : "No sale here could be compared with an estimate. "}Every estimate was made as if this sale were unknown.{r.sales.some((x: any) => x.auction) && " Auctions between investors don't count."}{r.sales.some((x: any) => x.level === "seen") && " Their price is the last bid NameHot saw, not a confirmed one."}{r.sales.some((x: any) => x.posted) && " Neither do sales people post themselves: those are mostly their best ones."}</p>
         <DataTable id="report-sales" className="min-h-0 flex-1 rounded-[1.25rem] border border-line" cols={cols} rows={r.sales} rowKey={(x) => x.domain} empty={null} /></div>}
     </Sheet>
   );
 }
 const toReports = () => document.getElementById("all-reports")?.scrollIntoView({ behavior: "smooth", block: "center" });
 export default function Sales() {
-  const { data: s } = useData(PATH, (d) => (d?.doing ? 2000 : 15_000)), [open, setOpen] = useState<number | null>(null), t = s?.total, taught = s?.log[0]?.at;
+  const { data: s } = useData(PATH, (d) => (d?.doing || d?.namehot?.running ? 2000 : 15_000)), [open, setOpen] = useState<number | null>(null), t = s?.total, taught = s?.log[0]?.at;
   useEffect(() => { if (taught) forgetPrices(); }, [taught]);
   const cols: Col[] = [
     { id: "day", head: "Day", w: "130px", first: -1, sort: (r) => r.day, cell: (r) => <button type="button" className="num -mx-2 rounded-full px-2 leading-7 font-medium underline decoration-line-strong underline-offset-4 hover:bg-hover hover:decoration-current" onClick={() => setOpen(r.id)}>{date(r.day)}</button> },
@@ -120,15 +123,17 @@ export default function Sales() {
     { id: "inside", head: "In the range", w: "108px", first: -1, sort: (r) => r.inside ?? null, cell: (r) => <span className="num">{pct(r.inside)}</span> },
     { id: "learns", head: "Teaches", w: "88px", sort: (r) => Number(r.learns), cell: (r) => <span className={r.learns ? "text-ok" : "text-ink-3"}>{r.learns ? "Yes" : "No"}</span> },
     { id: "act", head: "", w: "120px", right: true, cell: (r) => <span className="flex items-center justify-end gap-1"><Button size="sm" onClick={() => setOpen(r.id)}>Open</Button>
-      <Button size="icon" variant="ghost" aria-label={`Remove ${date(r.day)}`} onClick={async () => { if (!(await confirm({ title: `Remove ${date(r.day)}?`, body: r.learns ? "Its sales go, and the estimates learn again without them." : "Its sales go.", action: "Remove", danger: true }))) return; await api(`${PATH}/${r.id}`, { method: "DELETE" }); forgetPrices(); await refresh(PATH, "/api/estimates", "/api/summary"); }}><Trash2 className="size-3.5" /></Button></span> },
+      {r.source !== s?.hot && <Button size="icon" variant="ghost" aria-label={`Remove ${date(r.day)}`} onClick={async () => { if (!(await confirm({ title: `Remove ${date(r.day)}?`, body: r.learns ? "Its sales go, and the estimates learn again without them." : "Its sales go.", action: "Remove", danger: true }))) return; await api(`${PATH}/${r.id}`, { method: "DELETE" }); forgetPrices(); await refresh(PATH, "/api/estimates", "/api/summary"); }}><Trash2 className="size-3.5" /></Button>}</span> },
   ];
   return (
     <>
-      <PageHead title="Sales reports" sub="Paste a daily report, or sales you found yourself. DropCatch compares its price estimates with the real prices, and can learn from the difference." />
-      <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales added", value: t?.sales ?? 0, onClick: toReports }, { label: "Days", value: t?.days ?? 0, onClick: toReports }, { label: "Compared", value: t?.checked ?? 0, onClick: toReports }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"><Add state={s} />{s && <div className="grid gap-4"><Reminder r={s.reminder} /><Learned s={s} /><Words words={s.words} /></div>}</div>
+      <PageHead title="Sales reports" sub="What names really sold for: from NameHot every day, and from reports and finds you paste. DropCatch compares its price estimates with these prices, and can learn from the difference." />
+      <Stats loading={!s} loud="Typical miss" items={[{ label: "Sales", value: t?.sales ?? 0, onClick: toReports }, { label: "Days", value: t?.days ?? 0, onClick: toReports }, { label: "Compared", value: t?.checked ?? 0, onClick: toReports }, { label: "Typical miss", value: off(t?.miss) }, { label: "Within 3 times", value: pct(t?.close) }, { label: "In the range", value: pct(t?.inside) }]} />
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <div className="contents xl:grid xl:gap-4"><Add state={s} />{s?.words.length > 0 && <div className="order-last xl:order-none"><Words words={s.words} /></div>}</div>
+        {s && <div className="contents xl:grid xl:gap-4"><NameHot n={s.namehot} bio={s.allowed.namebio ?? !s.ask.namebio} /><Reminder r={s.reminder} /><Learned s={s} /></div>}</div>
       <Panel className="flex h-0 min-h-[24rem] grow basis-0 flex-col overflow-hidden">
-        <p className="border-b border-line px-6 py-4 text-ink-2">{t?.checked ? `A typical miss of ${off(t.miss)} means that half of the estimates were less than ${off(t.miss)} above or below the real price. The range beside an estimate is meant to hold about half of the prices.` : "Each sale is compared with what the estimate would have said before it was known."} Sales under $2,000 and auctions between investors are left out of the comparison.</p>
+        <p className="border-b border-line px-6 py-4 text-ink-2">{t?.checked ? `A typical miss of ${off(t.miss)} means that half of the estimates were less than ${off(t.miss)} above or below the real price. The range beside an estimate is meant to hold about half of the prices.` : "Each sale is compared with what the estimate would have said before it was known."} Sales under $2,000, auctions between investors and sales people post themselves are left out of the comparison.</p>
         <div id="all-reports" className="contents" /><DataTable loading={!s} id="reports" className="flex-1" cols={cols} rows={s?.reports ?? []} rowKey={(r) => String(r.id)} empty={<Empty icon={FileSpreadsheet} title="No sales reports yet">Paste the first one above.</Empty>} />
       </Panel>
       <Report id={open} onClose={() => setOpen(null)} />

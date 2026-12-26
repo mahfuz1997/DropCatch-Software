@@ -1,8 +1,7 @@
 """Real sales like a name: your own, and any list of sales you import (domain, price and, if it has them, date and place).
 
-No free source gives single sales for automatic use: NameBio's comparable-sales commands are paid. So the closest sales come
-from your own files and the sales reports you paste (salesreport.py), and NameBio's free averages for the same words stand
-beside them.
+They come from your own files, the sales reports you paste and what NameHot collects (salesreport.py). NameBio's free averages
+for the same words stand beside them; its comparable-sales commands are paid.
 """
 from __future__ import annotations
 
@@ -18,6 +17,7 @@ from .scoring.engine import context, split_domain
 
 MOST = 500_000
 OWN = "Your own finds"     # sales you came across yourself: any day, any number
+HOT = "NameHot"            # sales read at namehot.com by the app itself (namehot.py)
 SAME_PRICE, SAME_DAYS = 0.05, 366  # two notes of one sale: about the same price, and days that are not further apart
 _PRICE = ("price", "sale price", "sold", "sold price", "amount", "usd", "price usd", "price (usd)")
 _DOMAIN = ("domain", "domain name", "name", "domainname")
@@ -92,10 +92,11 @@ class Comps:
         return self.db.one("SELECT COUNT(*) n FROM comps")["n"]
 
     def totals(self) -> dict:
-        """How many sales each source has: "report" the daily reports, "own" your finds, "import" your files, "sold" what you sold. reports: what to call the first."""
-        names = [r["source"] for r in self.db.q("SELECT DISTINCT source FROM reports WHERE source<>?", (OWN,))]
-        own, every = self.db.one("SELECT COUNT(*) n FROM report_sales WHERE report IN (SELECT id FROM reports WHERE source=?)", (OWN,)), self.db.one("SELECT COUNT(*) n FROM report_sales")
-        return {"report": every["n"] - own["n"], "own": own["n"], "import": self.total(),
+        """How many sales each source has: "report" the daily reports, "own" your finds, "hot" NameHot without those that another
+        source has too, "import" your files, "sold" what you sold. reports: what to call the first."""
+        by = {r["source"]: r["n"] for r in self.db.q("SELECT r.source, COUNT(*) n FROM report_sales s JOIN reports r ON r.id=s.report WHERE s.twin=0 GROUP BY r.source")}
+        own, hot, names = by.pop(OWN, 0), by.pop(HOT, 0), list(by)
+        return {"report": sum(by.values()), "own": own, "hot": hot, "import": self.total(),
                 "sold": self.db.one("SELECT COUNT(*) n FROM portfolio WHERE status='sold' AND sold_price > 0")["n"],
                 "reports": names[0] if len(names) == 1 and names[0] else "Daily reports"}
 
@@ -109,12 +110,12 @@ class Comps:
         ask, args = " OR ".join("words LIKE ?" for _ in words), [f"% {w} %" for w in words]
         sold = [{**r, "sold_at": (r["sold_at"] or "")[:10] or None, "venue": "Your sale", "words": " ".join(["", *context(r["domain"]).words, ""])}
                 for r in self.db.q("SELECT domain, sold_price price, sold_at FROM portfolio WHERE status='sold' AND sold_price > 0") if r["domain"] != domain]
-        pasted = self.db.q("SELECT s.domain, s.price, r.day sold_at, r.source venue, s.words FROM report_sales s JOIN reports r ON r.id=s.report "
-                           f"WHERE {ask} ORDER BY r.day DESC LIMIT 20000", args)
+        noted = self.db.q("SELECT s.domain, s.price, r.day sold_at, r.source venue, s.words, s.venue place, s.level FROM report_sales s JOIN reports r "
+                          f"ON r.id=s.report WHERE {ask} ORDER BY r.source=?, r.day DESC LIMIT 20000", [*args, HOT])
         files = self.db.q(f"SELECT domain, price, sold_at, venue, words FROM comps WHERE {ask} LIMIT 20000", args)
         place, last, size, long, end = [(w, c.words.index(w)) for w in words], c.words[-1], len(c.words), len(c.sld), "." + c.tld
         once, every = {}, []
-        for rows in (sold, pasted, files):
+        for rows in (sold, noted, files):
             for r in rows:
                 name, other, src = r["domain"], r["words"].split(), r["venue"]
                 shared = [w for w, _ in place if w in other]
@@ -124,14 +125,17 @@ class Comps:
                 if twin := next((x for x in seen if _same(x[2], r)), None):  # in two sources: shown once, with both
                     if src and src not in twin[3]:
                         twin[3].append(src)
+                    if r.get("place") and not twin[2].get("place"):
+                        twin[2]["place"] = r["place"]
                     continue
                 fit = -abs(len(other) - size) * .8 - abs(name.index(".") - long) * .08
                 if name.endswith(end) and split_domain(name)[1] == c.tld:
                     fit += 1.5
                 fit += sum(2.0 + (at == other.index(w)) + (last == w == other[-1]) for w, at in place if w in shared) / len(words)
-                x = (-round(fit, 2), -r["price"], r, [src] if src else [], shared)
+                x = (-round(fit, 2), -r["price"], r, [src] if src else [], shared, r.get("level") == "seen")
                 seen.append(x)
                 every.append(x)
-        every.sort(key=itemgetter(0, 1))
-        return [{k: r[k] for k in ("domain", "price", "sold_at")} | {"venue": " + ".join(src), "fit": -fit, "shared": shared}
-                for fit, _, r, src, shared in every[:most]]
+        every.sort(key=itemgetter(0, 5, 1))  # of two that fit as well, the last bid someone saw comes after a real sale
+        return [{k: r[k] for k in ("domain", "price", "sold_at")} | {"venue": " + ".join(src), "fit": -fit, "shared": shared,
+                                                                     "place": r.get("place") or "", "level": r.get("level") or ""}
+                for fit, _, r, src, shared, _ in every[:most]]

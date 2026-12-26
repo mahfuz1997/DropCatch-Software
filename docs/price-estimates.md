@@ -43,9 +43,9 @@ differ five times, and no tool knows which one is which. So use a price as a sta
 
 ## Checking and correcting it with sales reports
 
-Under Research, Sales reports, you paste what sold on a day. Names and prices are enough, and several days in one paste are
-fine. If the venues are in it too, the app can tell which sales were auctions between investors. The 100 highest sales of
-each day are kept, on your PC only.
+Under Research, Sales reports, the app reads NameHot's new sales by itself, and you paste what else sold on a day. Names and
+prices are enough, and several days in one paste are fine. If the venues are in it too, the app can tell which sales were
+auctions between investors. The 100 highest sales of each day are kept, on your PC only.
 
 - **The reminder.** Every day at the time you choose, 19:00 by your PC's clock at first, the app asks for the sales of the
   day before: a note in the corner, a number in the menu, a line on Today and, if you use them, one message by Telegram or
@@ -53,9 +53,20 @@ each day are kept, on your PC only.
 - **The day.** A date in the text decides, and with several days a line with the date above each day's names is enough. A
   table without a date is taken for the latest day that is still missing; click another day under "Still to paste" if it is
   about that one. The app also says when the same sales are already here.
+- **NameHot.** [namehot.com](https://namehot.com) collects sales from sellers' posts, marketplaces and auctions. The app reads
+  its feed every three hours, twelve lists of its newest sales once a day, and its pages with all sales of an extension when
+  they are made anew, about once a week. The first visit takes about three minutes and brings every sale since June 2026. It
+  asks for one page every two seconds and for none while a race is near, and a "no" from the site ends the visit until the
+  next day. NameHot's rules allow this. They ask that NameHot is named with a link to the page of the sale, that "reported" or
+  "last price seen" stays with a price, and that its collection isn't published again, so the sales stay on your PC. A switch
+  on the page ends it, and then a button removes them.
+- **Each sale once.** The same name at about the same price (5%) within a year is one sale. If NameHot has one that is in your
+  reports, your own finds or a file you imported too, it is counted once, and "Closest real sales" names both sources. Remove
+  your report, and NameHot's copy counts again.
 - **The check.** For every sale the app works out what it would have estimated had this sale been unknown, and shows how far
   off it was, sale by sale, day by day and overall. Auctions between investors and sales under $2,000 don't count: the
-  estimate is about someone who wants to use the name.
+  estimate is about someone who wants to use the name. Sales that people post themselves, as many at NameHot are, don't count
+  either: those are mostly their best ones, about 70% above the estimates where other sales are close to them.
 - **The lesson.** From four days with 100 usable sales on, it looks for a few corrections: the level of all prices, of a kind
   of name, an extension or a topic, and how much a better score is worth. It learns them from the older days and keeps them
   only if they price the newest days better, which it hasn't seen. One correction never more than halves or doubles a price,
@@ -63,8 +74,9 @@ each day are kept, on your PC only.
   same sales then also count in the score's own daily learning, and their words among the words that keep selling, which
   get a bonus in the score.
 - **The switch.** Each source has one: "Learn from these sales". It is off at first for NameBio, whose terms ask for its
-  written permission before anything learns from its sales, and for Domain Name Wire, whose terms ask for it before a program
-  uses its site. The check works without it. Once you switch it on it stays on, and the sales you added before count too.
+  written permission before anything learns from its sales, and for Domain Name Wire, whose terms ask for it before a
+  program uses its site. NameBio also reports sales to NameHot: those follow NameBio's switch. The check works without it.
+  Once you switch it on it stays on, and the sales you added before count too.
 
 Tried on made-up reports of 100 sales a day: with prices that hadn't changed it changed nothing in 48 lessons. With all prices
 28% lower it was off by a quarter of that after 16 days. A change in one kind of name only takes longer to show, because a day
@@ -72,7 +84,8 @@ holds few of each.
 
 ## Where the numbers are
 
-`dropcatch/scoring/price.py` holds the model, `dropcatch/scoring/data/price_model.json` its numbers (no name and no sale is in
-it), and `tools/fit_prices.py` finds them again from a list of sales, a list of expiring names and a database with word
-statistics. `tests/test_advice.py` checks that better names get better prices. The reader of the reports and the check are in
-`dropcatch/salesreport.py`, the lessons in `dropcatch/scoring/lessons.py`.
+`dropcatch/scoring/price.py` holds the model, `dropcatch/scoring/data/price_model.json` its numbers (no name and no sale is
+in it), and `tools/fit_prices.py` finds them again from a list of sales, a list of expiring names and a database with word
+statistics. `tests/test_advice.py` checks that better names get better prices. The reader of the reports and the check are
+in `dropcatch/salesreport.py`, the daily visit to NameHot in `dropcatch/namehot.py`, the lessons in
+`dropcatch/scoring/lessons.py`.

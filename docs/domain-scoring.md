@@ -96,7 +96,7 @@ of them. Share of two-word .com names that score above the best 1% of two-word n
 | Company names (4,394 names) | 19.7% | 20.9% |
 
 For auctions, caught names and one-word names it changes next to nothing, and no name in the test reached 95 because of it.
-The newest 3,000 .com sales you paste under Research, Sales reports add to the counts, as far as the app may learn from their
+The newest 3,000 .com sales under Research, Sales reports add to the counts, as far as the app may learn from their
 source. Not more: daily reports are mostly auctions between investors. As many names with bids at GoDaddy's auctions, added to
 the counts in their place, changed nothing in this test, but twelve times their weight undid the gain. A word that only your
 sales bring in also has to stand out from chance, by two standard deviations.
@@ -433,7 +433,7 @@ licensed to use.
 | 131 | **A real compound word** (`sem_compound`) | Joined words that form an established compound or term (sunflower, firewall, realestate) are worth more than an ad-hoc pair. | 0 or +2 | from the name | [S34](#sources) |
 | 132 | **Many meanings, many buyers** (`sem_polysemy`) | A word with several everyday senses (spring, bank, pilot) has buyers in several industries; a single technical sense narrows the market. | +1 / -1, times 0.75 | from the name | [S34](#sources) |
 | 133 | **Names a product category** (`sem_product_class`) | The main word is a thing people buy (shoes, coffee, boats, paint) rather than a feeling or quality. Retail and e-commerce are the largest group of domain buyers. | 0 or +1 | from the name | [S33](#sources) [S34](#sources) |
-| 134 | **Word that keeps selling** (`sem_proven_root`) | The first or the last word stands there more often in .com names that sold to end users (6,940 sales since 2012, and those of the sales reports you paste) than in .com names that expire (248,501). Cloud, pay and energy lead; the, bet and studio sell no more often than they expire. | 0 to +4.5 | from the name | [S50](#sources) |
+| 134 | **Word that keeps selling** (`sem_proven_root`) | The first or the last word stands there more often in .com names that sold to end users (6,940 sales since 2012, and those under Sales reports) than in .com names that expire (248,501). Cloud, pay and energy lead; the, bet and studio sell no more often than they expire. | 0 to +4.5 | from the name | [S50](#sources) |
 | 135 | **AI-agent vocabulary** (`sem_agentic`) | agent, agentic, copilot, workflow, llm: the fastest-growing AI words in registrations and sales. | 0 or +1 | from the name | [S20](#sources) [S22](#sources) |
 | 136 | **'AI' tacked onto a .com** (`sem_ai_decay`) | Explicit 'ai' in new startup names fell about 42% from 2023 to 2026: the bonus for word+ai.com is fading. | -1 to -2 | from the name | [S22](#sources) |
 | 137 | **Boom-and-bust keyword** (`sem_volatile_root`) | crypto, token, dao, defi, coin: prices swing with the market (bet went from 5th to 18th in a month). | 0 or -2 | from the name | [S20](#sources) [S27](#sources) |

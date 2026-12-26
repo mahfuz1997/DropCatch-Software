@@ -44,7 +44,7 @@ export default function Race() {
         <Section title="Registrars and pace" sub={<>About <b className="num text-ink">{((1000 / iv) * names.length * regs.length).toFixed(1)}</b> requests a second across {regs.length} {regs.length === 1 ? "registrar" : "registrars"}</>}>
           <div className="flex flex-wrap gap-2">{acc.on.map((a) => { const on = !f.off.includes(a.registrar); return (
             <button key={a.registrar} type="button" aria-pressed={on} title={a.rate_note} onClick={() => set({ off: on ? [...f.off, a.registrar] : f.off.filter((k) => k !== a.registrar) })} className={cn("flex h-11 items-center gap-2.5 rounded-full border px-4.5 font-semibold transition-all active:scale-[0.95]", on ? "border-transparent bg-ink text-bg" : "border-line-strong text-ink-3 hover:text-ink")}>
-              <span className={cn("size-2 rounded-full transition-colors", on ? "bg-(--g2)" : "bg-line-strong")} />{a.label}</button>); })}</div>
+              <span data-off={on ? undefined : ""} className={cn("size-2 rounded-full transition-colors", on ? "bg-(--dot-on,var(--g2))" : "bg-line-strong")} />{a.label}</button>); })}</div>
           <div className="mt-5 grid gap-4 sm:grid-cols-3">
             <Field label="Request every (ms)"><Input type="number" min={20} value={f.interval} onChange={(e) => set({ interval: e.target.value === "" ? "" : +e.target.value })} /></Field>
             <Field label="Stop after (seconds)"><Input type="number" min={5} value={f.max} onChange={(e) => set({ max: e.target.value === "" ? "" : +e.target.value })} /></Field>
