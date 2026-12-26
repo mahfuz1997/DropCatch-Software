@@ -1,6 +1,9 @@
 import logging
 import os
 import sys
+import threading
+import time
+import types
 
 import pytest
 
@@ -31,37 +34,230 @@ def test_cli_program_runs_the_cli_even_without_arguments(tmp_path, monkeypatch):
     assert seen["argv"] == ["--db", str(tmp_path / "dropcatch.db")]
 
 
-def test_no_browser_flag_is_not_passed_to_the_cli(tmp_path, monkeypatch):
+# ---------------------------------------------------------------- one copy at a time
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A data folder, and a port that belongs to it but is somebody else's now."""
     monkeypatch.setattr(desktop, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(desktop, "ours", lambda port: True)  # pretend it's already running
-    monkeypatch.setattr("dropcatch.cli.main", lambda argv: (_ for _ in ()).throw(AssertionError("cli called")))
-    opened = []
-    monkeypatch.setattr(desktop.webbrowser, "open", opened.append)
-    monkeypatch.setattr(sys, "argv", ["DropCatch.exe", "--no-browser"])
-    desktop.main()
-    assert opened == []
-    monkeypatch.setattr(sys, "argv", ["DropCatch.exe"])
-    desktop.main()
-    assert opened == [desktop.page("http://127.0.0.1:3000/")]
-
-
-def test_second_start_brings_the_running_window_forward(tmp_path, monkeypatch):
-    import threading
-    monkeypatch.setattr(desktop, "data_dir", lambda: tmp_path)
-    assert desktop.ask_running_copy_to_show() is False  # nothing running yet
-    shown = threading.Event()
-    desktop.listen_for_show(shown.set)
-    assert desktop.ask_running_copy_to_show() is True
-    assert shown.wait(2)
+    place = desktop.hold(0)
+    port = place.getsockname()[1]
+    (tmp_path / "port.txt").write_text(str(port))
+    yield types.SimpleNamespace(dir=tmp_path, port=port, place=place)
+    place.close()
 
 
 @pytest.fixture
-def own_log(tmp_path, monkeypatch):
+def started(monkeypatch):
+    """main() up to the point where the app itself would start: the ports it chose."""
+    got = []
+    monkeypatch.setattr(desktop, "Console", lambda db, place: got.append(place.getsockname()[1]) or place.close() or (_ for _ in ()).throw(SystemExit))
+    monkeypatch.setattr(desktop.webbrowser, "open", lambda url: got.append(url))
+    monkeypatch.setattr(sys, "argv", ["DropCatch.exe"])
+    return got
+
+
+def test_no_browser_flag_is_not_passed_to_the_cli(home, started, monkeypatch):
+    monkeypatch.setattr(desktop, "ours", lambda port: True)  # an old version runs already: it can't be asked for its window
+    monkeypatch.setattr("dropcatch.cli.main", lambda argv: (_ for _ in ()).throw(AssertionError("cli called")))
+    monkeypatch.setattr(sys, "argv", ["DropCatch.exe", "--no-browser"])
+    desktop.main()
+    assert started == []
+    monkeypatch.setattr(sys, "argv", ["DropCatch.exe"])
+    desktop.main()
+    assert started == [desktop.page(f"http://127.0.0.1:{home.port}/")]
+
+
+def test_second_start_brings_the_running_window_forward(home, started, monkeypatch):
+    assert desktop.ask_running_copy() is False  # nothing running yet
+    shown = threading.Event()
+    first = desktop.Control()
+    first.on_show(shown.set)
+    desktop.main()
+    assert shown.wait(2) and started == []
+    shown.clear()
+    monkeypatch.setattr(sys, "argv", ["DropCatch.exe", "--background"])  # Windows signs you in while it runs already
+    desktop.main()
+    assert started == [] and not shown.wait(0.2)
+
+
+def test_two_clicks_in_a_row_open_one_app(home, started):
+    """The second program starts while the first one isn't there to be asked yet, and long before its window is."""
+    first = []
+    threading.Timer(0.25, lambda: first.append(desktop.Control())).start()
+    t = time.monotonic()
+    desktop.main()
+    assert started == [] and 0.2 < time.monotonic() - t < 2
+    shown = threading.Event()
+    first[0].on_show(shown.set)  # the window is there now, and it was asked for
+    assert shown.wait(1)
+
+
+def test_a_port_of_another_program_is_left_alone(home, started):
+    """Something else took the port DropCatch had last time: it takes the next free one, without a long wait."""
+    home.place.listen()
+
+    def other():
+        while True:
+            try:
+                c, _ = home.place.accept()
+            except OSError:
+                return
+            with c:
+                c.recv(1000)
+                c.sendall(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+    threading.Thread(target=other, daemon=True).start()
+    (home.dir / "control.txt").write_text(str(home.port))  # left from last time, and it has nothing to say either
+    t = time.monotonic()
+    with pytest.raises(SystemExit):
+        desktop.main()
+    assert len(started) == 1 and started[0] != home.port and time.monotonic() - t < 3
+    assert (home.dir / "port.txt").read_text() == str(started[0])
+
+
+def test_nobody_is_asked_when_the_port_is_free(home, started, monkeypatch):
+    """Asking an empty port takes Windows a second: that was the longest part of every start."""
+    home.place.close()
+    monkeypatch.setattr(desktop, "ours", lambda port: pytest.fail("asked"))
+    monkeypatch.setattr(desktop, "ask_running_copy", lambda *a: pytest.fail("asked"))
+    with pytest.raises(SystemExit):
+        desktop.main()
+    assert started == [home.port]
+
+
+# ---------------------------------------------------------------- the app gets ready beside the window
+@pytest.fixture
+def quiet_app(monkeypatch):
+    from dropcatch.web import app
+    real = app.create_app
+    monkeypatch.setattr(app, "create_app", lambda db: real(db, start_services=False))
+
+
+def test_the_app_starts_beside_the_window(home, quiet_app, monkeypatch, tmp_path):
+    monkeypatch.setenv("DROPCATCH_UPDATED", str(tmp_path / "up"))
+    c = desktop.Console(str(home.dir / "dropcatch.db"), desktop.hold(0))
+    c.on_quit(c.stop)
+    assert c.ready() and desktop.ours(c.port) is True
+    assert (tmp_path / "up").exists()  # the update helper learns that this version works
+    assert c.updates.quit == c.stop
+    c.updates.quit()
+    c.thread.join(10)
+    assert not c.thread.is_alive() and desktop.hold(c.port) is not None
+
+
+def test_an_app_that_cannot_start_says_so(home, monkeypatch, caplog):
+    from dropcatch.web import app
+    monkeypatch.setattr(app, "create_app", lambda db: (_ for _ in ()).throw(OSError("disk full")))
+    c = desktop.Console(str(home.dir / "dropcatch.db"), desktop.hold(0))
+    assert c.ready() is False and "disk full" in caplog.text
+
+
+class FakeWindow:
+    """The part of a pywebview window that run_window uses, and what was done with it."""
+
+    def __init__(self, title, **k):
+        self.did, self.options, self.events = [], k, types.SimpleNamespace(**{e: [] for e in ("closing", "shown", "loaded")})
+        for e in vars(self.events):
+            setattr(self.events, e, type("Event", (list,), {"__iadd__": lambda s, f: (s.append(f), s)[1]})())
+        self.closed = threading.Event()
+
+    def expose(self, *f):
+        self.exposed = f
+
+    def destroy(self):
+        self.did.append("destroy")
+        self.closed.set()
+
+    def __getattr__(self, what):
+        return lambda *a: self.did.append((what, *a) if a else what)
+
+
+@pytest.fixture
+def fake_window(monkeypatch):
+    """run_window without Windows. start(func) runs until the window is closed, as the real one does."""
+    got = types.SimpleNamespace(window=None, tray=None, during=lambda: None)
+
+    def create(title, **k):
+        got.window = FakeWindow(title, **k)
+        return got.window
+
+    def start(func, **k):
+        t = threading.Thread(target=func)
+        t.start()
+        got.during()
+        t.join(20)
+        got.window.closed.wait(5)
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(create_window=create, start=start, settings={}, renderer="fake"))
+    monkeypatch.setattr(desktop, "make_tray", lambda *a: setattr(got, "tray", types.SimpleNamespace(run_detached=lambda: None, stop=lambda: None, notify=lambda *a: None)) or got.tray)
+    monkeypatch.setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+    return got
+
+
+def test_the_window_opens_before_the_app_is_ready(home, quiet_app, fake_window, monkeypatch):
+    import dropcatch.web.app as app
+    make, go = app.create_app, threading.Event()
+    monkeypatch.setattr(app, "create_app", lambda db: go.wait(10) and make(db))
+    control, c = desktop.Control(), desktop.Console(str(home.dir / "dropcatch.db"), desktop.hold(0))
+
+    def during():
+        w = fake_window.window
+        assert desktop.LOADING[:20] in w.options["html"] and not w.did  # it is there, and says it is starting
+        assert desktop.ask_running_copy()  # a second click at this moment
+        go.set()
+        end = time.monotonic() + 15
+        while fake_window.tray is None and time.monotonic() < end:
+            time.sleep(0.01)
+        assert w.did[0] == ("load_url", desktop.page(f"http://127.0.0.1:{c.port}/")) and "show" in w.did
+        time.sleep(0.1)
+        assert w.events.closing[0]() is False and w.did[-1] == "hide"  # closing it hides it in the tray
+        c.updates.quit()  # an update closes it for good
+        assert w.did[-1] == "destroy" and w.events.closing[0]() is True
+    fake_window.during = during
+    desktop.run_window(f"http://127.0.0.1:{c.port}/", False, c, control)
+    c.thread.join(10)
+    assert not c.thread.is_alive()
+
+
+def test_closing_the_window_while_it_starts_is_no_error(home, fake_window, monkeypatch):
+    import dropcatch.web.app as app
+    go = threading.Event()
+    monkeypatch.setattr(app, "create_app", lambda db: go.wait(10) and None)
+    monkeypatch.setattr(desktop, "message_box", lambda text: pytest.fail(text))
+    c = desktop.Console(str(home.dir / "dropcatch.db"), desktop.hold(0))
+
+    def during():
+        assert fake_window.window.events.closing[0]() is True
+        fake_window.window.closed.set()
+    fake_window.during = during
+    desktop.run_window("http://127.0.0.1:1/", False, c, desktop.Control())
+    assert fake_window.window.did == [] and fake_window.tray is None
+    go.set()
+
+
+def test_the_empty_window_has_the_colour_of_your_theme(home, fake_window, monkeypatch):
+    assert desktop.last_color() == desktop.BASE
+    (home.dir / "color.txt").write_text("url(x)")
+    assert desktop.last_color() == desktop.BASE
+    c = types.SimpleNamespace(on_quit=lambda f: None, ready=lambda: True, stop=lambda: None, stopping=False)
+
+    def during():
+        w = fake_window.window
+        w.native = types.SimpleNamespace(Handle=types.SimpleNamespace(ToInt64=lambda: 7))
+        w.exposed[0]("#fff4e6")
+        w.closed.set()
+    fake_window.during = during
+    desktop.run_window("http://127.0.0.1:1/", False, c, desktop.Control())
+    assert desktop.last_color() == "#fff4e6"
+    desktop.run_window("http://127.0.0.1:1/", False, c, desktop.Control())
+    w = fake_window.window
+    assert w.options["background_color"] == "#fff4e6" and "background:#fff4e6" in w.options["html"]
+
+
+@pytest.fixture
+def own_log(home, tmp_path, monkeypatch):
     """main() of the built app, with another copy already running, so it only sets up its log and stops."""
     before, level, opened, open_log = logging.root.handlers[:], logging.root.level, [], desktop.open_log
     monkeypatch.setattr(desktop, "opened", opened, raising=False)
     monkeypatch.setattr(desktop, "open_log", lambda: opened.append(open_log()) or opened[-1])
-    monkeypatch.setattr(desktop, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(desktop, "ours", lambda port: True)
     monkeypatch.setattr(sys, "argv", ["DropCatch.exe", "--background"])
     monkeypatch.setattr(sys, "frozen", True, raising=False)

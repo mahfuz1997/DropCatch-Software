@@ -6,17 +6,17 @@ from WordNet and published word-rating studies. The picture-word lists are in da
 from __future__ import annotations
 
 import gzip
-from functools import lru_cache
 
 from .. import investor_lists as I
 from .. import lexicon as L
+from ..ready import table
 from ..text import DATA
 from .lists import MEANING as LISTS
 
 NO_FACTS = ("", "", "", None)
 
 
-@lru_cache(maxsize=1)
+@table
 def facts() -> dict[str, tuple]:
     """word -> (main part of speech n/v/a/r, noun class, flags, (arousal, valence, age learned, familiarity))
 

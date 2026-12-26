@@ -17,8 +17,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
-import httpx
-
 log = logging.getLogger("dropcatch.clock")
 
 NTP_SERVERS = ("time.cloudflare.com", "time.google.com", "time.windows.com", "pool.ntp.org")
@@ -63,7 +61,7 @@ def agree(answers: list[tuple[float, float]]) -> float | None:
     return min(same, key=lambda a: a[1])[0] if len(same) >= 2 else None
 
 
-async def ask_web(client: httpx.AsyncClient, url: str) -> tuple[float, float]:
+async def ask_web(client, url: str) -> tuple[float, float]:
     t1, m1 = time.time(), time.monotonic()
     r = await client.head(url)
     trip = time.monotonic() - m1
@@ -79,6 +77,7 @@ class Clock:
         got = await asyncio.gather(*(asyncio.to_thread(ask_ntp, h) for h in NTP_SERVERS), return_exceptions=True)
         off, source = agree([g for g in got if isinstance(g, tuple)]), "time servers"
         if off is None:
+            import httpx  # here, as the processes that score names need the time but no network
             source = "web servers"
             async with httpx.AsyncClient(timeout=5) as c:
                 got = await asyncio.gather(*(ask_web(c, u) for u in WEB_SERVERS), return_exceptions=True)

@@ -12,6 +12,7 @@ from functools import lru_cache
 
 from . import lexicon as L
 from . import text as T
+from .ready import table
 
 
 @dataclass(frozen=True)
@@ -23,14 +24,14 @@ class Local:
     units: int           # what a reader counts: the place, the service and each word that describes it
 
 
-@lru_cache(maxsize=1)
+@table
 def towns() -> dict[str, int]:
     """Towns, counties, regions and islands beyond the cities of 100,000 people, and how many people live there."""
     with gzip.open(T.DATA / "towns.tsv.gz", "rt", encoding="utf-8") as f:
         return {name: int(pop) for name, _, pop in (line.rstrip("\n").partition("\t") for line in f)}
 
 
-@lru_cache(maxsize=1)
+@table
 def services() -> frozenset[str]:
     """Local services in one piece, two-word ones joined: plumber, carrental, realestate."""
     from .. import geo_lists as G

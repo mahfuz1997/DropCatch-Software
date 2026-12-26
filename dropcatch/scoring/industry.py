@@ -17,6 +17,7 @@ from . import lexicon as L
 from . import text as T
 from .factors import _city, _find_brand, _metric, _synergy, factor, profane
 from .investor import _price
+from .ready import table
 
 
 def _m(c, key: str) -> float | None:
@@ -673,7 +674,7 @@ def _(c):
     return None
 
 
-@lru_cache(maxsize=1)
+@table
 def _bigrams() -> dict[str, float]:
     """Frequency-weighted letter bigram log-probabilities (with ^ and $ for word edges) from the English list."""
     counts: dict[str, float] = {}

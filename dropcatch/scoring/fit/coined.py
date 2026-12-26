@@ -10,6 +10,7 @@ from functools import lru_cache
 
 from .. import lexdata as X
 from .. import text as T
+from ..ready import table
 
 EN = T.english()
 Z = T.zipf
@@ -31,23 +32,32 @@ def syl(s):
     return T.syllables(s)
 
 
-W4 = [w for w, z in EN.items() if z >= 4.0 and len(w) >= 4 and w.isalpha()]
-COM = frozenset((w for w, z in EN.items() if z >= 3.8 and len(w) >= 4))
-on = Counter()
-co = Counter()
-med = Counter()
-for w, z in EN.items():
-    if z < 3.0 or len(w) < 3:
-        continue
-    p = cv(w)
-    if "V" not in p or "C" not in p:
-        continue
-    i = p.index("V")
-    on[w[:i]] += 1
-    j = p.rindex("V")
-    co[w[j + 1 :]] += 1
-    for m in re.finditer("(?<=V)CC(?=V)", p):
-        med[w[m.start() : m.end()]] += 1
+@table
+def common():
+    return frozenset(w for w, z in EN.items() if z >= 3.8 and len(w) >= 4)
+
+
+@table
+def consonants():
+    """How many words start with these consonants, how many end with them, and in how many a pair stands between vowels."""
+    on, co, med = Counter(), Counter(), Counter()
+    for w, z in EN.items():
+        if z < 3.0 or len(w) < 3:
+            continue
+        p = cv(w)
+        if "V" not in p or "C" not in p:
+            continue
+        i = p.index("V")
+        on[w[:i]] += 1
+        j = p.rindex("V")
+        co[w[j + 1 :]] += 1
+        for m in re.finditer("(?<=V)CC(?=V)", p):
+            med[w[m.start() : m.end()]] += 1
+    return dict(on), dict(co), dict(med)
+
+
+COM = common()
+on, co, med = map(Counter, consonants())
 
 
 def onset(s):
@@ -89,8 +99,8 @@ def tab(side):
     return {k: (top[k][0], top[k][1] / mass[k]) for k in mass if Z(top[k][0]) >= 3.8}
 
 
-PRE = tab("p")
-SUF = tab("s")
+PRE = table(lambda: tab("p"), "fit.coined.starts")()
+SUF = table(lambda: tab("s"), "fit.coined.ends")()
 GRAM = set("""
 ing ness tion sion ment able ible ally ings ious ous ful less est ers ity ive ism ist ies ter ted tes ate ent
 ant nce ion ics ure ine ist ial eral ical
@@ -560,6 +570,7 @@ def B2(s):
     return [PAIRS[a][NEXT[b]] for a, b in zip("^" + s, s + "$")]
 
 
+@table
 def letter_triples():
     """How usual each letter is after the two before it, in common English words."""
     seen, before = Counter(), Counter()
@@ -569,7 +580,7 @@ def letter_triples():
             for i in range(2, len(p)):
                 seen[p[i - 2 : i + 1]] += 1
                 before[p[i - 2 : i]] += 1
-    return {t: math.log((n + 0.3) / (before[t[:2]] + 8.1)) for t, n in seen.items()}, before
+    return {t: math.log((n + 0.3) / (before[t[:2]] + 8.1)) for t, n in seen.items()}, dict(before)
 
 
 TRIPLES, BEFORE = letter_triples()
@@ -577,7 +588,7 @@ TRIPLES, BEFORE = letter_triples()
 
 def E3(s):
     p = f"^^{s.replace('-', '')}$"
-    return [TRIPLES.get(p[i - 2 : i + 1]) or math.log(0.3 / (BEFORE[p[i - 2 : i]] + 8.1)) for i in range(2, len(p))]
+    return [TRIPLES.get(p[i - 2 : i + 1]) or math.log(0.3 / (BEFORE.get(p[i - 2 : i], 0) + 8.1)) for i in range(2, len(p))]
 
 
 def mean(x):
@@ -755,14 +766,6 @@ def _(s, t, k, w):
     return 1 if b and b[5] >= 0.25 and (Z(s[: b[3]]) >= 4) and (b[3] >= 4) else None
 
 
-SKEL = {}
-for x, z in EN.items():
-    if z >= 4 and len(x) >= 5:
-        i = [j for j, c in enumerate(x) if c in V and j > 0]
-        if len(i) >= 2:
-            SKEL.setdefault("".join((c for j, c in enumerate(x) if j not in i)), x)
-
-
 @f("brnd_word_plus_open_vowel")
 def _(s, t, k, w):
     if len(s) < 5:
@@ -784,12 +787,19 @@ def d2(s):
     return out
 
 
-IDX = defaultdict(list)
-for x in W4:
-    if 4 <= len(x) <= 9 and Z(x) >= 4.3:
-        for k_ in d2(x):
-            if len(k_) >= 3:
-                IDX[k_].append(x)
+@table
+def two_away():
+    """What is left of a common word without one or two of its letters -> the words"""
+    out = defaultdict(list)
+    for x, z in EN.items():
+        if z >= 4.0 and 4 <= len(x) <= 9 and x.isalpha() and Z(x) >= 4.3:
+            for k in d2(x):
+                if len(k) >= 3:
+                    out[k].append(x)
+    return dict(out)
+
+
+IDX = two_away()
 
 
 def osa(a, b):

@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from functools import lru_cache
 
 from . import text as T
+from .ready import table
 
 TABLE = T.DATA / "sold_words.tsv.gz"
 PLACES = ("first", "last", "any")
@@ -39,7 +40,7 @@ def count(names: Iterable[list[str]]) -> dict:
     return {"names": n, **out}
 
 
-@lru_cache(None)
+@table
 def shipped() -> dict:
     """{"sales", "expiring": how many names were counted, "first": {word: (sold, expiring)}, ...}"""
     out: dict = {p: {} for p in PLACES}

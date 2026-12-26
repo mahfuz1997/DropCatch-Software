@@ -11,6 +11,8 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+from .ready import table
+
 DATA = Path(__file__).parent / "data"
 MIN_ZIPF = 2.4          # rarer words than this aren't used to split names
 SHORT_MIN_ZIPF = 3.6    # 3-letter pieces must be common words ("car", "pet")
@@ -58,17 +60,17 @@ def _load_tsv(name: str) -> dict[str, float]:
     return numbers((DATA / name).read_text(encoding="utf-8"))
 
 
-@lru_cache(maxsize=1)
+@table
 def english() -> dict[str, float]:
     return _load_tsv("words_en.tsv")
 
 
-@lru_cache(maxsize=1)
+@table
 def spanish() -> dict[str, float]:
     return _load_tsv("words_es.tsv")
 
 
-@lru_cache(maxsize=1)
+@table
 def cities() -> dict[str, tuple[int, str]]:
     out = {}
     with open(DATA / "cities.tsv", encoding="utf-8") as f:
@@ -81,15 +83,21 @@ def cities() -> dict[str, tuple[int, str]]:
     return out
 
 
-@lru_cache(maxsize=1)
-def phrases() -> dict[str, float]:
-    """Common English two-word phrases -> log10 of their web count ('car insurance' -> 6.8)."""
+@table
+def phrases() -> dict[str, dict[str, float]]:
+    """Common English two-word phrases: first word -> second word -> log10 of their web count ('car', 'insurance' -> 6.8)."""
     import gzip
-    return numbers(gzip.decompress((DATA / "phrases_en.tsv.gz").read_bytes()).decode("utf-8"))
+    out: dict[str, dict[str, float]] = {}
+    once: dict[str, str] = {}  # one copy of every second word
+    for pair, n in numbers(gzip.decompress((DATA / "phrases_en.tsv.gz").read_bytes()).decode("utf-8")).items():
+        a, _, b = pair.partition(" ")
+        out.setdefault(a, {})[once.setdefault(b, b)] = n
+    return out
 
 
 def phrase(a: str, b: str) -> float:
-    return phrases().get(f"{a} {b}", 0.0)
+    after = phrases().get(a)
+    return after.get(b, 0.0) if after else 0.0
 
 
 @lru_cache(maxsize=1)
@@ -141,11 +149,16 @@ def _usable(w: str) -> float | None:
     return z if z >= MIN_ZIPF else None
 
 
+@table
+def _word_costs() -> dict[str, float]:
+    return {w: 3 + (8 - z) for w in {*english(), *trade_words()} if len(w) <= 24 and (z := _usable(w)) is not None}
+
+
 @lru_cache(maxsize=1)
 def _costs() -> tuple[dict[str, float], dict[str, float], int]:
     """What each usable word costs a split (3 + 8 - its zipf), the same with the short words, and the longest word:
     looked up for every substring."""
-    first = {w: 3 + (8 - z) for w in {*english(), *trade_words()} if len(w) <= 24 and (z := _usable(w)) is not None}
+    first = _word_costs()
     more = {w: 3 + (8 - max(TRADE_ZIPF, english().get(w, 0.0))) for w in short_words()}
     return first, {**more, **first}, max(map(len, first))
 
@@ -302,7 +315,7 @@ def syllables(word: str) -> int:
     return max(1, n)
 
 
-@lru_cache(maxsize=1)
+@table
 def _trigrams() -> tuple[dict[str, float], float]:
     """Letter-trigram log-probabilities learned from common English words."""
     counts: Counter = Counter()
@@ -401,18 +414,25 @@ def deletion_index(words: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     hit = _DEL_INDEX.get(id(words))
     if hit is not None and hit[0] is words:
         return hit[1]
-    idx: dict[str, set[str]] = {}
-    for w in words:
-        for k in _deletes(w) | {w}:
-            idx.setdefault(k, set()).add(w)
-    out = {k: tuple(v) for k, v in idx.items()}
+    out = _deletions(words)
     _DEL_INDEX[id(words)] = (words, out)  # holding `words` keeps its id from being reused
     return out
 
 
+def _deletions(words) -> dict[str, tuple[str, ...]]:
+    idx: dict[str, set[str]] = {}
+    for w in words:
+        for k in _deletes(w) | {w}:
+            idx.setdefault(k, set()).add(w)
+    return {k: tuple(v) for k, v in idx.items()}
+
+
 def one_edit_matches(s: str, words: tuple[str, ...]) -> list[str]:
     """Words in `words` within one edit (insert, delete, substitute, swap of neighbours) of s."""
-    idx = deletion_index(words)
+    return _one_edit(s, deletion_index(words))
+
+
+def _one_edit(s: str, idx: dict[str, tuple[str, ...]]) -> list[str]:
     found: set[str] = set()
     for k in _near_keys(s):
         if k in idx:
@@ -420,15 +440,15 @@ def one_edit_matches(s: str, words: tuple[str, ...]) -> list[str]:
     return [w for w in found if w != s and edit_distance_le1(s, w)]
 
 
-@lru_cache(maxsize=1)
-def _common_words() -> tuple[str, ...]:
-    return tuple(w for w, z in english().items() if z >= 4.0 and len(w) >= 4)
+@table
+def _near_common() -> dict[str, tuple[str, ...]]:
+    return _deletions(w for w, z in english().items() if z >= 4.0 and len(w) >= 4)
 
 
 @lru_cache(maxsize=4096)
 def common_neighbours(s: str) -> tuple[str, ...]:
     """Common words (zipf 4+, 4+ letters) one edit from s; cached, as two factors ask for each name."""
-    return tuple(sorted(one_edit_matches(s, _common_words())))
+    return tuple(sorted(_one_edit(s, _near_common())))
 
 
 def near_word(s: str) -> str | None:

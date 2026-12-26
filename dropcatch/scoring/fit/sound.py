@@ -5,14 +5,16 @@ Phones come from the bundled CMU dictionary; names that aren't in it are read wi
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from functools import lru_cache
 
 from .. import lexdata as X
 from .. import lexicon as L
 from .. import text as T
+from ..ready import table
 
 CMU = X.cmu()
+PHONES = "AA AE AH AO AW AY B CH D DH EH ER EY F G HH IH IY JH K L M N NG OW OY P R S SH T TH UH UW V W Y Z ZH".split()
 V = {"AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW"}
 FRONT = {"IY", "IH", "EY", "EH", "AE"}
 PLOS = {"P", "B", "T", "D", "K", "G"}
@@ -178,39 +180,33 @@ base = lambda p: p.rstrip("012")
 ZIPF = T.zipf
 
 
-@lru_cache(1)
+@table
 def sound_index():
+    """phones (without stress) -> the commonest word that sounds like that"""
     d: dict = {}
     for w, p in CMU.items():
         z = ZIPF(w)
         if z >= 2.5:
-            k = tuple(p.translate(X._NO_DIGITS).split())
+            k = p.translate(X._NO_DIGITS)
             if k not in d or d[k] < (z, w):
                 d[k] = z, w
-    return d
+    return {k: w for k, (_, w) in d.items()}
 
 
 def sidx(t):
-    return sound_index().get(tuple(t), (0, ""))
+    w = sound_index().get(" ".join(t), "")
+    return (ZIPF(w), w) if w else (0, "")
 
 
-@lru_cache(1)
-def nb_all():
-    d = defaultdict(list)
-    for k, (z, w) in sound_index().items():
-        if z >= 3:
-            for i in range(len(k)):
-                d[i, k[:i] + k[i + 1 :]].append(k)
-    return d
-
-
-def dens(t):
-    t = tuple(t)
-    s = set()
-    for i in range(len(t)):
-        s.update(nb_all().get((i, t[:i] + t[i + 1 :]), ()))
-    s.discard(t)
-    return len(s)
+def alone(t):
+    """No known word differs from it by one sound."""
+    words = sound_index()
+    for i, own in enumerate(t):
+        before, after = " ".join([*t[:i], ""]), " ".join(["", *t[i + 1 :]])
+        for p in PHONES:
+            if p != own and (w := words.get(f"{before}{p}{after}")) and ZIPF(w) >= 3:
+                return False
+    return True
 
 
 def phones(w):
@@ -218,7 +214,7 @@ def phones(w):
     return tuple(p.split()) if p else g2p(w)
 
 
-@lru_cache(1)
+@table
 def onsets():
     s = Counter()
     for w, p in CMU.items():
@@ -385,9 +381,14 @@ def impossible_start(n):
             return -1
 
 
-_starts = [(re.match("[^aeiouy]*", w).group(0), z) for w, z in T.english().items() if z >= 3.2 and w in CMU]
-_often = Counter(o for o, _ in _starts)
-SPELL_ON = {o for o, z in _starts if z >= 3.6 and _often[o] >= 6}
+@table
+def spelled_starts():
+    starts = [(re.match("[^aeiouy]*", w).group(0), z) for w, z in T.english().items() if z >= 3.2 and w in CMU]
+    often = Counter(o for o, _ in starts)
+    return {o for o, z in starts if z >= 3.6 and often[o] >= 6}
+
+
+SPELL_ON = spelled_starts()
 
 
 @f
@@ -420,8 +421,8 @@ def distinct_and_sayable(n):
         n.coined
         and 4 <= len(n.b) <= 8
         and (T.pronounceability(n.s) >= 0.6)
-        and (dens(n.b) == 0)
         and (not T.common_neighbours(n.s))
+        and alone(n.b)
     ):
         return 1
 

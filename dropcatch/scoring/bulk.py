@@ -291,17 +291,16 @@ def score_many(names: list[str], weights: dict, enabled: dict, sales,
 
 def _worth(score: int, how: dict, estimate: Callable, c) -> tuple[int, int, int]:
     """(price, how sure, likely profit before the price of the offer), as Advisor.short says it. 0: nobody can say."""
-    from ..advice import income, nice
     from . import investor as I
     from . import price as P
     try:
         e = estimate()
         if not e:
             return 0, 0, W.NONE
-        v = nice(e.price)
+        v = P.nice(e.price)
         if v and how.get("factor"):
-            v = nice(v * how["factor"])
-        gain = round(income(e.chance, v, how["wanted"][score], I._renewal(c))[0] - how["cost"]) if e.chance else W.NONE
+            v = P.nice(v * how["factor"])
+        gain = round(P.income(e.chance, v, how["wanted"][score], I._renewal(c))[0] - how["cost"]) if e.chance else W.NONE
         return v, P.strength(c)[0], gain
     except Exception:  # noqa: BLE001 - one odd name must not cost the others their price
         return 0, 0, W.NONE

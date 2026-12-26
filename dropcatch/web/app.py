@@ -78,7 +78,7 @@ from ..whole import WholeLists
 from ..rehearsal import Rehearsal
 from ..rivals import Rivals, Use
 from ..scoring.service import ScoreService, extract_domains
-from ..scoring import valid
+from ..scoring import ready as word_tables, valid
 
 log = logging.getLogger("dropcatch.web")
 STATIC = Path(__file__).parent / "static"
@@ -225,6 +225,8 @@ class Services:
         # many small database reads; shorter turns cut the longest waits to a fifth and cost the scoring nothing.
         sys.setswitchinterval(0.0005)
         punctual.start()
+        if self.db.path != ":memory:":
+            word_tables.use(Path(self.db.path).resolve().parent)
         if cut := cut_off(self.db):  # before anything marks those runs as over
             keep(recover_names(self.db, self.pool, self.notifier, cut))
         self.races.recover()

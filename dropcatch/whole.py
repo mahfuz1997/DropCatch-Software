@@ -29,8 +29,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .pricedrops import STEPS
-
 log = logging.getLogger("dropcatch.whole")
 LISTS = ("godaddy_auctions", "godaddy_closeouts", "dynadot_closeouts", "drops", "scored")
 # what a list says about a name. Not every list says everything
@@ -69,9 +67,15 @@ def _file(path: str) -> sqlite3.Connection:
     return c
 
 
+def _steps(shop: str | None) -> tuple:
+    """The prices a closeout goes through in this shop."""
+    from .pricedrops import STEPS  # here: that module brings in the network, which the processes that score names do without
+    return STEPS.get(shop or "", ())
+
+
 def build(folder: str, path: str, about: dict) -> int:
     """All pieces become one file, best names first. Returns how many names it holds."""
-    steps = STEPS.get(about.get("shop") or "", ()) if about.get("currency") in (None, "USD") else ()
+    steps = _steps(about.get("shop")) if about.get("currency") in (None, "USD") else ()
     step, last, late = {p: i for i, p in enumerate(steps)}, len(steps) - 1, about.get("shop") == "godaddy"
     texts: dict[str, int] = {}
     priced, cols = bool(about.get("priced")), f"{_OWN}, est, sure, worth"
@@ -151,7 +155,7 @@ class Filter:
 
     def __init__(self, about: dict, now: int):
         self.about, self.now = about, now
-        steps = STEPS.get(about.get("shop") or "", ())
+        steps = _steps(about.get("shop"))
         last = len(steps) - 1
         # a closeout gets cheaper every day, whatever the list said when it was read
         at = f"max(step, min({last}, {last} - (ends - {now} - 1) / {DAY}))"
@@ -452,7 +456,7 @@ def _shown(r: sqlite3.Row, about: dict, texts: dict[int, str]) -> dict:
         return out
     ends = r["ends"]
     if ends and r["step"] is not None and shop == "godaddy":  # as in GoDaddy's own list: when the price drops next
-        ends -= (len(STEPS[shop]) - 1 - r["step"]) * DAY
+        ends -= (len(_steps(shop)) - 1 - r["step"]) * DAY
     money = (lambda v: None if v is None else f"${v:,.0f}") if shop == "godaddy" else (lambda v: v)
     out.update(price=money(r["price"]), value=money(r["value"]) if r["value"] else None, age=r["age"], ends=_iso(ends) if ends else None)
     if r["sale"] and "{item}" in about.get("link", ""):

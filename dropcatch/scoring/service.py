@@ -13,6 +13,7 @@ from ..aside import in_order
 from ..db import DB, now_iso
 from ..findnames import find_names
 from . import lexicon as L
+from . import ready
 from .engine import Score, score_domain, split_domain, valid
 from .factors import FACTORS, PILLARS, default_weight
 from .learn import merge
@@ -156,17 +157,18 @@ _SALES = threading.Lock()
 
 
 class tables:
-    """The word tables: about two seconds of reading, at the first name after a start."""
+    """The word tables: up to two seconds of work at the first name after a start (see ready.py)."""
     ready = False
     lock = threading.Lock()
 
 
 def load_tables() -> None:
-    """One name of each kind loads them all. Call it in a thread: the rest of the app goes on meanwhile."""
+    """All of them, and what one name of each kind needs besides. Call it in a thread: the rest of the app goes on meanwhile."""
     with tables.lock:
         if not tables.ready:
             for d in ("solarhome.com", "plumber.net", "kuvora.io", "best-pizza.org", "4821.com", "xkqz.com"):
                 score_domain(d)
+            ready.load()
             tables.ready = True
 
 
@@ -181,6 +183,7 @@ class ScoreService:
     def get_warm(self) -> None:
         load_tables()
         self.sales()
+        ready.save()
 
     # ---- the parameter database ----
     def weights(self) -> tuple[dict[str, float], dict[str, bool]]:
