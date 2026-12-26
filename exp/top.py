@@ -50,6 +50,8 @@ def js(code):
     return r["result"].get("value")
 print("page", js("navigator.userAgent"), js("[innerWidth, innerHeight, devicePixelRatio].join()"), flush=True)
 who = "{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'dropcatch'},body:JSON.stringify({username:'admin',password:'correct horse'})}"
+if os.environ.get("STATE"):  # names being raced and practice mode on, so all the buttons are there
+    cdp("Page.enable"); cdp("Page.addScriptToEvaluateOnNewDocument", source="const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); if (!r.ok || r.status !== 200 || !String(a[0]?.url ?? a[0]).includes('/api/summary')) return r; const j = await r.clone().json(); j.active_runs = 2; j.practice = true; const h = new Headers(r.headers); h.delete('content-length'); h.delete('content-encoding'); return new Response(JSON.stringify(j), { status: 200, headers: h }); };")
 js(f"(async()=>{{for (const x of ['setup','login']) await fetch('/api/auth/'+x,{who})}})()")
 def rect(h, client=False):
     r = w.RECT()
@@ -67,12 +69,15 @@ def children():
         c = ctypes.create_unicode_buffer(64); u.GetClassNameW(w.HWND(h), c, 64); out.append((c.value[:30], rect(w.HWND(h)))); return True
     u.EnumChildWindows(H, each, 0); return out
 CALM = "(()=>{const s=document.createElement('style');s.id='calm';s.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';document.head.append(s)})()"
-bad = {}
+bad, steps = {}, {}
 def state(name, id_, told={}):
     c, win = rect(H, True), rect(H); inner = js("[innerWidth, innerHeight, scrollX, scrollY, document.body.scrollTop, document.documentElement.scrollTop, devicePixelRatio]")
     if name not in told: told[name] = 1; print(f"  {name}: window {win}, page area {c}, page thinks {inner}", *children(), sep="\n     ", flush=True)
     if (c[2] - c[0], c[3] - c[1]) != (round(inner[0] * inner[6]), round(inner[1] * inner[6])): print(f"  {id_} {name}: page area {c} is not what the page thinks: {inner}", flush=True)
-    r = js(f"({look})()"); top = 170
+    r = js(f"({look})()"); top = 170; k = (js("document.querySelector('.t-head').dataset.fit"), js("!!document.querySelector('.t-tools')?.textContent.match(/^2/)")); steps.setdefault(name, {}).setdefault(k, []).append(id_)
+    if name == "maximised" and id_ in ("original", "high-contrast", "polar", "deep-sea", "pitch-black", "taxi", "kraft-box", "paper"):
+        b = io.BytesIO(); ImageGrab.grab((0, 0, 1920, 330)).convert("RGB").save(b, "WEBP", quality=60, method=6); t = base64.b64encode(b.getvalue()).decode()
+        for a in range(0, len(t), 900): print(f"PIC {id_} {a // 900:03} {t[a:a + 900]}", flush=True)
     shot = np.asarray(Image.open(io.BytesIO(base64.b64decode(cdp("Page.captureScreenshot", format="png", clip={"x": 0, "y": 0, "width": inner[0], "height": top, "scale": 1})["data"]))).convert("L"), dtype=np.int16)
     seen = np.asarray(ImageGrab.grab((c[0], c[1], c[2], c[1] + top)).convert("L"), dtype=np.int16); W = min(shot.shape[1], seen.shape[1])
     best = min(range(-16, 17), key=lambda k: np.abs(shot[max(0, k):top + min(0, k), :W] - seen[max(0, -k):top - max(0, k), :W]).mean())
@@ -83,11 +88,12 @@ def state(name, id_, told={}):
     return seen
 t0 = time.time()
 for i, (id_, dark) in enumerate(themes):
-    u.ShowWindow(H, 9); u.SetWindowPos(H, w.HWND(-1), 60, 20, 1296, 828, 0x40)
+    u.ShowWindow(H, 9); u.SetWindowPos(H, w.HWND(-1), 60, 20, 1320, 860, 0x40)
     js("localStorage.setItem('dropcatch-ui', " + json.dumps(json.dumps({"state": {"theme": "dark", "look": id_, "lookDark": dark}, "version": 2})) + ")"); js("location.reload()"); time.sleep(0.5); ready(); js(CALM); time.sleep(0.35)
     state("small", id_)
     u.SetWindowPos(H, w.HWND(-1), 20, 10, 1720, 1000, 0x40); time.sleep(0.45); state("stretched", id_)
     u.ShowWindow(H, 3); time.sleep(0.6); state("maximised", id_)
+print("steps given way (what, how many themes):", {n: {" ".join(map(str, k)): len(v) for k, v in d.items()} for n, d in steps.items()})
 print(f"{len(themes)} themes in {time.time() - t0:.0f} s"); print("with something wrong:", {k: len(v) for k, v in bad.items()}); print({k: " ".join(v) for k, v in bad.items()})
 me = psutil.Process(p.pid)
 for x in [me, *me.children(recursive=True)]:

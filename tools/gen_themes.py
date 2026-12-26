@@ -13,8 +13,10 @@ A theme in themes.json:
   round  corners                                               back      the window's background
   busy   the background has a strong pattern: what is written straight on it gets a plain ground
   panel, pop, hero, heroPanel, buttons   the tiles             grid      where Today's tiles stand, twelve columns
-  form   first word: where the menu is (T top, L left, R right, B bottom, S under a centred logo, C beside the logo,
-         Z full-width strip, F folder tabs), then the shapes, see `forms`
+  form   first word: how the top of the window is laid out (T menu in the middle, L menu first and the logo in the middle,
+         R menu at the right, B one bar with everything in it, S menu under a centred logo, C beside the logo, Z full-width
+         strip, F folder tabs), then the shapes, see `forms`. It stays at the top, whole, in every window size: nothing may
+         move there, or run out of the window, when the window is stretched
 """
 import json
 import re
@@ -112,13 +114,15 @@ def skin(t):
     s += f".t-hero{{{loud(t['heroPanel'])}}}.t-hero{{{loud(t['hero'])}}}.t-dot i{{background:currentColor}}"
     if t.get("buttons"):
         s += f".t-hero button.h-12{{{loud(t['buttons'])}}}"
+    if 1.05 / (light(v["g2"]) + .05) < 3:  # the small counts in the menu are white on this colour
+        s += ".bg-\\(--g2\\).text-white{color:#0b0b0b}"
     # a tile whose names are shown keeps its ring, also where the corners are cut off
     s += ".t-fig.tile-on{outline:3px solid currentColor!important;outline-offset:-6px}.t-clock .digit{min-width:.52em;text-align:center}"
     return s + t["extra"]
 
 
 def forms(t, no):
-    """Where the menu stands and what Today's tiles look like. Only in a window with room for it."""
+    """What the top of the window and Today's tiles look like. Only in a window with room for it."""
     nav, *o = t["form"].split()
     o, g = set(o), t["grid"].split("/")
     assert all(len(r) == 12 for r in g), t["id"]
@@ -131,7 +135,7 @@ def forms(t, no):
     areas = " ".join(f'"{" ".join(r)}"' for r in ["n" * 12, *g])
     # Today: the first row is for things that need you; without any it takes no room
     s = (f"html body .t-today{{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-areas:{areas};grid-template-rows:auto repeat({len(g)},{u}px);gap:{gap}px;align-content:start;padding-top:{max(0, 14 - gap)}px}}"
-         f"html body .t-today>.tiles,html body .t-figs{{display:contents}}html body .t-todo{{grid-area:n;{'margin-bottom:14px;' if gap == 0 else ''}{'margin-top:14px' if nav in 'LRB' else ''}}}")
+         f"html body .t-today>.tiles,html body .t-figs{{display:contents}}html body .t-todo{{grid-area:n;{'margin-bottom:14px' if gap == 0 else ''}}}")
     for sel, k in ((H, "h"), (C, "c"), (L + ":nth-child(1)", "f"), (L + ":nth-child(2)", "d"), *((f"{N}:nth-child({i})", k) for i, k in enumerate("pqrst", 1))):
         s += f"{sel}{{grid-area:{k};min-height:0;min-width:0}}"
     s += (f"{N}{{animation:tile-in .32s cubic-bezier(.16,1,.3,1) .06s backwards;padding:10px 20px;display:flex;flex-direction:column;justify-content:center}}{N}>*{{width:100%;flex-shrink:0}}"
@@ -144,30 +148,34 @@ def forms(t, no):
         s += f"{low}{{padding-top:5px;padding-bottom:5px}}" + ",".join(x + " .t-num" for x in low.split(",")) + "{font-size:1.95rem!important}"
     if size["c"][1] <= 2:
         s += f"{C}{{flex-direction:row;align-items:center;gap:44px;padding:8px 34px}}{C}>*{{flex:1;min-width:0}}"
-    # the menu
-    if nav != "Z":
+    # the top of the window. The desktop window's own buttons are 40px high and 20px from its edge: all of it is in line with them
+    own = f"{NAV}{{background:transparent!important;border:0!important;box-shadow:none!important;outline:0!important;clip-path:none!important;padding:0"
+    tight = ""  # up to 1279px the app keeps 24px from the window's edge instead of 40, and the logo has no word beside it
+    if nav not in "ZB":
+        tight += f"{LOGO}{{padding:4px 5px}}"
+        s += f"{HD}[data-fit*='4'] .t-logo{{padding:4px 5px!important}}"
         s += f"{LOGO}{{background:var(--panel);padding:4px 16px 4px 5px;border-radius:14px}}{TOOLS}>:is(button,span):not(.tile-grad){{background:var(--panel);color:var(--ink)}}"
+    if nav == "L":
+        s += f"{HD}{{grid-template-columns:auto minmax(0,1fr) auto}}{HD}>nav{{order:-1}}{HD}>div:first-child{{justify-content:center}}"
+    if nav == "R":
+        s += f"{HD}{{grid-template-columns:auto minmax(0,1fr) auto}}{HD}>nav{{align-items:flex-end}}"
     if nav == "B":
-        s += f"{HD}{{order:9;height:76px}}{W}>main{{order:1}}{W}>.t-report{{order:2;margin-top:12px}}{W}>.t-sub{{order:8;padding-top:6px}}html.frameless body .t-shell{{padding-top:64px}}html.frameless body .t-shell>.t-head{{padding-right:40px}}"
+        r = capped(t.get("round", "30px"), 30)
+        tight += f"{HD}{{margin:10px 14px}}"
+        s += (f"{HD}{{height:60px;margin:10px 30px;padding:0 10px;background:var(--panel);border:1px solid var(--line-strong);border-radius:{r};{loud(t['panel'])}}}html.frameless body .t-shell>.t-head{{padding-right:144px}}"
+              f"{own}}}{NAV}>a{{border-radius:{capped(r, 20)}}}")
     if nav == "S":
-        s += (f"{HD}{{display:flex;flex-direction:column;height:auto;gap:10px;padding-top:14px;padding-bottom:12px;position:relative}}{TOOLS}{{position:absolute;right:40px;top:16px}}html.frameless body .t-shell>.t-head{{padding-right:40px}}html.frameless body .t-shell>.t-head>.t-tools{{right:176px}}"
+        s += (f"{HD}{{display:flex;flex-direction:column;height:auto;gap:8px;padding-top:18px;padding-bottom:10px;position:relative}}{TOOLS}{{position:absolute;right:40px;top:20px}}html.frameless body .t-shell>.t-head{{padding-right:40px}}html.frameless body .t-shell>.t-head>.t-tools{{right:176px}}"
               f"{LOGO} span{{font-size:1.6rem}}")
+        tight += f"{TOOLS}{{right:24px}}html.frameless body .t-shell>.t-head>.t-tools{{right:160px}}"
     if nav == "C":
         s += f"{HD}{{grid-template-columns:auto auto minmax(0,1fr);gap:18px}}"
     if nav == "Z":
-        s += (f"{HD}{{height:62px;background:var(--panel);border-bottom:2px solid var(--line-strong);margin-bottom:10px}}{NAV}{{background:transparent!important;border:0!important;box-shadow:none!important;outline:0!important;clip-path:none!important;padding:0}}"
-              f"{NAV}>a{{height:60px;padding:0 20px;border-radius:0}}{NAV}>a>span:first-child:not(:only-child){{border-radius:0!important}}html.frameless body .t-shell>.t-head{{height:80px}}html.frameless body .t-shell>.t-head .t-nav>a{{height:78px}}")
+        s += (f"{HD}{{height:62px;background:var(--panel);box-shadow:0 2px 0 var(--line-strong);margin-bottom:12px}}{own}}}"
+              f"{NAV}>a{{height:62px;padding:0 20px;border-radius:0}}{NAV}>a>span:first-child:not(:only-child){{border-radius:0!important}}html.frameless body .t-shell>.t-head{{height:80px}}html.frameless body .t-shell>.t-head .t-nav>a{{height:80px}}")
     if nav == "F":
-        s += (f"{HD}{{align-items:end;height:80px;grid-template-columns:auto minmax(0,1fr) auto;border-bottom:3px solid var(--ink);margin-bottom:8px;padding-bottom:0}}{HD}>div{{padding-bottom:18px}}{NAV}{{background:transparent!important;border:0!important;box-shadow:none!important;outline:0!important;clip-path:none!important;padding:0;gap:5px;border-radius:0}}"
+        s += (f"{HD}{{height:80px;padding-top:3px;grid-template-columns:auto minmax(0,1fr) auto;border-bottom:3px solid var(--ink);margin-bottom:8px}}{HD}>nav{{align-self:end}}{own};gap:5px;border-radius:0}}"
               f"{NAV}>a{{height:46px;padding:0 20px;background:var(--panel);border-radius:14px 14px 0 0}}{NAV}>a>span:first-child:not(:only-child){{border-radius:14px 14px 0 0!important}}")
-    rail = ""
-    if nav in "LR":
-        side, other = ("left", "right") if nav == "L" else ("right", "left")
-        rail = (f"{W}{{display:grid;grid-template-columns:{'196px minmax(0,1fr)' if nav == 'L' else 'minmax(0,1fr) 196px'};grid-template-rows:auto auto minmax(0,1fr)}}{W}>*{{grid-column:{2 if nav == 'L' else 1};min-width:0}}{W}>.t-sub{{grid-row:1;padding-top:12px}}{W}>.t-report{{grid-row:2;margin-top:12px}}{W}>main{{grid-row:3}}"
-                f"{HD}{{grid-column:{1 if nav == 'L' else 2};grid-row:1/-1;display:flex;flex-direction:column;align-items:stretch;height:100%;padding:22px 12px;gap:22px;overflow:hidden auto;scrollbar-width:none}}{HD}>nav{{align-items:stretch}}{NAV}{{flex-direction:column;border-radius:{capped(t.get('round', '22px'), 22)};gap:4px}}"
-                f"{NAV}>a{{height:46px;border-radius:16px;justify-content:space-between}}{TOOLS}{{margin-top:auto;justify-content:center;gap:4px}}{TOOLS}>span{{padding:0 9px}}{W}>main>.page{{padding-{side}:8px;padding-{other}:28px}}"
-                # the window's own buttons and a free strip to move it by stand above the page
-                f"html.frameless body .t-shell{{grid-template-rows:minmax(64px,auto) auto minmax(0,1fr)}}html.frameless body .t-shell>.t-sub{{align-items:center}}html.frameless body .t-shell>.t-head{{padding:{'22px 12px' if nav == 'L' else '76px 12px 22px'}}}")
     # the big name
     top, mid, bot = H + ">:first-child", H + ">.my-auto", H + ">:last-child"
     if o & {"hc", "arch"}:
@@ -240,12 +248,12 @@ def forms(t, no):
     s += ["", f"{row}:nth-child(odd){{background:var(--hover)}}{row}{{border:0;padding:0 10px}}", f"{row}{{border:1px solid var(--line-strong);border-radius:{capped(t.get('round', '12px'), 12)};margin-bottom:6px;padding:0 12px;background:var(--raised)}}",
           f"{row}{{border-top:2px dotted var(--line-strong)}}", f"{row}{{border:0;height:40px}}"][no % 5]
     # where a narrow list has no room for both, the name stays whole and its price is a click away
-    return f"@media (min-width:1200px){{{s}}}" + (f"@media (min-width:1200px) and (max-width:1699px){{{slim}}}" if slim else "") + (f"@media (min-width:1360px){{{rail}}}" if rail else "")
+    return f"@media (min-width:1200px){{{s}}}" + "".join(f"@media (min-width:1200px) and (max-width:{to}px){{{x}}}" for to, x in ((1279, tight), (1699, slim)) if x)
 
 
 def sheet(t, no):
     used = [x for x in dict.fromkeys((t.get("font"), t.get("headFont"))) if x]
-    return "".join(faces(x) for x in used) + skin(t) + forms(t, no) + t.get("wide", "") + "\n"
+    return "".join(faces(x) for x in used) + skin(t) + forms(t, no) + "\n"
 
 
 def write():

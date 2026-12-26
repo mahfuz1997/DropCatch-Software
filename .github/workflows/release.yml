@@ -8,6 +8,10 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        state: ["", "run"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,4 +25,6 @@ jobs:
           pip install -q psutil pillow numpy websocket-client ".[desktop]" 2>&1 | tail -2
       - name: The top of the window in every theme
         shell: bash
+        env:
+          STATE: ${{ matrix.state }}
         run: python -u exp/top.py - exp/look.js tools/themes.json

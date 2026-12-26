@@ -35,6 +35,34 @@ def test_a_theme_is_complete_and_light(theme):
     assert css.count("{") == css.count("}") and len(css) < 24_000
 
 
+def moves_the_top(css):
+    """What would take the logo, the menu and the buttons away from the top of the window, or only do so in a wide one."""
+    wide = set(re.findall(r"@media[^{]*", css)) - {f"@media (min-width:1200px){x}" for x in ("", " and (max-width:1279px)", " and (max-width:1699px)")}
+    rules = [(one.strip(), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) for one in sel.split(",")]
+    return sorted(wide) + [f"{sel}{{{body}}}" for sel, body in rules if re.search(r"\.t-(shell|head)$", sel) and
+                           re.search(r"(?:^|;)(?:order|bottom|grid-row|grid-column|position:(?!relative)|grid-template-rows)", body)]
+
+
+@pytest.mark.parametrize("theme", [t["id"] for t in THEMES])
+def test_the_top_of_the_window_stays_at_the_top_when_it_is_stretched(theme):
+    assert not moves_the_top((BUILT / f"{theme}.css").read_text(encoding="utf-8"))
+
+
+def test_a_top_that_moves_is_noticed():
+    shell = "html body .t-shell"
+    assert moves_the_top("@media (min-width:1360px){a{color:red}}") and moves_the_top(f"{shell}>.t-head{{height:76px;order:9}}")
+    assert moves_the_top(f"{shell}>.t-head{{grid-column:1;grid-row:1/-1}}") and moves_the_top(f"{shell}{{display:grid;grid-template-rows:auto auto}}")
+    assert not moves_the_top(f"@media (min-width:1200px){{{shell}>.t-head{{border:0;position:relative}}{shell}>.t-head>nav{{order:-1}}}}")
+
+
+def test_the_top_of_the_window_gives_way_in_steps_until_it_fits():
+    """shell.tsx adds one figure after the other to data-fit: each needs its rule in index.css, and what a rule hides must be there."""
+    shell, css = ((ROOT / "frontend/src" / f).read_text(encoding="utf-8") for f in ("shell.tsx", "index.css"))
+    steps = re.search(r'dataset\.fit = "(\d+)"\.slice\(0, n\)', shell)[1]
+    assert f"n < {len(steps) + 1};" in shell and set(re.findall(r'data-fit\*="(\d)"', css)) == set(steps)
+    assert all(re.search(rf"[\"' ]{k}[\"' ]", shell) for k in re.findall(r'data-fit\*="\d"\] (?:> )?\.(t-[a-z]+)', css))
+
+
 def test_every_font_is_used_and_its_licence_is_there():
     used = set(re.findall(r"url\(([\w.-]+\.woff2)\)", "".join(p.read_text(encoding="utf-8") for p in SRC.glob("*.css"))))
     names = set(re.findall(r'font-family:"([^"]+)";font-weight', "".join(p.read_text(encoding="utf-8") for p in SRC.glob("*.css"))))

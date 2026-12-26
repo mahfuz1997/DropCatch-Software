@@ -14,7 +14,7 @@ const busy = (u: any) => !!u && u.phase !== "idle";
 
 export function UpdatePill({ u }: { u: any }) {
   if (!u?.ready && !busy(u)) return null;
-  return <Button size="sm" variant="primary" aria-label={`Update to ${u.latest}`} title={`DropCatch ${u.latest} is out`} className="h-10 max-2xl:w-10 max-2xl:px-0" onClick={openUpdate}><Download className="size-4" /><span className="num max-2xl:hidden">{busy(u) ? "Updating" : "Update"} {u.latest}</span></Button>;
+  return <Button size="sm" variant="primary" aria-label={`Update to ${u.latest}`} title={`DropCatch ${u.latest} is out`} className="t-wordy h-10 max-2xl:w-10 max-2xl:px-0" onClick={openUpdate}><Download className="size-4" /><span className="t-word num max-2xl:hidden">{busy(u) ? "Updating" : "Update"} {u.latest}</span></Button>;
 }
 export function UpdateStatus() {
   const { data: u } = useData("/api/updates", 5000);
