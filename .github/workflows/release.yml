@@ -13,15 +13,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: The published program
+      - name: What it needs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           pip install -q psutil pillow numpy websocket-client ".[desktop]" 2>&1 | tail -2
-          gh release download v0.20.1 -R "$GITHUB_REPOSITORY" -p '*-windows-portable.zip' -D dl
-          python -c "import zipfile, glob; zipfile.ZipFile(glob.glob('dl/*-portable.zip')[0]).extractall('prog')"
-          ls prog
       - name: The top of the window in every theme
         shell: bash
-        run: python -u exp/top.py prog/DropCatch exp/look.js tools/themes.json
+        run: python -u exp/top.py - exp/look.js tools/themes.json

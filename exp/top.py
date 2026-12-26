@@ -16,13 +16,13 @@ def screen(width, height):
 print("screen before", u.GetSystemMetrics(0), u.GetSystemMetrics(1), "change says", screen(1920, 1080), flush=True); time.sleep(2)
 print("screen now", u.GetSystemMetrics(0), u.GetSystemMetrics(1), flush=True)
 
-prog, look, themes = Path(sys.argv[1]), Path(sys.argv[2]).read_text(encoding="utf-8").split("=", 1)[1].strip().rstrip(";"), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
+look, themes = Path(sys.argv[2]).read_text(encoding="utf-8").split("=", 1)[1].strip().rstrip(";"), json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
 themes = [("original", True), *((t["id"], t["dark"]) for t in themes)]
 if len(sys.argv) > 4: themes = [t for t in themes if t[0] in sys.argv[4].split(",")]
-data = Path(tempfile.mkdtemp(prefix="dc-")).resolve(); (prog / "portable.txt").unlink(missing_ok=True)
+data = Path(tempfile.mkdtemp(prefix="dc-")).resolve()
 subprocess.run([sys.executable, "packaging/windows/smoke_bulk.py", "quiet", str(data / "DropCatch" / "dropcatch.db")], check=True)
-log = data / "DropCatch" / "dropcatch.log"
-p = subprocess.Popen([str(prog / "DropCatch.exe")], env={**os.environ, "APPDATA": str(data), "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9333 --remote-allow-origins=*"})
+log = data / "out.txt"; out = open(log, "w", encoding="utf-8")
+p = subprocess.Popen([sys.executable, "-c", "import webview; webview.settings['REMOTE_DEBUGGING_PORT'] = 9333; from dropcatch.desktop import main; main()"], env={**os.environ, "APPDATA": str(data)}, stdout=out, stderr=out)
 text = ""
 for _ in range(240):
     text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
@@ -32,8 +32,9 @@ time.sleep(3)
 from importlib.metadata import version
 title = next((l for l in (f"DropCatch {v}" for v in (os.environ.get("VER", ""), "0.20.1", "0.20.2")) if u.FindWindowW(None, l)), None)
 H = w.HWND(u.FindWindowW(None, title) or 0); print("window", title, "part of the page" in text, flush=True)
+if "part of the page" not in text: print(text[-2000:])
 page = next(x for x in json.loads(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=10).read()) if x["type"] == "page" and "127.0.0.1" in x["url"])
-ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=30)
+ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=30, suppress_origin=True)
 n = 0
 def cdp(method, **params):
     global n
