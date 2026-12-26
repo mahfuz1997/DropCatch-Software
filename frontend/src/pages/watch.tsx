@@ -10,7 +10,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { openScore, useFilters, useUi } from "@/lib/store";
 import { inSt, ago, CLOSED, cn, dt, statusOf, until } from "@/lib/util";
 import { Button, confirm, Empty, Field, Fold, Input, Panel, SearchBox, Section, Select, Stats, Textarea, Tick, Tip } from "@/ui/controls";
-import { Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
+import { BigName, Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { ClearFilters, AccountSelect, Found, PriceFilters, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { ANY_ESTIMATE, Price, priceCol, usePriced } from "@/ui/price";
@@ -60,7 +60,7 @@ export default function Watch() {
           <TriangleAlert className="size-5 shrink-0 text-warn" /><div className="min-w-0 flex-1 basis-56"><b className="font-semibold">{stuck} {stuck === 1 ? "name is" : "names are"} paused after five account errors.</b> <span className="text-ink-2">Check the account's credentials and balance, then add each name again to resume.</span></div>
           <Button size="sm" onClick={() => set({ st: "needs_attention", q: "", ...ANY_ESTIMATE })}>Show them</Button><Link href="/accounts" className="text-xs font-medium underline">Registrar accounts</Link></motion.div>}
         {ready.length > 0 && <motion.div key="ready" exit={{ opacity: 0 }} className="tiles grid gap-4 md:grid-cols-2">{ready.slice(0, 4).map((r, i) => <div key={r.id} data-tile className={cn("flex min-h-48 flex-col rounded-[1.75rem] p-7 last:odd:md:col-span-2", i % 4 === 0 || i % 4 === 3 ? "tile-pop" : "tile-grad")}>
-          <span className="text-lg font-medium">{statusOf(r.status)[0]}</span><div className="fit my-auto" style={{ "--n": Math.max(9, r.domain.length), "--max": "4.25rem" } as React.CSSProperties}><div className="leading-[1.25] font-[650] tracking-[-0.05em]"><span title="Double-click to copy" className="domain-name whitespace-nowrap select-text">{r.domain}</span></div></div>
+          <span className="text-lg font-medium">{statusOf(r.status)[0]}</span><div className="my-auto"><BigName name={r.domain} most="4.25rem" className="leading-[1.25] tracking-[-0.05em]" /></div>
           <div className="flex flex-wrap items-center justify-between gap-3"><span className="min-w-0 flex-1 font-medium"><Price domain={r.domain} className="mr-4">{(v) => <>Est. price {v}</>}</Price>{r.score != null && <button type="button" className="underline decoration-current/40 underline-offset-4 hover:decoration-current" onClick={(e) => openScore(r.domain, e.currentTarget)}>Scores {r.score}</button>}{r.score != null && r.available_since && ", "}{r.available_since ? `free ${ago(r.available_since)}` : r.score == null ? r.note : ""}</span>
             {r.status === "available" && <Button size="lg" variant={i % 4 === 0 || i % 4 === 3 ? "dark" : "white"} onClick={register(r, label(r.registrar))}>Register now</Button>}</div></div>)}</motion.div>}
         {ready.slice(4).map((r) => <motion.div key={r.id} layout initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-[1.75rem] border border-line bg-panel px-6 py-3.5">

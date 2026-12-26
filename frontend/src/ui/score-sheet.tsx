@@ -2,14 +2,14 @@ import { PricePanel } from "@/ui/price";
 import { X } from "lucide-react";
 import { animate, AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Fingerprint } from "@/fx/print";
 import { api, refresh, useData } from "@/lib/api";
 import { useUi } from "@/lib/store";
 import { calm, cn, gradeOf } from "@/lib/util";
 import { Button, Panel, Skeleton, Tabs } from "./controls";
-import { Tag } from "./domain";
+import { BigName, Tag } from "./domain";
 import { Trademark } from "./trademark";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
@@ -51,7 +51,7 @@ function Page({ domain }: { domain: string }) {
   const facts = ready ? [...Object.entries(r.lookup ?? {}).filter(([k]) => k !== "taken_list"), ...Object.entries(r.metrics ?? {})] : [];
   const factors: any[] = ready ? b.factors : [], counted = factors.filter((f) => f.points !== 0 && f.pillar !== "info");
   const list = show === "counted" ? [...counted].sort((x, y) => Math.abs(y.points) - Math.abs(x.points)) : factors, top = Math.max(1, ...counted.map((f) => Math.abs(f.points)));
-  const g = ready ? gradeOf(r.score) : "", dot = domain.indexOf(".");
+  const g = ready ? gradeOf(r.score) : "";
   return (
     <>
       <motion.div className="glow fixed inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} onClick={close} />
@@ -59,7 +59,7 @@ function Page({ domain }: { domain: string }) {
         <div ref={hero} data-score-hero style={{ transformOrigin: "0 0" }} className="tile-grad flex min-h-88 flex-col rounded-[1.75rem] p-7 sm:p-8">
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3, delay: 0.16 }} className="flex flex-1 flex-col">
             <div className="flex items-start justify-between gap-4 text-lg font-medium"><span>{ready ? <>{r.type}{r.words ? `: ${r.words.split(" ").join(" + ")}` : ""}</> : "Scoring"}</span><Button variant="shade" size="icon" className="size-11" aria-label="Close" onClick={close}><X className="size-5" /></Button></div>
-            <Dialog.Title asChild><div className="fit mt-auto pt-6" style={{ "--n": Math.max(8, domain.length), "--max": "7rem" } as CSSProperties}><h2 className="leading-[1.15] font-[650] tracking-[-0.055em]"><span title="Double-click to copy" className="domain-name whitespace-nowrap select-text">{domain.slice(0, dot)}<span className="opacity-60">{domain.slice(dot)}</span></span></h2></div></Dialog.Title>
+            <Dialog.Title asChild><div className="mt-auto pt-6"><BigName key={domain} as="h2" dim name={domain} least={8} most="7rem" /></div></Dialog.Title>
             <p className="mt-2 min-h-14 max-w-[70ch] text-lg leading-7">{ready && r.verdict}</p>
             <div className="mt-6 flex flex-wrap gap-2.5">
               <Button size="lg" variant="white" onClick={() => { set({ score: null, watchNames: domain }); go("/watch"); }}>Watch and auto-register</Button>
@@ -74,7 +74,7 @@ function Page({ domain }: { domain: string }) {
           <motion.div {...rise(1)}><Panel className="h-full p-6 sm:p-7">
             <h3 className="text-xl font-semibold tracking-[-0.03em]">Where the points come from</h3>
             <div className="mt-4 space-y-3.5">{Object.entries<any>(b.pillars).map(([k, p], i) => (
-              <div key={k} className="grid grid-cols-[8.5rem_minmax(0,1fr)_4.75rem] items-center gap-4"><span className="truncate" title={p.label}>{p.label}</span>
+              <div key={k} className="grid grid-cols-[var(--names,8.5rem)_minmax(0,1fr)_4.75rem] items-center gap-4"><span className="truncate" title={p.label}>{p.label}</span>
                 <span className="h-4 overflow-hidden rounded-full bg-line">{!!p.max && <motion.span className="block h-full origin-left rounded-full" style={{ width: `${Math.max(0, Math.min(100, (p.points / p.max) * 100))}%`, background: `color-mix(in oklab, var(--g2) ${Math.min(100, i * 25)}%, ${i > 4 ? "var(--g3)" : "var(--accent)"})` }} initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.9, delay: 0.35 + i * 0.06, ease: EASE }} />}</span>
                 <span className={cn("num text-right font-semibold", p.points < 0 && "text-bad")}>{p.points}{p.max ? <span className="font-normal text-ink-3"> / {p.max}</span> : ""}</span></div>))}</div>
             {b.offline_only && <p className="mt-5 text-ink-3">Scored from the name alone. A deep check adds free registry facts such as age and other extensions taken.</p>}

@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, Copy, Heart, ShieldAlert } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { openScore } from "@/lib/store";
+import { openScore, usePrefs } from "@/lib/store";
 import { cn, dtm, utcMs, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
 import { Tip, toneText } from "./controls";
 import { canHide, HideButton } from "./hide";
@@ -35,6 +35,26 @@ export function Ends({ at }: { at?: string | null }) {
       {dtm(at)} <span className={cn("ml-1 text-xs", left <= 0 ? "text-ink-3" : h < 6 ? "font-medium text-warn" : "text-ink-3")}>{left <= 0 ? "ended" : h < 1 ? `${Math.max(1, Math.round(h * 60))}m left` : h < 48 ? `${Math.floor(h)}h left` : `${Math.floor(h / 24)}d left`}</span>
     </span>
   );
+}
+
+/** For a `fit` box, whose letters take their size from their number (`--n`): also how wide they really are in this theme's
+ * type, in em (`--w`), so a name with many wide letters, such as wowmommy.com, stays inside its tile. */
+export function useWidth() {
+  const box = useRef<HTMLDivElement>(null), look = usePrefs((p) => p.look);
+  useLayoutEffect(() => {
+    const line = box.current!.firstElementChild!, fit = () => {
+      const wide = [...line.children].reduce((w, e) => w + (e as HTMLElement).offsetWidth, 0);
+      box.current?.style.setProperty("--w", (wide * 1.004 / parseFloat(getComputedStyle(line).fontSize)).toFixed(3));
+    };
+    fit(); document.fonts.addEventListener("loadingdone", fit);
+    return () => document.fonts.removeEventListener("loadingdone", fit);
+  }, [look]);
+  return box;
+}
+/** A name as big as its tile allows, `most` at most. Give it the name as its key where the name changes in place. */
+export function BigName({ name, least = 9, most, as: Line = "div", dim, className }: { name: string; least?: number; most: string; as?: "h1" | "h2" | "div"; dim?: boolean; className?: string }) {
+  const dot = dim ? name.indexOf(".") : name.length;
+  return <div ref={useWidth()} className="fit" style={{ "--n": Math.max(least, name.length), "--max": most } as CSSProperties}><Line className={cn("leading-[1.15] font-[650] tracking-[-0.055em]", className)}><span title="Double-click to copy" className="domain-name whitespace-nowrap select-text">{name.slice(0, dot)}{dim && <span className="opacity-60">{name.slice(dot)}</span>}</span></Line></div>;
 }
 
 /** The name is always plain, selectable text: double-click copies it. Copy and the marketplace link sit beside it. */
