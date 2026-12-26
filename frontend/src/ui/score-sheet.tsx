@@ -7,9 +7,10 @@ import { useLocation } from "wouter";
 import { Fingerprint } from "@/fx/print";
 import { api, refresh, useData } from "@/lib/api";
 import { useUi } from "@/lib/store";
-import { calm, cn, gradeOf } from "@/lib/util";
+import { calm, cn, gradeOf, statusOf } from "@/lib/util";
 import { Button, Panel, Skeleton, Tabs } from "./controls";
 import { BigName, Tag } from "./domain";
+import { isFree, registerNames } from "@/lib/buy";
 import { Trademark } from "./trademark";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
@@ -51,18 +52,19 @@ function Page({ domain }: { domain: string }) {
   const facts = ready ? [...Object.entries(r.lookup ?? {}).filter(([k]) => k !== "taken_list"), ...Object.entries(r.metrics ?? {})] : [];
   const factors: any[] = ready ? b.factors : [], counted = factors.filter((f) => f.points !== 0 && f.pillar !== "info");
   const list = show === "counted" ? [...counted].sort((x, y) => Math.abs(y.points) - Math.abs(x.points)) : factors, top = Math.max(1, ...counted.map((f) => Math.abs(f.points)));
-  const g = ready ? gradeOf(r.score) : "";
+  const g = ready ? gradeOf(r.score) : "", may = ready && isFree(r) !== false;
   return (
     <>
       <motion.div className="glow fixed inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} onClick={close} />
       <div className="relative mx-auto grid max-w-[96rem] grid-cols-[minmax(0,1fr)] gap-4 p-4 sm:p-6 frameless:pt-0 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:px-10">
         <div ref={hero} data-score-hero style={{ transformOrigin: "0 0" }} className="tile-grad flex min-h-88 flex-col rounded-[1.75rem] p-7 sm:p-8">
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3, delay: 0.16 }} className="flex flex-1 flex-col">
-            <div className="flex items-start justify-between gap-4 text-lg font-medium"><span>{ready ? <>{r.type}{r.words ? `: ${r.words.split(" ").join(" + ")}` : ""}</> : "Scoring"}</span><Button variant="shade" size="icon" className="size-11" aria-label="Close" onClick={close}><X className="size-5" /></Button></div>
+            <div className="flex items-start justify-between gap-4 text-lg font-medium"><span>{ready ? <>{r.type}{r.words ? `: ${r.words.split(" ").join(" + ")}` : ""}{r.state && `. ${statusOf(r.state)[0]}`}</> : "Scoring"}</span><Button variant="shade" size="icon" className="size-11" aria-label="Close" onClick={close}><X className="size-5" /></Button></div>
             <Dialog.Title asChild><div className="mt-auto pt-6"><BigName key={domain} as="h2" dim name={domain} least={8} most="7rem" /></div></Dialog.Title>
             <p className="mt-2 min-h-14 max-w-[70ch] text-lg leading-7">{ready && r.verdict}</p>
             <div className="mt-6 flex flex-wrap gap-2.5">
-              <Button size="lg" variant="white" onClick={() => { set({ score: null, watchNames: domain }); go("/watch"); }}>Watch and auto-register</Button>
+              {may && <Button size="lg" variant="white" onClick={() => registerNames([r])}>Register</Button>}
+              <Button size="lg" variant={may ? "shade" : "white"} onClick={() => { set({ score: null, watchNames: domain }); go("/watch"); }}>Watch and auto-register</Button>
               <Button size="lg" variant="shade" disabled={!ready} title="Free registry lookups: age, registrar, nameservers and other extensions taken" onClick={async () => { await api("/api/score/deep", { method: "POST", body: { domains: [domain] } }); await refresh("/api/score/domain"); }}>Deep check</Button>
             </div>
           </motion.div>

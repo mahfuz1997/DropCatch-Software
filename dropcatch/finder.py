@@ -8,6 +8,7 @@ import json
 import logging
 import time
 
+from . import known
 from .avoid import Avoid
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
@@ -86,7 +87,7 @@ def fits(rules: dict, r: dict) -> bool:
 class Finder:
     def __init__(self, db: DB, notifier, rejected=None, busy=lambda: False, strengths=lambda domains: {}):
         self.db, self.notifier, self.rejected, self.busy, self.strengths = db, notifier, rejected, busy, strengths
-        self._pool: tuple[tuple, list[dict]] | None = None
+        self._pool: tuple[tuple, list[dict], dict[str, dict]] | None = None
         self._used = 0.0
         self._seen: tuple | None = None
 
@@ -96,32 +97,52 @@ class Finder:
 
     def pool(self) -> list[dict]:
         """Each name once, with what the first list that has it says."""
+        return self._read()[1]
+
+    def names(self) -> dict[str, dict]:
+        """Every name on the lists with its row, also the ones the registry called taken."""
+        return self._read()[2]
+
+    def _read(self) -> tuple:
         v, self._used = self.version(), time.monotonic()
-        if self._pool and self._pool[0] == v:
-            return self._pool[1]
+        if (had := self._pool) and had[0] == v:
+            return had
         out: dict[str, dict] = {}
+        taken: dict[str, dict] = {}
         for key, (label, parts) in LISTS.items():
             st = self.db.setting(key) or {}
             for part in parts or ("",):
-                for r in (st.get(part) or {} if part else st).get("rows") or []:
+                x = (st.get(part) or {}) if part else st
+                when = known.asked(x.get("finished"))
+                for r in x.get("rows") or []:
                     d = r.get("domain")
-                    if not d or d in out or r.get("status") == "taken":
+                    if not d or d in out:
                         continue
                     sld, _, tld = d.partition(".")
                     words = r.get("words") or []
                     kind = r.get("kind") if r.get("kind") in KINDS else "closeout" if key == "closeouts_state" else "auction" if key == "feed_godaddy_state" else "expiring"
-                    out[d] = {"domain": d, "sld": sld, "tld": tld, "score": r.get("score"), "grade": r.get("grade"), "type": r.get("type"), "words": words,
-                              "parts": len(words) if isinstance(words, list) else len(str(words).split()), "kind": kind, "list": label, "status": r.get("status"),
-                              "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day") or r.get("drop"), "link": r.get("link"),
-                              "tlds": r.get("tlds"), "tld_list": r.get("tld_list"), "all_list": r.get("all_list")}
+                    row = {"domain": d, "sld": sld, "tld": tld, "score": r.get("score"), "grade": r.get("grade"), "type": r.get("type"), "words": words,
+                           "parts": len(words) if isinstance(words, list) else len(str(words).split()), "kind": kind, "list": label, "status": r.get("status"),
+                           "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day") or r.get("drop"), "link": r.get("link"),
+                           "tlds": r.get("tlds"), "tld_list": r.get("tld_list"), "all_list": r.get("all_list"), "checked": when(r)}
+                    if r.get("status") == "taken":
+                        taken.setdefault(d, row)
+                    else:
+                        out[d] = row
         rows = sorted(out.values(), key=lambda r: -(r["score"] or 0))
-        self._pool = (v, rows)
-        return rows
+        self._pool = (v, rows, {**taken, **out})
+        return self._pool
 
     def matches(self, rules: dict) -> list[dict]:
-        now, gone = utcnow(), self.rejected.names() if self.rejected else set()
+        now, gone, seen = utcnow(), self.rejected.names() if self.rejected else set(), known.news(self.db)
         out = []
         for r in self.pool():
+            if (x := seen.get(r["domain"])) and (state := known.now(r["status"], r["checked"], x)) != r["status"]:
+                if state in ("taken", "secured"):
+                    continue
+                r = {**r, "status": state, "kind": "dropped" if state == "available" else "expiring" if r["kind"] == "dropped" else r["kind"]}
+            elif r["status"] == "secured":
+                continue
             if not fits(rules, r) or r["domain"] in gone:
                 continue
             end = r["ends"]
@@ -132,8 +153,8 @@ class Finder:
                 pass
             out.append(r)
         if rules["strength"] and out:
-            known = self.strengths([r["domain"] for r in out])
-            out = [r for r in out if known.get(r["domain"], 0) >= rules["strength"]]
+            strong = self.strengths([r["domain"] for r in out])
+            out = [r for r in out if strong.get(r["domain"], 0) >= rules["strength"]]
         if rules["avoid"] and out:
             held = Avoid(self.db).flags([r["domain"] for r in out[:SHOW * 2]])
             out = [r for r in out if r["domain"] not in held]
@@ -166,8 +187,8 @@ class Finder:
 
     def _remember(self, fid: int, names: list[str]) -> list[str]:
         """Returns the ones that are new."""
-        known = {r["domain"] for r in self.db.q("SELECT domain FROM filter_hits WHERE filter_id=?", (fid,))}
-        new, at = [d for d in names if d not in known], now_iso()
+        old = {r["domain"] for r in self.db.q("SELECT domain FROM filter_hits WHERE filter_id=?", (fid,))}
+        new, at = [d for d in names if d not in old], now_iso()
         self.db.many("INSERT OR IGNORE INTO filter_hits(filter_id, domain, at) VALUES (?,?,?)", [(fid, d, at) for d in new])
         return new
 

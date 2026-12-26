@@ -4,10 +4,13 @@ The taste bonus is shown beside the score and helps sorting. It never lowers any
 """
 from __future__ import annotations
 
+import asyncio
 import math
 import threading
 from collections import Counter
+from datetime import timedelta
 
+from . import known
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
 from .names import normalize
@@ -19,8 +22,13 @@ SAMPLE = 3000   # names to compare yours with
 
 
 class Shortlist:
-    def __init__(self, db: DB, scores):
-        self.db, self.scores = db, scores
+    AGAIN, LATER = timedelta(minutes=30), timedelta(days=1)  # after which the registry is asked again: a name that may be free, any other
+    MOST = 200  # names looked up in one go
+    AT_ONCE = 4
+
+    def __init__(self, db: DB, scores, listed=dict):
+        self.db, self.scores, self.listed = db, scores, listed  # listed(): the names on your lists, each with its row
+        self._looking = False
 
     def add(self, domains: list[str], note: str | None = None) -> int:
         have = set(self.names())
@@ -37,26 +45,61 @@ class Shortlist:
         return [r["domain"] for r in self.db.q("SELECT domain FROM shortlist")]
 
     def rows(self) -> list[dict]:
+        """`state`: where the name stands by now (known.py), None as long as nobody looked."""
         rows = self.db.q("SELECT s.domain, s.added_at, s.note, d.score, d.grade, d.type, d.words, p.status owned, w.status watch, w.mode, "
-                         "w.estimated_drop drops, b.status ordered FROM shortlist s LEFT JOIN domain_scores d ON d.domain=s.domain LEFT JOIN "
-                         "portfolio p ON p.domain=s.domain LEFT JOIN watches w ON w.domain=s.domain LEFT JOIN (SELECT domain, MIN(status) status "
+                         "COALESCE(w.estimated_drop, n.drop_at) drops, b.status ordered FROM shortlist s LEFT JOIN domain_scores d ON d.domain=s.domain LEFT JOIN "
+                         "seen n ON n.domain=s.domain LEFT JOIN portfolio p ON p.domain=s.domain LEFT JOIN watches w ON w.domain=s.domain LEFT JOIN (SELECT domain, MIN(status) status "
                          "FROM backorders WHERE status IN ('placed', 'caught') GROUP BY domain) b ON b.domain=s.domain ORDER BY s.added_at DESC")
-        listed = {}
-        for key in ("droplists_state", "closeouts_state", "feed_godaddy_state"):
-            st = self.db.setting(key) or {}
-            for part in [st, *(v for v in st.values() if isinstance(v, dict))]:
-                for r in part.get("rows") or []:
-                    if isinstance(r, dict) and r.get("domain"):
-                        listed.setdefault(r["domain"], r)
+        listed, seen = self.listed() if rows else {}, known.news(self.db)
         for r in rows:
             if r["score"] is None:
                 s = self.scores.score(r["domain"])
                 r.update(score=s.score, grade=s.grade, type=s.type)
-            x = listed.get(r["domain"]) or {}
-            r["drops"] = r["drops"] or x.get("drop_at") or x.get("drop_day") or x.get("drop")
-            r["ends"], r["listed"], r["price"] = x.get("ends"), x.get("status"), x.get("price")
-            r["tlds"] = x.get("tlds")
+            x, asked = listed.get(r["domain"]) or {}, seen.get(r["domain"], ("", ""))[1]
+            r["state"] = known.state(r["domain"], x, seen)
+            if known.over(x):  # sold, or not: only the registry can tell
+                x = {**x, "checked": None, "ends": None, "price": None, "link": None}
+            r["checked"] = max(x.get("checked") or "", asked) or None
+            r["drops"] = None if r["state"] in ("available", "taken", "secured") else r["drops"] or x.get("drops")
+            for k in ("ends", "price", "link", "tlds", "tld_list", "all_list", "all_checked", "tld_checked"):
+                if x.get(k) is not None:
+                    r[k] = x[k]
         return rows
+
+    # ---------------------------------------------------------------- is it still free?
+    def due(self) -> list[str]:
+        """The names to ask the registry about again. The ones you own, those on Auto-register, which have a watch of their
+        own, and those someone sells are left out."""
+        now, out = utcnow(), []
+        for r in self.rows():
+            if r["owned"] == "owned" or r["state"] in known.FOR_SALE or r["watch"] in ("queued", "error", "taken", *known.DROPPING, "available", "registering"):
+                continue
+            wait = self.LATER if r["state"] == "taken" or (r["state"] in known.DROPPING and (r["drops"] or "")[:10] > now.date().isoformat()) else self.AGAIN
+            at = parse_dt(r["checked"])
+            if not at or now - at >= wait:
+                out.append(r["domain"])
+        return out[:self.MOST]
+
+    async def look(self, rdap, domains: list[str] | None = None) -> int:
+        """Ask the registry about these names, or about those whose state may have changed. Each answer is saved as it
+        comes. Returns how many there were."""
+        if self._looking and domains is None:
+            return 0
+        self._looking, sem, said = True, asyncio.Semaphore(self.AT_ONCE), 0
+
+        async def one(d: str) -> None:
+            nonlocal said
+            async with sem:
+                try:
+                    said += known.heard(self.db, await rdap.lookup_any(d)) is not None
+                except Exception:  # noqa: BLE001 - a lookup that failed says nothing about the name
+                    pass
+        try:
+            names = domains if domains is not None else await asyncio.to_thread(self.due)
+            await asyncio.gather(*(one(d) for d in dict.fromkeys(names[:self.MOST])))
+            return said
+        finally:
+            self._looking = False
 
 
 class Rejected:
@@ -89,7 +132,7 @@ def _traits(domain: str, kind: str | None, words) -> list[str]:
     n = len(sld)
     parts = words.split() if isinstance(words, str) else list(words or [])
     parts = [w.strip(",").lower() for w in parts if len(w) > 2]
-    out = [f".{tld}", f"{'up to 5' if n <= 5 else '6 to 8' if n <= 8 else '9 to 12' if n <= 12 else 'over 12'} letters", f"{min(len(parts), 3)} words"]
+    out = [f".{tld}", f"{'up to 5' if n <= 5 else '6 to 8' if n <= 8 else '9 to 12' if n <= 12 else 'over 12'} letters", ("no words", "1 word", "2 words", "3 or more words")[min(len(parts), 3)]]
     if kind:
         out.append(str(kind))
     return out + [f'"{w}"' for w in parts]
@@ -164,7 +207,8 @@ def due_soon(db: DB, days: int = 3) -> list[dict]:
     """Starred names that drop in the next days (weekly summary, Today)."""
     now = utcnow()
     out = []
-    for r in db.q("SELECT s.domain, w.estimated_drop at FROM shortlist s JOIN watches w ON w.domain=s.domain WHERE w.estimated_drop IS NOT NULL"):
+    for r in db.q("SELECT s.domain, COALESCE(w.estimated_drop, n.drop_at) at FROM shortlist s LEFT JOIN watches w ON w.domain=s.domain "
+                  "LEFT JOIN seen n ON n.domain=s.domain WHERE COALESCE(w.estimated_drop, n.drop_at) IS NOT NULL"):
         at = parse_dt(r["at"])
         if at and 0 <= (at - now).total_seconds() <= days * 86400:
             out.append(r)

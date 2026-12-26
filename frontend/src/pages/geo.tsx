@@ -11,7 +11,7 @@ import { ClearFilters, ConfigButton, CsvButton, ListPanel, NumFilter, PriceFilte
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 import { DateFilter, EndedTick, useDates, useLive } from "@/ui/dates";
-import { watchDrops } from "./drops";
+import { BuyActions, registerCol } from "@/ui/register";
 import { FIND_STATUS, paidUpTo, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
 
 const place = (x: any) => x.place ? <span title={[x.place_kind, x.common && "also a common word", x.doubtful && "doubtful"].filter(Boolean).join(", ")}>{x.place} <span className="text-xs text-ink-3">{x.cc} {people(x.pop)}{x.common || x.doubtful ? " · doubtful" : ""}</span></span> : <span className="text-ink-3">No city + service</span>;
@@ -20,7 +20,7 @@ const sure = (x: any) => !x.common && !x.doubtful;
 export default function Geo() {
   const { data } = useData("/api/geo?rows=true", (d) => (d && (d.state.find.running || d.state.paste?.running) ? 2500 : 60_000));
   const [f, set, filters] = useFilters("geo", { view: "find", st: "", cat: "", kind: "", cc: "", mingeo: 0, min: 0, q: "", weak: false, all: false, pst: "", pq: "", day: "", pday: "", maxp: 0, ...ANY_ESTIMATE, ended: false }, ["view", "pst", "pq", "pday", "all"]);
-  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()("");
+  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()("auto");
   const find = data?.state.find ?? {}, paste = data?.state.paste ?? {}, saved = useMemo(() => find.rows ?? [], [data]), prow: any[] = useMemo(() => paste.rows ?? [], [data]), [rows, over] = useLive<any>(saved, f.ended);
   const form = { weak: f.weak, ended: f.ended }, seen = rows.filter((x) => f.weak || sure(x)); // doubtful places count while they are shown
   const at = (r: any) => r.drop || r.ends, dates = useDates(f.day, rows, at), pdates = useDates(f.pday, prow, at);
@@ -37,9 +37,9 @@ export default function Geo() {
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => r.drop || r.ends || null, cell: (r) => <Ends at={r.drop || r.ends} /> },
   ];
-  const cols: Col[] = [...base.slice(0, 6), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...base.slice(6), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
+  const cols: Col[] = [...base.slice(0, 6), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...base.slice(6), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }, ...registerCol(shown, acct)];
   const sorted = useSorted("geo", cols, shown), psorted = useSorted("geo-paste", base, pshown);
-  const actions = <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>;
+  const actions = <BuyActions sel={sel} rows={f.view === "find" ? rows : prow} account={acct} />;
   return (
     <>
       <PageHead title="City + service" sub="Expired names built as a place and a service, such as KuwaitDiving.com, ranked by geo value whatever their general score.">
@@ -74,7 +74,7 @@ export default function Geo() {
           <Tick checked={f.weak} onChange={(weak) => set({ weak })}>Doubtful places</Tick>
           <PriceFilters f={f} set={set} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(pshown.length)} shown</span><CsvButton onClick={() => csvOf("pasted-list.csv", ["domain", "geo", "score", "place", "place_kind", "cc", "pop", "service", "category", "status", "drop"], psorted)} /></div></>}>
-          <DataTable loading={pwaiting} id="geo-paste" className="flex-1" cols={base} rows={pshown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={MapPin} title="No names match">Loosen the filters, or show names with no city + service.</Empty>} />
+          <DataTable loading={pwaiting} id="geo-paste" className="flex-1" cols={[...base, ...registerCol(pshown, acct)]} rows={pshown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={MapPin} title="No names match">Loosen the filters, or show names with no city + service.</Empty>} />
         </ListPanel>}</>}
       {f.view === "lists" && data && <Lists data={data} />}
       <ScanConfig kind="geo" open={open} onClose={() => setOpen(false)} data={data} />

@@ -1,12 +1,14 @@
 import { Trophy } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import { openScore } from "@/lib/store";
 import { cn, gradeOf, gradeTone, usd } from "@/lib/util";
 import { Button, Sheet, Skeleton, toneText } from "@/ui/controls";
-import { DomainName, Rivals } from "@/ui/domain";
+import { DomainName, Rivals, Status } from "@/ui/domain";
 import { openPrice } from "@/ui/price";
+import { RegisterButton } from "@/ui/register";
 
 const useCompare = create<{ names: string[]; open: boolean }>(() => ({ names: [], open: false }));
 export const compare = (names: string[]) => useCompare.setState({ names, open: true });
@@ -14,6 +16,7 @@ const net = (r: any) => (r.worth ? r.worth.income - r.worth.cost : null);
 const TM: Record<string, [string, string]> = { clear: ["None in the EU", "text-ok"], common: ["Common words", "text-warn"], conflict: ["Someone's brand", "text-bad"] };
 type Line = [label: string, cell: (r: any) => ReactNode, best?: (r: any) => number | null];
 const LINES: Line[] = [
+  ["Status", (r) => <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{r.state ? <Status s={r.state} /> : <span className="text-ink-3">Not checked</span>}<RegisterButton r={r} account="auto" /></span>],
   ["Score", (r) => <button type="button" className={cn("num text-lg font-semibold hover:underline", toneText(gradeTone(gradeOf(r.score))))} onClick={(e) => openScore(r.domain, e.currentTarget)}>{r.score}</button>, (r) => r.score],
   ["Other extensions", (r) => r.bonus ? <span className="text-ok">+{r.bonus} beside the score</span> : "–", (r) => r.bonus || null],
   ["Est. price", (r) => r.suggest ? <button type="button" className="num font-medium hover:underline" onClick={() => openPrice(r.domain)}>~{usd(r.suggest.price)}</button> : "–", (r) => r.suggest?.price ?? null],
@@ -34,9 +37,8 @@ export function CompareHost() {
   return <Sheet wide open={open} onClose={() => useCompare.setState({ open: false })} title="Compare names" sub="The best figure in each row is marked.">{open && <Table key={names.join()} names={names} />}</Sheet>;
 }
 function Table({ names }: { names: string[] }) {
-  const [rows, setRows] = useState<any[] | null>(null), [err, setErr] = useState("");
-  useEffect(() => { let on = true; api("/api/compare", { method: "POST", body: { domains: names } }).then((r) => on && setRows(r), (e) => on && setErr(e.message)); return () => { on = false; }; }, []); // eslint-disable-line
-  if (err) return <p className="text-bad">{err}</p>;
+  const { data: rows, error } = useQuery<any[]>({ queryKey: [`/api/compare?${names.join()}`], queryFn: () => api("/api/compare", { method: "POST", body: { domains: names } }) });
+  if (error) return <p className="text-bad">{error.message}</p>;
   if (!rows) return <Skeleton className="h-96" />;
   return (
     <div className="overflow-x-auto"><table className="w-full border-collapse text-left align-top" style={{ minWidth: 140 + rows.length * 170 }}>

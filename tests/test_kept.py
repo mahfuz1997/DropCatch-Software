@@ -250,10 +250,10 @@ async def test_the_first_screen_is_made_ready_unless_a_race_is_on(client):  # no
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(svc.warm(), 1)
     await a_moment()
-    assert "rows of droplists_state" not in svc.db._kept
+    assert "droplists_state" not in svc._rows
     svc.races.racers = {}
     await a_moment()
-    assert len(json.loads(svc.db._kept["rows of droplists_state"][1][""].text)) == 120
+    assert len(json.loads(svc._rows["droplists_state"][-1][""].text)) == 120
 
 
 def test_ready_text_goes_in_as_it_is():

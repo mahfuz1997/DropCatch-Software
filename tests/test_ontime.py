@@ -181,7 +181,7 @@ async def test_a_window_deleted_while_the_price_is_asked_does_not_start(db):
 # ---------------------------------------------------------------- slow registries, word tables
 
 async def test_one_slow_registry_holds_up_nobody_else(db, monkeypatch):
-    monkeypatch.setattr(jobs, "RETRY_FREE_SECONDS", 1)
+    monkeypatch.setattr(jobs, "RETRY_TOLD_SECONDS", 1)
     seen = []
 
     class Slow:

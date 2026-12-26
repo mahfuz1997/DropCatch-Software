@@ -19,10 +19,10 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, auth, backup, link, proxy, punctual, selling
+from .. import __version__, auth, backup, known, link, proxy, punctual, selling
 from ..aside import Answering, Raw, politely, to_json
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
-from ..db import DB, mask, unmask
+from ..db import DB, mask, now_iso, unmask
 from ..engine import RegistrarPool, utcnow
 from ..jobs import RaceService, Scheduler, Watcher, cut_off, keep, recover_names
 from ..notify import Notifier
@@ -30,6 +30,7 @@ from ..prices import PriceService
 from ..rdap import RdapClient
 from ..registrars import REGISTRARS
 from ..registrars.base import Note
+from ..choice import pick
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..namebio import NameBioService
@@ -144,7 +145,7 @@ class Services:
         self.reports = SalesReports(db, self.scores, self.advisor, busy=Hold(self.calm), notifier=self.notifier)
         self.learning.sold = self.reports.sold
         self.namehot = NameHotService(db, self.reports)
-        self.shortlist, self.taste = Shortlist(db, self.scores), Taste(db)
+        self.shortlist, self.taste = Shortlist(db, self.scores, lambda: self.finder.names()), Taste(db)
         self.weekly = Weekly(db, self.notifier, self.results, busy=racing)
         self.watcher.on_out = self.drops.fell_out
         self.practice, self.confirm = Practice(db, self.rdap), Confirm(db, self.pool, self.rdap, self.notifier)
@@ -155,7 +156,7 @@ class Services:
         self.whole = WholeLists.of(db)
         self._own_warm = False
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
-        self._making_rows = threading.Lock()
+        self._making_rows, self._rows = threading.Lock(), {}  # rows_of()
         self.tasks: list[asyncio.Task] = []
 
     async def extensions(self, domain: str) -> list[str]:
@@ -169,13 +170,13 @@ class Services:
         now = (self.blocklist.version(), self.taste.version())
         if now != self._marks_of:
             self._marks_of, self._marks = now, {}
-        known, rows, gone = self._marks, rows or [], self.rejected.names()
+        marks, rows, gone = self._marks, rows or [], self.rejected.names()
         if gone:
             rows = [r for r in rows if r["domain"] not in gone]
-        new = [{k: r.get(k) for k in ("domain", "type", "words")} for r in rows if r["domain"] not in known]
+        new = [{k: r.get(k) for k in ("domain", "type", "words")} for r in rows if r["domain"] not in marks]
         for r in self.taste.mark(self.blocklist.mark(new)):
-            known[r["domain"]] = {k: r[k] for k in ("listed", "taste") if k in r}
-        return [{**r, **m} if (m := known.get(r["domain"])) else r for r in rows]
+            marks[r["domain"]] = {k: r[k] for k in ("listed", "taste") if k in r}
+        return [{**r, **m} if (m := marks.get(r["domain"])) else r for r in rows]
 
     def with_rivals(self, rows: list[dict]) -> list[dict]:
         """Names of Daily drops for the screens: with the marks, and how likely someone else wants each one."""
@@ -183,27 +184,39 @@ class Services:
         return [{**r, "rivals": rivals.chance(r["domain"], r["score"], r.get("tlds"))} if r.get("status") == "pending_delete" else r
                 for r in self.mark(rows)]
 
+    def seen(self, key: str) -> known.News:
+        """What is known about names since a list was made. The closeouts are for sale, whatever the registry says."""
+        return {} if key == "closeouts_state" else known.news(self.db)
+
+    def states(self, names: list[str]) -> dict[str, str | None]:
+        """Where these names stand now, as far as anything here knows."""
+        listed, seen = self.finder.names(), known.news(self.db)
+        return {d: known.state(d, listed.get(d) or {}, seen) for d in names}
+
     def rows_of(self, key: str, saved=None) -> dict[str, Raw]:
         """The names of a saved list as the pages show them, ready to be sent: part of the list ("" for a list without parts)
         -> its names. The pages ask again every minute, and a megabyte of text takes a while to make. So that is done once
-        for each change: another list, star, hidden name or blocklist, and for Daily drops a result of a name that dropped."""
-        drops = key == "droplists_state"
+        for each change: another list, star, hidden name or blocklist, a name on it that was bought, taken or came free
+        meanwhile, and for Daily drops a result of a name that dropped."""
+        drops, seen = key == "droplists_state", self.seen(key)
         with self._making_rows:  # whoever asks while it is made gets the same one
             now = (self.db.stamps.get(key), drops and self.db.stamps.get("outcomes"), self.blocklist.version(), self.taste.version(), self.rejected.names())
-
-            def make() -> dict[str, Raw]:
+            had, news = self._rows.get(key), lambda on: {d: x[0] for d, x in seen.items() if d in on}
+            if not had or had[0] != now or had[2] != news(had[1]):
                 st = (saved() if saved else self.db.setting(key)) or {}
-                parts = {"": st} if drops else {k: x for k, x in st.items() if isinstance(x, dict)}
-                return {k: Raw((self.with_rivals if drops else self.mark)(x["rows"])) for k, x in parts.items() if isinstance(x.get("rows"), list)}
-            return self.db.kept(f"rows of {key}", now, make)
+                parts = {k: x for k, x in ({"": st} if drops else st).items() if isinstance(x, dict) and isinstance(x.get("rows"), list)}
+                on = {r["domain"] for x in parts.values() for r in x["rows"]}
+                show = self.with_rivals if drops else self.mark
+                had = self._rows[key] = (now, on, news(on), {k: Raw(show(known.onto(x["rows"], seen, x.get("finished")))) for k, x in parts.items()})
+            return had[3]
 
     def with_rows(self, st: dict, making: dict, key: str, saved=None) -> dict:
         """The state of a list in parts, with the names in each. The order matters: once `st` says that a run is over, that
         run's names are saved. While it is going on they are in `making`, and leave it only after they were saved."""
         now = {k: x["rows"] for k, x in list(making.items()) if "rows" in x}
-        kept, out = self.rows_of(key, saved), {}
+        kept, out, seen = self.rows_of(key, saved), {}, self.seen(key) if now else {}
         for k, x in st.items():
-            rows = self.mark(now[k]) if k in now else kept.get(k)
+            rows = self.mark(known.onto(now[k], seen, now_iso())) if k in now else kept.get(k)
             out[k] = {**{f: v for f, v in x.items() if f != "rows"}, **({"rows": rows} if rows is not None else {})}
         return out
 
@@ -555,7 +568,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             raise HTTPException(400, f"{domain} is a premium name. Pick an ordinary one")
         if chk.price is not None and (price is None or chk.price > float(price) + 0.005):
             raise HTTPException(409, f"the price is {chk.price:g} {chk.currency}. Check the name again")
-        return {**await svc.drops.register(domain, key), "domain": domain}
+        return {**await svc.drops.register(domain, key, price=chk.price, free=True), "domain": domain}
 
     # ------------------------------------------------------------------ manual race
     @app.post("/api/races")
@@ -662,7 +675,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             n = svc.watcher.add(names, int(body.get("every_min", 15)), body["registrar"],
                                 body.get("mode", "auto"), bool(body.get("auto_window", True)),
                                 float(mp) if mp not in (None, "") else None, coupon=body.get("coupon"),
-                                min_score=float(ms) if (ms := body.get("min_score")) not in (None, "") else None)
+                                min_score=float(ms) if (ms := body.get("min_score")) not in (None, "") else None, keep=body.get("keep") is True)
         except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
         return {"added": n, "skipped": bad}
@@ -705,7 +718,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         out = []
         for d in doms:
             out.append((await svc.scores.deep(d, bool(body.get("cross_tlds", True)))).as_dict())
-        return out
+        states = svc.states([r["domain"] for r in out])
+        return [{**r, "state": states[r["domain"]]} for r in out]
 
     @app.get("/api/score/history")
     def score_history(min_score: int = 0, q: str = "", limit: int = 1000):
@@ -721,7 +735,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         r = svc.scores.detail(domain) or (svc.scores.score(domain) and svc.scores.detail(domain))
         if not r:
             raise HTTPException(404, "not scored")
-        return r
+        return {**r, "state": svc.states([r["domain"]])[r["domain"]]}
 
     @app.post("/api/estimates")
     def estimates(body: dict = Body(...)):
@@ -882,6 +896,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         svc.shortlist.note(good(domain), body.get("note"))
         return {"ok": True}
 
+    @app.post("/api/shortlist/check")
+    async def shortlist_check(body: dict = Body(default={})):
+        """Ask the registry about these names, or about all whose state may have changed since they were last asked about."""
+        return {"answered": await svc.shortlist.look(svc.rdap, [n for d in body.get("domains") or [] if (n := normalize(str(d)))] or None)}
+
     @app.post("/api/shortlist/remove")
     def shortlist_remove(body: dict = Body(...)):
         svc.shortlist.remove(body.get("domains") or [])
@@ -892,13 +911,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         names, _ = clean(lines(body.get("domains", "")))
         if not 2 <= len(names) <= 5:
             raise HTTPException(400, "choose 2 to 5 names to compare")
-        use, rivals, offers, worth, out = Use(db), Rivals.of(db), svc.offers.by_name(), svc.advisor.worths(names), []
+        use, rivals, offers, worth, states, out = Use(db), Rivals.of(db), svc.offers.by_name(), svc.advisor.worths(names), svc.states(names), []
         for d in names:
             s = svc.scores.score(d, save=False)
             t = use.taken(d)
             past, tm = svc.pastuse.known(d), svc.trademarks.known(d)
             near = svc.comps.near(d, 1)
-            out.append({"domain": d, "score": s.score, "grade": s.grade, "type": s.type, "words": s.words, "verdict": s.verdict,
+            out.append({"domain": d, "state": states[d], "score": s.score, "grade": s.grade, "type": s.type, "words": s.words, "verdict": s.verdict,
                         "pillars": s.pillars, "letters": len(d.partition(".")[0]), "suggest": svc.advisor.with_offer(svc.advisor.price(d), (offers.get(d) or {}).get("offer")),
                         "worth": worth.get(d), "tlds": t, "bonus": use.bonus(d), "rivals": rivals.chance(d, s.score, len(t) if t is not None else None),
                         "taste": svc.taste.bonus(d, s.type, s.words), "listed": svc.blocklist.listed(d), "past": past and {k: past[k] for k in ("labels", "first", "last", "years")},
@@ -1079,8 +1098,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/watches/{wid}/register")
     async def register_watch(wid: int):
         try:
-            return await svc.watcher.register_now(wid, manual=True)
-        except KeyError as e:
+            return await svc.watcher.press(wid)
+        except (KeyError, ValueError) as e:
             raise HTTPException(400, str(e)) from e
 
     # ------------------------------------------------------------------ prices
@@ -1137,6 +1156,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         iso = lambda d: d.isoformat() if d else None  # noqa: E731
         db.x("INSERT INTO lookups(domain, at, stage, expires, estimated_drop, confidence, source) VALUES (?,?,?,?,?,?,?)",
              (domain, checked_at, st.stage.value, iso(st.expires), iso(st.estimated_drop), st.confidence, st.source))
+        known.heard(db, st)
         return {
             "domain": domain, "stage": st.stage.value, "statuses": st.statuses, "note": st.note,
             "confidence": st.confidence, "source": st.source, "server": st.server, "checked_at": checked_at,
@@ -1151,7 +1171,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         """stage: only the names that were found at it, each once."""
         rows = db.q("SELECT * FROM lookups WHERE id IN (SELECT MAX(id) FROM lookups WHERE stage=? GROUP BY domain) ORDER BY id DESC LIMIT ?", (stage, limit)) if stage \
             else db.q("SELECT * FROM lookups ORDER BY id DESC LIMIT ?", (limit,))
-        c = lambda sql: db.one(sql)["n"]  # noqa: E731
+        c, seen = lambda sql: db.one(sql)["n"], known.news(db)  # noqa: E731
+        for r in rows:  # the answer of then, and where the name stands now
+            r["state"] = known.state(r["domain"], {"status": known.STAGE_STATUS.get(r["stage"]), "checked": r["at"]}, seen)
         return {"rows": rows, "stats": {
             "lookups": c("SELECT COUNT(*) n FROM lookups"),
             "available": c("SELECT COUNT(DISTINCT domain) n FROM lookups WHERE stage='available'"),
@@ -1752,7 +1774,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     def _looked_up(key: str) -> dict[str, dict]:
         """What was looked up about the best names of a list: it belongs to them in the whole list too."""
         if key == "drops":
-            return {r["domain"]: r for r in svc.drops.state().get("rows") or []}
+            st = svc.drops.state()
+            return {r["domain"]: r for r in known.onto(st.get("rows") or [], known.news(db), st.get("finished"))}
         if key == "dynadot_closeouts":
             return {r["domain"]: r for r in svc.closeouts.state("dynadot").get("rows") or []}
         return {}
@@ -1791,8 +1814,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         got = svc.whole.find(key, _filter(f, dict), sort, down, max(0, start), hidden=svc.rejected.names())
         if got is None:
             raise HTTPException(404, "that list isn't here")
-        known = _looked_up(key)
-        return _fast_json({**got, "rows": svc.mark([{**r, **known.get(r["domain"], {})} for r in got["rows"]])})
+        more = _looked_up(key)
+        return _fast_json({**got, "rows": svc.mark([{**r, **more.get(r["domain"], {})} for r in got["rows"]])})
 
     # ------------------------------------------------------------------ expired closeouts (GoDaddy, Dynadot)
     @app.get("/api/closeouts")
@@ -2050,17 +2073,26 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         return {"ok": True}
 
     @app.get("/api/quote/{domain}")
-    async def quote_get(domain: str, registrar: str = ""):
-        """What it costs now and every year after, and whether you have nearly the same name. Reads only."""
+    async def quote_get(domain: str, registrar: str = "", many: bool = False):
+        """What it costs now and every year after, whether you have nearly the same name, and whether it is a trademark.
+        Reads only. many: one of several names, whose questions wait for each other."""
         d = good(domain)
-        out = {"domain": d, "twins": Twins(db).of(d), "renewal": quotes.usual_renewal(d), "renewal_usual": True, "price": None, "warning": None, "practice": bool(db.setting("practice")["on"])}
-        if registrar:
+        out = {"domain": d, "twins": Twins(db).of(d), "renewal": quotes.usual_renewal(d), "renewal_usual": True, "price": None, "warning": None,
+               "practice": bool(db.setting("practice")["on"]), "owned": svc.watcher.owned(d)}
+
+        async def price() -> dict:
             try:
-                out |= await asyncio.wait_for(quotes.quote(db, svc.pool.get(registrar), d), 20)
-            except KeyError as e:
-                raise HTTPException(400, f"no such account: {e}") from e
+                reg = pick(db, svc.pool, registrar, d)
+            except (KeyError, ValueError) as e:
+                raise HTTPException(400, str(e).strip("'\"")) from e
+            try:
+                return await asyncio.wait_for(quotes.one_of_many(db, reg, d, svc.rdap, svc.scheduler.quote) if many else quotes.quote(db, reg, d, svc.rdap), 75 if many else 25)
             except Exception as e:  # noqa: BLE001 - the price is good to know, not needed
-                out["message"] = f"The price could not be read: {e or type(e).__name__}"
+                return {"registrar": reg.key, "label": reg.label, "message": f"The price could not be read: {e or type(e).__name__}"}
+
+        if registrar:
+            got, mark = await asyncio.gather(price(), svc.trademarks.why_not(d))
+            out |= {**got, "trademark": mark and mark.removesuffix(": not auto-registered")}
         return out
 
     # ------------------------------------------------------------------ calendar
@@ -2131,7 +2163,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         st = svc.drops.state(rows=False)  # before the names: once it says that a run is over, that run's list is saved
         now = st.pop("rows", None)  # those of a run that is going on
         if rows:
-            st["rows"] = svc.with_rivals(now) if now is not None else svc.rows_of("droplists_state").get("", [])
+            st["rows"] = svc.with_rivals(known.onto(now, known.news(db), now_iso())) if now is not None else svc.rows_of("droplists_state").get("", [])
         return _fast_json({"config": svc.drops.config(), "state": {**st, "version": svc.whole.version("drops")}, "auto_min": svc.drops.auto_min()})
 
     @app.put("/api/drops")
@@ -2168,10 +2200,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.post("/api/drops/register")
     async def drops_register(body: dict = Body(...)):
+        """Register one name you see on a list. price, free, sure and account: what the window said before you pressed Register."""
+        price = body.get("price")
         try:
-            return await svc.drops.register(str(body["domain"]).lower(), body.get("registrar") or "dryrun")
-        except KeyError as e:
-            raise HTTPException(400, f"no such account: {e}") from e
+            return await svc.drops.register(str(body["domain"]), body.get("registrar") or "dryrun", price=float(price) if price is not None else None,
+                                            free=body.get("free") is True, sure=body.get("sure") is True, account=str(body.get("account") or ""))
+        except (KeyError, ValueError, TypeError) as e:
+            raise HTTPException(400, str(e).strip("'\"")) from e
 
     @app.post("/api/settings/test-email")
     async def test_email():

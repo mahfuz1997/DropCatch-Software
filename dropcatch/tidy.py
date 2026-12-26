@@ -14,6 +14,7 @@ import logging
 import sqlite3
 from datetime import timedelta
 
+from . import known
 from .clock import utcnow
 from .db import DB
 
@@ -74,6 +75,7 @@ class Tidy:
         now = utcnow()
         before = lambda days: (now - timedelta(days=days)).isoformat()  # noqa: E731
         got = {"day": now.date().isoformat(), "packed": self.lines(before(LINES)), "forgotten": self.scores(before(SCORES))}
+        self.db.x("DELETE FROM seen WHERE at < ?", (before(known.DAYS),))
         if self._stop():
             return got  # the rest when it is quiet again
         try:

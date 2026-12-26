@@ -18,6 +18,7 @@ class PorkbunRegistrar(Registrar):
     rate_note = "1 registration attempt/second; needs prepaid credit"
     max_in_flight = 1
     min_gap = 1.0
+    check_gap = 10.0
     fields = [Field("api_key", "API key", secret=True), Field("secret_key", "Secret API key", secret=True)]
 
     def __init__(self, *a, **kw):

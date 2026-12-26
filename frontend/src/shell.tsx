@@ -1,7 +1,7 @@
 import { ANY_ESTIMATE, forgetPrices, PriceSheet } from "@/ui/price";
 import { ThemesHost } from "@/ui/themes";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Palette as Palette2, Search, SearchCheck, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Palette as Palette2, Search, SearchCheck, Server, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -18,6 +18,8 @@ import { CaughtHost, useCatches } from "@/fx/caught";
 import { useLabels } from "@/ui/list";
 import { ScoreSheet } from "@/ui/score-sheet";
 import { CompareHost } from "@/ui/compare";
+import { registerNames } from "@/lib/buy";
+import { RegisterHost } from "@/ui/register-window";
 import { loadStars } from "@/ui/star";
 import { stopBuying } from "@/ui/spending";
 import { ReportBar } from "@/ui/reports";
@@ -192,6 +194,7 @@ function Palette() {
                 <Command.Item forceMount value={`${name} registry`} className={row} onSelect={pick(() => { set({ lookup: name }); go("/check"); })}><SearchCheck />Ask the registry about it</Command.Item>
                 <Command.Item forceMount value={`${name} score`} className={row} onSelect={pick(() => openScore(name))}><Gauge />Score it</Command.Item>
                 <Command.Item forceMount value={`${name} watch`} className={row} onSelect={pick(() => { set({ watchNames: name }); go("/watch"); })}><ShieldCheck />Watch it</Command.Item>
+                <Command.Item forceMount value={`${name} register`} className={row} onSelect={pick(() => registerNames([{ domain: name }]))}><ShoppingCart />Register it, if it is free</Command.Item>
               </Command.Group>}
               {hits("Your names", mine)}
               <Command.Group heading="Pages" className={group}>{PAGES.map(({ to, label, icon: I }) => <Command.Item key={to} value={label} className={row} onSelect={pick(() => go(to))}><I />{label}</Command.Item>)}</Command.Group>
@@ -293,6 +296,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <ScoreSheet />
       <PriceSheet />
       <CompareHost />
+      <RegisterHost />
       <UpdateHost />
       <CaughtHost />
       <ThemesHost />

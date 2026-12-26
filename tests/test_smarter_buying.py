@@ -56,7 +56,7 @@ async def test_auto_register_leaves_a_listed_topic_to_you(db):
     await w.check(1)
     row = db.one("SELECT * FROM watches")
     assert reg.calls == 0 and row["status"] == "available" and "never-buy list (adult)" in row["note"]
-    await w.check(1, manual=True)  # your own click still buys it
+    assert (await w.buy("pornserver.com", "a"))["ok"]  # your own click still buys it
     assert reg.calls == 1 and db.one("SELECT * FROM watches")["status"] == "secured"
 
 

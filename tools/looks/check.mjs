@@ -98,17 +98,18 @@ async function lane(url) {
     async open(view, [width, height] = WINDOW) {
       if (mine.answers !== view.answers) {
         await p.unrouteAll();
-        if (view.answers) await p.route('**/api/**', async (r) => { const path = new URL(r.request().url()).pathname, change = r.request().method() === 'GET' && Object.entries(view.answers).find(([k]) => path.endsWith(k)); try { await (change ? change[1](r, L) : r.continue()); } catch { /* the page was closed meanwhile */ } });
+        if (view.answers) await p.route('**/api/**', async (r) => { const path = new URL(r.request().url()).pathname, asked = `${r.request().method()} ${path}`, change = Object.entries(view.answers).find(([k]) => (k.startsWith('/') ? asked.startsWith('GET ') && path.endsWith(k) : asked.startsWith(k))); try { await (change ? change[1](r, L) : r.continue()); } catch { /* the page was closed meanwhile */ } });
       }
       if (mine.demo !== view.demo) await p.setExtraHTTPHeaders(view.demo ? { 'x-demo': view.demo } : {});
       if (mine.prefs !== view.prefs) { // what the app remembers of the last time: a theme, or what was typed
         if (!p.url().startsWith(url)) await p.goto(`${url}/api/summary`);
         await p.evaluate((x) => (x ? sessionStorage.setItem('prefs', JSON.stringify({ state: x, version: 2 })) : sessionStorage.removeItem('prefs')), view.prefs);
       }
-      mine = view; L.won = changed = false;
+      mine = view; L.won = changed = false; L.n = 0; L.most = 2500;
       await p.setViewportSize({ width, height: height || FULL[1] });
       await p.goto(url + view.at);
       await L.settle();
+      L.most = view.most ?? L.most; // where something is meant to stay unanswered
       await view.after?.(L);
       for (const s of view.steps ?? []) if (!(await L.press(s))) throw new Error(`${view.at} (${view.name}): «${named(s)}» is not there any more`);
       if (height) return;
@@ -116,7 +117,7 @@ async function lane(url) {
       await L.settle();
     },
     /** Waits until nothing is loading and nothing moves. */
-    async settle(most = 2500) {
+    async settle(most = L.most) {
       const end = Date.now() + most;
       for (let calm = 0; calm < 2 && Date.now() < end;) { // twice in a row: a page may be drawn a moment before it asks for its data
         calm = !busy && Date.now() - last > 30 && await p.evaluate(() => looks.ready()).catch(() => false) ? calm + 1 : 0;
@@ -189,7 +190,7 @@ async function all(jobs) {
 }
 
 // ------------------------------------------------------------------ what to look at
-/** Situations of Today that the made-up names don't show, made by changing the app's answers on their way to the browser. */
+/** Situations that the made-up names don't show, made by changing the app's answers on their way to the browser. */
 const json = (f) => async (r, L) => { const a = await r.fetch(), j = await a.json(); f(j, L); await r.fulfill({ response: a, json: j }); };
 const LONG = ['internationalbusinessinsurance.com', 'commercialrealestateinvestments.net', 'veterinaryemergencyhospital.org', 'residentialsolarinstallation.com', 'professionalweddingphotography.com', 'affordablehomeimprovements.com', 'northcarolinapersonalinjury.com', 'worldwidefreightforwarding.com'];
 const NEWS = { current: '0.98.0', latest: '0.99.0', available: true, ready: true, blocked: '', phase: 'idle', progress: 0, error: '', published: '2026-09-22T06:00:00Z', page: 'https://github.com/mahfuz1997/DropCatch-Software/releases', notes: '## New\n- A first thing that is new, with a few words about it.\n- A second one: `code` and **bold** words.\n\n## Fixed\n- Something small.' };
@@ -199,6 +200,19 @@ const everything = (s) => {
   s.spending.stopped = true; s.watches.needs_attention = 3;
 };
 const FULLEST = { '/api/summary': json(everything), '/api/updates': json((u) => { Object.assign(u, NEWS); }), '/api/drops': json((d) => { d.state.ok = false; }) };
+/** What an account can say about names, and what can become of the orders. To those after them it hasn't answered yet. */
+const OFFERS = [{ trademark: 'NORTHERN LANTERN is a registered EU trademark of Northern Lantern Trading and Shipping GmbH', price: 1480, premium: true, warning: 'A premium name: the registry sets its own price, often every year again', twins: [{ domain: 'northern-lantern.com', how: 'with a hyphen', state: 'yours' }] },
+  { available: null, state: null, price: null, renewal: null, message: 'The price could not be read: the account gave no answer in time' }, { price_guess: true, twins: [{ domain: 'harbourlights.com', how: 'the British spelling', state: 'watched' }] }, { price: 1289.5, renewal: 1289.5, renewal_usual: false, currency: 'EUR' },
+  { available: false, state: 'taken' }, { available: false, state: 'pending_delete' }, { available: false, state: 'available' }, { owned: true }];
+const ORDERS = [{ ok: true, status: 'secured', message: 'registered', label: 'NameSilo' }, { ok: false, status: 'taken', message: 'someone else has it', label: 'NameSilo' }, { ok: false, status: 'available', message: 'NameSilo: the registry is busy with maintenance until 14:00 UTC, send the order again after that', label: 'NameSilo', tries: true }];
+const offers = { 'GET /api/quote/': (r, L) => { const o = OFFERS[L.n++]; return o && json((q) => { Object.assign(q, o); })(r, L); }, '/api/shortlist': json((s) => { s.rows.slice(0, 10).forEach((r, i) => Object.assign(r, { state: 'available', ordered: null, watch: null }, i < LONG.length && { domain: LONG[i] })); }) };
+/** Presses Register: for the first free name of the list, or for all of them together. */
+const buy = (all, until) => async (L) => {
+  if (all) await L.p.getByRole('checkbox', { name: 'Select all shown' }).click();
+  await L.p.locator(all ? '.bar' : '[role=row]').getByRole('button', { name: 'Register', exact: true }).first().click();
+  if (until) await L.p.getByText(until).waitFor();
+  await L.settle();
+};
 const SITUATIONS = [
   { name: 'everything at once', answers: FULLEST, sizes: [WINDOW, FULL] },
   { name: 'long names and big numbers', sizes: [WINDOW, FULL], answers: { '/api/summary': json((s) => { s.watches.queued = 12480; }), '/counts': (r) => r.fulfill({ json: { counts: [128450], here: true } }), '/api/drops': json((d) => {
@@ -213,6 +227,14 @@ const SITUATIONS = [
     await L.settle();
   } },
   { name: 'sign in', demo: 'out', sizes: [WINDOW, FULL, SMALL] },
+  { at: '/shortlist', name: 'Register while all buying is stopped', answers: { ...FULLEST, ...offers }, sizes: [WINDOW, SMALL], after: buy(false) },
+  { at: '/shortlist', name: 'Register for names of every kind', answers: offers, sizes: [WINDOW, SMALL], most: 300, after: buy(true, /^8 of \d+ prices read$/) },
+  { at: '/shortlist', name: 'names being ordered', sizes: [WINDOW, SMALL], most: 300, answers: { '/api/shortlist': offers['/api/shortlist'], 'POST /api/drops/register': (r, L) => L.n < ORDERS.length && r.fulfill({ json: ORDERS[L.n++] }) }, async after(L) {
+    await buy(true)(L);
+    await L.p.getByRole('button', { name: /^Register \d/ }).click();
+    await L.p.getByText(/^3 of \d+ done/).waitFor();
+    await L.settle();
+  } },
   { at: '/race', name: 'after a race', prefs: { filters: { race: { run: 1 } } }, sizes: [TALL, WINDOW] },
   { at: '/race', name: 'during a race', prefs: { filters: { race: { run: 1, domains: LONG.join('\n') } } }, sizes: [TALL, WINDOW], answers: { '/api/races/1': json((r) => { Object.assign(r, { status: 'running', started_at: '2026-09-23T11:01:20Z', ended_at: null }); }) } },
 ].map((s) => ({ at: '/', sizes: [WINDOW], ...s }));

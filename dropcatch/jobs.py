@@ -18,14 +18,15 @@ from .choice import AUTO, Book, Choice, Switch, pick, pick_all
 from .db import DB, now_iso, parse_dt
 from .engine import Racer, RegistrarPool, utcnow
 from .lanes import FREE, YOURS, Lane
-from .lifecycle import Stage
+from .known import DROPPING
+from .lifecycle import DomainState, Stage
 from .money import BLOCKED, Spending, is_real
 from .names import clean, normalize
 from .twins import Twins
 from .notify import Notifier
 from .rdap import RdapClient
 from .registrars import CAUGHT
-from .registrars.base import RATE_LIMITED, TAKEN, TIMEOUT
+from .registrars.base import RATE_LIMITED, TAKEN, TIMEOUT, account_trouble
 from .scoring.service import ScoreService, tables
 
 log = logging.getLogger("dropcatch.jobs")
@@ -526,8 +527,16 @@ MAX_REJECTIONS = 5
 RETRY_FREE_SECONDS = 10
 AT_ONCE, A_SECOND = 40, 4  # lookups under way together, and started each second
 RETRY_HELD_SECONDS = 60  # held back by your spending limits or the stop button
+RETRY_TOLD_SECONDS = 600  # free, and you were told: DropCatch doesn't buy it by itself
 TRANSIENT = (TAKEN, RATE_LIMITED, TIMEOUT)
 STOPPED = ("secured", "lost", "needs_attention", "practiced")
+# Add such a name once more and it starts again. A name you really own doesn't.
+AGAIN = ("(status IN ('lost', 'needs_attention', 'practiced') OR status='secured' AND NOT EXISTS "
+         "(SELECT 1 FROM portfolio p WHERE p.domain=watches.domain AND p.status='owned'))")
+SET_UP = ("every_min", "registrar", "mode", "auto_window", "max_price", "coupon", "min_score")  # what you chose for a watch
+YOURS_ALREADY = "You already have this name"
+TOO_LATE = "You pressed Register, but someone else has it"
+ONE_MOMENT = "DropCatch is asking about this name right now. Try again in a moment"
 
 
 def buttons_for(w: dict) -> list[list[tuple[str, str]]]:
@@ -549,10 +558,14 @@ class Watcher:
 
     def add(self, domains: list[str], every_min: int, registrar: str, mode: str = "auto",
             auto_window: bool = True, max_price: float | None = None, coupon: str | None = None,
-            min_score: float | None = None) -> int:
+            min_score: float | None = None, keep: bool = False) -> int:
+        """keep: a name that is to be bought by itself already stays as you set it up."""
         pick(self.db, self.pool, registrar)
-        rows = []
-        for d in clean(domains)[0]:
+        rows, names = [], clean(domains)[0]
+        if keep:
+            buys = {r["domain"] for r in self.db.among(f"SELECT domain FROM watches WHERE mode='auto' AND NOT {AGAIN} AND domain IN", names)}
+            names = [d for d in names if d not in buys]
+        for d in names:
             try:
                 score = self.scorer.score(d).score
             except Exception:  # noqa: BLE001 - scoring is advisory; never block a watch on it
@@ -564,8 +577,9 @@ class Watcher:
             "every_min=excluded.every_min, registrar=excluded.registrar, mode=excluded.mode, "
             "auto_window=excluded.auto_window, max_price=excluded.max_price, coupon=excluded.coupon, "
             "min_score=excluded.min_score, score=excluded.score, "
-            "rejections=CASE WHEN status='needs_attention' THEN 0 ELSE rejections END, "
-            "status=CASE WHEN status IN ('needs_attention', 'practiced') THEN 'queued' ELSE status END", rows, safe=True)
+            f"rejections=CASE WHEN {AGAIN} THEN 0 ELSE rejections END, notified=CASE WHEN {AGAIN} THEN 0 ELSE notified END, "
+            f"available_since=CASE WHEN {AGAIN} THEN NULL ELSE available_since END, "
+            f"next_check=CASE WHEN {AGAIN} THEN excluded.next_check ELSE next_check END, status=CASE WHEN {AGAIN} THEN 'queued' ELSE status END", rows, safe=True)
 
     def below_gate(self, w: dict) -> str | None:
         """Why an auto watch must not buy this name, or None. Uses your current weights."""
@@ -584,48 +598,183 @@ class Watcher:
             return f"score {score}{f' + {extra:g} bonus' if extra else ''} is below your minimum {limit:g}: not auto-registered"
         return None
 
-    async def check(self, wid: int, manual: bool = False) -> None:
+    async def check(self, wid: int) -> None:
         if wid in self._busy:
             return
         self._busy.add(wid)
         try:
-            await self._check(wid, manual)
+            await self._check(wid)
         finally:
             self._busy.discard(wid)
 
-    async def _check(self, wid: int, manual: bool = False) -> None:
+    # ---- you pressed Register
+    async def _my_turn(self, wid: int, wait: float = 40.0) -> bool:
+        """Your click waits until the app's own look at this name, or its order, is over: one after the other, so that no
+        name is ordered twice and no click is lost."""
+        end = time.monotonic() + wait
+        while wid in self._busy:
+            if time.monotonic() > end:
+                return False
+            await asyncio.sleep(0.02)
+        return True
+
+    def owned(self, domain: str) -> bool:
+        return self.db.one("SELECT 1 FROM portfolio WHERE domain=? AND status='owned'", (domain,)) is not None
+
+    async def press(self, wid: int) -> dict:
+        """You pressed Register for a name on Auto-register, in the app or in Telegram."""
+        if not await self._my_turn(wid):
+            return {"ok": False, "message": ONE_MOMENT}
+        w = self.db.one("SELECT domain FROM watches WHERE id=?", (wid,))
+        if w and self.owned(w["domain"]):
+            return {"ok": False, "message": YOURS_ALREADY}
+        self._busy.add(wid)
+        try:
+            return await self.register_now(wid, manual=True)
+        finally:
+            self._busy.discard(wid)
+
+    async def buy(self, domain: str, registrar: str, price: float | None = None, free: bool = False, sure: bool = False, account: str = "") -> dict:
+        """You pressed Register for a name on one of the lists. It goes through Auto-register, so every request is written
+        down, you are told as usual, and it is tried again while the name stays free. What you had chosen for this name
+        there comes back when it isn't free.
+
+        price: what you were shown. free: the account has just said that it is free, so the registry isn't asked first.
+        sure: you were told about a trademark, and pressed Register all the same. account: whose price you saw, where you
+        chose "Best for the name": this order goes there, whichever one is the best by now."""
+        name = normalize(domain)
+        if not name:
+            return {"ok": False, "status": "unknown", "message": "not a domain name"}
+        reg = pick(self.db, self.pool, account or registrar, name)
+        if self.owned(name):
+            return {"ok": False, "status": "secured", "message": YOURS_ALREADY}
+        if why := Spending.of(self.db).why_not(name, reg, manual=True):
+            return {"ok": False, "status": "unknown", "message": why}
+        if not self.scorer.warm():
+            await asyncio.to_thread(self.scorer.get_warm)
+        old = self.db.one("SELECT id FROM watches WHERE domain=?", (name,))
+        if old:
+            if not await self._my_turn(old["id"]):
+                return {"ok": False, "status": "unknown", "message": ONE_MOMENT}
+            if self.owned(name):  # the app bought it while you pressed
+                return {"ok": True, "status": "secured", "message": "registered"}
+            old = self.db.one("SELECT * FROM watches WHERE id=?", (old["id"],))
+        had = old or {"every_min": 60, "auto_window": 0, "coupon": "", "registrar": "", "status": "lost", "max_price": None}
+        self.add([name], had["every_min"], registrar, "auto", bool(had["auto_window"]), None, had["coupon"] if had["registrar"] in (registrar, "auto") else None, 0)
+        wid = self.db.one("SELECT id FROM watches WHERE domain=?", (name,))["id"]
+        self._busy.add(wid)
+        try:
+            got = await self._check(wid, True, free and is_real(reg), sure, reg.key) or {}
+            w = self.db.one("SELECT status, note FROM watches WHERE id=?", (wid,))
+            if not w:  # deleted meanwhile
+                return {"ok": self.owned(name), "status": "secured" if self.owned(name) else "unknown", "message": "removed from Auto-register"}
+            state, say, back = "available", " ".join(filter(None, (got.get("from", "") and f"{got['from']}:", got.get("message") or w["note"]))), {}
+            if w["status"] == "secured":
+                state = "secured" if self.owned(name) else "available"  # the simulator bought nothing
+            elif got.get("ask") or not got.get("told", True):
+                state = "available" if got.get("told", True) else "unknown"
+                back = {k: old[k] for k in SET_UP} if old else {"mode": "notify"}
+            elif w["status"] in ("available", "needs_attention"):  # from now on DropCatch tries by itself, up to the price you saw
+                back = {"max_price": max(had["max_price"], price or 0)} if had["max_price"] is not None else {}
+            else:
+                state = "taken" if w["status"] in ("taken", "lost") else w["status"]
+                say = "someone else has it" if state == "taken" else f"it isn't free yet ({state.replace('_', ' ')})"
+                back = {k: old[k] for k in SET_UP} if old else {"mode": "notify"}  # one that drops later: you are told when it is free
+                if state == "taken" and had["status"] in STOPPED:
+                    back |= {"status": "lost"}
+            if back:
+                self.db.update("watches", wid, **back)
+            tries = state == "available" == w["status"] and not got.get("ask") and bool(self.db.setting("watch_enabled"))
+            # account: it is the account that refuses. ask: press once more if you want it all the same. tries: DropCatch goes on by itself
+            return {"ok": w["status"] == "secured", "status": state, "message": say, "label": reg.label, "account": got.get("account", False),
+                    "ask": got.get("ask", False), "tries": tries}
+        finally:
+            self._busy.discard(wid)
+
+    async def _order_yours(self, w: dict, sure: bool, account: str, told: bool = True) -> dict:
+        """Your click. told: the account or the registry says that the name is free. Where neither of them answers, the
+        registrar has the last word; one that refuses it too leaves the name as unknown as it was: no list calls it free."""
+        later = {"next_check": (utcnow() + timedelta(minutes=w["every_min"])).isoformat()}
+        free = {"status": "available", "available_since": w["available_since"] or now_iso(), "next_check": (utcnow() + timedelta(seconds=RETRY_FREE_SECONDS)).isoformat()}
+        with self.db.quick():
+            self.db.update("watches", w["id"], checks=w["checks"] + 1, last_checked=now_iso(), **(free if told else later))
+        if self.trademarks and not sure and (mark := await self.trademarks.why_not(w["domain"])):
+            mark = mark.removesuffix(": not auto-registered")
+            self.db.update("watches", w["id"], notified=1, note=f"{mark}. Press Register again to buy it all the same")
+            self.db.decide(w["domain"], "skipped", mark, w["score"])
+            return {"ok": False, "ask": True, "told": told, "message": f"{mark}. Press Register again to buy it all the same"}
+        if told or is_real(self.pool.get(account)):
+            res = await self.register_now(w["id"], True, account)
+        else:
+            res = {"ok": False, "message": "the registry doesn't answer, so nobody knows whether it is free"}
+        if res.get("status") == TAKEN:
+            try:
+                st = await self.rdap.lookup_any(w["domain"])
+            except Exception:  # noqa: BLE001 - no answer
+                told = False
+            else:  # that counts: someone else has it, it isn't free yet, or it is free all the same
+                fields = self._heard({**w, "status": "available"} if told else w, st)
+                told = True
+                if fields["status"] in ("taken", "lost"):
+                    self._too_late(w, **fields)
+                else:
+                    self.db.update("watches", w["id"], **(free if fields["status"] == "available" else fields))
+        if not told and not res["ok"]:
+            self.db.update("watches", w["id"], status=w["status"] if w["status"] in ("taken", *DROPPING) else "error", available_since=None, **later,
+                           note=(f"the registry doesn't answer; {res['from']}: {res['message']}" if res.get("from") else f"not ordered: {res['message']}")[:300])
+        return {**res, "told": told or res["ok"]}
+
+    def _heard(self, w: dict, st: DomainState) -> dict:
+        """What the registry says about a name, as its watch keeps it."""
+        status = STAGE_TO_STATUS.get(st.stage, "taken")
+        if status == "taken" and w["status"] in ("available", "registering"):
+            status = "lost"
+        return dict(checks=w["checks"] + 1, last_checked=now_iso(), next_check=(utcnow() + timedelta(minutes=w["every_min"])).isoformat(), source=st.source,
+                    estimated_drop=st.estimated_drop.isoformat() if st.estimated_drop else None, confidence=st.confidence, note=st.note, status=status)
+
+    def _too_late(self, w: dict, **fields) -> None:
+        self.db.update("watches", w["id"], **{**fields, "note": TOO_LATE})
+        self.db.decide(w["domain"], "lost", TOO_LATE, w["score"])
+
+    async def _check(self, wid: int, manual: bool = False, free: bool = False, sure: bool = False, account: str = "") -> dict | None:
+        """manual: you pressed Register (buy()), so your minimum and your rules for automatic buying don't count."""
         w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
-        if not w or w["status"] in ("secured", "lost", "practiced") and not (manual and w["status"] == "practiced"):
+        if not w or w["status"] in ("secured", "lost", "practiced"):
             return
         now = utcnow()
         nxt = (now + timedelta(minutes=w["every_min"])).isoformat()
-        if w["mode"] == "auto" and w["status"] in ("pending_delete", "available"):
+        if w["mode"] == "auto" and (manual or w["status"] in ("pending_delete", "available")):
             self._ready(w)
+        if free:
+            return await self._order_yours(w, sure, account)
         try:
             st = await self.rdap.lookup_any(w["domain"])
         except Exception as e:  # noqa: BLE001 - a failed lookup is never treated as available
+            if manual:
+                return await self._order_yours(w, sure, account, w["status"] == "available")
             with self.db.quick():
                 self.db.update("watches", wid, checks=w["checks"] + 1, last_checked=now_iso(), next_check=nxt,
                                note=f"lookup failed, will retry: {e}"[:300],
                                status="error" if w["status"] == "queued" else w["status"])
             return
 
-        status = STAGE_TO_STATUS.get(st.stage, "taken")
-        if status == "taken" and w["status"] in ("available", "registering"):
-            status = "lost"
-        fields = dict(checks=w["checks"] + 1, last_checked=now_iso(), next_check=nxt, source=st.source,
-                      estimated_drop=st.estimated_drop.isoformat() if st.estimated_drop else None,
-                      confidence=st.confidence, note=st.note, status=status)
+        fields = self._heard(w, st)
+        status = fields["status"]
+        if manual:
+            if status == "available":
+                return await self._order_yours(w, sure, account)
+            return self._too_late(w, **fields) if status in ("taken", "lost") else self.db.update("watches", wid, **fields)
 
         auto = w["mode"] == "auto"
-        if auto and status in ("pending_delete", "available") and not self.scorer.warm():
+        buys = auto and status in ("pending_delete", "available")
+        if buys and not self.scorer.warm():
             await asyncio.to_thread(self.scorer.get_warm)  # seconds of reading: never where it holds up a race
-        gate = self.below_gate(w) if auto and status in ("pending_delete", "available") else None
-        if auto and not gate and not manual and status in ("pending_delete", "available") and (why := self.avoid.why_not(w["domain"])):
+        gate = self.below_gate(w) if buys else None
+        if buys and not gate and (why := self.avoid.why_not(w["domain"])):
             gate = f"not auto-registered: {why}"
-        if auto and not gate and self.trademarks and status in ("pending_delete", "available"):
+        if buys and not gate and self.trademarks:
             gate = await self.trademarks.why_not(w["domain"])
-        if auto and not gate and not manual and status in ("pending_delete", "available"):
+        if buys and not gate:
             most, year = float(Spending.of(self.db).config().get("max_renewal") or 0), quotes.usual_renewal(w["domain"])
             if most and year and year > most:
                 gate = f"not auto-registered: .{w['domain'].partition('.')[2]} names usually renew at ${year:,.2f} a year, over your limit of ${most:,.2f}"
@@ -646,11 +795,11 @@ class Watcher:
 
         if status == "available":
             fields["available_since"] = w["available_since"] or now_iso()
-            fields["next_check"] = (now + timedelta(seconds=RETRY_FREE_SECONDS)).isoformat()
+            fields["next_check"] = (now + timedelta(seconds=RETRY_FREE_SECONDS if auto else RETRY_TOLD_SECONDS)).isoformat()
             with self.db.quick():
                 self.db.update("watches", wid, **fields)
             if auto:
-                await self.register_now(wid, manual)
+                await self.register_now(wid)
             elif not w["notified"]:
                 self.db.update("watches", wid, notified=1)
                 await self.notifier.send("available", f"{w['domain']} is available",
@@ -685,7 +834,7 @@ class Watcher:
         except (KeyError, ValueError) as e:
             log.warning("could not arm window for %s: %s", w["domain"], e)
 
-    async def _held(self, w: dict, why: str) -> dict:
+    async def _held(self, w: dict, why: str, manual: bool = False) -> dict:
         """Free, but your limits or the stop button hold it back: tell you once, look again every minute."""
         reg = pick(self.db, self.pool, w["registrar"], w["domain"])
         full = Spending.of(self.db).why_not(w["domain"], reg, waiting=False)
@@ -693,19 +842,19 @@ class Watcher:
             self.db.decide(w["domain"], "held", why, w["score"], reg.key)
         self.db.update("watches", w["id"], status="available", note=f"not bought: {why}",
                        next_check=(utcnow() + timedelta(seconds=RETRY_HELD_SECONDS if full else RETRY_FREE_SECONDS)).isoformat())
-        if full and not w["notified"]:
+        if full and not manual and not w["notified"]:
             self.db.update("watches", w["id"], notified=1)
             await self.notifier.send("available", f"{w['domain']} is available, not bought",
                                      f"{w['domain']} is free to register, but DropCatch held back: {why}. Press Register "
                                      f"in the app to buy it anyway, or change the limits under Settings.", buttons=buttons_for(w))
         return {"ok": False, "message": why}
 
-    async def register_now(self, wid: int, manual: bool = False) -> dict:
+    async def register_now(self, wid: int, manual: bool = False, account: str = "") -> dict:
         """manual: you pressed Register, so the spending limits don't apply (the stop button still does)."""
         w = self.db.one("SELECT * FROM watches WHERE id=?", (wid,))
         if not w:
             return {"ok": False, "message": "not found"}
-        regs = [pick(self.db, self.pool, w["registrar"], w["domain"])] if manual \
+        regs = [pick(self.db, self.pool, account or w["registrar"], w["domain"])] if manual \
             else pick_all(self.db, self.pool, w["registrar"], w["domain"], w["score"])
         for reg in regs:  # already free: the next account gets it at once when one refuses for a reason of its own
             res = await self._try(w, reg, manual)
@@ -719,7 +868,7 @@ class Watcher:
     async def _try(self, w: dict, reg, manual: bool) -> dict:
         spending = Spending.of(self.db)
         if why := spending.why_not(w["domain"], reg, manual) if manual else await spending.room(w["domain"], reg, FREE):
-            return await self._held(w, why)
+            return await self._held(w, why, manual)
         try:
             return await self._order(w, reg, manual, spending)
         finally:
@@ -766,7 +915,7 @@ class Watcher:
         finally:
             lane.release(w["domain"])
         if res.error_code == BLOCKED:
-            return await self._held(w, res.message)
+            return await self._held(w, res.message, manual)
         self.db.log_attempt("watch", wid, w["domain"], reg.key, res.status, res.error_code, res.http_status,
                             res.message, round((time.monotonic() - t) * 1000))
         if res.status == CAUGHT:
@@ -779,7 +928,7 @@ class Watcher:
             # Not counted: keep trying for as long as the registry shows the name free.
             self.db.update("watches", wid, status="available", rejections=0,
                            note=f"{res.status.replace('_', ' ')}: {res.message}; trying again"[:300])
-            return {"ok": False, "message": res.message, "next": res.status == RATE_LIMITED}
+            return {"ok": False, "message": res.message, "next": res.status == RATE_LIMITED, "status": res.status, "from": reg.label}
         rejections = w["rejections"] + 1
         if rejections >= MAX_REJECTIONS:
             self.db.update("watches", wid, status="needs_attention", rejections=rejections,
@@ -793,7 +942,7 @@ class Watcher:
             self.db.update("watches", wid, status="available", rejections=rejections,
                            note=f"account error {rejections}/{MAX_REJECTIONS}: {res.message}"[:300])
         # an accepted order that isn't settled yet may still be charged: no second account for that one
-        return {"ok": False, "message": res.message, "next": res.error_code != "PENDING"}
+        return {"ok": False, "message": res.message, "next": res.error_code != "PENDING", "account": account_trouble(res), "from": reg.label}
 
     async def loop(self) -> None:
         while True:

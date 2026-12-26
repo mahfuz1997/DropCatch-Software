@@ -23,10 +23,12 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
+from . import known
 from .aside import politely
 from .avoid import Avoid
 from .db import DB, now_iso
 from .dnscount import asker, overlooked, quick_rows
+from .known import STAGE_STATUS
 from .rivals import Use
 from .tldcount import carry, count_rows, spread
 from .names import clean
@@ -61,8 +63,6 @@ DEFAULTS = {"enabled": True, "hour_utc": 4, "min_score": 50, "top": 300, "check_
 RETRY_AFTER, MAX_TRIES = timedelta(hours=1), 6  # a day's run in which a list could not be downloaded
 KINDS = ("dropped", "expiring")
 MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
-STAGE_STATUS = {"available": "available", "active": "taken", "grace": "expired", "redemption": "redemption",
-                "pending_delete": "pending_delete", "unknown": "unknown"}
 _DOMAIN_COLS = ("domain", "domainname", "domain name", "name", "domain_name", "url")
 
 
@@ -217,7 +217,11 @@ class DropListService:
         return cfg
 
     def state(self, rows: bool = True) -> dict:
-        st = {**(self.db.setting("droplists_state", rows=rows) or {}), **self.making}
+        """rows=False: only with the names of a run that is going on."""
+        saved = self.db.setting("droplists_state", rows=rows) or {}
+        if not rows:
+            saved.pop("rows", None)  # a short list comes along
+        st = {**saved, **self.making}
         if still := st.pop("still", None):
             st["rows"] = st["rows"] + still
         return {**st, "running": self.running, "sweeping": self.sweeping, "progress": self.progress}
@@ -524,19 +528,23 @@ class DropListService:
                 watched += await asyncio.to_thread(self.watcher.add, names, 60, reg, "notify")
         return bought, watched
 
-    async def register(self, domain: str, registrar: str, min_score: float | None = 0,
-                       manual: bool = True) -> dict:
+    async def register(self, domain: str, registrar: str, min_score: float | None = 0, manual: bool = True, **seen) -> dict:
         """Register a free name now through Auto-register, so every attempt is logged and emailed like the rest.
 
-        min_score 0 is your own click: no score gate. The daily run passes your auto-register minimum."""
-        self.watcher.add([domain], 60, registrar, mode="auto", auto_window=False, min_score=min_score)
-        w = self.db.one("SELECT id FROM watches WHERE domain=?", (domain.lower(),))
-        if not w:
-            return {"ok": False, "status": "unknown", "message": "not a domain name"}
-        await self.watcher.check(w["id"], manual)
-        w = self.db.one("SELECT status, note FROM watches WHERE id=?", (w["id"],))
-        await asyncio.to_thread(self._mark, domain, w["status"])
-        return {"ok": w["status"] == "secured", "status": w["status"], "message": w["note"] or ""}
+        manual is your own click, from whatever list (Watcher.buy). The daily run passes your auto-register minimum."""
+        if manual:
+            res = await self.watcher.buy(domain, registrar, **seen)
+        else:
+            self.watcher.add([domain], 60, registrar, mode="auto", auto_window=False, min_score=min_score)
+            w = self.db.one("SELECT id FROM watches WHERE domain=?", (domain.lower(),))
+            if not w:
+                return {"ok": False, "status": "unknown", "message": "not a domain name"}
+            await self.watcher.check(w["id"])
+            w = self.db.one("SELECT status, note FROM watches WHERE id=?", (w["id"],))
+            res = {"ok": w["status"] == "secured", "status": w["status"], "message": w["note"] or ""}
+        if res["status"] != "unknown":
+            await asyncio.to_thread(self._mark, domain.lower(), res["status"])
+        return res
 
     def _mark(self, domain: str, status: str) -> None:
         if self.running:
@@ -566,6 +574,7 @@ class DropListService:
         rows = [r for r in making or (await asyncio.to_thread(self.db.setting, "droplists_state") or {}).get("rows") or [] if r["domain"] in want]
         await self.check(rows, len(rows))
         await asyncio.to_thread(self._update, {r["domain"]: r for r in rows})
+        await asyncio.to_thread(known.remember, self.db, *((r["domain"], r["status"], r.get("drop")) for r in rows))
         return rows
 
     async def run(self, imported: tuple[bytes, str, str] | None = None) -> dict:

@@ -109,6 +109,7 @@ FIXED = {
     "shell.tsx": "#fff #fff bg-black/45 bg-black/50 text-white text-white",  # the logo, behind sheets, counts in the menu, the tick on a set of colours
     "ui/controls.tsx": "#17122a bg-black/22 bg-black/34 bg-black/45 bg-black/50 bg-white bg-white bg-white/88 text-white",  # buttons on the big tile, the knob of a switch
     "ui/score-sheet.tsx": "#141a02 #b99bff #ff8d9f #ffb35a",  # the grades below A
+    "ui/register-window.tsx": "bg-black/50",  # behind the window
     "ui/rail.tsx": "bg-white/70",  # the hours that have passed, on the bar of the day
     "fx/caught.tsx": "#141a02 #ffb35a",  # a practice catch
 }

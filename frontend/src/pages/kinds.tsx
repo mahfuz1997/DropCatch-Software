@@ -10,7 +10,7 @@ import { ClearFilters, ConfigButton, CsvButton, ListPanel, NumFilter, PriceFilte
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 import { DateFilter, EndedTick, useDates, useLive } from "@/ui/dates";
-import { watchDrops } from "./drops";
+import { BuyActions, registerCol } from "@/ui/register";
 import { FIND_STATUS, paidUpTo, ScanButton, ScanConfig, scanLine, where } from "./finder";
 
 const KINDS = {
@@ -20,7 +20,7 @@ const KINDS = {
 function Kind({ kind }: { kind: keyof typeof KINDS }) {
   const K = KINDS[kind], path = `/api/${kind}`, { data } = useData(`${path}?rows=true`, (d) => (d?.state.find.running ? 2500 : 60_000));
   const [f, set, filters] = useFilters(kind, { k: "", st: "", tld: "", minv: 0, min: 0, maxp: 0, ...ANY_ESTIMATE, q: "", day: "", ended: false });
-  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()(""), kinds: Record<string, string> = data?.lists.kinds ?? {};
+  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()("auto"), kinds: Record<string, string> = data?.lists.kinds ?? {};
   const find = data?.state.find ?? {}, saved = useMemo(() => find.rows ?? [], [data]), [rows, over] = useLive<any>(saved, f.ended); // eslint-disable-line
   const at = (r: any) => r.drop || r.ends, dates = useDates(f.day, rows, at), [priced, waiting] = usePriced(f, rows);
   const shown = useMemo(() => rows.filter((x) => dates.test(x) && priced(x) && paidUpTo(x, f.maxp) && x.score >= f.min && x[K.v] >= f.minv && (!f.k || x.nkind === f.k) && (!f.tld || tldOf(x.domain) === f.tld) && (!f.q || x.domain.includes(f.q)) && (!f.st || (f.st === "dropping" ? DROPPING.includes(x.status) : x.status === f.st))), [rows, f, dates, priced]); // eslint-disable-line
@@ -35,13 +35,14 @@ function Kind({ kind }: { kind: keyof typeof KINDS }) {
     { id: "status", head: "Status", w: "128px", sort: (r) => r.status, cell: (r) => <Status s={r.status} /> },
     { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => at(r) || null, cell: (r) => <Ends at={at(r)} /> },
     { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> },
+    ...registerCol(shown, acct),
   ];
   const sorted = useSorted(kind, cols, shown), n = (k: string) => rows.filter((r) => r.nkind === k).length;
   return (
     <>
       <PageHead title={K.title} sub={K.sub}><ConfigButton on={!!data?.config.enabled} onClick={() => setOpen(true)} /><ScanButton kind={kind} running={find.running} /></PageHead>
       <Stats loading={!data} items={[...Object.entries(kinds).map(([k, l]) => ({ label: l, value: n(k), ...filters.tile({ k, ended: f.ended }, sel.clear) })), { label: "Free now", value: rows.filter((x) => x.status === "available").length, tone: "ok" as const, ...filters.tile({ st: "available", ended: f.ended }, sel.clear) }]} />
-      <ListPanel selection={sel} status={data && scanLine(find, K.what)} actions={<Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>} toolbar={<>
+      <ListPanel selection={sel} status={data && scanLine(find, K.what)} actions={<BuyActions sel={sel} rows={rows} account={acct} />} toolbar={<>
         <SearchBox value={f.q} onChange={(q) => set({ q })} />
         <Select size="sm" prefix="Kind" value={f.k} onChange={(k) => set({ k })} options={[["", "All"], ...Object.entries(kinds) as Opt[]]} />
         <Select size="sm" prefix="Status" value={f.st} onChange={(st) => set({ st })} options={FIND_STATUS} />

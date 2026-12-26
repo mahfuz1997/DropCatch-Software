@@ -10,13 +10,13 @@ import { ClearFilters, ConfigButton, CsvButton, ListPanel, NumFilter, PriceFilte
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 import { DateFilter, EndedTick, useDates, useLive } from "@/ui/dates";
-import { watchDrops } from "./drops";
+import { BuyActions, registerCol } from "@/ui/register";
 import { FIND_STATUS, paidUpTo, PASTE_STATUS, PasteBox, ScanButton, ScanConfig, scanLine, where } from "./finder";
 
 export default function Words() {
   const { data } = useData("/api/words?rows=true", (d) => (d && (d.state.find.running || d.state.paste?.running) ? 2500 : 60_000));
   const [f, set, filters] = useFilters("words", { view: "find", st: "", lang: "", wk: "", minwv: 0, min: 0, q: "", infl: false, all: false, pst: "", pq: "", day: "", pday: "", maxp: 0, ...ANY_ESTIMATE, ended: false }, ["view", "pst", "pq", "pday", "all"]);
-  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()(""), langs = data?.langs ?? {};
+  const [open, setOpen] = useState(false), sel = useSelection(), acct = useAccount()("auto"), langs = data?.langs ?? {};
   const find = data?.state.find ?? {}, paste = data?.state.paste ?? {}, saved = useMemo(() => find.rows ?? [], [data]), prow: any[] = useMemo(() => paste.rows ?? [], [data]), [rows, over] = useLive<any>(saved, f.ended), base = rows.filter((x) => f.infl || !x.inflected);
   const ok = (x: any) => (f.infl || !x.inflected) && (!f.lang || x.lang === f.lang) && (!f.wk || x.wkind === f.wk);
   const form = { infl: f.infl, ended: f.ended }; // the tiles count with or without these, as ticked
@@ -34,9 +34,9 @@ export default function Words() {
     { id: "drop", head: "Drops / ends (UTC)", w: "176px", sort: (r) => r.drop || r.ends || null, cell: (r) => <Ends at={r.drop || r.ends} /> },
     { id: "length", head: "Length", w: "78px", sort: (r) => r.domain.split(".")[0].length, cell: (r) => <span className="num text-ink-2">{r.domain.split(".")[0].length}</span> },
   ];
-  const cols: Col[] = [...cols0.slice(0, 5), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...cols0.slice(5), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }];
+  const cols: Col[] = [...cols0.slice(0, 5), { id: "where", head: "Where", w: "160px", dim: true, sort: (r) => r.kind, cell: where }, ...cols0.slice(5), { id: "tlds", head: "TLDs", w: "76px", sort: (r) => r.tlds ?? null, first: -1, cell: (r) => <TldCount r={r} /> }, ...registerCol(shown, acct)];
   const sorted = useSorted("words", cols, shown), psorted = useSorted("words-paste", cols0, pshown);
-  const actions = <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>;
+  const actions = <BuyActions sel={sel} rows={f.view === "paste" ? prow : rows} account={acct} />;
   const common = (list: any[]) => <>
     <Select size="sm" prefix="Language" value={f.lang} onChange={(lang) => set({ lang })} options={[["", "All"], ...uniq(list.map((x) => x.lang)).map((k) => [k, langs[k] || k] as Opt)]} />
     <Select size="sm" prefix="Words" value={f.wk} onChange={(wk) => set({ wk })} options={[["", "One or two"], ["one word", "One word"], ["two words", "Two words"]]} />
@@ -69,7 +69,7 @@ export default function Words() {
           <Tick checked={f.all} onChange={(all) => set({ all })}>Other names too</Tick>
           <PriceFilters f={f} set={set} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(pshown.length)} shown</span><CsvButton onClick={() => csvOf("pasted-words.csv", ["domain", "wv", "score", "word", "lang", "wkind", "inflected", "status", "drop"], psorted)} /></div></>}>
-          <DataTable loading={pwaiting} id="words-paste" className="flex-1" cols={cols0} rows={pshown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title="No names match">Loosen the filters, or show other names too.</Empty>} />
+          <DataTable loading={pwaiting} id="words-paste" className="flex-1" cols={[...cols0, ...registerCol(pshown, acct)]} rows={pshown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={BookOpenText} title="No names match">Loosen the filters, or show other names too.</Empty>} />
         </ListPanel>}</>}
       <ScanConfig kind="words" open={open} onClose={() => setOpen(false)} data={data} extra={(d, s) => (
         <div className="flex flex-col gap-2.5"><div className="font-medium">Languages</div>

@@ -2,8 +2,6 @@ import { RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Quote } from "@/ui/quote";
-import { celebrate } from "@/fx/caught";
 import { Link } from "wouter";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
@@ -14,16 +12,12 @@ import { BigName, Coupon, DomainName, ScoreBadge, Status } from "@/ui/domain";
 import { ClearFilters, AccountSelect, Found, PriceFilters, useNames, useAccount, useCouponHint, useLabels } from "@/ui/list";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { ANY_ESTIMATE, Price, priceCol, usePriced } from "@/ui/price";
+import { RegisterButton, RegisterTicked } from "@/ui/register";
+import { registerNames } from "@/lib/buy";
 import { sendToServer } from "./server";
 import { ServiceSwitch } from "./schedule";
 
 const STATES = ["queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "needs_attention", "error"];
-export const register = (r: any, account: string) => async () => {
-  if (!(await confirm({ title: `Register ${r.domain} now?`, body: <>This buys the name through {account}.<Quote domain={r.domain} registrar={r.registrar} /></>, action: "Register name" }))) return;
-  const x = await api(`/api/watches/${r.id}/register`, { method: "POST" });
-  if (x.ok) celebrate(r.domain, r.registrar, account); else toast.error(`${r.domain} was not registered`, { description: x.message });
-  await refresh("/api/watches");
-};
 const WATCHING = ["queued", "taken", "expired", "redemption", "pending_delete", "error"];
 export default function Watch() {
   const { data: s } = useSummary(), { data } = useData<any[]>("/api/watches", 3000), { data: gate } = useData("/api/score/settings"), rows = data ?? [], label = useLabels(), hint = useCouponHint(), account = useAccount(), sel = useSelection();
@@ -44,9 +38,9 @@ export default function Watch() {
     { id: "next", head: "Next check", w: "100px", sort: (r) => (CLOSED.includes(r.status) ? null : r.next_check), cell: (r) => <span className="num text-ink-2" title={`Every ${r.every_min} min. ${r.checks} checks, last ${ago(r.last_checked)}`}>{CLOSED.includes(r.status) ? "–" : ago(r.next_check)}</span> },
     { id: "registrar", head: "Registrar", w: "140px", sort: (r) => label(r.registrar), cell: (r) => label(r.registrar) },
     { id: "mode", head: "Mode", w: "116px", sort: (r) => r.mode, cell: (r) => (r.mode === "auto" ? "Auto-register" : "Alert only") },
-    { id: "note", head: "Note", w: "minmax(180px,1.4fr)", dim: true, cell: (r) => <span title={r.note} className={cn(["error", "needs_attention"].includes(r.status) && "text-warn")}>{r.rejections ? `${r.rejections} of 5 account errors. ` : ""}{r.note}</span> },
+    { id: "note", head: "Note", w: "minmax(150px,1.4fr)", dim: true, cell: (r) => <span title={r.note} className={cn(["error", "needs_attention"].includes(r.status) && "text-warn")}>{r.rejections ? `${r.rejections} of 5 account errors. ` : ""}{r.note}</span> },
     { id: "act", head: "", w: "178px", right: true, cell: (r) => <span className="flex justify-end gap-1">
-      {r.status === "available" && <Button size="sm" variant="primary" onClick={register(r, label(r.registrar))}>Register</Button>}
+      <RegisterButton r={r} account={r.registrar} />
       <Tip text="Check now"><span><Button size="icon" variant="ghost" aria-label={`Check ${r.domain} now`} onClick={async () => { await check(r.id); await refresh("/api/watches"); }}><RefreshCw className="size-3.5" /></Button></span></Tip>
       <Tip text="Stop watching"><span><Button size="icon" variant="ghost" aria-label={`Stop watching ${r.domain}`} onClick={() => drop([r])}><Trash2 className="size-3.5" /></Button></span></Tip></span> },
   ];
@@ -62,10 +56,10 @@ export default function Watch() {
         {ready.length > 0 && <motion.div key="ready" exit={{ opacity: 0 }} className="tiles grid gap-4 md:grid-cols-2">{ready.slice(0, 4).map((r, i) => <div key={r.id} data-tile className={cn("flex min-h-48 flex-col rounded-[1.75rem] p-7 last:odd:md:col-span-2", i % 4 === 0 || i % 4 === 3 ? "tile-pop" : "tile-grad")}>
           <span className="text-lg font-medium">{statusOf(r.status)[0]}</span><div className="my-auto"><BigName name={r.domain} most="4.25rem" className="leading-[1.25] tracking-[-0.05em]" /></div>
           <div className="flex flex-wrap items-center justify-between gap-3"><span className="min-w-0 flex-1 font-medium"><Price domain={r.domain} className="mr-4">{(v) => <>Est. price {v}</>}</Price>{r.score != null && <button type="button" className="underline decoration-current/40 underline-offset-4 hover:decoration-current" onClick={(e) => openScore(r.domain, e.currentTarget)}>Scores {r.score}</button>}{r.score != null && r.available_since && ", "}{r.available_since ? `free ${ago(r.available_since)}` : r.score == null ? r.note : ""}</span>
-            {r.status === "available" && <Button size="lg" variant={i % 4 === 0 || i % 4 === 3 ? "dark" : "white"} onClick={register(r, label(r.registrar))}>Register now</Button>}</div></div>)}</motion.div>}
+            {r.status === "available" && <Button size="lg" variant={i % 4 === 0 || i % 4 === 3 ? "dark" : "white"} onClick={() => registerNames([r], r.registrar)}>Register now</Button>}</div></div>)}</motion.div>}
         {ready.slice(4).map((r) => <motion.div key={r.id} layout initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.98 }} className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-[1.75rem] border border-line bg-panel px-6 py-3.5">
           <Status s={r.status} /><span className="text-[0.9375rem]"><DomainName name={r.domain} /></span><ScoreBadge score={r.score} domain={r.domain} /><Price domain={r.domain} /><span className="min-w-0 flex-1 basis-32 truncate text-ink-2">{r.note || (r.available_since ? `Free ${ago(r.available_since)}` : "")}</span>
-          {r.status === "available" && <Button variant="primary" onClick={register(r, label(r.registrar))}>Register now</Button>}</motion.div>)}
+          {r.status === "available" && <Button variant="primary" onClick={() => registerNames([r], r.registrar)}>Register now</Button>}</motion.div>)}
       </AnimatePresence>
       <Section title="Watch names">
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
@@ -94,6 +88,7 @@ export default function Watch() {
         <DataTable loading={!data || waiting} id="watch" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel} empty={<Empty icon={ShieldCheck} title={rows.length ? "No names match" : "Nothing watched yet"} action={rows.length > 0 && <Button onClick={filters.clear ?? undefined}>Clear filters</Button>}>{rows.length ? "" : "Paste names above, or press Watch next to a name in any list."}</Empty>} />
       </Panel>
       <SelectionBar selection={sel}>
+        <RegisterTicked sel={sel} rows={rows} account={account(picked.every((r) => r.registrar === picked[0].registrar) ? picked[0]?.registrar : "auto")} />
         <Button size="sm" onClick={async () => { for (const r of picked) await check(r.id); await refresh("/api/watches"); }}>Check now</Button>
         {s?.server.linked && <Button size="sm" onClick={async () => { if (await sendToServer(picked.map((r) => r.domain), picked.length)) sel.clear(); }}>Move to my server</Button>}
         <Button size="sm" variant="danger" onClick={async () => { if (await confirm({ title: `Stop watching ${picked.length} ${picked.length === 1 ? "name" : "names"}?`, action: "Stop watching", danger: true })) { await drop(picked); sel.clear(); } }}>Stop watching</Button>

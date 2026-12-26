@@ -2,7 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, ClipboardCopy, Star, X, EyeOff } from "lucide-react";
 import { canHide, hideNames } from "./hide";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { usePrefs } from "@/lib/store";
 import { cn, copyText } from "@/lib/util";
@@ -14,6 +14,8 @@ import { Button, CheckMark, Skeleton, spring, Tip } from "./controls";
 export type Col<R = any> = {
   id: string; head: string; tip?: string; w: string; cell: (r: R) => ReactNode;
   sort?: (r: R) => unknown; first?: 1 | -1; right?: boolean; dim?: boolean;
+  /** Left out where the window is too narrow for all columns: the others are there without scrolling sideways then. */
+  spare?: boolean;
 };
 /** Column widths are written for the small type size of old; the text is larger now. */
 const wide = (w: string) => w.replace(/(\d+)px/g, (_, n) => `${Math.round(+n * 1.13)}px`);
@@ -50,19 +52,27 @@ const Row = memo(function Row({ k, r, on, index, start, grid, rowH, cols, dim, a
 
 export type Remote = { more?: () => void; sorts: string[]; total: number; query: string };
 /** Every row is in the table, only those in view are drawn: thousands of names scroll and filter without a pause. */
-export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading, remote }: {
+export function DataTable<R extends Record<string, any>>({ id, cols: all, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading, remote }: {
   /** The rows come sorted, a page at a time: `more` gets the next one. Only the columns in `sorts` can sort. */
   remote?: Remote;
   id: string; cols: Col<R>[]; rows: R[]; rowKey: (r: R) => string; selection?: Selection; empty: ReactNode; rowH?: number; className?: string; dimRow?: (r: R) => boolean; loading?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null), s = usePrefs((p) => p.sorts[id]);
-  const list = useSorted(id, cols, rows, !!remote);
+  const list = useSorted(id, all, rows, !!remote);
+  const least = (c: Col<R>[]) => (selection ? 72 : 24) + c.reduce((n, x) => n + parseInt(wide(x.w).replace("minmax(", "")), 0);
+  const full = all.some((c) => c.spare) ? least(all) : 0, [tight, setTight] = useState(false), cols = full && tight ? all.filter((c) => !c.spare) : all;
+  useLayoutEffect(() => {
+    if (!full) return;
+    const see = () => setTight(box.current!.clientWidth < full), o = new ResizeObserver(see);
+    see(); o.observe(box.current!);
+    return () => o.disconnect();
+  }, [full]);
   const v = useVirtualizer({ count: list.length, getScrollElement: () => box.current, estimateSize: () => rowH, overscan: 8 });
   const items = v.getVirtualItems(), end = items[items.length - 1]?.index ?? 0;
   useEffect(() => { if (remote?.more && end >= list.length - 150) remote.more(); }, [end, list.length, remote?.more]);
   useEffect(() => { box.current?.scrollTo({ top: 0 }); }, [remote?.query]);
   const grid = (selection ? "3rem " : "") + cols.map((c) => wide(c.w)).join(" ");
-  const minWidth = (selection ? 72 : 24) + cols.reduce((n, c) => n + parseInt(wide(c.w).replace("minmax(", "")), 0);
+  const minWidth = least(cols);
   const sortBy = (c: Col<R>) => {
     const p = usePrefs.getState(), first = c.first ?? 1;
     const next = s?.col !== c.id ? { col: c.id, dir: first } : s.dir === first ? { col: c.id, dir: -first as 1 | -1 } : null;
@@ -108,7 +118,8 @@ export function DataTable<R extends Record<string, any>>({ id, cols, rows, rowKe
 }
 
 /** Slides up once names are ticked, with everything you can do to them. */
-export function SelectionBar({ selection, children }: { selection: Selection; children?: ReactNode }) {
+/** `starred`: these names are on the Shortlist already. */
+export function SelectionBar({ selection, children, starred }: { selection: Selection; children?: ReactNode; starred?: boolean }) {
   const n = selection.sel.size, { clear } = selection, names = [...selection.sel].filter((k) => k.includes("."));
   useEffect(() => {
     if (!n) return;
@@ -123,7 +134,7 @@ export function SelectionBar({ selection, children }: { selection: Selection; ch
           className="bar fixed bottom-6 left-1/2 z-30 flex max-w-[calc(100vw-2rem)] items-center gap-1.5 overflow-x-auto rounded-full border border-line-strong bg-raised p-2.5 pl-6 shadow-pop">
           <span className="num mr-3 font-semibold whitespace-nowrap">{n.toLocaleString("en-US")} selected</span>
           {children}
-          {names.length > 0 && <><Button size="sm" onClick={async () => { await star(names); toast.success(`${names.length.toLocaleString("en-US")} on your shortlist`); }}><Star className="size-3.5" />Shortlist</Button><CompareButton names={names} />{canHide() && <Button size="sm" onClick={async () => { await hideNames(names); clear(); }}><EyeOff className="size-3.5" />Hide</Button>}</>}
+          {names.length > 0 && <>{!starred && <Button size="sm" onClick={async () => { await star(names); toast.success(`${names.length.toLocaleString("en-US")} on your shortlist`); }}><Star className="size-3.5" />Shortlist</Button>}<CompareButton names={names} />{canHide() && <Button size="sm" onClick={async () => { await hideNames(names); clear(); }}><EyeOff className="size-3.5" />Hide</Button>}</>}
           <Button size="sm" onClick={async () => { await copyText([...selection.sel].join("\n")); toast.success(`Copied ${n.toLocaleString("en-US")} ${n === 1 ? "name" : "names"}`); }}><ClipboardCopy className="size-3.5" />Copy names</Button>
           <Button size="icon" variant="ghost" aria-label="Clear selection" onClick={clear}><X className="size-4" /></Button>
         </motion.div>

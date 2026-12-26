@@ -47,8 +47,11 @@ firstLook().then(() => Promise.race([ready, new Promise((r) => setTimeout(r, 400
       <App />
       <ConfirmHost />
       <WindowFrame />
-      <Toaster position="bottom-right" offset={20} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" },
-        actionButtonStyle: { ...NOTE_BUTTON, background: "var(--ink)", color: "var(--bg)" }, cancelButtonStyle: { ...NOTE_BUTTON, background: "transparent", color: "var(--ink-2)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
+      {/* The buttons of a message work over an open window too, and pressing one doesn't close that window */}
+      <div className="contents" onPointerDown={(e) => e.stopPropagation()}>
+        <Toaster position="bottom-right" offset={20} style={{ pointerEvents: "auto" }} toastOptions={{ style: { background: "var(--raised)", color: "var(--ink)", border: "1px solid var(--line-strong)", borderRadius: "0.875rem", boxShadow: "var(--shadow-pop)", fontFamily: "var(--font-sans)" },
+          actionButtonStyle: { ...NOTE_BUTTON, background: "var(--ink)", color: "var(--bg)" }, cancelButtonStyle: { ...NOTE_BUTTON, background: "transparent", color: "var(--ink-2)" }, classNames: { success: "[&_[data-icon]]:text-ok", error: "[&_[data-icon]]:text-bad", description: "!text-ink-2" } }} />
+      </div>
     </MotionConfig>
   </QueryClientProvider>,
 ));

@@ -2,39 +2,28 @@ import { CalendarDays, Play, Plus, Trash2, Upload } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
-import { celebrate } from "@/fx/caught";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
+import { watchNames } from "@/lib/buy";
 import { useFilters } from "@/lib/store";
 import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
-import { Button, CheckMark, confirm, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
+import { Button, CheckMark, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP, rank } from "@/ui/domain";
-import { AccountSelect, ClearFilters, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount, useLabels } from "@/ui/list";
+import { AccountSelect, ClearFilters, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { ANY_ESTIMATE, priceCol, usePriced, worthCol } from "@/ui/price";
 import { DateFilter, useDates, useDays } from "@/ui/dates";
 import { useWhole } from "@/ui/whole";
-import { Quote } from "@/ui/quote";
+import { BuyActions, RegisterButton } from "@/ui/register";
 import { MinimumGuide } from "@/ui/minimum";
 
 const PATH = "/api/drops?rows=true";
 const kindOf = (s: string): [string, string][] => [["dropped", `${s}dropped names`], ["expiring", `${s}expiring names`]];
 
-export async function registerDrop(domain: string, registrar: string, label: string) {
-  if (!(await confirm({ title: `Register ${domain}?`, body: <>This buys the name now through {label}.<Quote domain={domain} registrar={registrar} /></>, action: "Register name" }))) return;
-  const r = await api("/api/drops/register", { method: "POST", body: { domain, registrar } });
-  if (r.ok) celebrate(domain, registrar, label); else toast.error(`${domain} was not registered`, { description: r.message || statusOf(r.status)[0] });
-  await refresh("/api/drops");
-}
-export async function watchDrops(names: string[], registrar: string) {
-  await api("/api/watches", { method: "POST", body: { domains: names, every_min: 60, registrar, mode: "notify", auto_window: false } });
-  toast.success(names.length === 1 ? `Watching ${names[0]}. You'll be alerted when it drops.` : `Watching ${names.length} names. You'll be alerted when they drop.`);
-}
-
 export default function Drops() {
   const { data } = useData(PATH, (d) => (d?.state.running ? 3000 : 60_000));
   const [f, set, filters] = useFilters("drops", { view: "free", day: "", min: 0, tld: "", mintld: 0, kind: "", ...ANY_ESTIMATE, q: "", reg: "" }, ["view", "reg"]);
-  const [cfgOpen, setCfg] = useState(false), sel = useSelection(), label = useLabels();
+  const [cfgOpen, setCfg] = useState(false), sel = useSelection();
   const c = data?.config, st = data?.state ?? {}, rows: any[] = st.rows ?? [];
   const free = rows.filter((r) => r.kind === "dropped" && ["available", "secured", "registering"].includes(r.status)), soon = rows.filter((r) => r.kind === "expiring" && !r.hidden), left = free.filter((r) => r.left), hidden = rows.filter((r) => r.hidden);
   const dayAfter = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
@@ -64,9 +53,9 @@ export default function Drops() {
     { id: "verdict", head: "Why", w: "minmax(150px,1.6fr)", dim: true, cell: (r) => <Why r={r} /> },
     { id: "act", head: "", w: "168px", right: true, cell: (r) => (
       <span className="flex justify-end gap-1.5">
-        {r.kind === "expiring" && DROPPING.concat("unknown", "not checked").includes(r.status) && <Button size="sm" onClick={() => watchDrops([r.domain], reg)}>Watch</Button>}
+        {r.kind === "expiring" && DROPPING.concat("unknown", "not checked").includes(r.status) && <Button size="sm" onClick={() => watchNames([r.domain], reg)}>Watch</Button>}
         <Button size="sm" variant="ghost" className="opacity-0 max-sm:hidden group-hover/row:opacity-100 disabled:hidden focus-visible:opacity-100" disabled={!r.source} onClick={() => recheck([r.domain])}>Recheck</Button>
-        {r.status === "available" && <Button size="sm" variant="primary" onClick={() => registerDrop(r.domain, reg, label(reg))}>Register</Button>}
+        <RegisterButton r={r} account={reg} />
       </span>) },
   ];
   const view = now ? cols.filter((x) => !["drop", "rivals"].includes(x.id)) : cols.filter((x) => x.id !== "type"), sorted = useSorted("drops", cols, shown, whole);
@@ -83,7 +72,7 @@ export default function Drops() {
         { label: "Free to register now", value: free.length, tone: "ok", ...filters.tile({ view: "free" }, sel.clear) }, { label: "Expiring soon", value: soon.length, ...filters.tile({ view: "expiring" }, sel.clear) },
         { label: "Registered for you", value: st.bought ?? 0, to: "/portfolio" }]} />
       <ListPanel selection={sel} actions={<>
-        <Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], reg); sel.clear(); }}>Watch</Button>
+        <BuyActions sel={sel} rows={whole ? all.rows : rows} account={reg} />
         <Button size="sm" onClick={() => recheck([...sel.sel])}>Recheck</Button></>}
         status={data && <RunLine daily st={st} errors={(st.sources ?? []).filter((x: any) => !x.ok)} working={st.progress || "Downloading the lists."} idle="No lists yet. Run now, or import a list under List settings." done={st.imported ? `Imported ${st.imported}.` : f.view === "free" ? "Anyone can take these at any moment, so recheck before you buy from an older list." : f.view === "left" ? (st.after ? `On ${dropDay(st.after.day)}, ${int(st.after.taken)} of ${int(st.after.asked)} names were taken at the drop and ${int(st.after.left)} were left at the normal price.` : `The registry is asked again once the .com run is over, at ${c?.after_hour ?? 14}:00 UTC.`) : every && !all.here && st.total ? "Run the lists again to see every name on them." : every && !whole && all.here ? "The prices of the whole list are still being worked out. Until then this shows the best names." : f.view === "hidden" ? "These score too low for the list, but others already use them in two or more extensions." : ""} />}
         toolbar={<>

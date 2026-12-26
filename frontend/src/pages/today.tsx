@@ -6,17 +6,17 @@ import { Link, useLocation } from "wouter";
 import { openScore, usePrefs, useUi } from "@/lib/store";
 import { useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
+import { registerNames, watchNames } from "@/lib/buy";
 import { ago, hms, longDay, until } from "@/lib/util";
 import { Button, Figure, Panel, Skeleton } from "@/ui/controls";
 import { BigName, DomainName, ScoreBadge } from "@/ui/domain";
 import { Price } from "@/ui/price";
-import { useAccount, useAccounts, useLabels } from "@/ui/list";
+import { useAccount, useAccounts } from "@/ui/list";
 import { DayRail, type Job, nextRun, useNow, type Win } from "@/ui/rail";
 import { atLimit, stopBuying } from "@/ui/spending";
 import { asked } from "@/ui/reports";
 import { dismissResult, openUpdate } from "@/ui/update";
-import { registerDrop, watchDrops } from "./drops";
-import { register } from "./watch";
+import { RegisterButton } from "@/ui/register";
 
 const More = ({ to, children }: { to: string; children: ReactNode }) => <Link href={to} className="group flex shrink-0 items-center gap-1 font-medium whitespace-nowrap text-ink-2 hover:text-ink">{children}<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" /></Link>;
 /** The time left, where only the digits that change move. */
@@ -70,7 +70,7 @@ function List({ title, rows, to, loading, empty, action }: { title: string; rows
 
 export default function Today() {
   const { data: s } = useSummary(), { data: drops } = useData("/api/drops?rows=true", (d) => (d?.state.running ? 3000 : 60_000)), { data: co } = useData("/api/closeouts?rows=true", 60_000), { data: win } = useData<any[]>("/api/schedules", 5000), { data: watches } = useData<any[]>("/api/watches", 5000);
-  const { data: geo } = useData("/api/geo", 60_000), { data: words } = useData("/api/words", 60_000), { data: feed } = useData("/api/feed", 60_000), acc = useAccounts(), label = useLabels(), acct = useAccount()(drops?.config.registrar);
+  const { data: geo } = useData("/api/geo", 60_000), { data: words } = useData("/api/words", 60_000), { data: feed } = useData("/api/feed", 60_000), acc = useAccounts(), acct = useAccount()(drops?.config.registrar);
   const st = drops?.state ?? {}, [free, soon] = useMemo(() => {
     const rows: any[] = [...(st.rows ?? [])].sort((a, b) => b.score - a.score);
     return [rows.filter((r) => r.kind === "dropped" && r.status === "available"), rows.filter((r) => r.kind === "expiring" && r.status === "pending_delete")];
@@ -83,7 +83,7 @@ export default function Today() {
   const ready = (watches ?? []).filter((w) => w.status === "available"), stuck = s?.watches.needs_attention ?? 0, next = (win ?? []).find((w) => ["queued", "armed"].includes(w.status));
   const failed = [["Daily drops", "/drops", st], ["GoDaddy closeouts", "/closeouts", co?.state.godaddy], ["City + service", "/geo", geo?.state.find], ["Dictionary words", "/words", words?.state.find]].filter(([, , x]) => (x as any)?.finished && (x as any).ok === false) as [string, string, any][];
   const todo: { k: string; icon: typeof KeyRound; tone: string; text: ReactNode; to?: string; go?: string; act?: ReactNode }[] = [
-    ...ready.map((w) => ({ k: `w${w.id}`, icon: ShieldCheck, tone: "text-ok", text: <><b className="domain-name font-semibold select-text">{w.domain}</b> is free to register</>, act: <Button size="sm" variant="primary" onClick={register(w, label(w.registrar))}>Register</Button> })),
+    ...ready.map((w) => ({ k: `w${w.id}`, icon: ShieldCheck, tone: "text-ok", text: <><b className="domain-name font-semibold select-text">{w.domain}</b> is free to register</>, act: <RegisterButton r={w} account={w.registrar} /> })),
     ...(s?.update.result && !s.update.result.seen ? [{ k: "upd-res", icon: s.update.result.ok ? CircleCheck : TriangleAlert, tone: s.update.result.ok ? "text-ok" : "text-warn", text: s.update.result.ok ? `DropCatch was updated to ${s.update.result.version}` : `The update to ${s.update.result.version} was not installed: ${s.update.result.message}`, act: <Button size="sm" variant="ghost" onClick={dismissResult}>OK</Button> }] : []),
     ...(s?.update.ready ? [{ k: "upd", icon: Download, tone: "text-info", text: `DropCatch ${s.update.latest} is out`, act: <Button size="sm" onClick={openUpdate}>See what's new</Button> }] : []),
     ...(s?.spending.stopped ? [{ k: "stop", icon: OctagonX, tone: "text-bad", text: "All buying is stopped", act: <Button size="sm" onClick={() => stopBuying(false)}>Resume</Button> }] : []),
@@ -105,7 +105,7 @@ export default function Today() {
   return (
     <>
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,2.05fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
-        <Hero picks={picks} loading={!drops} onBuy={(d) => registerDrop(d, acct, label(acct))} />
+        <Hero picks={picks} loading={!drops} onBuy={(domain) => registerNames([{ domain }], acct)} />
         <Countdown windows={win ?? []} jobs={jobs} />
         <div className="t-figs grid grid-cols-2 gap-4 lg:col-span-2 lg:grid-cols-6 xl:col-span-1 xl:grid-cols-2 xl:grid-rows-[1.25fr_1fr_1fr]">
           <Figure loud big className="col-span-2" loading={wait} label="Free to register now" value={free.length} onClick={() => open("drops", { view: "free" })} />
@@ -115,8 +115,8 @@ export default function Today() {
       </div>
       {todo.length > 0 && <Panel className={`t-todo grid gap-x-12 px-6 py-2 sm:px-7 ${todo.length > 1 ? "lg:grid-cols-2" : ""}`}><AnimatePresence initial={false} mode="popLayout">{todo.map((t) => <motion.div key={t.k} layout initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} className="flex min-h-12 items-center gap-3.5 border-line not-last:border-b lg:border-b-0!"><t.icon className={`size-4.5 shrink-0 ${t.tone}`} /><span className="min-w-0 flex-1">{t.text}</span>{t.act ?? (t.to && <More to={t.to}>{t.go}</More>)}</motion.div>)}</AnimatePresence></Panel>}
       <div className="tiles grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <List title="Free now" to="/drops" rows={free} loading={!drops} empty="No kept name is free right now." action={(r) => <Button size="sm" className="w-22" variant="primary" onClick={() => registerDrop(r.domain, acct, label(acct))}>Register</Button>} />
-        <List title="Dropping next" to="/drops" rows={soon} loading={!drops} empty="No kept name is about to drop." action={(r) => <Button size="sm" className="w-22" onClick={() => watchDrops([r.domain], acct)}>Watch</Button>} />
+        <List title="Free now" to="/drops" rows={free} loading={!drops} empty="No kept name is free right now." action={(r) => <RegisterButton r={r} account={acct} className="w-22" />} />
+        <List title="Dropping next" to="/drops" rows={soon} loading={!drops} empty="No kept name is about to drop." action={(r) => <Button size="sm" className="w-22" onClick={() => watchNames([r.domain], acct)}>Watch</Button>} />
       </div>
     </>
   );

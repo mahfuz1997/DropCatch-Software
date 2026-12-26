@@ -159,10 +159,10 @@ async def test_the_price_of_the_next_years_is_shown_before_buying(db):
     async def check(domain):
         return CheckResult(True, 2.0, renewal=30.0)
     reg._check = check
-    q = await quotes.quote(db, reg, "bluefox.com")
+    q = quotes.price(db, reg, "bluefox.com", await reg.check("bluefox.com"))
     assert q["price"] == 2 and q["renewal"] == 30 and "15 times" in q["warning"] and not q["renewal_usual"]
     assert quotes.warning(10, 11) is None and quotes.warning(10, 11, True)
-    assert (await quotes.quote(db, FakeReg("porkbun"), "bluefox.com"))["renewal_usual"]
+    assert quotes.price(db, FakeReg("porkbun"), "bluefox.com", CheckResult(True))["renewal_usual"]
 
 
 def test_nearly_the_same_names(db):

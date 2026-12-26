@@ -36,11 +36,15 @@ from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parents[2]))
 from dropcatch import auth  # noqa: E402
+from dropcatch import known  # noqa: E402
 from dropcatch.clock import utcnow  # noqa: E402
+from dropcatch.lanes import Lane  # noqa: E402
+from dropcatch.lifecycle import DomainState, Stage  # noqa: E402
 from dropcatch.link import server_state  # noqa: E402
 from dropcatch.money import Spending  # noqa: E402
 from dropcatch.registrars import REGISTRARS  # noqa: E402
-from dropcatch.registrars.base import CheckResult  # noqa: E402
+from dropcatch.rdap import RdapClient  # noqa: E402
+from dropcatch.registrars.base import CAUGHT, ERROR, TAKEN, CheckResult, RegisterResult  # noqa: E402
 from dropcatch.scoring import FACTORS  # noqa: E402
 from dropcatch.web.app import COOKIE, create_app  # noqa: E402
 
@@ -59,6 +63,14 @@ BRANDS = "bravino calvera domira evoria fenola gavaro lumira melvano nivoro orva
 LONG = ["veterinaryemergencyhospital.com", "commercialrealestatelending.com", "northcarolinapersonalinjury.com", "internationalbusinessinsurance.com"]
 
 
+said: dict[str, str] = {}  # where the names on the lists stand
+
+
+def free(domain: str) -> bool:
+    """Whether a name that has dropped is still free."""
+    return domain[0] < "s"
+
+
 def stay_here():
     """Whatever button is pressed: no request reaches an outside address, not through a proxy either."""
     for k in [k for k in os.environ if k.lower().endswith("_proxy")]:
@@ -75,10 +87,27 @@ def stay_here():
         setattr(socket.socket, f, only(getattr(socket.socket, f), lambda a: a[1][0] if isinstance(a[1], tuple) else ""))
     socket.getaddrinfo = only(socket.getaddrinfo, lambda a: a[0])
 
-    async def check(self, domain):  # what a registrar would answer
-        return CheckResult(domain[0] < "s", 10.99, renewal=13.95)
+    # What the registry and the registrars would answer. It fits what the lists say, so looking changes nothing there.
+    async def lookup(self, domain):
+        s = said.get(domain) or ("available" if free(domain) else "taken")
+        if s == "not checked":
+            raise OSError("the registry did not answer")
+        return DomainState(domain, {"available": Stage.AVAILABLE, "taken": Stage.ACTIVE, "pending_delete": Stage.PENDING_DELETE}.get(s, Stage.GRACE), confidence="high", source="rdap.example",
+                           estimated_drop=utcnow() + timedelta(days=2) if s == "pending_delete" else None)
+
+    async def check(self, domain):
+        own = "" if domain.endswith((".com", ".net")) else domain[0]  # in these two every name costs the same
+        return CheckResult(free(domain), 480.0 if own == "c" else 10.99, renewal=38.95 if own == "b" else 13.95, premium=own == "c")
+
+    async def order(self, domain, years, coupon=""):  # some are caught, some are not
+        n = len(domain) % 4
+        return RegisterResult(TAKEN, "domain is not available") if n == 1 else RegisterResult(ERROR, "the registry is busy with maintenance") if n == 2 else RegisterResult(CAUGHT, price=10.99)
+
+    async def at_once(self, *a, **k):  # there is nobody to spare
+        return True
+    RdapClient.lookup_any, Lane.turn = lookup, at_once
     for r in REGISTRARS.values():
-        r.check = check
+        r.check, r._register = check, order
 
 
 def fill(svc, folder: Path) -> None:
@@ -122,7 +151,8 @@ def fill(svc, folder: Path) -> None:
     dr = svc.drops._score({d: ("expiring" if d in order else "dropped", "Made-up list") for d in drops}, {**svc.drops.config(), "min_score": 30}, order)
     more = ["net", "org", "io", "co", "ai", "app", "dev", "shop"]
     for x in dr["rows"]:
-        x.update(tlds=(n := r.randint(0, 8)), all_list=more[:n], tld_list=more[:n], all_checked=12, all_of=12, **({"status": r.choice(("available", "available", "taken", "not checked"))} if x["kind"] == "dropped" else {}))
+        x.update(tlds=(n := r.randint(0, 8)), all_list=more[:n], tld_list=more[:n], all_checked=12, all_of=12, **({"status": "not checked" if len(x["domain"]) % 5 == 4 else "available" if free(x["domain"]) else "taken"} if x["kind"] == "dropped" else {}))
+        said[x["domain"]] = x["status"]
         if x["kind"] == "expiring":
             put("drop_places", domain=x["domain"], day=x["drop_day"], place=x["drop_order"] or 50000)
     db.set_setting("droplists_state", {**{k: dr[k] for k in ("total", "grades", "days", "rows")}, "kept": len(dr["rows"]), "free": 41, "sources": [{"name": "Made-up list", "ok": True, "names": len(drops), "kind": "expiring"}], **done})
@@ -132,24 +162,26 @@ def fill(svc, folder: Path) -> None:
         found = f._scan_file(auctions, "godaddy_auctions", "auction")[1] | f._scan_file(closeouts, "godaddy_closeouts", "closeout")[1]
         rows = f._score(found, 5000)
         for i, x in enumerate(rows):
-            if i % 4 > 1:
-                x.update(source="drops", ends=None, price=None, **({"kind": "dropped", "status": r.choice(("available", "taken"))} if i % 4 == 2 else {"kind": "expiring", "status": "pending_delete", "drop": day(1 + i % 3)}))
+            s = said.get(x["domain"]) or (None, None, "available" if free(x["domain"]) else "taken", "pending_delete")[i % 4]
+            if s:
+                said[x["domain"]] = s
+                x.update(source="drops", ends=None, price=None, status=s, **({"kind": "expiring", "drop": day(1 + i % 3)} if s == "pending_delete" else {"kind": "dropped"}))
         db.set_setting(f.STATE_KEY, {"find": {"rows": rows, "total": 1_184_250, "found": len(rows), "sources": [], **done}})
         if f in (svc.geo, svc.words):
             asyncio.run(f.run_paste("\n".join(towns[90:130] + pairs[:40] + [w + ".org" for w in WORDS]), check=False))
     for key in list(svc.whole.files):
         svc.whole.price_all(key, svc.advisor.for_all())
     best = [x["domain"] for x in dr["rows"] if x["kind"] == "expiring"]
-    free = [x["domain"] for x in dr["rows"] if x["status"] == "available"]
+    dropped = [x["domain"] for x in dr["rows"] if x["status"] == "available"]
 
     # ---- accounts, and what they answered
     for key, cfg, on in (("dryrun", {}, True), ("namesilo", {"api_key": "made-up"}, True), ("dynadot", {"api_key": "made-up", "api_secret": "made-up"}, True), ("porkbun", {"api_key": "made-up", "secret_key": "made-up"}, False)):
         db.save_account(key, cfg, on)
     for i in range(2):
-        put("races", id=i + 1, domains=json.dumps(free[i * 3:i * 3 + 3]), registrars=json.dumps(["namesilo", "dynadot"]), interval_ms=250, max_seconds=60, status="done", started_at=at(hours=-30 - i), ended_at=at(hours=-29.9 - i))
+        put("races", id=i + 1, domains=json.dumps(dropped[i * 3:i * 3 + 3]), registrars=json.dumps(["namesilo", "dynadot"]), interval_ms=250, max_seconds=60, status="done", started_at=at(hours=-30 - i), ended_at=at(hours=-29.9 - i))
     for i in range(260):
         s = r.choices(("taken", "error", "rate_limited", "timeout", "caught"), (80, 4, 9, 4, 2))[0]
-        db.log_attempt("race" if i % 3 else "schedule", 1 + i % 2, (free + best)[i % 9], ("namesilo", "dynadot", "porkbun")[i % 3], s, "", 200, {"taken": "domain is not available", "rate_limited": "too many requests, slow down"}.get(s, s), r.randint(90, 900))
+        db.log_attempt("race" if i % 3 else "schedule", 1 + i % 2, (dropped + best)[i % 9], ("namesilo", "dynadot", "porkbun")[i % 3], s, "", 200, {"taken": "domain is not available", "rate_limited": "too many requests, slow down"}.get(s, s), r.randint(90, 900))
     db.set_setting("speed_state", {"at": at(hours=-3), "rows": {"namesilo": {"ms": 184.2, "error": ""}, "dynadot": {"ms": 96.4, "error": ""}}})
 
     # ---- catching
@@ -159,29 +191,32 @@ def fill(svc, folder: Path) -> None:
             source=("drops", "manual")[i % 2], rejections=i % 3, estimated_drop=at(hours=20 + i * 7), confidence=("high", "medium", "low")[i % 3], note="insufficient funds in the account" if s == "needs_attention" else None, max_price=(None, 12.5)[i % 2], score=98 - i * 2)
     for i, s in enumerate(("queued", "armed", "running", "caught", "missed", "paused", "practiced", "queued", "queued")):
         start = {"running": -.2, "caught": -26, "missed": -50, "practiced": -30}.get(s, 14 + i * 6)
-        put("schedules", domain=(best[8:] if i % 2 else free)[i], start_at=at(hours=start), end_at=at(hours=start + 1), interval_ms=500, registrar=("auto", "namesilo", "dynadot")[i % 3], status=s, caught_by="namesilo" if s == "caught" else None,
+        put("schedules", domain=(best[8:] if i % 2 else dropped)[i], start_at=at(hours=start), end_at=at(hours=start + 1), interval_ms=500, registrar=("auto", "namesilo", "dynadot")[i % 3], status=s, caught_by="namesilo" if s == "caught" else None,
             last_response="domain is not available" if s in ("running", "missed") else None, created_at=at(days=-2), source=("watch", "manual")[i % 2], expected_at=at(hours=start + .1))
     for i, (s, service) in enumerate(zip(("placed", "caught", "won", "lost", "free", "cancelled", "placed"), ("dropcatch", "snapnames", "namejet", "dynadot") * 2)):
         put("backorders", domain=best[20 + i], service=service, status=s, via=("you", "api")[i % 2], score=96 - i, price=(None, 59.0)[i % 2], placed_at=at(days=-i), drop_at=at(hours=20 + i * 9), check_at=at(days=3), registrar="Example Registrar 14, LLC" if s in ("caught", "lost") else None)
     for i, (d, why) in enumerate((("chosen", "Number 1 of the 5 a day you allow"), ("planned", "Drops around 28 Dec 19:12 UTC, and passes your minimum and your rules"), ("bought", "Caught in its drop window"), ("missed", "The window ended after 4,120 requests without it. Last answer: domain is not available"),
                                   ("lost", "Someone else registered it"), ("skipped", "It is on your never-buy list: gambling"), ("held", "It may be a trademark: 3 marks with the same word"), ("failed", "NameSilo refused it 5 times in a row: insufficient funds"), ("practice", "Would have raced for it through NameSilo, at about $10.99"),
                                   ("waiting", "5 better names that day. It takes the place of the first one that falls out"), ("switched", "Dynadot refused 4 times in a row (too many requests)"), ("replaced", "It takes the place of a name that was renewed"), ("resumed", "DropCatch had stopped in the middle of this window, and went on with it")) * 2):
-        put("decisions", at=at(hours=-i * 5), domain=(best + free)[i], do=d, why=why, score=99 - i, registrar=("", "namesilo")[i % 2], n=1 + i % 4)
+        put("decisions", at=at(hours=-i * 5), domain=(best + dropped)[i], do=d, why=why, score=99 - i, registrar=("", "namesilo")[i % 2], n=1 + i % 4)
     for i in range(6):
-        svc.practice.note(db, (free + best)[i], ("race", "free")[i % 2], "namesilo", 10.99, 97 - i)
-    db.x("UPDATE practice SET outcome='taken', by_whom='Example Registrar 14, LLC' WHERE domain=?", (free[0],))
+        svc.practice.note(db, (dropped + best)[i], ("race", "free")[i % 2], "namesilo", 10.99, 97 - i)
+    db.x("UPDATE practice SET outcome='taken', by_whom='Example Registrar 14, LLC' WHERE domain=?", (dropped[0],))
     for i in range(5):
         put("run_checks", day=day(-i - 1), names=40 - i, inside=37 - i, median=2.1 + i, width=38, off=json.dumps([0.5, -3.2, 12.4]), at=at(days=-i))
         put("drop_pace", day=day(-i), pace=0.0236 + i / 5000, names=57 - i, at=at(days=-i))
     db.set_setting("precheck_state", {"at": at(hours=-1), "level": "warn", "names": best[:3], "rows": [{"key": "namesilo", "title": "NameSilo", "kind": "account", "level": "ok", "text": "Keys, contact and balance are fine", "notes": []}, {"key": "limits", "title": "Today's name limit is nearly used up", "kind": "app", "level": "warn", "text": "You allow 10 names a day"}]})
 
     # ---- choosing
-    for n in (best + free + pairs)[:48]:
+    for n in (best + dropped + pairs)[:48]:
         svc.scores.score(n)
-    svc.shortlist.add(best[:9] + free[:3], None)
+    starred = best[:9] + best[20:21] + dropped[:4] + [d for d, s in said.items() if s == "taken"][:1] + pairs[1:3]
+    said["goldencraftlane.com"] = "not checked"  # and nobody has looked at this one yet
+    svc.shortlist.add([*starred, "goldencraftlane.com"], None)
+    known.remember(db, *((d, said.get(d, "taken"), at(days=2)) for d in starred))
     for n in best[:4]:
         svc.shortlist.note(n, "A clinic in town uses the .net. Ask them first.")
-    for i, n in enumerate((best + free)[:14]):
+    for i, n in enumerate((best + dropped)[:14]):
         put("lookups", domain=n, at=at(minutes=-i * 7), stage=("available", "pending_delete", "registered", "redemption", "grace")[i % 5], expires=at(days=40 * i - 60), estimated_drop=at(days=i), confidence=("high", "medium", "low")[i % 3], source="rdap.example")
         put("trademarks", domain=n, checked_at=at(hours=-2), level=("ok", "look", "bad")[i % 3], marks=json.dumps([{"name": n.split(".")[0], "office": "EUIPO", "status": "Registered", "owner": "Example Ltd", "classes": [35, 42]}] if i % 3 else []))
     svc.finder.save({"name": "Two-word .com names for shops and clinics", "rules": {"tlds": ["com"], "words": [2], "max_len": 14, "min_score": 60}})
@@ -195,8 +230,8 @@ def fill(svc, folder: Path) -> None:
         svc.reports.add("\n".join(f"{x} ${r.randint(700, 48000):,}" for x in r.sample(pairs[700:], 24)), day(-1 - n), "Made-up report")
     svc.reports.add("\n".join(f"{x} ${r.randint(300, 9000):,}" for x in pairs[860:870]), day(-3), own=True)
     kinds = (("Sedo", "reported", "@made_up_seller"), ("Example Auction", "seen", ""), ("Afternic", "reported", "NameBio"), ("", "reported", ""), ("Example Market", "confirmed", "example.com"))
-    known = db.q("SELECT s.domain, s.price, r.day FROM report_sales s JOIN reports r ON r.id=s.report ORDER BY s.domain LIMIT 12")  # NameHot has these too
-    svc.reports.take([{**x, "venue": "Sedo", "level": "reported", "reporter": "@made_up_seller", "sure": True} for x in known]
+    twice = db.q("SELECT s.domain, s.price, r.day FROM report_sales s JOIN reports r ON r.id=s.report ORDER BY s.domain LIMIT 12")  # NameHot has these too
+    svc.reports.take([{**x, "venue": "Sedo", "level": "reported", "reporter": "@made_up_seller", "sure": True} for x in twice]
                      + [{"domain": x, "price": float(r.randint(200, 52000)), "day": day(-(i % 9)), "sure": True, **dict(zip(("venue", "level", "reporter"), kinds[i % 5]))} for i, x in enumerate(pairs[540:700])])
     svc.reports.settle()
     db.set_setting("namehot_state", {"ok": True, "message": "", "updated": at(hours=-2), "new": 37})
@@ -210,7 +245,7 @@ def fill(svc, folder: Path) -> None:
     # ---- your names, and the people who want them
     buy = Spending.of(db)
     for i in range(16):
-        buy.record((free[4:] + pairs[770:])[i], ("namesilo", "dynadot", "porkbun", "godaddy")[i % 4], (None, 10.44, 38.0)[i % 3], ("watch", "race")[i % 2], at(days=-i * 23 - 1))
+        buy.record((dropped[4:] + pairs[770:])[i], ("namesilo", "dynadot", "porkbun", "godaddy")[i % 4], (None, 10.44, 38.0)[i % 3], ("watch", "race")[i % 2], at(days=-i * 23 - 1))
     own = [x["domain"] for x in db.q("SELECT domain FROM portfolio ORDER BY id")]
     for i, n in enumerate(own):
         db.x("UPDATE portfolio SET asking=?, floor=?, score=?, expires=?, notes=?, listed=? WHERE domain=?", ((None, 2400, 18900)[i % 3], (None, 1500)[i % 2], 98 - i * 3, at(days=(-2, 6, 25, 140, 300)[i % 5]), "Bought for the clinic idea" if i % 4 == 0 else None, None, n))
@@ -267,7 +302,7 @@ def serve(port: int) -> None:
         apps = {"shown": shown, "pressed": app("pressed", folder / "shown"), "fresh": app("fresh")}
 
         # sent as a change, but they only answer a question
-        asks = {f"/api/{x}" for x in ("estimates", "names/find", "reports/read", "compare", "filters/try", "portfolio/prices/preview")}
+        asks = {f"/api/{x}" for x in ("estimates", "names/find", "reports/read", "compare", "filters/try", "portfolio/prices/preview", "shortlist/check")}
 
         async def pick(scope, receive, send):
             if scope["type"] == "http":

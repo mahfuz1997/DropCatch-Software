@@ -112,7 +112,7 @@ class TelegramBot:
                 await keys(buttons_for(w))
                 return "That was too long ago. Press Register again."
             await keys([])
-            res = await self.watcher.register_now(w["id"], manual=True)
+            res = await self.watcher.press(w["id"])
             if not res["ok"]:  # when it worked, the usual alert says so
                 await say(f"{w['domain']} was not registered: {res['message']}")
                 await keys(buttons_for(w))

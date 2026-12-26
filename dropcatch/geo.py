@@ -34,6 +34,7 @@ from . import geo_lists as G
 from .aside import in_order, politely
 from .db import DB, now_iso
 from .findnames import find_names, tlds
+from .known import STAGE_STATUS
 from .lifecycle import TLD_POLICIES
 from .scoring import lexicon as L
 from .scoring import text as T
@@ -632,7 +633,6 @@ class GeoService:
         return rows[:keep]
 
     async def check(self, rows: list[dict], limit: int, part: str = "") -> None:
-        from .droplists import STAGE_STATUS
         sem = asyncio.Semaphore(6)
         rows, done = rows[:max(0, limit)], 0
 
@@ -651,6 +651,7 @@ class GeoService:
                 except Exception as e:  # noqa: BLE001 - never call a name free when the lookup failed
                     r["status"] = "unknown"
                     r["note"] = f"lookup failed: {e}"[:120]
+                r["checked"] = now_iso()
                 done += 1
 
         await asyncio.gather(*(one(r) for r in rows))

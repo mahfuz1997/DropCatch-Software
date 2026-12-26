@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from ..aside import in_order
 from ..db import DB, now_iso
 from ..findnames import find_names
+from ..known import heard
 from . import lexicon as L
 from . import ready
 from .engine import Score, proper, score_domain, split_domain
@@ -388,6 +389,7 @@ class ScoreService:
         out: dict = {}
         try:
             st = await self.rdap.lookup(domain)
+            heard(self.db, st)
             out["stage"] = st.stage.value
             if st.registered:
                 out["age_years"] = round((datetime.now(timezone.utc) - st.registered).days / 365.25, 1)

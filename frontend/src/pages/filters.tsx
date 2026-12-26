@@ -1,8 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
 import { Bell, BellOff, Filter, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHead } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
+import { isFree } from "@/lib/buy";
 import { useFilters } from "@/lib/store";
 import { cn, csvOf, day, dropDay, int } from "@/lib/util";
 import { Button, confirm, Empty, Field, Input, Panel, SearchBox, Select, Skeleton, Tick } from "@/ui/controls";
@@ -10,13 +12,13 @@ import { DomainName, Ends, ScoreBadge, TldCount, rank } from "@/ui/domain";
 import { CsvButton, ListPanel, STRENGTHS, useAccount, useDraft } from "@/ui/list";
 import { priceCol, worthCol } from "@/ui/price";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
-import { watchDrops } from "./drops";
+import { BuyActions, registerCol } from "@/ui/register";
 
 const NEW = { name: "", notify: true, rules: { tlds: ["com"], words: [2], min_len: null, max_len: 12, min_score: 80, max_price: null, kinds: [], contains: [], starts: "", ends: "", min_tlds: null, hyphens: false, digits: false, avoid: true, strength: 0 } };
 const WORDS: [number, string][] = [[1, "One word"], [2, "Two words"], [3, "Three or more"], [0, "Not words"]];
 const say = (r: any) => [r.tlds.length ? r.tlds.map((t: string) => "." + t).join(" ") : "", r.words.length ? WORDS.filter(([k]) => r.words.includes(k)).map(([, l]) => l.toLowerCase()).join(" or ") : "", r.min_len ? `from ${r.min_len} letters` : "", r.max_len ? `up to ${r.max_len} letters` : "", r.min_score ? `${r.min_score}+` : "", r.contains.length ? `with ${r.contains.slice(0, 3).join(", ")}` : "", r.max_price ? `up to $${r.max_price}` : "", ["", "", "a fair or strong estimate", "a strong estimate"][r.strength]].filter(Boolean).join(", ") || "Every name";
 export default function Filters() {
-  const { data } = useData("/api/filters", 60_000), [f, set] = useFilters("filters", { id: 0, q: "" }), [draft, setDraft] = useState<any>(null), rows: any[] = data?.rows ?? [], on = draft ? null : rows.find((r) => r.id === f.id) ?? rows[0], acct = useAccount()("");
+  const { data } = useData("/api/filters", 60_000), [f, set] = useFilters("filters", { id: 0, q: "" }), [draft, setDraft] = useState<any>(null), rows: any[] = data?.rows ?? [], on = draft ? null : rows.find((r) => r.id === f.id) ?? rows[0], acct = useAccount()("auto");
   const flip = async (r: any) => { await api(`/api/filters/${r.id}`, { method: "PUT", body: { ...r, notify: !r.notify } }); await refresh("/api/filters"); toast.success(r.notify ? `No more messages for ${r.name}` : `You get a message when a new name fits ${r.name}`); };
   if (!data) return <><PageHead title="My filters" /><Skeleton className="h-96" /></>;
   const edit = draft ?? on;
@@ -32,9 +34,10 @@ export default function Filters() {
     </>);
 }
 function Editor({ f, kinds, acct, q, setQ, done, cancel }: { f: any; kinds: Record<string, string>; acct: string; q: string; setQ: (q: string) => void; done: (id?: number) => Promise<void>; cancel?: () => void }) {
-  const [d, set, dirty] = useDraft<any>(f), r = d.rules, rule = (p: any) => set({ rules: { ...r, ...p } }), sig = JSON.stringify(r), [asked, ask] = useState(sig), [res, setRes] = useState<any>(null), sel = useSelection();
+  const [d, set, dirty] = useDraft<any>(f), r = d.rules, rule = (p: any) => set({ rules: { ...r, ...p } }), sig = JSON.stringify(r), [asked, ask] = useState(sig), sel = useSelection();
   useEffect(() => { const t = setTimeout(() => ask(sig), 250); return () => clearTimeout(t); }, [sig]);
-  useEffect(() => { let live = true; const get = () => api("/api/filters/try", { method: "POST", body: { rules: JSON.parse(asked) } }).then((x) => live && setRes(x), (e) => live && setRes({ total: 0, rows: [], error: e.message })); get(); const t = setInterval(get, 60_000); return () => { live = false; clearInterval(t); }; }, [asked]);
+  const { data, error } = useQuery<any>({ queryKey: [`/api/filters/try?${asked}`], queryFn: () => api("/api/filters/try", { method: "POST", body: { rules: JSON.parse(asked) } }), retry: false, gcTime: 60_000, refetchInterval: 60_000, refetchIntervalInBackground: true });
+  const res = error ? { total: 0, rows: [], error: error.message } : data, free = !!res?.rows.some(isFree);
   const cols: Col[] = useMemo(() => [
     { id: "domain", head: "Domain", w: "minmax(200px,2fr)", sort: (x) => x.domain, cell: (x) => <DomainName name={x.domain} link={x.link} /> },
     { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (x) => <ScoreBadge score={x.score} domain={x.domain} row={x} /> },
@@ -43,7 +46,7 @@ function Editor({ f, kinds, acct, q, setQ, done, cancel }: { f: any; kinds: Reco
     { id: "price", head: "Price", w: "84px", sort: (x) => x.price ? +String(x.price).replace(/[^\d.]/g, "") : null, cell: (x) => <span className="num text-ink-2">{x.price ?? "–"}</span> },
     { id: "when", head: "Drops / ends (UTC)", w: "176px", sort: (x) => x.ends || x.drops || null, cell: (x) => x.ends ? <Ends at={x.ends} /> : <span className="num text-ink-2">{x.drops ? dropDay(day(x.drops)) : "–"}</span> },
     { id: "list", head: "List", w: "150px", dim: true, sort: (x) => x.list, cell: (x) => x.list },
-    { id: "tlds", head: "TLDs", w: "76px", first: -1, sort: (x) => x.tlds ?? null, cell: (x) => <TldCount r={x} /> }], []);
+    { id: "tlds", head: "TLDs", w: "76px", first: -1, sort: (x) => x.tlds ?? null, cell: (x) => <TldCount r={x} /> }, ...registerCol(free ? [{ status: "available" }] : [], acct)], [free, acct]);
   const rows: any[] = res?.rows ?? [], shown = useMemo(() => rows.filter((x) => !q || x.domain.includes(q)), [res, q]), sorted = useSorted("filters", cols, shown); // eslint-disable-line
   const text = (k: string, l: string, hint?: string, list?: boolean) => <Field label={l} hint={hint}><Text value={list ? r[k].join(", ") : r[k]} onChange={(v) => rule({ [k]: list ? v.split(/[\s,]+/).filter(Boolean) : v })} /></Field>;
   const num = (k: string, l: string, max = 100) => <Field label={l}><Input type="number" min={0} max={max} placeholder="any" value={r[k] ?? ""} onChange={(e) => rule({ [k]: e.target.value === "" ? null : +e.target.value })} /></Field>;
@@ -58,7 +61,7 @@ function Editor({ f, kinds, acct, q, setQ, done, cancel }: { f: any; kinds: Reco
           <span className="ml-auto flex gap-2">{f.id && <Button variant="ghost" onClick={async () => { if (await confirm({ title: `Delete ${f.name}?`, action: "Delete", danger: true })) { await api(`/api/filters/${f.id}`, { method: "DELETE" }); await done(); } }}><Trash2 className="size-4" />Delete</Button>}{cancel && <Button onClick={cancel}>Cancel</Button>}<Button variant="primary" disabled={!d.name.trim() || (!!f.id && !dirty)} onClick={save}>{f.id ? "Save changes" : "Save filter"}</Button></span></div>
         {res?.error && <p className="text-bad">{res.error}</p>}
       </Panel>
-      <ListPanel selection={sel} actions={<Button size="sm" variant="primary" onClick={async () => { await watchDrops([...sel.sel], acct); sel.clear(); }}>Watch</Button>} toolbar={<><SearchBox value={q} onChange={setQ} /><div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(q ? shown.length : res?.total)} fit{res && res.total > rows.length ? `, the best ${int(rows.length)} shown` : ""}</span><CsvButton onClick={() => csvOf("filter.csv", ["domain", "score", "kind", "price", "drops", "ends", "list", "link"], sorted)} /></div></>}>
+      <ListPanel selection={sel} actions={<BuyActions sel={sel} rows={rows} account={acct} />} toolbar={<><SearchBox value={q} onChange={setQ} /><div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(q ? shown.length : res?.total)} fit{res && res.total > rows.length ? `, the best ${int(rows.length)} shown` : ""}</span><CsvButton onClick={() => csvOf("filter.csv", ["domain", "score", "kind", "price", "drops", "ends", "list", "link"], sorted)} /></div></>}>
         <DataTable loading={!res} id="filters" className="flex-1" cols={cols} rows={shown} rowKey={(x) => x.domain} selection={sel} empty={<Empty icon={Filter} title="No name fits today">Loosen the rules, or save the filter and wait for the next lists.</Empty>} />
       </ListPanel>
     </>);

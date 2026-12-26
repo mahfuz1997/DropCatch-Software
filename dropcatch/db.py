@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS sales_tlds (
     tld TEXT PRIMARY KEY, n_1y REAL, avg_1y REAL, n_all REAL, retail_avg REAL, wholesale_avg REAL, data TEXT);
 CREATE TABLE IF NOT EXISTS drop_moments (domain TEXT PRIMARY KEY, at TEXT NOT NULL);  -- exact drop times from lists (droptimes.py)
 CREATE TABLE IF NOT EXISTS shortlist (domain TEXT PRIMARY KEY, added_at TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS seen (                        -- what the registry last said when you asked about a name (known.py)
+    domain TEXT PRIMARY KEY, status TEXT NOT NULL, at TEXT NOT NULL, drop_at TEXT);
 CREATE TABLE IF NOT EXISTS past_use (domain TEXT PRIMARY KEY, data TEXT NOT NULL, at TEXT NOT NULL);  -- Wayback Machine (pastuse.py)
 CREATE TABLE IF NOT EXISTS comps (                       -- sales you imported (comps.py)
     domain TEXT NOT NULL, price REAL NOT NULL, sold_at TEXT, venue TEXT, words TEXT NOT NULL, PRIMARY KEY(domain, price));

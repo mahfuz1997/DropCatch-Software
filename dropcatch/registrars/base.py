@@ -248,6 +248,7 @@ class Registrar(ABC):
     needs_contact: bool = False
     max_in_flight: int | None = None  # registrar-imposed cap on concurrent requests
     min_gap: float = 0.0  # seconds between registration requests that keep a race inside the published limit
+    check_gap: float = 0.0  # seconds between questions about names, where an account allows far fewer of those than orders
     homes: tuple[str, ...] = ()  # where its API is; the second one is its test system
     takes_proxy: bool = True
     hangs_up: bool = False  # closes the connection after every answer: the next one is opened ahead (ready.py)
