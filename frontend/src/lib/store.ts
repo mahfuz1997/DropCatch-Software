@@ -62,7 +62,7 @@ interface Ui {
   score: string | null; from: DOMRect | null; palette: boolean; nav: boolean; themes: boolean;
   watchNames: string; lookup: string; window: { domain: string; drop?: string } | null;
   /** `whole`: where every name of the list is, when it is longer than `rows`. `deep`: what a deep check found out. */
-  scored: { rows: any[]; total: number; grades: Record<string, number> | null; whole?: string | null; deep?: Record<string, any> };
+  scored: { rows: any[]; total: number; grades: Record<string, number> | null; whole?: string | null; version?: string; deep?: Record<string, any> };
   set: (p: Partial<Ui>) => void;
 }
 export const useUi = create<Ui>((set) => ({

@@ -335,10 +335,7 @@ class ScoreService:
         whole: where every name of the list is written down (whole.py)."""
         from .bulk import score_many
         w, en = self.weights()
-        once = {}
-        for x in dict.fromkeys(x.strip().lower() for x in domains):
-            if name := proper(x):
-                once[name] = None
+        once = {name: None for x in domains if (name := proper(x))}
         names = in_order(once)  # they are saved in this order, see DB.many. The result is in order of score anyway
         save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
         stamp = now_iso()

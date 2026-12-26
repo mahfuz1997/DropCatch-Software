@@ -59,6 +59,28 @@ def test_a_million_tidy_names_are_quick():
     assert time.perf_counter() - t < 3
 
 
+@pytest.mark.parametrize("odd, tidy", [
+    ("", True), ("www.com", True), ("co.uk", True), ("example.notatld", False), ("www.shop.org/page", False), ("foo dot com", False),
+    ("bar.comBuy", False), ("one.com two.com", False), ("s\u0131nav.com", False), ("-x.com", False), ("foo.co.uk", False), ("Price 12.50", False),
+    ("shop.xn--p1ai", False), ("\u200bzero.com", False), ("&lt;b&gt;bold.com&lt;/b&gt;", False)])
+def test_a_long_list_is_read_quickly_and_no_differently(odd, tidy, monkeypatch):
+    from dropcatch import findnames
+    rows = [f" Name{i}.com" if i % 3 else f"name{i}.NET \r" for i in range(9_000)]
+    rows[5_000:5_000] = [odd, rows[7], ""]
+    for heading in ("", "Domain name\n", "domain\r\n", "example dot com\n"):
+        text = heading + "\n".join(rows)
+        quick, looked = find_names(text), findnames._tidy(text)
+        assert (looked is not None) == (tidy and heading != "example dot com\n")
+        with monkeypatch.context() as m:
+            m.setattr(findnames, "_tidy", lambda text: None)
+            assert quick == find_names(text) and len(quick) >= 9_000
+
+
+def test_a_name_with_a_turkish_i_is_not_lost():
+    from dropcatch.scoring.service import proper
+    assert find_names("s\u0131nav.com") == ["xn--snav-lza.com"] == [proper("xn--snav-lza.com")]
+
+
 def test_the_paste_box_and_the_buttons_see_the_same_names(client):  # noqa: F811
     login(client)
     junk = "74 foo.comKeywordsRegister\nlorem $1.20 <b>bar.net</b> sales@agency.com"

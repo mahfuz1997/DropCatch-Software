@@ -31,7 +31,9 @@ _LATIN = "0-9A-Za-z\u00c0-\u024f"
 _LABEL = rf"(?:[{_LATIN}-]+|[^\W_{_LATIN}]+)"
 _ENDLESS = re.compile(r"[\w-]{300,}")  # data, not a word: no part of a name has more than 63 letters, and looking for one in there takes minutes
 _RUN = re.compile(rf"{_LABEL}(?:\.{_LABEL})+")
-_SIMPLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.([a-z]{2,24})", re.I)
+_SIMPLE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.([a-z]{2,24})", re.I | re.A)
+_LINE = re.compile(r"^[ \t]*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24})[ \t\r]*$", re.M)
+_HEADING = re.compile(r"(?!.*dot)[\w \t]+\r?\n", re.A | re.I)  # "Domain name". Not "example dot com"
 _OK = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
 _TAG = re.compile(r"</?[a-z][a-z0-9]*(?:\s[^<>]*)?/?>|<!--.*?-->|<(script|style)\b.*?</\1>", re.I | re.S)
 _ZERO = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad\u200e\u200f\u202a\u202b\u202c\u202d\u202e"))
@@ -160,8 +162,26 @@ def from_field(text: str) -> list[str] | None:
         return None
 
 
+def _tidy(text: str) -> list[str] | None:
+    """The names of a list with one on each line and nothing else but a heading: a million of them in half a second.
+    None: there is more in the text, or a line that only looks like a name."""
+    names, known, at = {}, tlds(), 0
+    if _HEADING.match(text):
+        at = text.find("\n") + 1
+    while at < len(text):
+        end = text.find("\n", at + 100_000) + 1 or len(text)  # in pieces: nothing else runs during a search
+        part = text[at:end].lower()
+        got, at = _LINE.findall(part), end
+        if len(got) != len(part.split()) or not {d.rpartition(".")[2] for d in got} <= known:
+            return None
+        names.update(dict.fromkeys(got))
+    return [d for d in names if d not in TWO_PART and not d.startswith("www.")]
+
+
 def find_names(text: str) -> list[str]:
     """Every domain name in the text, once each and in order."""
+    if len(text) > 5000 and (names := _tidy(text)):
+        return names
     sure: dict[str, None] = {}
     maybe: dict[str, None] = {}
     cells, known = from_field(text), tlds()

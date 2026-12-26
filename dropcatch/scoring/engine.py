@@ -61,6 +61,7 @@ hu.net jp.net us.org
 
 _SCHEME_RE = re.compile(r"^[a-z]+://")
 _TLD_RE = re.compile(r"[a-z]{2,24}(\.[a-z]{2,3})?|xn--[a-z0-9-]+")
+_PLAIN_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z]{2,24}")
 _DIGIT_RE = re.compile(r"\d")
 _NOT_LETTER = re.compile(r"[^a-z]")
 
@@ -141,6 +142,8 @@ def _is_tld(tld: str) -> bool:
 
 def proper(domain: str) -> str:
     """The domain in its plain form ("www.Name.com/" is name.com), or "" when it isn't one."""
+    if _PLAIN_RE.fullmatch(domain):  # as it should be, like nearly every name of a list
+        return domain
     sld, tld = split_domain(domain)
     return f"{sld}.{tld}" if sld and sld[0] != "-" != sld[-1] and _LABEL_RE.match(sld) and _is_tld(tld) else ""
 

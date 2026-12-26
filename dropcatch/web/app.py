@@ -78,6 +78,7 @@ from ..weekly import Weekly
 from ..whole import WholeLists
 from ..rehearsal import Rehearsal
 from ..rivals import Rivals, Use
+from ..scoring.bulk import get_ready
 from ..scoring.service import ScoreService, extract_domains
 from ..scoring import ready as word_tables, valid
 
@@ -687,13 +688,14 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.post("/api/score")
     def score_list(body: dict = Body(...)):
+        get_ready(len(body.get("b64") or body.get("text") or body.get("domains") or ""))
         doms = _domains_from(body)
         if len(doms) > MAX_SCORE_LIST:
             raise HTTPException(400, f"{len(doms):,} names is too many at once; split the list (max {MAX_SCORE_LIST:,})")
         keep = max(1, min(int(body.get("limit", 2000)), 20_000))
         whole = svc.whole.making("scored") if len(doms) > keep else None  # the others can be looked at too
         res = svc.scores.score_bulk(doms, keep=keep, whole=whole)
-        return {**res, "whole": "scored" if whole else None, "settings": svc.scores.settings()}
+        return {**res, "whole": "scored" if whole else None, "version": svc.whole.version("scored"), "settings": svc.scores.settings()}
 
     @app.post("/api/score/deep")
     async def score_deep(body: dict = Body(...)):
@@ -1689,7 +1691,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             st.pop("rows", None)
         elif st.get("rows"):
             st = {**st, "rows": svc.mark(st["rows"])}
-        return _fast_json({"config": svc.feed.config(), "state": st})
+        return _fast_json({"config": svc.feed.config(), "state": {**st, "version": svc.whole.version("godaddy_auctions")}})
 
     @app.put("/api/feed")
     def feed_put(body: dict = Body(...)):
@@ -1769,6 +1771,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             st = svc.with_rows(st, svc.closeouts.making, "closeouts_state", svc.closeouts.saved)
         else:
             st = {k: {f: v for f, v in x.items() if f != "rows"} for k, x in st.items()}
+        st = {k: {**x, "version": svc.whole.version(f"{k}_closeouts")} for k, x in st.items()}
         return _fast_json({"config": svc.closeouts.config(), "state": st, "sources": CLOSEOUT_SOURCES,
                            "dynadot_account": bool(db.account("dynadot"))})
 
@@ -2098,7 +2101,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         now = st.pop("rows", None)  # those of a run that is going on
         if rows:
             st["rows"] = svc.with_rivals(now) if now is not None else svc.rows_of("droplists_state").get("", [])
-        return _fast_json({"config": svc.drops.config(), "state": st, "auto_min": svc.drops.auto_min()})
+        return _fast_json({"config": svc.drops.config(), "state": {**st, "version": svc.whole.version("drops")}, "auto_min": svc.drops.auto_min()})
 
     @app.put("/api/drops")
     def drops_put(body: dict = Body(...)):

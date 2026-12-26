@@ -53,6 +53,8 @@ def test_catch_rates_count_only_planned_follow_ups_and_siblings_count_other_exte
     assert history.followup_due(db, day="2026-12-20") == []  # over 14 days: too late to say
     assert history.siblings(["cool.com", "cool.net", "cool.org", "solo.com"]) == {"cool.com": 2, "cool.net": 2,
                                                                                     "cool.org": 2}
+    assert history.siblings(["cool.co.uk", "cool.com", "cooler.com"]) == {"cool.co.uk": 1, "cool.com": 1}
+    assert history.siblings(["cool.com", "solo.com"]) == {}
 
 
 def test_history_and_closeout_numbers_move_the_score():

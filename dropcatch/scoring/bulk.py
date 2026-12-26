@@ -32,6 +32,7 @@ log = logging.getLogger("dropcatch.scoring")
 BATCH = 2_000           # at most; shorter lists use smaller batches, so every worker gets a share
 PARALLEL_FROM = 6_000   # below this, starting worker processes costs more than it saves...
 WARM_FROM = 1_000       # ...unless they are already running
+LONG = 60_000           # bytes of a list, packed or not, that will be worth it
 IDLE_MINUTES = 10       # then the workers close and give their memory back (about 260 MB each)
 
 _W: dict = {}
@@ -158,6 +159,34 @@ class _Pool:
 
 
 POOL = _Pool()
+
+
+def _load() -> None:
+    """In a worker process: all that every list needs."""
+    from . import price, ready
+    price.model()
+    ready.load()
+
+
+def get_ready(size: int) -> None:
+    """A list of so many bytes is about to be read and then scored. The worker processes start meanwhile, which takes them
+    a second."""
+    if size < LONG or (n := workers()) == 1:
+        return
+
+    def start() -> None:
+        pool, broken = None, False
+        try:
+            pool = POOL.open(n)
+            for f in [pool.submit(_load) for _ in range(n)]:
+                f.result()
+        except Exception as e:  # noqa: BLE001 - only a head start: score_many starts them itself, or manages without
+            log.debug("the worker processes didn't start ahead of the list: %s", e)
+            broken = isinstance(e, BrokenExecutor)
+        finally:
+            if pool is not None:
+                POOL.done(pool, broken)
+    threading.Thread(target=start, name="workers", daemon=True).start()
 
 
 class _Out:

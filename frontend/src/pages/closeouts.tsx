@@ -22,7 +22,7 @@ export default function Closeouts() {
   const c = data?.config, st = data?.state[f.src] ?? {}, gd = f.src === "godaddy";
   // every name of the list, or the best ones while the list has not run yet or can't answer the filter
   const kept = useMemo(() => st.rows ?? [], [data, f.src]), key = `${f.src}_closeouts`, inWhole = gd || !f.mintld; // eslint-disable-line
-  const all = useWhole(data ? key : null, "closeouts", f, [{}, { min: 50 }, { min: 70 }, { mintld: 5 }]), whole = all.ready && inWhole;
+  const all = useWhole(data ? key : null, st.version, "closeouts", f, [{}, { min: 50 }, { min: 70 }, { mintld: 5 }]), whole = all.ready && inWhole;
   const at = (r: any) => r.ends, shop = () => f.src as Shop, [best, bestOver] = useLive<any>(kept, f.ended, shop), [found] = useLive<any>(all.rows, f.ended, shop);
   const [priced, pricing] = usePriced(whole ? ANY_ESTIMATE : f, best), bestDates = useDates(f.day, best, at), allDates = useDays(f.day, all.days, at), dates = whole ? allDates : bestDates;
   const own = useMemo(() => best.filter((x) => dates.test(x) && priced(x) && x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [best, f, dates, priced]); // eslint-disable-line

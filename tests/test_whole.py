@@ -151,6 +151,28 @@ def test_over_the_web(client):
         assert client.get("/api/whole/scored/counts", params={"f": bad}).status_code == 400
 
 
+def test_a_page_is_told_which_list_there_is(client):
+    """It asks again as soon as that changes. Before, a second list took up to a minute to show."""
+    svc = client.app.state.svc
+
+    def score(names):
+        return client.post("/api/score", json={"domains": names, "limit": 1}).json()["version"]
+
+    def told():
+        shops = client.get("/api/closeouts").json()["state"]
+        return {"drops": client.get("/api/drops").json()["state"]["version"], "godaddy_auctions": client.get("/api/feed?rows=true").json()["state"]["version"],
+                **{f"{shop}_closeouts": x["version"] for shop, x in shops.items()}}
+    lists = told()
+    assert len(lists) == 4 and not any(lists.values())
+    first, second = score("carinsurance.com\ndallasroofing.com"), score("bluefox.io\nredfox.com")
+    assert first and second and first != second
+    for key in lists:
+        svc.scores.score_bulk(["bluefox.io"], whole=svc.whole.making(key))
+    assert told() == {key: svc.whole.version(key) for key in lists} and len(set(told().values())) == 4
+    before = svc.whole.version("drops")
+    assert svc.whole.price_all("drops", {"sales": _sales(), "wanted": [0.5] * 101, "cost": 10.0}) and svc.whole.version("drops") not in ("", before)
+
+
 def test_whole_prices_are_the_ones_the_lists_show(client):
     from dropcatch.scoring.sales import SalesStats
     svc = client.app.state.svc

@@ -16,10 +16,10 @@ function words({ day, ...f }: Ask) {
   return out;
 }
 /** Every name of a long list (whole.py): numbers for the tiles, and the names a filter shows, a page at a time.
- *  `list`: null for none. `id`: the table, for its sorting. `tiles`: the filter of each tile. */
-export function useWhole(list: string | null, id: string, f: Ask, tiles: Ask[] = []) {
+ *  `list`: null for none. `version`: which one of that name, so that a new one shows at once. `id`: the table, for its sorting. `tiles`: the filter of each tile. */
+export function useWhole(list: string | null, version: string | undefined, id: string, f: Ask, tiles: Ask[] = []) {
   const s = usePrefs((p) => p.sorts[id]), asked = JSON.stringify(words(f)), all = JSON.stringify([words(f), { ...words({ ...f, ended: false }) }, { ...words({ ...f, ended: true }) }, ...tiles.map(words)]);
-  const { data: c } = useData(list && `/api/whole/${list}/counts?f=${encodeURIComponent(all)}`, 60_000);
+  const { data: c } = useData(list && `/api/whole/${list}/counts?f=${encodeURIComponent(all)}&v=${version ?? ""}`, 60_000);
   const here = !!list && !!c?.here, sorts = c?.priced ? [...SORTS, "suggest", "worth"] : SORTS;
   // until the prices are worked out, and where a list can't say something, the best names answer instead
   const ready = here && (c.priced || !(f.minest || f.sure));

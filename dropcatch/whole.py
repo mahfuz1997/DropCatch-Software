@@ -324,6 +324,12 @@ class WholeLists:
             self._said.clear()
             self._tidy()
 
+    def version(self, key: str) -> str:
+        """Another one with every new list, and once its prices are known. A page asks again when it changes."""
+        with self.lock:
+            f = self.files.get(key)
+        return f.stem.rpartition("-")[2].lstrip("0") if f else ""
+
     def forget(self, key: str) -> None:
         with self.lock:
             if key in self.files:
