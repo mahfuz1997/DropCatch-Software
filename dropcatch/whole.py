@@ -26,6 +26,7 @@ from collections import Counter
 from concurrent.futures import wait
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from operator import itemgetter
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -73,36 +74,55 @@ def _steps(shop: str | None) -> tuple:
     return STEPS.get(shop or "", ())
 
 
+class _Ids(dict):
+    """text -> its number, from 1 on"""
+
+    def __missing__(self, t: str) -> int:
+        n = self[t] = len(self) + 1
+        return n
+
+
 def build(folder: str, path: str, about: dict) -> int:
     """All pieces become one file, best names first. Returns how many names it holds."""
     steps = _steps(about.get("shop")) if about.get("currency") in (None, "USD") else ()
     step, last, late = {p: i for i, p in enumerate(steps)}, len(steps) - 1, about.get("shop") == "godaddy"
-    texts: dict[str, int] = {}
-    priced, cols = bool(about.get("priced")), f"{_OWN}, est, sure, worth"
+    ids = _Ids()
+    priced = bool(about.get("priced"))
     tlds: Counter = Counter()
-    types: Counter = Counter()
+    types: set[str] = set()
+    scored: dict[int, list[tuple]] = {}  # score -> its names
+
+    for f in sorted(Path(folder).glob("*.piece")):
+        with open(f, "rb") as raw:
+            piece = marshal.loads(raw.read())  # written by this app's own workers, in a folder of its own
+        tlds.update([r[0].partition(".")[2] for r in piece])
+        types.update({r[2] for r in piece})
+        for d, s, t, w, v, price, sale, bids, value, ends, others, age, item, kind, est, sure, worth in piece:
+            i = None
+            if ends and price is not None and sale in (2, 3) and (i := step.get(price)) is not None and late:
+                ends += (last - i) * DAY  # GoDaddy's time is when the price drops next; after the last step the offer ends
+            if not priced:
+                est = sure = worth = None
+            elif worth == NONE:
+                worth = None
+            row = (d, s, ids[t], w, ids[v], price, sale, bids, value, ends, i, others, age, item, kind, est or None, sure, worth)
+            if s in scored:
+                scored[s].append(row)
+            else:
+                scored[s] = [row]
 
     def rows() -> Iterable[tuple]:
-        for f in sorted(Path(folder).glob("*.piece")):
-            with open(f, "rb") as raw:
-                piece = marshal.load(raw)  # written by this app's own workers, in a folder of its own
-            for d, s, t, w, v, price, sale, bids, value, ends, others, age, item, kind, est, sure, worth in piece:
-                tlds[d[d.find(".") + 1:]] += 1
-                types[t] += 1
-                i = step.get(price) if sale in (2, 3) and price is not None and ends else None
-                if i is not None and late:  # GoDaddy's time is when the price drops next; after the last step the offer ends
-                    ends += (last - i) * DAY
-                yield (d, s, texts.setdefault(t, len(texts) + 1), w, texts.setdefault(v, len(texts) + 1), price, sale, bids,
-                       value, ends, i, others, age, item, kind, *((est or None, sure, None if worth == NONE else worth) if priced else (None, None, None)))
+        for s in sorted(scored, reverse=True):
+            names = scored.pop(s)
+            names.sort(key=itemgetter(0))  # quick: a list is scored in the order of the alphabet, so they nearly are
+            yield from names
 
     c = _file(path)
     try:
         c.execute("BEGIN")
-        c.execute(f"CREATE TEMP TABLE raw({cols})")
-        c.executemany(f"INSERT INTO raw VALUES ({','.join('?' * 18)})", rows())
-        n = c.execute(f"INSERT INTO names({cols}) SELECT {cols} FROM raw ORDER BY score DESC, domain").rowcount
-        c.executemany("INSERT INTO texts VALUES (?,?)", ((i, t) for t, i in texts.items()))
-        about = {**about, "total": n, "tlds": tlds.most_common(), "types": sorted(t for t, _ in types.items()), "priced": priced}
+        n = c.executemany(f"INSERT INTO names({_OWN}, est, sure, worth) VALUES ({','.join('?' * 18)})", rows()).rowcount
+        c.executemany("INSERT INTO texts VALUES (?,?)", ((i, t) for t, i in ids.items()))
+        about = {**about, "total": n, "tlds": tlds.most_common(), "types": sorted(types), "priced": priced}
         c.executemany("INSERT INTO meta VALUES (?,?)", [(k, json.dumps(v)) for k, v in about.items()])
         c.execute("COMMIT")
     finally:

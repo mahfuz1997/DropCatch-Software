@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from importlib import import_module
+from operator import itemgetter
 
 from ..factors import FACTORS, Factor
 from ..text import DATA
@@ -17,11 +18,13 @@ CATALOGUE = json.loads((DATA / "fit_catalogue.json").read_text(encoding="utf-8")
 FAMILIES = {"phon": "sound", "brnd": "coined", "corp": "company", "mean": "meaning", "ind": "industry", "sell": "sold"}
 KINDS = {"phon": "word words brandable", "mean": "word words mixed", "ind": "word words brandable mixed",
          "corp": "short word words brandable mixed", "sell": "short word words brandable mixed"}
-_loaded: dict = {}  # family -> (rules, the words that can set each one off)
+_place = itemgetter(0)
+_loaded: dict = {}  # what _family() found
 
 
 def _family(name: str):
-    """A family's rules (id -> function) and triggers (id -> words; a rule without any runs on every name)."""
+    """A family's rules (id -> function), triggers (id -> words; a rule without any runs on every name), module, and
+    word -> ids of the rules it sets off."""
     if name not in _loaded:
         m = import_module("." + FAMILIES[name], __package__)
         if name == "sell":
@@ -30,8 +33,49 @@ def _family(name: str):
             rules, triggers = {i: r[0] for i, r in m.F.items()}, {}
         else:
             rules, triggers = m.F, getattr(m, "TRIGGERS", {})
-        _loaded[name] = rules, triggers, m
+        set_off: dict = {}
+        for id_, words in triggers.items():
+            for w in words:
+                set_off.setdefault(w, []).append(id_)
+        _loaded[name] = rules, triggers, m, set_off
     return _loaded[name]
+
+
+class Unseen:
+    """Stands in for what is not known yet: any look at it is an error."""
+
+    def _look(self, *_):
+        raise LookupError
+
+    __getattr__ = __len__ = __iter__ = __bool__ = __contains__ = __getitem__ = __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = \
+        __add__ = __radd__ = __sub__ = __rsub__ = __or__ = __ror__ = __and__ = __rand__ = __mul__ = __hash__ = __str__ = __format__ = _look
+
+
+class Several(Unseen):
+    """The words of a name of which only their number is known."""
+
+    def __init__(self, n: int):
+        self.n = n
+
+    def __len__(self):
+        return self.n
+
+
+def has_a_say(name: str, rule, kind: str, words: int) -> bool:
+    """False when a rule answers "nothing" for this kind of name with so many words before it looks at anything else."""
+    unseen, w = Unseen(), Several(words)
+    if name == "sell":
+        r = Unseen()
+        r.__dict__.update(kind=kind, w=w)
+        args = (r,)
+    elif name in ("corp", "brnd", "mean"):
+        args = {"corp": (kind, w, unseen), "brnd": (unseen, unseen, kind, w), "mean": (w,)}[name]
+    else:
+        return True
+    try:
+        return bool(rule(*args))
+    except Exception:  # noqa: BLE001 - it looked at more than that
+        return True
 
 
 def _reads(name: str, c):
@@ -45,112 +89,124 @@ def _reads(name: str, c):
     if name == "mean":
         return ((c.words,), c.words) if c.words else None
     if name == "ind":
-        p = _loaded[name][2].Parts(c.sld, c.tld, c.words)
+        p = c.cache.get("parts")
+        if p is None or p.tld != c.tld:
+            p = c.cache["parts"] = _loaded[name][2].Parts(c.sld, c.tld, c.words) if p is None else p.under(c.tld)
         return ((p,), p.runs) if p.runs else None
     return (_loaded[name][2].Name(c),), c.words
 
 
-def plan(rows: list) -> list:
-    """Sort (position, factor, weight) rows into [(family, rows to run on every name, word -> rows it sets off)]."""
+def plan(rows: list, kind: str = "", words: int = 0) -> list:
+    """Sort (position, factor, weight) rows into [(family, rows to run on every name, id -> row that a word sets off)].
+    kind, words: only for such names with so many words."""
     families: dict = {}
     for at, f, w in rows:
         name, row = f.id.split("_")[0], CATALOGUE[f.id]
-        rules, triggers, _ = _family(name)
+        rules, triggers, _, _ = _family(name)
+        rule = rules[f.id]
+        if kind and not has_a_say(name, rule, kind, words):
+            continue
         scale = row["x"] * ((row["max"] or row["min"]) if name == "sell" else 1)
-        always, by_word = families.setdefault(name, ([], {}))
-        entry = (at, f, w, rules[f.id], scale)
+        always, others = families.setdefault(name, ([], {}))
+        entry = (at, f, w, rule, scale)
         if f.id in triggers:
-            for word in triggers[f.id]:
-                by_word.setdefault(word, []).append(entry)
+            others[f.id] = entry
         else:
             always.append(entry)
     return [(name, *v) for name, v in families.items()]
 
 
+def _to_run(name: str, always: list, others: dict, words) -> list:
+    """The rows of a family to run on a name with these words."""
+    found = None
+    if others:
+        set_off = _loaded[name][3]
+        for w in words:
+            for id_ in set_off.get(w, ()):
+                e = others.get(id_)
+                if e is not None:
+                    if found is None:
+                        found = {}
+                    found[id_] = e
+    return always if found is None else [*always, *found.values()]
+
+
 def run(c, families: list) -> list:
-    """The planned parameters that have something to say about a name: [(factor, points, note)]."""
+    """The planned parameters that have something to say about a name: engine.Hit rows."""
     out = []
-    for name, always, by_word in families:
+    for name, always, others in families:
         given = _reads(name, c)
         if given is None:
             continue
         args, words = given
-        found = {e[0]: e for w in words for e in by_word.get(w, ())}
-        for group in (always, found.values()):
-            for at, f, w, rule, scale in group:
-                try:
-                    got = rule(*args)
-                except Exception as e:  # a broken rule must never stop a batch
-                    out.append((at, f, 0.0, f"error: {e}"))
-                    continue
-                if got:
-                    out.append((at, f, round(got * scale * w, 2), f.name))
-    out.sort(key=lambda r: r[0])
-    return [r[1:] for r in out]
+        for at, f, w, rule, scale in _to_run(name, always, others, words):
+            try:
+                got = rule(*args)
+            except Exception as e:  # a broken rule must never stop a batch
+                out.append((at, f, 0.0, f"error: {e}", False))
+                continue
+            if got:
+                out.append((at, f, round(got * scale * w, 2), f.name, False))
+    out.sort(key=_place)
+    return out
 
 
 def plan_both(mine: list, plain: list) -> list:
     """Two plans as one, for run_both: a rule in both of them runs once."""
-    rows: dict = {}  # family -> position -> [entry, trigger words or None, weight, plain weight]
-    for k, families in ((2, mine), (3, plain)):
-        for name, always, by_word in families:
-            into = rows.setdefault(name, {})
-            for word, group in ((None, always), *by_word.items()):
-                for at, f, w, rule, scale in group:
-                    row = into.setdefault(at, [(at, f, rule, scale), set(), None, None])
-                    row[k] = w
-                    if word is not None:
-                        row[1].add(word)
     out = []
-    for name, into in rows.items():
-        always, by_word = [], {}
-        for (at, f, rule, scale), words, w, w0 in into.values():
-            entry = (at, f, rule, scale, w, w0)
-            if words:
-                for word in words:
-                    by_word.setdefault(word, []).append(entry)
-            else:
-                always.append(entry)
-        out.append((name, always, by_word))
+    mine, plain = ({name: (always, others) for name, always, others in p} for p in (mine, plain))
+    for name in [*mine, *(n for n in plain if n not in mine)]:
+        (a, x), (b, y) = mine.get(name, ([], {})), plain.get(name, ([], {}))
+        weights: dict = {}  # id -> [row, weight, plain weight]
+        for k, rows in ((1, [*a, *x.values()]), (2, [*b, *y.values()])):
+            for row in rows:
+                weights.setdefault(row[1].id, [row, None, None])[k] = row[2]
+        rows = {id_: (at, f, rule, scale, w, w0) for id_, ((at, f, _, rule, scale), w, w0) in weights.items()}
+        out.append((name, [r for i, r in rows.items() if i not in x and i not in y], {i: r for i, r in rows.items() if i in x or i in y}))
     return out
 
 
 def run_both(c, families: list) -> tuple[list, list]:
-    """run() for both plans at once: rows of (position, factor, points, note)."""
+    """run() for both plans at once."""
     mine, plain = [], []
-    for name, always, by_word in families:
+    for name, always, others in families:
         given = _reads(name, c)
         if given is None:
             continue
         args, words = given
-        found = {e[0]: e for w in words for e in by_word.get(w, ())}
-        for group in (always, found.values()):
-            for at, f, rule, scale, w, w0 in group:
-                try:
-                    got = rule(*args)
-                    if not got:
-                        continue
-                    got, note = got * scale, f.name
-                except Exception as e:  # a broken rule must never stop a batch
-                    got, note = 0.0, f"error: {e}"
-                if w is not None:
-                    mine.append((at, f, round(got * w, 2), note))
-                if w0 is not None:
-                    plain.append((at, f, round(got * w0, 2), note))
-    mine.sort(key=lambda r: r[0])
-    plain.sort(key=lambda r: r[0])
+        for at, f, rule, scale, w, w0 in _to_run(name, always, others, words):
+            try:
+                got = rule(*args)
+                if not got:
+                    continue
+                got, note = got * scale, f.name
+            except Exception as e:  # a broken rule must never stop a batch
+                got, note = 0.0, f"error: {e}"
+            if w is not None:
+                mine.append((at, f, round(got * w, 2), note, False))
+            if w0 is not None:
+                plain.append((at, f, round(got * w0, 2), note, False))
     return mine, plain
 
 
-BY_TLD = ("brnd", "ind", "sell")  # the families that are told the extension
+# The rules that look at the extension: only these are asked again when the same name is scored as a .com
+BY_EXTENSION = frozenset("""
+brnd_ext_short_coined brnd_ext_echo ind_x_local_on_tech_tld sell_ai_coined sell_ai_doubled sell_ai_single_word sell_animal_tail
+sell_app_dev_tool sell_com_long_pair sell_net_nontech sell_newgtld_multi sell_newgtld_single sell_org_cause
+sell_pay_tail_com sell_single_ext sell_tv_media sell_two_full_words_com sell_xyz_multi
+""".split())
 
 
-def with_tld(c, families: list, plain: list) -> list:
-    """The plain rows of run_both for the same name with another extension."""
-    again = [x for x in families if x[0] in BY_TLD]
-    rows = [r for r in plain if r[1].id.split("_")[0] not in BY_TLD] + run_both(c, again)[1]
-    rows.sort(key=lambda r: r[0])
-    return rows
+def by_extension(families: list) -> list:
+    """What is left of a plan of plan_both with these rules only."""
+    out = [(name, [r for r in always if r[1].id in BY_EXTENSION], {i: r for i, r in others.items() if i in BY_EXTENSION})
+           for name, always, others in families]
+    return [x for x in out if x[1] or x[2]]
+
+
+def with_tld(c, again: list, plain: list) -> list:
+    """The plain rows of run_both for the same name with another extension. again: what by_extension left of its plan."""
+    return [r for r in plain if r[1].id not in BY_EXTENSION] + run_both(c, again)[1]
 
 
 def _span(row: dict) -> str:

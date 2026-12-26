@@ -14,7 +14,7 @@ from ..db import DB, now_iso
 from ..findnames import find_names
 from . import lexicon as L
 from . import ready
-from .engine import Score, score_domain, split_domain, valid
+from .engine import Score, proper, score_domain, split_domain
 from .factors import FACTORS, PILLARS, default_weight
 from .learn import merge
 from .sales import SalesStats
@@ -134,10 +134,9 @@ def parse_metrics(text: str) -> dict[str, dict]:
     for r in rows[1:]:
         if len(r) <= dcol:
             continue
-        d = r[dcol].strip().lower()
-        if not valid(d):
+        d = proper(r[dcol])
+        if not d:
             continue
-        sld, tld = split_domain(d)
         vals = {}
         for i, key in cols.items():
             if i < len(r):
@@ -149,7 +148,7 @@ def parse_metrics(text: str) -> dict[str, dict]:
                     vals[key] = n
         vals = auction_metrics(vals)
         if vals:
-            out[f"{sld}.{tld}"] = vals
+            out[d] = vals
     return out
 
 
@@ -338,9 +337,8 @@ class ScoreService:
         w, en = self.weights()
         once = {}
         for x in dict.fromkeys(x.strip().lower() for x in domains):
-            if valid(x):
-                sld, tld = split_domain(x)
-                once[f"{sld}.{tld}"] = None
+            if name := proper(x):
+                once[name] = None
         names = in_order(once)  # they are saved in this order, see DB.many. The result is in order of score anyway
         save_min = self.SAVE_MIN if len(names) >= self.BIG_LIST else -1
         stamp = now_iso()

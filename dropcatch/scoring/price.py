@@ -80,6 +80,12 @@ def kind(c) -> str | None:
     """word, two, more, coined, mixed (letters and digits), L1-L4 (letters), N1-N6 (digits; 6 or more); None for IDNs."""
     if c.kind == "idn":
         return None
+    if (g := c.cache.get("group")) is None:
+        g = c.cache["group"] = _group(c)
+    return g
+
+
+def _group(c) -> str:
     s = c.sld.replace("-", "")
     if s.isdigit():
         return f"N{min(6, len(s))}"
@@ -99,6 +105,14 @@ def with_a_market(c, g: str) -> bool:
 
 def usual_of(sales) -> dict[str, float]:
     """The usual price of a word in each place: the middle one of all words sold 10 times or more (3 for whole names)."""
+    if sales is None:
+        return _usual(None)
+    if sales.usual is None:
+        sales.usual = _usual(sales)
+    return sales.usual
+
+
+def _usual(sales) -> dict[str, float]:
     logs: dict[str, list[float]] = {p: [] for p in USUAL}
     for v in sales.keywords.values() if sales else ():
         for pos, got in logs.items():

@@ -40,6 +40,7 @@ class SalesStats:
         self.keywords: dict[str, dict[str, tuple]] = keywords or {}
         self.tlds: dict[str, dict[str, float]] = tlds or {}
         self.sold = sold  # soldwords.SoldWords with the sales of your own reports in them; None: as shipped
+        self.usual: dict[str, float] | None = None  # price.usual_of
 
     def __bool__(self) -> bool:
         return bool(self.keywords or self.tlds)

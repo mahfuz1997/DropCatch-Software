@@ -28,8 +28,8 @@ def test_looking_rules_up_by_word_misses_nothing():
     from dropcatch.scoring.engine import context
     rows = [(i, f, 1.0) for i, f in enumerate(FACTORS) if f.id in fit.CATALOGUE]
     fast, slow = fit.plan(rows), []
-    for name, always, by_word in fast:
-        slow.append((name, always + list({e[0]: e for es in by_word.values() for e in es}.values()), {}))
+    for name, always, others in fast:
+        slow.append((name, always + list(others.values()), {}))
     for d in ("harborcapital.com", "rootcanaldentist.com", "bluewolfcoffee.com", "smart-pet-store.com", "goldpay.com",
               "bakerydaily.org", "24hourplumber.com", "medicarehelpers.com", "lanternfoundation.org", "peptideshop.com"):
         c = context(d)

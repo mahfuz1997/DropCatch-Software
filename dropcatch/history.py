@@ -131,8 +131,7 @@ def enrich(db, names: list[str], now: str | None = None, rates: dict | None = No
     for d in names:
         h = rows.get(d)
         m: dict = {}
-        seg = rates.get(segment(d))
-        if seg and seg[1] >= 30 and base:
+        if base and (seg := rates.get(segment(d))) and seg[1] >= 30:
             m["seg_caught"], m["seg_followed"] = seg
             m["seg_base"] = base
         if not h:

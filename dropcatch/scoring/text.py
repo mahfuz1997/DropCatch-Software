@@ -9,6 +9,7 @@ import math
 import re
 from collections import Counter
 from functools import lru_cache
+from itertools import repeat
 from pathlib import Path
 
 from .ready import table
@@ -43,8 +44,7 @@ miguel martin carlos ramon felipe
 
 
 _NOT_LETTER = re.compile(r"[^a-z]")
-_VOWELS = re.compile(r"[aeiouy]+")
-_CONSONANTS = re.compile(r"[bcdfghjklmnpqrstvwxz]+")
+_SUNG = {i: "V" if chr(i) in "aeiouy" else "C" for i in range(128)}
 _PIECES = re.compile(r"[a-z]+|[0-9]+")
 
 
@@ -305,11 +305,10 @@ def tokens(sld: str) -> list[str]:
 
 @lru_cache(maxsize=20_000)
 def syllables(word: str) -> int:
-    w = _NOT_LETTER.sub("", word.lower())
+    w = word if word.isalpha() and word.isascii() and word.islower() else _NOT_LETTER.sub("", word.lower())
     if not w:
         return 0
-    groups = _VOWELS.findall(w)
-    n = len(groups)
+    n = f"C{w.translate(_SUNG)}".count("CV")  # vowels in a row are one
     if w.endswith("e") and not w.endswith(("le", "ee", "ye")) and n > 1:
         n -= 1
     return max(1, n)
@@ -335,24 +334,27 @@ def _trigrams() -> tuple[dict[str, float], float]:
 @lru_cache(maxsize=4096)  # several factors ask about the same name
 def pronounceability(s: str) -> float:
     """0..1: how English-like the letter sequence is (common trigrams, no impossible clusters)."""
-    s = _NOT_LETTER.sub("", s)
+    if not (s.isalpha() and s.isascii() and s.islower()):
+        s = _NOT_LETTER.sub("", s)
     if len(s) < 2:
         return 0.5
     probs, floor = _trigrams()
     p = f"^{s}$"
-    vals = [probs.get(p[k:k + 3], floor) for k in range(len(p) - 2)]
-    avg = sum(vals) / len(vals)
+    avg = sum(map(probs.get, [p[k:k + 3] for k in range(len(s))], repeat(floor))) / len(s)
     # empirically: common words ~ -7..-8, gibberish ~ -12 or lower
     return max(0.0, min(1.0, (avg + 13.0) / 5.5))
 
 
-def max_consonant_run(s: str) -> int:
-    runs = _CONSONANTS.findall(s)
-    return max((len(r) for r in runs), default=0)
-
-
 def cv_pattern(s: str) -> str:
-    return "".join("V" if c in "aeiou" else "C" if c.isalpha() else "N" if c.isdigit() else "-" for c in s)
+    """Its vowels (V), other letters (C) and digits (N)."""
+    return s.translate(_CV) if s.isascii() else "".join(map(_cv, s))
+
+
+def _cv(c: str) -> str:
+    return "V" if c in "aeiou" else "C" if c.isalpha() else "N" if c.isdigit() else "-"
+
+
+_CV = {i: _cv(chr(i)) for i in range(128)}
 
 
 def edit_distance_le1(a: str, b: str) -> bool:
@@ -379,11 +381,6 @@ def _deletes(s: str) -> set[str]:
     return {s[:i] + s[i + 1:] for i in range(len(s))}
 
 
-@lru_cache(maxsize=512)  # two word lists are checked for every name
-def _near_keys(s: str) -> frozenset[str]:
-    return frozenset(_deletes(s) | {s})
-
-
 @lru_cache(maxsize=512)  # a score looks for a dozen word lists inside the same name
 def grams(s: str, k: int) -> frozenset[str]:
     """Every run of k letters in s."""
@@ -399,56 +396,97 @@ class Inside:
         self.k = min(map(len, self.words))
         self.starts = frozenset(w[:self.k] for w in self.words)
 
+    def may(self, runs) -> bool:
+        """Can one be inside a name with these runs of k letters?"""
+        return not self.starts.isdisjoint(runs)
+
     def first(self, s: str) -> str | None:
         """The first entry, in list order, that is inside s."""
-        if self.starts.isdisjoint(grams(s, self.k)):
+        if not self.may(grams(s, self.k)):
             return None
         return next((w for w in self.words if w in s), None)
 
 
-_DEL_INDEX: dict[int, tuple] = {}  # id(words) -> (words, index); keyed by identity: hashing a big tuple each call is slow
+class Long:
+    """The words of five letters or more that rules look for anywhere in a name: one search finds them all, and for nearly
+    every name five letters in a row are enough to know that there are none."""
+
+    def __init__(self):
+        self.words, self.starts, self.most, self.seen = set(), set(), 5, {}
+
+    def add(self, words) -> None:
+        if id(words) in self.seen:
+            return
+        self.seen[id(words)] = words  # holding them keeps the id from being reused
+        big = [w for w in words if len(w) >= 5]
+        self.words.update(big)
+        self.starts.update(w[:5] for w in big)
+        self.most = max(self.most, *map(len, big), 5)
+
+    def find(self, s: str) -> list[str]:
+        """Those that sit inside s: the longest first, then from left to right."""
+        n, starts = len(s), self.starts
+        if n < 5 or starts.isdisjoint(five := [s[i:i + 5] for i in range(n - 4)]):
+            return []
+        words = self.words
+        out = [x for i, a in enumerate(five) if a in starts for k in range(5, min(self.most, n - i) + 1) if (x := s[i:i + k]) in words]
+        out.sort(key=len, reverse=True)
+        return out
 
 
-def deletion_index(words: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
-    """Map each word and each one-letter deletion of it to the words it came from (symmetric delete)."""
-    hit = _DEL_INDEX.get(id(words))
-    if hit is not None and hit[0] is words:
-        return hit[1]
-    out = _deletions(words)
-    _DEL_INDEX[id(words)] = (words, out)  # holding `words` keeps its id from being reused
-    return out
+LONG = Long()
 
+class Slips:
+    """Which words of a list are one slip away from a name: a letter added, left out or changed, or two neighbours swapped.
+    One slip leaves the first or the second half as it was, so for nearly every name two look-ups show that there are none."""
 
-def _deletions(words) -> dict[str, tuple[str, ...]]:
-    idx: dict[str, set[str]] = {}
-    for w in words:
-        for k in _deletes(w) | {w}:
-            idx.setdefault(k, set()).add(w)
-    return {k: tuple(v) for k, v in idx.items()}
+    def __init__(self, tables: tuple):
+        self.near, self.fronts, self.backs = tables
 
+    @staticmethod
+    def tables(words) -> tuple:
+        """Every word and every one-letter deletion of it -> the words it came from (symmetric delete); and for a name of so
+        many letters: the first and the second halves it can have."""
+        near: dict[str, set[str]] = {}
+        fronts: dict[int, set[str]] = {}
+        backs: dict[int, set[str]] = {}
+        for w in words:
+            for k in _deletes(w) | {w}:
+                near.setdefault(k, set()).add(w)
+            for n in (len(w) - 1, len(w), len(w) + 1):
+                fronts.setdefault(n, set()).add(w[:n // 2])
+                backs.setdefault(n, set()).add(w[len(w) - (n - n // 2):])
+        return {k: tuple(v) for k, v in near.items()}, fronts, backs
 
-def one_edit_matches(s: str, words: tuple[str, ...]) -> list[str]:
-    """Words in `words` within one edit (insert, delete, substitute, swap of neighbours) of s."""
-    return _one_edit(s, deletion_index(words))
-
-
-def _one_edit(s: str, idx: dict[str, tuple[str, ...]]) -> list[str]:
-    found: set[str] = set()
-    for k in _near_keys(s):
-        if k in idx:
-            found.update(idx[k])
-    return [w for w in found if w != s and edit_distance_le1(s, w)]
+    def of(self, s: str) -> list[str]:
+        n = len(s)
+        fronts = self.fronts.get(n)
+        if fronts is None:
+            return []
+        m, near = n // 2, self.near
+        if s[:m] not in fronts and s[m:] not in self.backs[n] and s[:m - 1] + s[m:m + 1] + s[m - 1:m] + s[m + 1:] not in near:
+            return []
+        found: set[str] = set()
+        for k in _deletes(s) | {s}:
+            if k in near:
+                found.update(near[k])
+        return [w for w in found if w != s and edit_distance_le1(s, w)]
 
 
 @table
-def _near_common() -> dict[str, tuple[str, ...]]:
-    return _deletions(w for w, z in english().items() if z >= 4.0 and len(w) >= 4)
+def _common_words() -> tuple:
+    return Slips.tables(w for w, z in english().items() if z >= 4.0 and len(w) >= 4)
+
+
+@lru_cache(maxsize=1)
+def _near_common() -> Slips:
+    return Slips(_common_words())
 
 
 @lru_cache(maxsize=4096)
 def common_neighbours(s: str) -> tuple[str, ...]:
-    """Common words (zipf 4+, 4+ letters) one edit from s; cached, as two factors ask for each name."""
-    return tuple(sorted(_one_edit(s, _near_common())))
+    """Common words (zipf 4+, 4+ letters) one edit from s; cached, as several factors ask for each name."""
+    return tuple(sorted(_near_common().of(s)))
 
 
 def near_word(s: str) -> str | None:

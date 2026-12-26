@@ -14,18 +14,37 @@ from ..ready import table
 
 EN = T.english()
 Z = T.zipf
-FOR = {l: X.foreign(l) for l in ("fr", "it", "pt")}
-ES = T.spanish()
 V = set("aeiou")
 
 
-def isv(s, i):
-    return s[i] in V or (s[i] == "y" and i > 0 and (s[i - 1] not in V) and (not (i + 1 < len(s) and s[i + 1] in V)))
+@table
+def romance():
+    """How common a word is in the one of Spanish, French, Italian and Portuguese that knows it best, from 3 up."""
+    out = {}
+    for words in (T.spanish(), *map(X.foreign, ("fr", "it", "pt"))):
+        for w, z in words.items():
+            if z >= 3 and z > out.get(w, 0):
+                out[w] = z
+    return out
 
 
-@lru_cache(4096)
+@table
+def romance_stems():
+    """Everyday words of these languages that end in a, o, e or i, without that letter."""
+    return frozenset(w[:-1] for w, z in romance().items() if z >= 3.8 and w[-1] in "aoei")
+
+
+SOUND = {i: "V" if chr(i) in V else "y" if chr(i) == "y" else "C" for i in range(128)}
+
+
+@lru_cache(1024)
 def cv(s):
-    return "".join(("V" if isv(s, i) else "C" for i in range(len(s))))
+    """Its vowels and consonants; a y between consonants, or at the end after one, is a vowel."""
+    p = s.translate(SOUND) if s.isascii() else "".join("V" if c in V else "y" if c == "y" else "C" for c in s)
+    if "y" in p:
+        n = len(p)
+        p = "".join([a if a != "y" else "V" if i and p[i - 1] != "V" and not (i + 1 < n and p[i + 1] == "V") else "C" for i, a in enumerate(p)])
+    return p
 
 
 def syl(s):
@@ -57,7 +76,8 @@ def consonants():
 
 
 COM = common()
-on, co, med = map(Counter, consonants())
+COM4 = frozenset(w[:4] for w in COM)
+on, co, med = consonants()
 
 
 def onset(s):
@@ -70,15 +90,18 @@ def coda(s):
     return s[p.rindex("V") + 1 :] if "V" in p else s
 
 
-@lru_cache(4096)
+@lru_cache(256)
 def root(s):
+    """The longest common word inside it, and where that starts."""
+    size = len(s)
+    starts = [i for i in range(size - 3) if s[i : i + 4] in COM4]
+    if not starts:
+        return None
     best = None
-    for n in range(len(s) - 1, 3, -1):
-        for i in range(0, len(s) - n + 1):
-            w = s[i : i + n]
-            if w in COM:
-                if best is None or Z(w) > Z(best[0]):
-                    best = (w, i)
+    for n in range(size - 1, 3, -1):
+        for i in starts:
+            if i + n <= size and (w := s[i : i + n]) in COM and (best is None or Z(w) > Z(best[0])):
+                best = (w, i)
         if best:
             return best
     return None
@@ -107,27 +130,33 @@ ant nce ion ics ure ine ist ial eral ical
 """.split())
 
 
-@lru_cache(4096)
+@lru_cache(256)
 def blend(s):
     """(w1,w2,overlap,p,q,dom) or None. Front piece = longest start that begins a common word, back = longest end that ends one."""
     if len(s) < 6:
         return None
-    p = max((n for n in range(3, len(s) - 1) if s[:n] in PRE), default=0)
-    q = max((n for n in range(3, len(s) - 1) if s[-n:] in SUF), default=0)
-    if not p or not q or p + q < len(s):
+    size = len(s)
+    p = 2  # a start of a start begins the same word, so the first that begins none is the end of the search
+    while p < size - 2 and s[: p + 1] in PRE:
+        p += 1
+    if p < 3:
+        return None
+    q = 2
+    while q < size - 2 and s[size - q - 1 :] in SUF:
+        q += 1
+    if q < 3 or p + q < size:
         return None
     best = None
-    for a in range(3, p + 1):
-        for b in (len(s) - a,):
-            if b < 3 or b > q or s[-b:] in GRAM:
-                continue
-            w1, d1 = PRE[s[:a]]
-            w2, d2 = SUF[s[-b:]]
-            if w1 == w2:
-                continue
-            d = min(d1, d2)
-            if best is None or d > best[-1]:
-                best = (w1, w2, p + q - len(s), a, b, d)
+    for a in range(max(3, size - q), min(p, size - 3) + 1):
+        if s[a:] in GRAM:
+            continue
+        w1, d1 = PRE[s[:a]]
+        w2, d2 = SUF[s[a:]]
+        if w1 == w2:
+            continue
+        d = min(d1, d2)
+        if best is None or d > best[-1]:
+            best = (w1, w2, p + q - size, a, size - a, d)
     return best
 
 
@@ -263,7 +292,7 @@ for n, S in ((4, S4), (5, S5), (6, S6), (7, S7), (8, S8)):
 
 @f("brnd_open_syllables")
 def _(s, t, k, w):
-    return 1 if re.fullmatch("V?(CV){2,4}", cv(s)) and len(s) >= 5 else None
+    return 1 if 5 <= len(s) <= 9 and re.fullmatch("V?(CV){2,4}", cv(s)) else None
 
 
 @f("brnd_opening_cluster")
@@ -275,7 +304,7 @@ def _(s, t, k, w):
         return None
     if o in ("pl", "pr", "sp", "st", "tr", "cl", "fl", "sc", "ph", "gl", "cr", "gr", "sk"):
         return 1
-    return -2 if on[o] < 3 else None
+    return -2 if on.get(o, 0) < 3 else None
 
 
 @f("brnd_closing_cluster")
@@ -283,37 +312,34 @@ def _(s, t, k, w):
     c = coda(s)
     if len(c) < 2:
         return None
-    return (
-        1
-        if c in ("nt", "ct", "nd", "st", "lt", "rk", "rt", "ck", "sh", "ch", "ll", "ss", "x", "ft", "rn")
-        and co[c] >= 3
-        and (c in ("nt", "ct"))
-        else -2 if co[c] < 3 else None
-    )
+    return -2 if co.get(c, 0) < 3 else 1 if c in ("nt", "ct") else None
 
 
 @f("brnd_join_unseen")
 def _(s, t, k, w):
     p = cv(s)
-    m = [s[x.start() : x.end()] for x in re.finditer("(?<=V)CC(?=V)", p)]
-    if not m:
+    i, joins = p.find("VCCV"), []
+    while i >= 0:
+        joins.append(med.get(s[i + 1 : i + 3], 0))
+        i = p.find("VCCV", i + 3)
+    if not joins:
         return None
-    lo = min((med[x] for x in m))
+    lo = min(joins)
     return -1 if lo <= 2 else 0.5 if lo >= 60 else None
 
 
 @f("brnd_three_consonants")
 def _(s, t, k, w):
-    m = re.search("(?<=V)CCC(?=V)", cv(s))
-    if not m:
+    i = cv(s).find("VCCCV")
+    if i < 0:
         return None
-    c = s[m.start() : m.end()]
-    return None if any((on[c[i:]] >= 5 and co[c[:i]] >= 5 for i in (1, 2))) else -1
+    c = s[i + 1 : i + 4]
+    return None if any([on.get(c[i:], 0) >= 5 and co.get(c[:i], 0) >= 5 for i in (1, 2)]) else -1
 
 
 @f("brnd_vowel_pair_odd")
 def _(s, t, k, w):
-    return -1 if re.search("uo|iu|ao|ae|uu|ii|aa|yi|iy|uy|ue(?!$)|eu|oe", s) else None
+    return -1 if ("VV" in cv(s) or "y" in s) and re.search("uo|iu|ao|ae|uu|ii|aa|yi|iy|uy|ue(?!$)|eu|oe", s) else None
 
 
 @f("brnd_vowel_run")
@@ -323,7 +349,7 @@ def _(s, t, k, w):
 
 @f("brnd_vowel_opening")
 def _(s, t, k, w):
-    return 1 if re.match("VCV|VCCV", cv(s)) and len(s) <= 8 and (s[0] in "aeiov") else None
+    return 1 if len(s) <= 8 and s[0] in "aeio" and cv(s).startswith(("VCV", "VCCV")) else None
 
 
 L1 = {**dict.fromkeys("cvep", 1), **dict.fromkeys("jh", -1)}
@@ -418,40 +444,27 @@ def _(s, t, k, w):
 
 @f("brnd_end_scene_word")
 def _(s, t, k, w):
-    for e in (
-        "verse",
-        "sphere",
-        "scape",
-        "wave",
-        "forge",
-        "craft",
-        "stack",
-        "flow",
-        "base",
-        "kit",
-        "box",
-        "ware",
-        "works",
-        "mind",
-        "loop",
-        "grid",
-        "nest",
-        "path",
-        "bridge",
-        "point",
-        "spark",
-        "mint",
-        "leaf",
-    ):
-        if s.endswith(e) and 2 <= len(s) - len(e) <= 4:
-            return 1
+    if s.endswith(SCENES):
+        for e in SCENES:
+            if s.endswith(e) and 2 <= len(s) - len(e) <= 4:
+                return 1
+
+
+SCENES = tuple("""
+verse sphere scape wave forge craft stack flow base kit box ware works mind loop grid nest path bridge point spark mint
+leaf
+""".split())
 
 
 @f("brnd_start_verb_prefix")
 def _(s, t, k, w):
-    for p in ("re", "en", "un", "em", "im", "in", "co", "con", "pro", "trans", "inter", "over"):
-        if s.startswith(p) and len(s) - len(p) >= 3 and (max(Z(s[len(p) :]), 0) >= 3.8):
-            return 1
+    if s.startswith(VERB_STARTS):
+        for p in VERB_STARTS:
+            if s.startswith(p) and len(s) - len(p) >= 3 and Z(s[len(p) :]) >= 3.8:
+                return 1
+
+
+VERB_STARTS = ("re", "en", "un", "em", "im", "in", "co", "con", "pro", "trans", "inter", "over")
 
 
 ROOTS = (
@@ -518,7 +531,7 @@ RT = tuple((r for r in ROOTS if len(r) >= 4))
 
 @f("brnd_start_classic_root")
 def _(s, t, k, w):
-    r = next((r for r in RT if s.startswith(r)), None)
+    r = next((r for r in RT if s.startswith(r)), None) if s.startswith(RT) else None
     return (
         1
         if r and 2 <= len(s) - len(r) <= 5 and (s[len(r) :] not in EN) or (r and 2 <= len(s) - len(r) <= 4)
@@ -565,6 +578,7 @@ PAIRS = json.loads((T.DATA / "letter_pairs.json").read_text(encoding="utf-8"))
 NEXT = {c: i for i, c in enumerate("abcdefghijklmnopqrstuvwxyz$")}
 
 
+@lru_cache(64)
 def B2(s):
     s = s.replace("-", "")
     return [PAIRS[a][NEXT[b]] for a, b in zip("^" + s, s + "$")]
@@ -611,9 +625,7 @@ def _(s, t, k, w):
 def _(s, t, k, w):
     if not 5 <= len(s) <= 8:
         return None
-    e = mean(E3(s))
-    b = mean(B2(s))
-    return 1 if -3.0 <= e <= -2.3 and b >= -2.7 and (not T.common_neighbours(s)) else None
+    return 1 if mean(B2(s)) >= -2.7 and -3.0 <= mean(E3(s)) <= -2.3 and not T.common_neighbours(s) else None
 
 
 @f("brnd_word_front_short_tail")
@@ -724,18 +736,18 @@ def _(s, t, k, w):
     return None
 
 
-def fz(x):
-    return max(ES.get(x, 0), *(FOR[l].get(x, 0) for l in FOR))
+fz = lambda x, words=romance(): words.get(x, 0)
+STEMS = romance_stems()
 
 
 @f("brnd_romance_word")
 def _(s, t, k, w):
-    return 1.5 if len(s) >= 4 and fz(s) >= 3.3 and (len(s) <= 9) else None
+    return 1.5 if 4 <= len(s) <= 9 and fz(s) >= 3.3 else None
 
 
 @f("brnd_romance_near")
 def _(s, t, k, w):
-    if len(s) < 5 or fz(s) >= 3.3 or len(s) > 9:
+    if not 5 <= len(s) <= 9 or s not in STEMS and s[:-1] not in STEMS or fz(s) >= 3.3:
         return None
     for v in "aoei":
         for b in (s[:-1] + v, s + v):
@@ -745,7 +757,7 @@ def _(s, t, k, w):
 
 @f("brnd_long_no_root")
 def _(s, t, k, w):
-    return -1.5 if len(s) >= 8 and (not root(s)) and (not blend(s)) and (fz(s) < 3) else None
+    return -1.5 if len(s) >= 8 and not root(s) and fz(s) < 3 and not blend(s) else None
 
 
 @f("brnd_blend_overlap")
@@ -775,7 +787,7 @@ def _(s, t, k, w):
 
 @f("brnd_silent_gh")
 def _(s, t, k, w):
-    return -1.5 if re.search("gh|dh|bh|kh|jh|zh|rh", s) else None
+    return -1.5 if "h" in s and re.search("gh|dh|bh|kh|jh|zh|rh", s) else None
 
 
 def d2(s):
@@ -802,7 +814,7 @@ def two_away():
 IDX = two_away()
 
 
-def osa(a, b):
+def letters_apart(a, b):
     p = list(range(len(b) + 1))
     for i, c in enumerate(a, 1):
         q = [i]
@@ -812,50 +824,67 @@ def osa(a, b):
     return p[-1]
 
 
-@lru_cache(4096)
-def near2(s):
-    c = set()
+def lonely(s):
+    """No common word is within two letters of it."""
+    seen = set()
     for x in d2(s):
-        c.update(IDX.get(x, ()))
-    return sum((osa(s, x) <= 2 for x in c))
+        for w in IDX.get(x, ()):
+            if w not in seen:
+                if letters_apart(s, w) <= 2:
+                    return False
+                seen.add(w)
+    return True
 
 
 @f("brnd_lone_island")
 def _(s, t, k, w):
-    return 0.5 if len(s) in (6, 7) and near2(s) == 0 and (T.pronounceability(s) >= 0.7) else None
+    return 0.5 if len(s) in (6, 7) and T.pronounceability(s) >= 0.7 and lonely(s) else None
 
 
 @f("brnd_vowel_variety")
 def _(s, t, k, w):
+    if len(s) > 8:
+        return None
     v = [c for c in s if c in V]
-    return 0.5 if len(v) == 3 and len(set(v)) == 3 and (len(s) <= 8) else None
+    return 0.5 if len(v) == 3 and len(set(v)) == 3 else None
 
 
 @f("brnd_one_hook_letter")
 def _(s, t, k, w):
-    n = sum((c in "zxvq" for c in s))
+    n = s.count("z") + s.count("x") + s.count("v") + s.count("q")
     return 0.5 if n == 1 and len(s) <= 8 and (T.pronounceability(s) >= 0.6) else -1 if n >= 3 else None
 
 
 @f("brnd_liquid_sound")
 def _(s, t, k, w):
-    r = sum((c in "lmnr" for c in s if c not in V)) / max(1, sum((c not in V for c in s)))
-    return 0.5 if r >= 0.75 and 5 <= len(s) <= 8 and ("CCC" not in cv(s)) else None
+    if not 5 <= len(s) <= 8:
+        return None
+    others = [c for c in s if c not in V]
+    return 0.5 if others and sum([c in "lmnr" for c in others]) / len(others) >= 0.75 and "CCC" not in cv(s) else None
 
 
 @f("brnd_double_rare")
 def _(s, t, k, w):
-    return -1 if re.search("jj|hh|kk|vv|ww|xx|yy|qq|uu|aa|ii", s) else None
+    return -1 if not RARE_TWICE.isdisjoint(twice(s)) else None
+
+
+RARE_TWICE = set("jhkvwxyquai")
+
+
+@lru_cache(64)
+def twice(s):
+    """The letters that stand twice in a row in it."""
+    return [a for a, b in zip(s, s[1:]) if a == b]
 
 
 @f("brnd_double_two_sets")
 def _(s, t, k, w):
-    return -1 if len(re.findall("(.)\\1", s)) >= 2 else None
+    return -1 if len(twice(s)) >= 2 and len(re.findall("(.)\\1", s)) >= 2 else None
 
 
 @f("brnd_double_ending")
 def _(s, t, k, w):
-    return -1 if re.search("([^aeiou])\\1$", s) and (not s.endswith(("ll", "ss"))) else None
+    return -1 if s[-1] == s[-2] and s[-1] not in "aeiouls" else None
 
 
 @f("brnd_double_opening")
@@ -865,7 +894,10 @@ def _(s, t, k, w):
 
 @f("brnd_vis_flat_word")
 def _(s, t, k, w):
-    return 0.5 if len(s) >= 5 and all((c in "aceimnorsuvwxz" for c in s)) else None
+    return 0.5 if len(s) >= 5 and FLAT.issuperset(s) else None
+
+
+FLAT = set("aceimnorsuvwxz")
 
 
 WD = dict(i=0.45, l=0.45, j=0.5, t=0.6, f=0.6, r=0.7, m=1.5, w=1.35)
@@ -873,13 +905,15 @@ WD = dict(i=0.45, l=0.45, j=0.5, t=0.6, f=0.6, r=0.7, m=1.5, w=1.35)
 
 @f("brnd_vis_compact")
 def _(s, t, k, w):
-    x = sum((WD.get(c, 1) for c in s))
+    if len(s) > 11:  # wider than 5.2 in any letters
+        return None
+    x = sum([WD.get(c, 1) for c in s])
     return 0.5 if x <= 5.2 and len(s) >= 6 else -0.5 if x >= 8.5 and len(s) <= 9 else None
 
 
 @f("brnd_vis_wide_letters")
 def _(s, t, k, w):
-    return -0.5 if sum((c in "mw" for c in s)) >= 2 and len(s) <= 8 else None
+    return -0.5 if len(s) <= 8 and s.count("m") + s.count("w") >= 2 else None
 
 
 def two(w):
@@ -888,7 +922,7 @@ def two(w):
 
 @f("brnd_pair_two_beats", "words")
 def _(s, t, k, w):
-    return (1 if all((syl(x) == 1 and len(x) >= 3 for x in w)) else None) if two(w) else None
+    return (1 if len(w[0]) >= 3 <= len(w[1]) and syl(w[0]) == 1 == syl(w[1]) else None) if two(w) else None
 
 
 @f("brnd_pair_plural_end", "words")
@@ -909,10 +943,13 @@ def _(s, t, k, w):
 
 @f("brnd_pair_scene_end", "words")
 def _(s, t, k, w):
-    return (1 if w[1] in set("""
+    return (1 if w[1] in PAIR_SCENES and Z(w[0]) >= 3.5 else None) if two(w) else None
+
+
+PAIR_SCENES = set("""
 box stack flow base wave forge craft loop grid nest path bridge point spark mint leaf kit works mind side sense
 layer deck desk bird fox bear ship port gate field yard house
-""".split()) and Z(w[0]) >= 3.5 else None) if two(w) else None
+""".split())
 
 
 @f("brnd_pair_number_word", "words")
@@ -1004,7 +1041,7 @@ def _(s, t, k, w):
 
 @f("brnd_first_syllable_open")
 def _(s, t, k, w):
-    return 0.5 if re.match("CVC[V]", cv(s)) and len(s) <= 8 else None
+    return 0.5 if len(s) <= 8 and cv(s).startswith("CVCV") else None
 
 
 @f("brnd_pair_total_length", "words")

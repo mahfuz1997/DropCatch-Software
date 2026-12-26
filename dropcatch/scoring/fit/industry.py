@@ -5,6 +5,8 @@ A sector counts when one of its strong words is in the name, or two of its weake
 from __future__ import annotations
 
 import re
+from copy import copy
+from functools import lru_cache
 
 from .. import text as T
 from .lists import SECTORS, SHAPES
@@ -21,6 +23,7 @@ for _name, (_strong, _weak, _points) in SECTORS.items():
         STRONG.setdefault(_w, set()).add(_name)
     for _w in _weak:
         WEAK.setdefault(_w, set()).add(_name)
+MARKS = {w: [(n, 0) for n in STRONG.get(w, ())] + [(n, 1) for n in WEAK.get(w, ())] for w in STRONG.keys() | WEAK.keys()}
 SUBJECT = {w: set(s) for w, s in STRONG.items()}
 for _w in THINGS:
     SUBJECT.setdefault(_w, set()).add("plain_" + _w)
@@ -42,6 +45,12 @@ ANYWHERE = {"problem", "small_firm_trades", "cpc_high", "lifetime_value", "licen
 AT_THE_END = {"franchise_shape", "supply_house", "job_board", "vertical_school", "physical_store"}
 
 
+@lru_cache(None)
+def _runs(n: int) -> list[tuple[int, int, frozenset]]:
+    """Every run of up to three neighbours among n words: (first, one after the last, the places it covers)."""
+    return [(i, j, frozenset(range(i, j))) for i in range(n) for j in range(i + 1, min(i + 4, n + 1))]
+
+
 class Parts:
     """The words of a name and every run of up to three neighbours (rootcanal = root + canal)."""
 
@@ -55,21 +64,26 @@ class Parts:
         else:
             words = re.findall(r"\d+[a-z]{1,2}(?=$|[^a-z])|[a-z]+|\d+", sld)
         self.n, self.words, self.tld = len(words), words, tld
-        runs: dict[str, set[int]] = {}
-        for i in range(self.n):
-            for j in range(i + 1, min(i + 4, self.n + 1)):
-                runs.setdefault("".join(words[i:j]), set()).update(range(i, j))
-        self.runs = runs
-        self.subjects = [(ix, SUBJECT[w]) for w, ix in runs.items() if w in SUBJECT]
+        self.runs: dict[str, frozenset[int]] = {}
         self.sectors: dict[str, list[int]] = {}  # name -> [strong hits, weak hits]
-        for table, k in ((STRONG, 0), (WEAK, 1)):
-            for w in runs:
-                for s in table.get(w, ()):
-                    self.sectors.setdefault(s, [0, 0])[k] += 1
+        for i, j, places in _runs(self.n):
+            w = words[i] if j == i + 1 else "".join(words[i:j])
+            if w in self.runs:
+                self.runs[w] |= places
+                continue
+            self.runs[w] = places
+            for name, k in MARKS.get(w, ()):
+                self.sectors.setdefault(name, [0, 0])[k] += 1
+
+    def under(self, tld: str) -> "Parts":
+        """The same name with another extension."""
+        p = copy(self)
+        p.tld = tld
+        return p
 
     def about(self, outside=frozenset()) -> set[str]:
         """What the name is about, going by words outside the given positions."""
-        return {s for ix, names in self.subjects if ix.isdisjoint(outside) for s in names}
+        return {s for w, ix in self.runs.items() if w in SUBJECT and ix.isdisjoint(outside) for s in SUBJECT[w]}
 
 
 def sector(name: str):

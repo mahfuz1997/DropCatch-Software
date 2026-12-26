@@ -12,6 +12,7 @@ from .. import investor_lists as I
 from .. import lexdata as X
 from .. import lexicon as L
 from .. import text as T
+from ..ready import table
 
 S = lambda s: set(s.split())
 z = T.zipf
@@ -50,7 +51,7 @@ def plural(w):
 
 
 def participle(w):
-    return len(w) >= 5 and w.endswith("ed") and any(("v" in P(b) for b in (w[:-2], w[:-1], w[:-3])))
+    return len(w) >= 5 and w.endswith("ed") and any(["v" in P(b) for b in (w[:-2], w[:-1], w[:-3])])
 
 
 def two(r):
@@ -114,7 +115,7 @@ brings becomes saves lives meets
 
 @rule("sell_third_person_verb")
 def _(r):
-    return r.kind == "words" and any((w in V3 or (sing(w) and P(sing(w)) == "v") for w in r.w))
+    return r.kind == "words" and any([w in V3 or (sing(w) and P(sing(w)) == "v") for w in r.w])
 
 
 BADPL = S("""
@@ -136,14 +137,21 @@ def _(r):
 
 @rule("sell_word_plus_coined")
 def _(r):
-    if r.kind != "brandable" or not r.s.isalpha() or (not 7 <= len(r.s) <= 16):
+    s, n = r.s, len(r.s)
+    if r.kind != "brandable" or not 7 <= n <= 16 or not s.isalpha():
         return False
-    return any(
-        (
-            z(r.s[:i]) >= 4.2 and len(r.s) - i >= 3 or (i >= 3 and len(r.s) - i >= 4 and (z(r.s[i:]) >= 4.2))
-            for i in range(4, len(r.s) - 2)
-        )
-    )
+    for i in range(4, n - 2):
+        if s[:i] in EVERYDAY or s[i:] in EVERYDAY:
+            return True
+    return False
+
+
+@table
+def everyday():
+    return frozenset(w for w, v in T.english().items() if v >= 4.2 and len(w) >= 4)
+
+
+EVERYDAY = everyday()
 
 
 CP = S("""
@@ -281,6 +289,8 @@ AREA = S("""
 
 @rule("sell_area_code_name")
 def _(r):
+    if r.s.isalpha():
+        return False
     m = re.fullmatch("(\\d{3})([a-z]{3,})", r.s) or re.fullmatch("([a-z]{3,})(\\d{3})", r.s)
     return bool(m) and (m[1] in AREA or m[2] in AREA)
 
@@ -289,30 +299,30 @@ def ex(id, f):
     RULES[id] = (f, None)
 
 
-ex("sell_ai_single_word", lambda r: r.t == "ai" and r.kind == "word")
+ex("sell_ai_single_word", lambda r: r.kind == "word" and r.t == "ai")
 CAUSE = S("""
 foundation foundations hope help relief aid alliance association society institute council coalition trust
 community peace justice rights charity ministry ministries church health museum heritage library research
 education youth children veterans rescue shelter wildlife conservation action project movement initiative center
 network fund league united world future learning climate water food
 """)
-ex("sell_org_cause", lambda r: r.t == "org" and wordy(r) and any((w in CAUSE for w in r.w)))
+ex("sell_org_cause", lambda r: wordy(r) and r.t == "org" and not CAUSE.isdisjoint(r.w))
 TECHW = S("""
 network net data cloud server servers host hosting tech code cyber web link systems computer digital software
 wireless mobile game games online media security signal grid node connect stream internet telecom fiber sync api
 logic
 """)
-ex("sell_net_nontech", lambda r: r.t == "net" and two(r) and (not any((w in TECHW for w in r.w))))
-ex("sell_xyz_multi", lambda r: r.t == "xyz" and r.kind in ("words", "brandable"))
-ex("sell_tv_media", lambda r: r.t == "tv" and wordy(r))
+ex("sell_net_nontech", lambda r: two(r) and r.t == "net" and TECHW.isdisjoint(r.w))
+ex("sell_xyz_multi", lambda r: r.kind in ("words", "brandable") and r.t == "xyz")
+ex("sell_tv_media", lambda r: wordy(r) and r.t == "tv")
 NEWG = lambda t: len(t) >= 3 and t not in ("com", "net", "org", "info", "biz", "app", "dev", "xyz") and ("." not in t)
-ex("sell_newgtld_single", lambda r: NEWG(r.t) and r.kind == "word")
+ex("sell_newgtld_single", lambda r: r.kind == "word" and NEWG(r.t))
 val = X.valence()
 ex(
     "sell_tone_clash",
-    lambda r: two(r) and min((val.get(w, 0) for w in r.w)) <= -1.0 and (max((val.get(w, 0) for w in r.w)) >= 1.0),
+    lambda r: two(r) and min(a := [val.get(w, 0) for w in r.w]) <= -1.0 and max(a) >= 1.0,
 )
-ex("sell_noun_verb_both", lambda r: two(r) and all(("n" in P(w) and "v" in P(w) for w in r.w)))
+ex("sell_noun_verb_both", lambda r: two(r) and all(["n" in P(w) and "v" in P(w) for w in r.w]))
 ex("sell_verb_noun_strict", lambda r: two(r) and "v" in P(r.w[0]) and (P(r.w[1]) == "n") and (P(r.w[0]) in ("v",)))
 RULES["sell_latinate_adjective_lead"] = (
     lambda r: two(r)
@@ -323,7 +333,7 @@ RULES["sell_latinate_adjective_lead"] = (
     None,
 )
 RULES["sell_two_full_words_com"] = (
-    lambda r: r.t == "com" and two(r) and (min(map(len, r.w)) >= 7) and (min(map(z, r.w)) >= 3.5),
+    lambda r: two(r) and r.t == "com" and (min(map(len, r.w)) >= 7) and (min(map(z, r.w)) >= 3.5),
     None,
 )
 RULES["sell_short_money_no_phrase"] = (
@@ -346,18 +356,12 @@ RULES["sell_single_ext"] = (
     lambda r: r.kind == "word" and r.t in ("net", "org", "co", "io", "tv", "me", "cc") and (z(r.w[0]) >= 2.5),
     None,
 )
-RULES["sell_comparative_lead"] = (
-    lambda r: r.kind == "words" and len(r.w) <= 3 and (r.w[0] in S("""
+lead(
+    "sell_comparative_lead",
+    """
 better bigger faster smarter stronger higher larger smaller easier greener cleaner brighter safer deeper richer
 healthier happier
-""")),
-    (
-        S("""
-better bigger faster smarter stronger higher larger smaller easier greener cleaner brighter safer deeper richer
-healthier happier
-"""),
-        "start",
-    ),
+""",
 )
 RULES["sell_abstract_lead"] = (
     lambda r: two(r)
@@ -368,18 +372,18 @@ RULES["sell_abstract_lead"] = (
     None,
 )
 RULES["sell_com_long_pair"] = (
-    lambda r: r.t == "com" and two(r) and (14 <= len(r.s) <= 20) and (min(map(z, r.w)) >= 3.5),
+    lambda r: two(r) and r.t == "com" and (14 <= len(r.s) <= 20) and (min(map(z, r.w)) >= 3.5),
     None,
 )
 RULES["sell_pay_tail_com"] = (
-    lambda r: r.t == "com" and r.kind == "words" and (len(r.w) <= 3) and (r.w[-1] in PAY),
+    lambda r: r.kind == "words" and len(r.w) <= 3 and r.t == "com" and (r.w[-1] in PAY),
     None,
 )
 RULES["sell_app_dev_tool"] = (
-    lambda r: r.t in ("app", "dev") and wordy(r) and (len(r.w) <= 2) and ("v" in P(r.w[0]) or r.w[-1] in TECHW),
+    lambda r: wordy(r) and len(r.w) <= 2 and r.t in ("app", "dev") and ("v" in P(r.w[0]) or r.w[-1] in TECHW),
     None,
 )
-RULES["sell_newgtld_multi"] = (lambda r: NEWG(r.t) and r.t not in ("shop", "store") and (r.kind == "words"), None)
+RULES["sell_newgtld_multi"] = (lambda r: r.kind == "words" and r.t not in ("shop", "store") and NEWG(r.t), None)
 
 
 # mild faults that only count together (sell_flaw_stack)
@@ -393,14 +397,17 @@ def _(r):
     return two(r) and P(r.w[0]) and P(r.w[1]) and ("v" in P(r.w[0])) and (P(r.w[1]) == "v")
 
 
+BETTER_AS_PLURAL = S("""
+part tip deal job review supply service solution accessory product recipe coupon idea lesson rental ticket gift
+tour toy shoe listing property
+""")
+
+
 @rule("sell_missing_plural_s")
 def _(r):
     return (
         two(r)
-        and r.w[1] in S("""
-part tip deal job review supply service solution accessory product recipe coupon idea lesson rental ticket gift
-tour toy shoe listing property
-""")
+        and r.w[1] in BETTER_AS_PLURAL
         and (
             ph(r.w[0], r.w[1]) + 0.0
             < max(ph(r.w[0], r.w[1] + "s"), ph(r.w[0], r.w[1][:-1] + "ies") if r.w[1].endswith("y") else 0)
@@ -425,11 +432,14 @@ anyw("sell_negation", "no not never non nothing nobody without less anti none do
 lead("sell_demonstrative_lead", "this that these those here there")
 
 
+MORE_THAN_ONE = S("two three four five six seven eight nine ten")
+
+
 @rule("sell_number_noun_mismatch")
 def _(r):
     return (
         two(r)
-        and r.w[0] in S("two three four five six seven eight nine ten")
+        and r.w[0] in MORE_THAN_ONE
         and ("n" in P(r.w[1]))
         and (not plural(r.w[1]))
         and (r.w[1][-1] != "s")
@@ -503,17 +513,9 @@ worm worms rash wart warts
 """,
 )
 
-RULES["sell_staging_words"] = (
-    lambda r: r.kind == "words"
-    and r.w[-1] in S("test testing demo staging dev beta temp temporary backup old new draft sample template"),
-    (S("test testing demo staging dev beta temp temporary backup old new draft sample template"), "end"),
-)
+tail("sell_staging_words", "test testing demo staging dev beta temp temporary backup old new draft sample template", 1, 99)
 
-RULES["sell_family_business_tail"] = (
-    lambda r: r.kind == "words"
-    and r.w[-1] in S("sons son bros brothers brother sisters family daughters twins cousins"),
-    (S("sons son bros brothers brother sisters family daughters twins cousins"), "end"),
-)
+tail("sell_family_business_tail", "sons son bros brothers brother sisters family daughters twins cousins", 1, 99)
 
 FLAWS = [
     "sell_participle_tail",
@@ -550,7 +552,26 @@ FLAWS = [
     "sell_church_words",
     "sell_group_co_tail",
 ]
-RULES["sell_flaw_stack"] = (lambda r: r.kind == "words" and sum((1 for f in FLAWS if RULES[f][0](r))) >= 2, None)
+FLAWS_ANY = [RULES[f][0] for f in FLAWS if not RULES[f][1]]
+FLAWS_OF: dict = {}  # word -> the flaws it can be a sign of
+for _f in FLAWS:
+    for _w in RULES[_f][1][0] if RULES[_f][1] else ():
+        FLAWS_OF.setdefault(_w, []).append(RULES[_f][0])
+
+
+@rule("sell_flaw_stack")
+def _(r):
+    if r.kind != "words":
+        return False
+    n = sum([1 for flaw in {f for w in r.w for f in FLAWS_OF.get(w, ())} if flaw(r)])
+    for flaw in FLAWS_ANY:
+        if n > 1:
+            break
+        if flaw(r):
+            n += 1
+    return n > 1
+
+
 _a = S("""
 fox wolf bear lion tiger hawk eagle owl bird bee cat dog horse whale shark fish frog bull deer rabbit panda koala falcon raven duck goose monkey elephant hive turtle
 """)
@@ -559,9 +580,9 @@ RULES["sell_animal_tail"] = (
     (_a, "end"),
 )
 RULES["sell_ai_doubled"] = (
-    lambda r: r.t == "ai" and len(r.s) > 4 and (r.kind == "words") and ("ai" in (r.w[0], r.w[-1])),
+    lambda r: r.kind == "words" and r.t == "ai" and len(r.s) > 4 and ("ai" in (r.w[0], r.w[-1])),
     None,
 )
-RULES["sell_ai_coined"] = (lambda r: r.t == "ai" and r.kind == "brandable" and (len(r.s) >= 8), None)
+RULES["sell_ai_coined"] = (lambda r: r.kind == "brandable" and r.t == "ai" and len(r.s) >= 8, None)
 _p = S("peptide peptides")
 RULES["sell_peptide_word"] = (lambda r: wordy(r) and any((w in _p for w in r.w)), (_p, "any"))
