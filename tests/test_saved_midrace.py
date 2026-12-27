@@ -1,5 +1,6 @@
 """Settings and accounts saved while a race is on: it goes on with the new ones."""
 import asyncio
+import struct
 import time
 from datetime import timedelta
 
@@ -11,6 +12,7 @@ from dropcatch import engine
 from dropcatch.clock import utcnow
 from dropcatch.engine import Racer, RegistrarPool
 from dropcatch.lanes import Lane
+from dropcatch.registrars import REGISTRARS, epp
 from dropcatch.registrars.base import CAUGHT, RegisterResult
 from dropcatch.web.app import create_app
 
@@ -143,3 +145,81 @@ async def test_the_racer_itself_uses_the_new_connection(db, sent):
     await t
     assert "one" in sent and sent[-1] == "two" and pool.get("namesilo").racing == 0
     await pool.aclose()
+
+
+class EppServer:
+    """A stand-in on this computer. Notes every login and every order that arrives."""
+
+    def __init__(self, monkeypatch, quiet=False):
+        self.logins, self.orders, self.quiet = 0, 0, quiet
+        real = asyncio.open_connection
+
+        async def here(host, port, ssl=None):
+            return await real("127.0.0.1", self.port)
+        monkeypatch.setattr("dropcatch.registrars.epp.asyncio.open_connection", here)
+
+    async def __aenter__(self):
+        self.server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *_):
+        self.server.close()
+
+    async def serve(self, r, w):
+        try:
+            w.write(epp.frame("<epp><greeting/></epp>"))
+            while True:
+                (n,) = struct.unpack(">I", await r.readexactly(4))
+                xml = (await r.readexactly(n - 4)).decode()
+                self.logins += "<login>" in xml
+                self.orders += "<create>" in xml
+                if "<create>" in xml and self.quiet:
+                    continue
+                code, msg = ("2302", "Object exists") if "<create>" in xml else ("1000", "OK")
+                w.write(epp.frame(f'<epp><response><result code="{code}"><msg>{msg}</msg></result></response></epp>'))
+        except (EOFError, OSError):
+            w.close()
+
+
+EPP = {"host": "epp.example", "client_id": "me", "password": "one", "registrant": "c1"}
+
+
+async def test_an_epp_account_that_is_gone_does_not_connect_again(db, monkeypatch):
+    async with EppServer(monkeypatch) as server:
+        db.save_account("epp", EPP)
+        pool = RegistrarPool(db)
+        r = Racer(db, "race", 1, ["zzexample.com"], [pool.get("epp")], 50, utcnow() + timedelta(seconds=2))
+        t = asyncio.create_task(r.run())
+        await asyncio.sleep(0.7)
+        assert server.orders and server.logins == 1
+        pool.invalidate("epp")  # deleted, or switched off
+        await asyncio.sleep(0.1)
+        n = server.orders
+        await t
+        assert (server.orders, server.logins) == (n, 1)
+
+
+async def test_an_epp_order_under_way_when_the_account_goes_may_have_gone_through(db, monkeypatch):
+    async with EppServer(monkeypatch, quiet=True) as server:
+        reg = REGISTRARS["epp"](**EPP)
+        await reg.warm()
+        t = asyncio.create_task(reg.register("a.com"))
+        while not server.orders:
+            await asyncio.sleep(0.01)
+        await reg.aclose()
+        assert (await t).status == "timeout" and "a.com" in reg._unsure
+        assert (await reg.register("a.com")).status == "error"
+        assert (server.orders, server.logins) == (1, 1)
+
+
+async def test_an_epp_account_saved_again_goes_on_with_a_new_login(db, monkeypatch):
+    async with EppServer(monkeypatch) as server:
+        db.save_account("epp", EPP)
+        pool = RegistrarPool(db)
+        reg = pool.get("epp")
+        assert (await reg.register("a.com")).status == "taken"
+        db.save_account("epp", {**EPP, "password": "two"})
+        pool.refresh("epp")
+        assert (await reg.register("a.com")).status == "taken" and server.logins == 2
+        await pool.aclose()
