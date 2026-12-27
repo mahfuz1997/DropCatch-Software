@@ -1,13 +1,9 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, useData } from "@/lib/api";
-import { fileB64 } from "@/lib/util";
+import { fileB64, saveFile as save } from "@/lib/util";
 import { Button, Field, FileButton, Input, Tick } from "./controls";
 
-function save(file: string, data: BlobPart, type: string) {
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = file; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-}
 export function Selling({ rows }: { rows: any[] }) {
   const { data } = useData("/api/settings"), [mail, setMail] = useState<string | null>(null), email = mail ?? data?.selling?.email ?? "", own = rows.filter((r) => r.status === "owned"), priced = own.filter((r) => r.asking > 0).length;
   const [res, setRes] = useState<any>(null), [x, setX] = useState<any>(null), s = x ?? { title: data?.selling?.title ?? "", about: data?.selling?.about ?? "", priced: !!data?.selling?.priced };

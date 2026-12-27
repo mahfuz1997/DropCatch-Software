@@ -38,8 +38,8 @@ def new_key(db: DB) -> str:
     return key
 
 
-def key_ok(db: DB, header: str | None) -> bool:
-    saved = (db.setting("link_key") or {}).get("hash")
+def key_ok(db: DB, header: str | None, setting: str = "link_key") -> bool:
+    saved = (db.setting(setting) or {}).get("hash")
     kind, _, key = (header or "").partition(" ")
     return bool(saved and kind.lower() == "bearer" and key and hmac.compare_digest(_hash(key.strip()), saved))
 
