@@ -49,6 +49,7 @@ class EppRegistrar(Registrar):
         self._writer: asyncio.StreamWriter | None = None
         self._lock = asyncio.Lock()
         self._tr = 0
+        self._closed = False  # the account was deleted or switched off: a race that still holds it must not connect again
 
     async def _send(self, xml: str) -> str:
         reader, writer = self._reader, self._writer  # the account may be saved again, with a new connection, before the answer is here
@@ -75,9 +76,14 @@ class EppRegistrar(Registrar):
     async def _connect(self):
         if self._writer and not self._writer.is_closing():
             return
+        if self._closed:
+            raise RuntimeError("this account was closed")
         ctx = ssl.create_default_context()
         self._reader, self._writer = await asyncio.wait_for(
             asyncio.open_connection(self.config["host"], int(self.config["port"]), ssl=ctx), 15)
+        if self._closed:  # in the meantime
+            self._drop()
+            raise RuntimeError("this account was closed")
         await asyncio.wait_for(self._read(self._reader), 15)  # greeting
         login = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command><login>'
                  f'<clID>{escape(self.config["client_id"])}</clID><pw>{escape(self.config["password"])}</pw>'
@@ -106,7 +112,7 @@ class EppRegistrar(Registrar):
                 except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError) as e:
                     self._drop()
                     # Servers close idle sessions. On an old connection that's no answer at all: log in again.
-                    if attempt == 2 or not reused or isinstance(e, asyncio.TimeoutError):
+                    if attempt == 2 or not reused or self._closed or isinstance(e, asyncio.TimeoutError):
                         raise
 
     async def _check(self, domain):
@@ -171,6 +177,7 @@ class EppRegistrar(Registrar):
                 Note("warn", "EPP has no standard balance command: check it with the registrar")]
 
     async def aclose(self):
+        self._closed = True
         if self._writer:
             self._writer.close()
         await super().aclose()
