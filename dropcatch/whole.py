@@ -440,8 +440,10 @@ class WholeLists:
         return self._ask(key, "days", lambda c: [["" if d is None else date.fromordinal(719163 + d).isoformat(), n] for d, n in c.execute(
             f"SELECT ends / {DAY}, count(*) FROM names WHERE {Filter(about, int(time.time())).live} GROUP BY 1 ORDER BY 1")]) or []
 
-    def find(self, key: str, f: dict, sort: str = "", down: bool = True, start: int = 0, limit: int = PAGE, hidden: Iterable[str] = ()) -> dict | None:
-        """{"total": how many names the filter shows, "rows": a page of them, "more"} in the shape the lists have everywhere."""
+    def find(self, key: str, f: dict, sort: str = "", down: bool = True, start: int = 0, limit: int = PAGE, hidden: Iterable[str] = (),
+             tlds: dict[str, int] | None = None) -> dict | None:
+        """{"rows": a page of the names the filter shows, "more"} in the shape the lists have everywhere.
+        tlds: the extensions counted since for some names, where the list itself doesn't say."""
         about = self.about(key)
         if about is None:
             return None
@@ -452,13 +454,23 @@ class WholeLists:
             sql, args = w.where(f)
             sql += self._hide(c, hidden)
             c.row_factory = sqlite3.Row
-            got = c.execute(f"SELECT * FROM names WHERE {sql} ORDER BY {w.order(sort, down)} LIMIT ? OFFSET ?", (*args, limit + 1, start)).fetchall()
+            order = w.order(sort, down)
+            if tlds and sort == "tlds":  # the counted ones by their count, all others after them
+                c.execute("CREATE TEMP TABLE counted(domain TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID")
+                c.executemany("INSERT INTO counted VALUES (?,?)", tlds.items())
+                by = "coalesce((SELECT n FROM counted WHERE counted.domain = names.domain), tlds)"
+                order = f"{by} IS NULL, {by} {'DESC' if down else 'ASC'}, id"
+            got = c.execute(f"SELECT * FROM names WHERE {sql} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit + 1, start)).fetchall()
             texts = {}
             ids = list({r[k] for r in got for k in ("type", "verdict")})
             for i in range(0, len(ids), 500):
                 part = ids[i:i + 500]
                 texts.update(map(tuple, c.execute(f"SELECT id, t FROM texts WHERE id IN ({','.join('?' * len(part))})", part)))
-        return {"rows": [_shown(r, about, texts) for r in got[:limit]], "more": len(got) > limit}
+        rows = [_shown(r, about, texts) for r in got[:limit]]
+        for r in rows if tlds else ():
+            if r["domain"] in tlds:
+                r["tlds"] = tlds[r["domain"]]
+        return {"rows": rows, "more": len(got) > limit}
 
 
 def _iso(t: int) -> str:

@@ -242,3 +242,21 @@ def test_prices_in_the_same_go_are_the_ones_worked_out_afterwards(client, monkey
             got[-1].append(c.execute("SELECT domain, score, est, sure, worth FROM names ORDER BY id").fetchall())
     bulk.POOL.close()
     assert got[0] == got[1] and sum(r[2] is not None for r in got[0][-1]) >= 2
+
+
+@pytest.mark.parametrize("key", ["drops", "dynadot_closeouts"])
+def test_tlds_sort_by_what_was_counted_since(client, key):
+    """These lists say nothing about other extensions: only the best names are counted, and they come first either way."""
+    svc, names = client.app.state.svc, ["bluefox.io", "greenlamp.com", "redhouse.com", "oldmill.com", "farmgate.com"]
+    svc.scores.score_bulk(names, whole=svc.whole.making(key))
+    rows = [{"domain": d, "score": 50, "status": "available", "tlds": n} for d, n in (("bluefox.io", 0), ("greenlamp.com", 7), ("redhouse.com", 3), ("oldmill.com", None))]
+    svc.db.set_setting("droplists_state", {"rows": rows, "finished": "2026-01-01T00:00:00+00:00"})
+    svc.db.set_setting("closeouts_state", {"dynadot": {"rows": rows}})
+
+    def ask(path="", **p):
+        return client.get(f"/api/whole/{key}{path}", params={"sort": "tlds", **p})
+    down, up = ([r["domain"] for r in ask(down=d).json()["rows"]] for d in ("true", "false"))
+    assert down[:3] == ["greenlamp.com", "redhouse.com", "bluefox.io"] and up[:3] == down[2::-1] and set(down[3:]) == set(up[3:]) == {"oldmill.com", "farmgate.com"}
+    got = list(csv.DictReader(io.StringIO(ask("/names.csv", down="true").text)))
+    assert [r["tlds"] for r in got] == ["7", "3", "0", "", ""]
+    assert [r["domain"] for r in ask(down="true", f='{"tld": "io"}').json()["rows"]] == ["bluefox.io"]

@@ -1786,6 +1786,9 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             return {r["domain"]: r for r in svc.closeouts.state("dynadot").get("rows") or []}
         return {}
 
+    def _tlds(looked: dict[str, dict]) -> dict[str, int]:
+        return {d: r["tlds"] for d, r in looked.items() if r.get("tlds") is not None}
+
     @app.get("/api/whole/{key}/counts")
     def whole_counts(key: str, f: str = ""):
         """How many names each filter shows, and what there is to filter by. {"here": false} until the list has run once."""
@@ -1803,10 +1806,12 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             raise HTTPException(404, "that list isn't here")
         cols = ("domain", "score", "grade", "type", "words", "price", "auction", "bids", "value", "tlds", "age", "kind", "drop_day", "ends", "link", "verdict")
 
+        tlds = _tlds(_looked_up(key))
+
         def lines_():
             yield ",".join(cols) + "\r\n"
             start, size = 0, 20_000
-            while got := svc.whole.find(key, what, sort, down, start, size, hidden):
+            while got := svc.whole.find(key, what, sort, down, start, size, hidden, tlds):
                 buf = io.StringIO()
                 csv.writer(buf).writerows([" ".join(r["words"]) if c == "words" else r.get(c, "") for c in cols] for r in got["rows"])
                 yield buf.getvalue()
@@ -1817,10 +1822,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.get("/api/whole/{key}")
     def whole_names(key: str, f: str = "", sort: str = "", down: bool = True, start: int = 0):
-        got = svc.whole.find(key, _filter(f, dict), sort, down, max(0, start), hidden=svc.rejected.names())
+        what, more = _filter(f, dict), _looked_up(key)
+        got = svc.whole.find(key, what, sort, down, max(0, start), hidden=svc.rejected.names(), tlds=_tlds(more))
         if got is None:
             raise HTTPException(404, "that list isn't here")
-        more = _looked_up(key)
         return _fast_json({**got, "rows": svc.mark([{**r, **more.get(r["domain"], {})} for r in got["rows"]])})
 
     # ------------------------------------------------------------------ expired closeouts (GoDaddy, Dynadot)
