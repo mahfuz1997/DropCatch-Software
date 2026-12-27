@@ -736,3 +736,11 @@ async def test_recheck_says_what_each_name_is(db, monkeypatch):
     assert await s.look(r, names) == {"free.com": "available", "gone.com": "taken", "later.com": "pending_delete"}  # a second try for free.com
     assert r.asked.count("free.com") == r.asked.count("dead.com") == 2 and r.asked.count("gone.com") == 1
     assert {x["domain"]: bool(x["checked"]) for x in s.rows()}["dead.com"] is False
+
+
+def test_names_starred_together_stay_in_order(db, monkeypatch):
+    ticks = iter(range(100, 999))
+    monkeypatch.setattr("dropcatch.shortlist.now_iso", lambda: f"2026-01-01T00:00:00.{next(ticks)}+00:00")  # the clock moves on at every look
+    s, names = starred(db), ["one.com", "two.com", "three.com"]
+    s.add(names)
+    assert [r["domain"] for r in s.rows()] == names

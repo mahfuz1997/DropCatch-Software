@@ -32,9 +32,9 @@ class Shortlist:
         self._looking = False
 
     def add(self, domains: list[str], note: str | None = None) -> int:
-        have = set(self.names())
+        have, at = set(self.names()), now_iso()  # one time for all, so they stay in the order you gave
         new = dict.fromkeys(n for d in domains if (n := normalize(d)) and n not in have)
-        return self.db.many("INSERT OR IGNORE INTO shortlist(domain, added_at, note) VALUES (?,?,?)", [(n, now_iso(), (note or "")[:2000]) for n in new], safe=True)
+        return self.db.many("INSERT OR IGNORE INTO shortlist(domain, added_at, note) VALUES (?,?,?)", [(n, at, (note or "")[:2000]) for n in new], safe=True)
 
     def note(self, domain: str, text: str) -> None:
         self.db.x("UPDATE shortlist SET note=? WHERE domain=?", (str(text or "")[:2000], domain))
