@@ -51,14 +51,16 @@ class EppRegistrar(Registrar):
         self._tr = 0
 
     async def _send(self, xml: str) -> str:
-        assert self._writer and self._reader
-        self._writer.write(frame(xml))
-        await self._writer.drain()
-        return await self._read()
+        reader, writer = self._reader, self._writer  # the account may be saved again, with a new connection, before the answer is here
+        assert writer and reader
+        writer.write(frame(xml))
+        await writer.drain()
+        return await self._read(reader)
 
-    async def _read(self) -> str:
-        (length,) = struct.unpack(">I", await self._reader.readexactly(4))
-        return (await self._reader.readexactly(length - 4)).decode("utf-8", "replace")
+    @staticmethod
+    async def _read(reader: asyncio.StreamReader) -> str:
+        (length,) = struct.unpack(">I", await reader.readexactly(4))
+        return (await reader.readexactly(length - 4)).decode("utf-8", "replace")
 
     def _drop(self) -> None:
         """Forget the connection: after an error or timeout a late answer would be read as the next one's."""
@@ -76,7 +78,7 @@ class EppRegistrar(Registrar):
         ctx = ssl.create_default_context()
         self._reader, self._writer = await asyncio.wait_for(
             asyncio.open_connection(self.config["host"], int(self.config["port"]), ssl=ctx), 15)
-        await asyncio.wait_for(self._read(), 15)  # greeting
+        await asyncio.wait_for(self._read(self._reader), 15)  # greeting
         login = (f'<?xml version="1.0" encoding="UTF-8"?><epp {EPP_NS}><command><login>'
                  f'<clID>{escape(self.config["client_id"])}</clID><pw>{escape(self.config["password"])}</pw>'
                  f'<options><version>1.0</version><lang>en</lang></options><svcs>'

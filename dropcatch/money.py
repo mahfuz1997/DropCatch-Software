@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from .clock import utcnow
 from .db import DB, now_iso, parse_dt
-from .registrars.base import CAUGHT, ERROR, RegisterResult
+from .registrars.base import CAUGHT, ERROR, RATE_LIMITED, TAKEN, RegisterResult
 
 log = logging.getLogger("dropcatch.money")
 
@@ -42,6 +42,7 @@ class Spending:
         self.db = db
         self._held: dict[str, float] = {}  # name -> expected price, for requests on their way
         self._count: dict[str, int] = {}
+        self._open: dict[tuple[str, str], tuple] = {}  # (name, account) -> what gives the place of its accepted order back, and the account
         self._cache: tuple[float, dict, dict] | None = None
         self._turn = 0  # one more after each purchase or change of the limits
         self._want: dict[str, list] = {}  # name raced for -> [how much it matters now, until when that holds, price, last request]
@@ -240,18 +241,28 @@ class Spending:
         try:
             res = await reg.register(domain, coupon=coupon)
             open_order = res.error_code == "PENDING"  # accepted, not finished: it may still be charged
+            if res.waited and res.status in (TAKEN, ERROR, RATE_LIMITED):  # the accepted order was refused after all
+                self.settled(domain, reg)
             if res.status == CAUGHT:
                 self.record(domain, reg.key, res.price, source)
             return res
         finally:
-            if open_order:
-                asyncio.get_running_loop().call_later(86400, self.release, domain, reg)
+            if open_order and (domain, reg.key) not in self._open:  # one place for an order, however often it is asked about
+                self._open[domain, reg.key] = asyncio.get_running_loop().call_later(86400, self.settled, domain, reg), reg
             else:
                 self.release(domain, reg)
+
+    def settled(self, domain: str, reg) -> None:
+        """An accepted order won't be charged any more: it gives its place in the limits back."""
+        if got := self._open.pop((domain, reg.key), None):
+            got[0].cancel()
+            self.release(domain, got[1])
 
     def record(self, domain: str, registrar: str, price: float | None, source: str = "", at: str | None = None) -> None:
         self._held.pop(domain, None)  # counted as bought from here on
         self._count.pop(domain, None)
+        for k in [k for k in self._open if k[0] == domain]:
+            self._open.pop(k)[0].cancel()
         self.unwant(domain)
         cost = round(price if price is not None else self.expected(domain, registrar), 2)
         at = at or now_iso()

@@ -744,3 +744,27 @@ def test_names_starred_together_stay_in_order(db, monkeypatch):
     s, names = starred(db), ["one.com", "two.com", "three.com"]
     s.add(names)
     assert [r["domain"] for r in s.rows()] == names
+
+
+async def test_an_answer_that_cannot_be_read_may_have_been_a_yes():
+    class Odd(FakeReg):
+        async def _register(self, domain, years, coupon=""):
+            self.calls += 1
+            if self.calls == 1:
+                return [][0]  # the order went through, but its answer looks different from what we know
+            return RegisterResult(TAKEN, "already registered")
+
+        async def _owned(self, domain):
+            return True
+    reg = Odd()
+    first = await reg.register("a.com")
+    assert (first.status, first.error_code) == ("error", "EXCEPTION") and "a.com" in reg._unsure
+    assert (await reg.register("a.com")).ok and not reg._unsure
+
+
+async def test_a_refused_login_orders_nothing_so_nothing_is_unsure():
+    class Out(FakeReg):
+        async def _register(self, domain, years, coupon=""):
+            raise RuntimeError("login failed")
+    reg = Out()
+    assert (await reg.register("a.com")).status == "error" and not reg._unsure

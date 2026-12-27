@@ -145,6 +145,10 @@ def cmd_admin(args):
 def cmd_backup(args):
     os.makedirs(args.folder, exist_ok=True)
     out = os.path.join(args.folder, f"dropcatch-backup-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.db")
+    for f in os.listdir(args.folder):  # copies made before this were readable by everyone on the server
+        if f.startswith("dropcatch-backup-") and f.endswith(".db"):
+            os.chmod(os.path.join(args.folder, f), 0o600)
+    os.close(os.open(out, os.O_CREAT | os.O_WRONLY, 0o600))  # holds registrar keys, so private from the start
     src, dst = sqlite3.connect(args.db), sqlite3.connect(out)
     with dst:
         src.backup(dst)
