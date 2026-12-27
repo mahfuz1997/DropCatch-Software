@@ -2,6 +2,7 @@
 import os
 import sys
 
+import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -65,6 +66,7 @@ def test_backup_keeps_the_newest(tmp_path):
     assert len(files) == 2 and DB(files[-1]).setting("telegram")["chat_id"] == "7"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such permissions, and the server runs on Linux")
 def test_backups_are_private(tmp_path):
     """They hold registrar keys. Copies made by an older version are put right as well."""
     db, folder = tmp_path / "live.db", tmp_path / "bk"
