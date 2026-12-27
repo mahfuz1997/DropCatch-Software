@@ -230,6 +230,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "pace": {"learn": True},        # each account's fastest accepted pace (pace.py)
     "blocklist": {"enabled": True, "block": True},
     "taste": {"enabled": True},
+    "buyers": {"auto": True},
     "window": {"lead_minutes": 5, "after_minutes": 60, "interval_ms": 500},
     "droptimes": {"focus": True, "live": True, "fast_ms": 200},  # ask fastest around the moment a name should drop
     "boost": {"enabled": False, "min_score": 95, "accounts": 3,  # the best names through several accounts at once

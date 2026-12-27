@@ -1,15 +1,17 @@
 import { ExternalLink, Users } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, setData, useData } from "@/lib/api";
 import { ago, cn, usd } from "@/lib/util";
 import { Button, Working } from "@/ui/controls";
 import { Tag } from "@/ui/domain";
 
 const KIND: Record<string, [string, "ok" | "accent" | "neutral"]> = { site: ["Website", "ok"], moved: ["Moved", "accent"], sale: ["For sale", "neutral"], empty: ["Empty page", "neutral"], none: ["No website", "neutral"] };
-/** Who runs a website on the same name with another extension. Looked up only when you ask. */
+/** Who runs a website on the same name with another extension. The names that matter most are looked up ahead; any other as soon as you open it. */
 export function BuyersPanel({ domain }: { domain: string }) {
   const path = `/api/estimates/${encodeURIComponent(domain)}`, { data } = useData(path), [busy, setBusy] = useState(false), b = data?.domain === domain ? data.buyers : null;
   const look = async () => { setBusy(true); try { const got = await api(`${path}/buyers`, { method: "POST" }); setData(path, (o) => o && { ...o, buyers: got }); } finally { setBusy(false); } };
+  const begun = useRef(false), start = data?.domain === domain && data.buyers_auto && !b;
+  useEffect(() => { if (start && !begun.current) { begun.current = true; look().catch(() => {}); } }, [start]); // eslint-disable-line
   const rows: any[] = b?.rows ?? [], good = rows.filter((r) => ["site", "moved"].includes(r.kind)), rest = rows.filter((r) => !["site", "moved"].includes(r.kind));
   return (
     <div className="rounded-xl border border-line p-4">

@@ -36,7 +36,7 @@ from ..droplists import DropListService
 from ..namebio import NameBioService
 from ..advice import Advisor
 from ..avoid import TOPICS, clean_settings as avoid_ok
-from ..calm import Calm, Hold
+from ..calm import NEAR, Calm, Hold
 from ..clock import Clock
 from ..droptimes import DropTimes
 from ..follow import Follower
@@ -134,7 +134,7 @@ class Services:
                             busy=lambda: self.drops.running or self.drops.due())
         self.bot = TelegramBot(db, self.watcher, self.notifier, self.stop_buying)
         self.minimum = Minimum(db)
-        self.buyers = Buyers(db, self.extensions)
+        self.buyers = Buyers(db, self.extensions, listed=lambda: self.drops.state().get("rows") or [], busy=lambda: self.calm.busy(NEAR))
         self.rehearsal = Rehearsal(db, self.plan, self.times, self.speed, self.clock, self.rdap, self.notifier)
         self.pace = Pace(db, self.pool, busy=racing)
         self.tidy = Tidy(db, self.calm, self.backups)
@@ -295,7 +295,7 @@ class Services:
                                                          self.updates, self.backups, self.backorders,
                                                          self.trademarks, self.server, self.times, self.times.live, self.bot, self.speed, self.plan, self.learning, self.rehearsal,
                                                          self.pace, self.precheck, self.catchers, self.blocklist, self.weekly, self.notifier, self.calm, self.tidy,
-                                                         self.reports, self.namehot)] + [
+                                                         self.reports, self.namehot, self.buyers)] + [
             warm, asyncio.create_task(self.offers.loop(self.notifier)), asyncio.create_task(self.reports.reminders()), asyncio.create_task(self.price_lists())]
 
     async def stop_buying(self, stopped: bool = True) -> str | None:
@@ -756,13 +756,13 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         offer = (svc.advisor.offers.by_name().get(d) or {}).get("offer") if svc.advisor.offers else None
         own = db.one("SELECT id, asking FROM portfolio WHERE domain=? AND status='owned'", (d,))
         return {"domain": d, "suggest": svc.advisor.with_offer(svc.advisor.price(d), offer), "sales": bool(svc.scores.sales()),
-                "own": own and dict(own), "worth": svc.advisor.worths([d]).get(d), "buyers": svc.buyers.known(d),
+                "own": own and dict(own), "worth": svc.advisor.worths([d]).get(d), "buyers": svc.buyers.known(d), "buyers_auto": svc.buyers.on(),
                 "past": svc.pastuse.known(d), "blocklist": svc.blocklist.known(d), "sales_near": svc.comps.near(d), "comps": svc.comps.totals(),
                 "taste": svc.taste.of(d)}
 
     @app.post("/api/estimates/{domain}/buyers")
     async def buyers_look(domain: str):
-        """Opens the websites on the same name in other extensions. Only when you press the button."""
+        """Opens the websites on the same name in other extensions: when you open a name nobody looked up yet, or press the button."""
         d = domain.strip().lower()
         if not valid(d):
             raise HTTPException(400, "not a domain name")

@@ -183,6 +183,7 @@ def fill(svc, folder: Path) -> None:
         s = r.choices(("taken", "error", "rate_limited", "timeout", "caught"), (80, 4, 9, 4, 2))[0]
         db.log_attempt("race" if i % 3 else "schedule", 1 + i % 2, (dropped + best)[i % 9], ("namesilo", "dynadot", "porkbun")[i % 3], s, "", 200, {"taken": "domain is not available", "rate_limited": "too many requests, slow down"}.get(s, s), r.randint(90, 900))
     db.set_setting("speed_state", {"at": at(hours=-3), "rows": {"namesilo": {"ms": 184.2, "error": ""}, "dynadot": {"ms": 96.4, "error": ""}}})
+    db.set_setting("buyers", {"auto": False})  # the panel stands still as it was filled: nothing is looked up when a name is opened
 
     # ---- catching
     states = ("queued", "taken", "expired", "redemption", "pending_delete", "available", "registering", "secured", "lost", "needs_attention", "error", "practiced")

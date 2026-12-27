@@ -1,4 +1,5 @@
 """Likely profit, possible buyers, and a rehearsal of a drop."""
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -65,6 +66,51 @@ async def test_buyers_are_found_once_and_kept(db, monkeypatch):
 
 async def test_names_that_point_at_your_own_network_are_not_opened():
     assert not await buyers.public("127.0.0.1") and not await buyers.public("192.168.1.1") and not await buyers.public("localhost")
+
+
+async def test_buyers_are_looked_up_ahead(db, monkeypatch):
+    """What you starred, watch or own first, then the best of the lists, once each and never more than a day's share."""
+    now, online, busy, asked = buyers.now_iso(), [False], [True], []
+    db.x("INSERT INTO shortlist(domain, added_at, note) VALUES ('star.com', ?, '')", (now,))
+    db.x("INSERT INTO watches(domain, registrar, mode, status) VALUES ('watch.com', 'fake', 'notify', 'expired'), ('gone.com', 'fake', 'notify', 'lost')")
+    db.x("INSERT INTO portfolio(domain, status) VALUES ('mine.com', 'owned'), ('sold.com', 'sold')")
+    db.x("INSERT INTO rejected(domain, at) VALUES ('hidden.com', ?)", (now,))
+    rows = [{"domain": "good.com", "score": 80, "all_list": ["net"]}, {"domain": "best.com", "score": 95, "all_list": ["io"], "quick": True}, {"domain": "hidden.com", "score": 99},
+            {"domain": "taken.com", "score": 90, "status": "taken"}, {"domain": "weak.com", "score": 50}]
+
+    async def count(domain):
+        asked.append(domain)
+        await asyncio.sleep(.01)
+        if domain == "watch.com":
+            raise RuntimeError("down")
+        return []
+
+    async def public(host):
+        return online[0]
+
+    async def visit(client, name):
+        return {"domain": name, "kind": "site", "title": "", "to": None}
+    for k, v in {"public": public, "visit": visit, "FIRST": 0, "PAUSE": 0, "REST": .01}.items():
+        monkeypatch.setattr(buyers, k, v)
+    b = Buyers(db, count, listed=lambda: rows, busy=lambda: busy[0])
+    assert b.due() == [("star.com", None), ("watch.com", None), ("mine.com", None), ("best.com", None), ("good.com", ["net"])]
+    db.set_setting("buyers", {"auto": False})
+    task = asyncio.create_task(b.loop())
+    for step in (lambda: busy.__setitem__(0, False), lambda: db.set_setting("buyers", {"auto": True}), lambda: online.__setitem__(0, True)):
+        await asyncio.sleep(.05)
+        assert not asked  # a race is close, switched off, no connection
+        step()
+    for _ in range(200):
+        await asyncio.sleep(.01)
+        if b.known("good.com"):
+            break
+    assert asked == ["star.com", "watch.com", "mine.com", "best.com"] and b.known("good.com")["rows"][0]["domain"] == "good.net" and not b.due()
+    task.cancel()
+    asked.clear()
+    assert (await asyncio.gather(b.look("star.com"), b.look("star.com")))[0] and asked == ["star.com"]  # pressed twice, done once
+    monkeypatch.setattr(buyers, "A_DAY", 4)
+    b._failed.clear()
+    assert b.due() == []  # four today already
 
 
 # ------------------------------------------------------------------ rehearsal
