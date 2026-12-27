@@ -63,3 +63,17 @@ def test_backup_keeps_the_newest(tmp_path):
         time.sleep(1.1)
     files = sorted((tmp_path / "bk").iterdir())
     assert len(files) == 2 and DB(files[-1]).setting("telegram")["chat_id"] == "7"
+
+
+def test_backups_are_private(tmp_path):
+    """They hold registrar keys. Copies made by an older version are put right as well."""
+    db, folder = tmp_path / "live.db", tmp_path / "bk"
+    DB(db).set_setting("telegram", {"bot_token": "", "chat_id": "7", "enabled": True})
+    folder.mkdir()
+    old, other = folder / "dropcatch-backup-20260101-031700.db", folder / "notes.txt"
+    for f in (old, other):
+        f.write_text("x")
+        f.chmod(0o644)
+    vps_server.main(["--db", str(db), "backup", str(folder), "--keep", "14"])
+    made = [f for f in folder.glob("*.db") if f != old]
+    assert len(made) == 1 and [f.stat().st_mode & 0o777 for f in (*made, old, other)] == [0o600, 0o600, 0o644]

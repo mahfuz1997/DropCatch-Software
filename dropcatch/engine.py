@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import time
@@ -24,16 +25,24 @@ WARM_AHEAD = timedelta(seconds=8)  # before the moment a name can drop
 KEPT = 20.0  # seconds after which the spare connections are asked for again
 SAME_PACE = 1.25  # accounts whose pauses differ less than this take turns for a name
 FIRST = 4.0  # how much more a name counts that you put before the others
+LINGER = 60.0  # seconds the connections of an account that was saved again stay open, for the requests still on their way
+KEEPS = ("following", "_orders", "_unsure", "_idem", "_took", "took", "swing", "racing", "_lane")  # of an account that is saved again
 TURN = 0.95  # of an even share of the time between two requests: a little early, so that no account falls behind
 
 
 class RegistrarPool:
-    """One live adapter per account, so HTTP connections (and EPP/DMAPI sessions) are reused."""
+    """One live adapter per account, so HTTP connections (and EPP/DMAPI sessions) are reused.
+
+    A race holds on to its adapters. So when an account, your contact details or the proxy change, the adapter stays the
+    same object and gets the new settings and a new connection: the race goes on with them, and nothing is forgotten about
+    open orders. Only an account that is deleted or switched off is really closed."""
 
     def __init__(self, db: DB):
         self.db = db
         self._cache: dict[str, tuple[str, Registrar]] = {}
         self.pace = None  # set by the app: the pace learned for each account (pace.py)
+        self._old: list[Registrar] = []  # what is left of accounts that were saved again: their connections, still to be closed
+        self._closing: set[asyncio.Task] = set()
 
     def get(self, key: str) -> Registrar:
         if key == "auto":  # chosen without a name in mind; choice.pick() looks at the name too
@@ -54,12 +63,39 @@ class RegistrarPool:
         if cached and cached[0] == fp:
             return cached[1]
         reg = REGISTRARS[key](contact=contact, proxy=via, **dict(acct["config"]))
-        if cached:
-            asyncio.ensure_future(cached[1].aclose())
         if self.pace:
             self.pace.apply(reg)
+        if cached:
+            old, same = cached[1], is_real(cached[1]) == is_real(reg)
+            self._retire(copy.copy(old), LINGER if same else 0)
+            if same:  # else a test account became a real one, or the other way round: a race must not cross over
+                old.__dict__ = {**reg.__dict__, **{k: old.__dict__[k] for k in KEEPS if k in old.__dict__}}
+                reg = old
         self._cache[key] = (fp, reg)
         return reg
+
+    def refresh(self, key: str | None = None) -> None:
+        """Settings changed: use them from now on, also in the races that are on."""
+        for k in [key] if key else list(self._cache):
+            if k in self._cache:
+                try:
+                    self.get(k)
+                except (KeyError, ValueError):  # it can't be used like this
+                    self.invalidate(k)
+
+    def _retire(self, old: Registrar, wait: float) -> None:
+        self._old.append(old)
+        try:
+            t = asyncio.get_running_loop().create_task(self._close_later(old, wait))
+        except RuntimeError:
+            return  # called from a worker thread: closed with the app
+        self._closing.add(t)
+        t.add_done_callback(self._closing.discard)
+
+    async def _close_later(self, old: Registrar, wait: float) -> None:
+        await asyncio.sleep(wait)
+        self._old.remove(old)
+        await old.aclose()
 
     def invalidate(self, key: str | None = None) -> None:
         for k in [key] if key else list(self._cache):
@@ -67,8 +103,11 @@ class RegistrarPool:
                 asyncio.ensure_future(self._cache.pop(k)[1].aclose())
 
     async def aclose(self) -> None:
-        for _, reg in self._cache.values():
+        for t in self._closing:
+            t.cancel()
+        for reg in [*self._old, *(reg for _, reg in self._cache.values())]:
             await reg.aclose()
+        self._old.clear()
         self._cache.clear()
 
 

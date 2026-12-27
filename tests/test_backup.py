@@ -1,4 +1,5 @@
 import gzip
+import os
 import sqlite3
 from datetime import timedelta
 from pathlib import Path
@@ -95,3 +96,15 @@ def test_the_second_folder_must_exist_be_absolute_and_differ(db, tmp_path):
 
 def test_no_backup_while_something_is_being_raced(db):
     assert not Backups(db, busy=lambda: True).due()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such permissions")
+async def test_no_copy_can_be_read_by_others_not_even_while_it_is_made(db, tmp_path, monkeypatch):
+    second, seen = tmp_path / "other disk", []
+    second.mkdir()
+    cfg(db, folder=str(second))
+    b, good = Backups(db), backup._good
+    monkeypatch.setattr(backup, "_good", lambda p: seen.append(p.stat().st_mode & 0o777) or good(p))
+    st = await b.make()
+    assert st["ok"] and seen == [0o600]
+    assert [(f / st["name"]).stat().st_mode & 0o777 for f in (b.folder, second)] == [0o600, 0o600]

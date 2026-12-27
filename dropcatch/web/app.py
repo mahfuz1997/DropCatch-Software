@@ -477,7 +477,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         db.save_account(key, cfg, body.get("enabled", True))
-        svc.pool.invalidate(key)
+        if body.get("enabled", True):
+            svc.pool.refresh(key)
+        else:
+            svc.pool.invalidate(key)  # switched off: a race must not go on buying there
         return {"ok": True}
 
     @app.delete("/api/accounts/{key}")
@@ -545,7 +548,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         for a in db.accounts():
             if a["config"].get(proxy.FLAG):
                 db.save_account(a["registrar"], {**a["config"], proxy.FLAG: False}, bool(a["enabled"]))
-                svc.pool.invalidate(a["registrar"])
+                svc.pool.refresh(a["registrar"])
         db.set_setting("proxy", {})
         return proxy_get()
 
@@ -1739,7 +1742,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             if k == "pace":
                 svc.pace.refresh()
             if k == "contact":
-                svc.pool.invalidate()
+                svc.pool.refresh()
         return {"ok": True}
 
     # ------------------------------------------------------------------ daily list (GoDaddy expired auctions)
