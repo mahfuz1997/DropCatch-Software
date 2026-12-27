@@ -904,7 +904,8 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.post("/api/shortlist/check")
     async def shortlist_check(body: dict = Body(default={})):
         """Ask the registry about these names, or about all whose state may have changed since they were last asked about."""
-        return {"answered": await svc.shortlist.look(svc.rdap, [n for d in body.get("domains") or [] if (n := normalize(str(d)))] or None)}
+        states = await svc.shortlist.look(svc.rdap, [n for d in body.get("domains") or [] if (n := normalize(str(d)))] or None)
+        return {"answered": len(states), "states": states}
 
     @app.post("/api/shortlist/remove")
     def shortlist_remove(body: dict = Body(...)):

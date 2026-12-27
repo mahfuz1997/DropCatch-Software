@@ -5,8 +5,9 @@ import { Link } from "wouter";
 import { PageHead } from "@/shell";
 import { api, refresh, setData, useData } from "@/lib/api";
 import { watchNames } from "@/lib/buy";
+import { tellStates } from "@/lib/lists";
 import { useFilters } from "@/lib/store";
-import { ago, cn, day, dropDay, fileB64, int, saveCsv, statusOf, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
+import { ago, cn, day, dropDay, fileB64, int, saveCsv, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
 import { Button, CheckMark, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP, rank } from "@/ui/domain";
 import { AccountSelect, ClearFilters, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount } from "@/ui/list";
@@ -38,7 +39,7 @@ export default function Drops() {
     const out = await api<any[]>("/api/drops/recheck", { method: "POST", body: { domains: domains.slice(0, 300) } });
     const by = Object.fromEntries(out.map((r) => [r.domain, r]));
     setData(PATH, (o) => o && { ...o, state: { ...o.state, rows: o.state.rows.map((r: any) => by[r.domain] ?? r) } });
-    toast.success(out.length === 1 ? `${out[0].domain}: ${statusOf(out[0].status)[0].toLowerCase()}` : `Rechecked ${out.length} names`);
+    if (out.length) tellStates(out.map((r) => r.domain), Object.fromEntries(out.map((r) => [r.domain, r.status])));
   };
   const cols: Col[] = [
     { id: "domain", head: "Domain", w: "minmax(186px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain}>{r.note?.startsWith("Auto-register") && <Tag tone="ok">Catching</Tag>}</DomainName> },

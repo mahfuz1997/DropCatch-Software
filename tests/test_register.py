@@ -164,11 +164,11 @@ def test_a_starred_name_that_is_for_sale_says_so_until_the_sale_is_over(client):
     names = ["bidlamp.com", "soldlamp.com", "lastlamp.com"]
     svc.shortlist.add(names)
     svc.rdap.lookup_any = (r := Registry(bidlamp_com=Stage.GRACE, soldlamp_com=Stage.ACTIVE)).lookup_any
-    assert client.post("/api/shortlist/check", json={}).json() == {"answered": 1} and r.asked == ["soldlamp.com"]
+    assert client.post("/api/shortlist/check", json={}).json()["answered"] == 1 and r.asked == ["soldlamp.com"]
     got = {x["domain"]: x for x in client.get("/api/shortlist").json()["rows"]}
     assert {d: (x["state"], x.get("link")) for d, x in got.items()} == {"bidlamp.com": ("auction", "https://example.com/bidlamp.com"), "soldlamp.com": ("taken", None),
                                                                         "lastlamp.com": ("for sale", "https://example.com/lastlamp.com")}
-    assert client.post("/api/shortlist/check", json={"domains": names}).json() == {"answered": 3}
+    assert client.post("/api/shortlist/check", json={"domains": names}).json()["answered"] == 3
     assert [client.get(f"/api/score/domain/{d}").json()["state"] for d in names] == ["auction", "taken", "for sale"]
 
 
@@ -190,14 +190,14 @@ async def test_only_names_whose_state_may_have_changed_are_asked_about(db):
     db.x("INSERT INTO watches(domain, registrar, mode, status) VALUES ('watched.com','fake','auto','queued')")
     db.x("INSERT INTO portfolio(domain, status) VALUES ('mine.com','owned')")
     r = Registry(unknown_com=RuntimeError("no answer"), today_com=Stage.PENDING_DELETE, ended_com=Stage.ACTIVE)
-    assert await s.look(r) == 4 and set(r.asked) == {"stale.com", "today.com", "ended.com", "longago.com", "unknown.com"}
+    assert len(await s.look(r)) == 4 and set(r.asked) == {"stale.com", "today.com", "ended.com", "longago.com", "unknown.com"}
     got = {x["domain"]: x for x in s.rows()}
     assert [got[d]["state"] for d in ("stale.com", "today.com", "ended.com", "longago.com", "unknown.com")] == ["available", "pending_delete", "taken", "available", None]
     assert got["today.com"]["drops"] > now_iso()
     r.asked.clear()
-    assert await s.look(r) == 0 and r.asked == ["unknown.com"]  # the others were asked about a moment ago
+    assert len(await s.look(r)) == 0 and r.asked == ["unknown.com"]  # the others were asked about a moment ago
     r.asked.clear()
-    assert await s.look(r, ["later.com", "later.com"]) == 1 and r.asked == ["later.com"] and {x["domain"]: x["state"] for x in s.rows()}["later.com"] == "available"
+    assert len(await s.look(r, ["later.com", "later.com"])) == 1 and r.asked == ["later.com"] and {x["domain"]: x["state"] for x in s.rows()}["later.com"] == "available"
 
 
 async def test_the_state_stays_when_the_name_is_on_no_list_any_more(db):
@@ -207,7 +207,7 @@ async def test_the_state_stays_when_the_name_is_on_no_list_any_more(db):
     listed.clear()  # the next day's list
     assert s.rows()[0]["state"] == "available"
     s.look_twice = await asyncio.gather(s.look(Registry(slow=.05), ["bluelamp.com"]), s.look(Registry()))
-    assert s.look_twice == [1, 0]  # one look at a time, unless you ask
+    assert s.look_twice == [{"bluelamp.com": "available"}, {}]  # one look at a time, unless you ask
 
 
 def test_what_the_registry_says_once_counts_on_every_page(client, monkeypatch):  # noqa: F811
@@ -223,7 +223,7 @@ def test_what_the_registry_says_once_counts_on_every_page(client, monkeypatch): 
     monkeypatch.setattr(svc.rdap, "lookup_any", Registry(bluelamp_com=Stage.ACTIVE, greenlamp_com=Stage.ACTIVE, redlamp_com=Stage.REDEMPTION, slowlamp_com=RuntimeError("down")).lookup_any)
     assert client.get("/api/check?domain=bluelamp.com").json()["stage"] == "active"
     assert client.get("/api/quote/greenlamp.com?registrar=fake&many=true").json()["state"] == "taken"
-    assert client.post("/api/shortlist/check", json={"domains": ["redlamp.com", "slowlamp.com"]}).json() == {"answered": 1}
+    assert client.post("/api/shortlist/check", json={"domains": ["redlamp.com", "slowlamp.com"]}).json()["answered"] == 1
     want = {"bluelamp.com": "taken", "greenlamp.com": "taken", "redlamp.com": "redemption", "slowlamp.com": "available"}
     assert {r["domain"]: r["status"] for r in client.get("/api/drops?rows=true").json()["state"]["rows"]} == want
     assert {r["domain"]: r["state"] for r in client.get("/api/shortlist").json()["rows"]} == want
@@ -687,10 +687,10 @@ def test_the_shortlist_page_can_ask_the_registry_again(client):  # noqa: F811
     svc = client.app.state.svc
     svc.shortlist.add(["bluelamp.com", "greenlamp.com"])
     svc.rdap.lookup_any = (r := Registry(greenlamp_com=Stage.ACTIVE)).lookup_any
-    assert client.post("/api/shortlist/check", json={}).json() == {"answered": 2}
+    assert client.post("/api/shortlist/check", json={}).json()["answered"] == 2
     assert {x["domain"]: x["state"] for x in client.get("/api/shortlist").json()["rows"]} == {"bluelamp.com": "available", "greenlamp.com": "taken"}
-    assert client.post("/api/shortlist/check", json={}).json() == {"answered": 0} and len(r.asked) == 2
-    assert client.post("/api/shortlist/check", json={"domains": ["bluelamp.com", "no name"]}).json() == {"answered": 1}
+    assert client.post("/api/shortlist/check", json={}).json()["answered"] == 0 and len(r.asked) == 2
+    assert client.post("/api/shortlist/check", json={"domains": ["bluelamp.com", "no name"]}).json()["answered"] == 1
 
 
 def test_watch_on_a_list_never_switches_auto_register_off(client):  # noqa: F811
@@ -724,3 +724,15 @@ def test_a_name_you_bought_says_where_it_is(client):  # noqa: F811
         db.x("INSERT INTO watches(domain, registrar, mode, status) VALUES (?,'auto','auto',?)", (d, status))
     Spending.of(db).record("bluelamp.com", "namesilo", 9.95)
     assert {r["domain"]: r.get("caught_by") for r in client.get("/api/watches").json()} == {"bluelamp.com": "namesilo", "greenlamp.com": "dryrun", "redlamp.com": None}
+
+
+async def test_recheck_says_what_each_name_is(db, monkeypatch):
+    monkeypatch.setattr(Shortlist, "PAUSE", 0)
+    s = starred(db)
+    down = RuntimeError("down")
+    r = Registry(free_com=[down, Stage.AVAILABLE], gone_com=Stage.ACTIVE, later_com=Stage.PENDING_DELETE, dead_com=down)
+    names = ["free.com", "gone.com", "later.com", "dead.com"]
+    s.add(names)
+    assert await s.look(r, names) == {"free.com": "available", "gone.com": "taken", "later.com": "pending_delete"}  # a second try for free.com
+    assert r.asked.count("free.com") == r.asked.count("dead.com") == 2 and r.asked.count("gone.com") == 1
+    assert {x["domain"]: bool(x["checked"]) for x in s.rows()}["dead.com"] is False

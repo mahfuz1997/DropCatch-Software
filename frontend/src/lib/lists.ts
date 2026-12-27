@@ -1,4 +1,6 @@
+import { toast } from "sonner";
 import { queryClient } from "./api";
+import { int, statusOf } from "./util";
 
 /** The same data with `fn` done to every row that has a domain, wherever the rows sit; null takes a row out. What it leaves
  *  alone stays the very same object, so only what changed is drawn again. */
@@ -34,4 +36,19 @@ export function restate(now: Record<string, string | null | undefined>) {
     const s = by.get(r.domain);
     return !s || r.status === s || (FOR_SALE.includes(r.status) && s !== "secured") ? r : s === "taken" || s === "secured" ? null : { ...r, status: s, kind: s === "available" ? "dropped" : "expiring" };
   });
+}
+
+const SAID: Record<string, string> = { available: "free", secured: "yours", active: "taken" }, said = (s?: string | null) => (!s || ["unknown", "not checked"].includes(s) ? "" : SAID[s] ?? statusOf(s)[0].toLowerCase());
+/** What a recheck found: free, taken, still to drop, or no answer, name by name as far as there is room. */
+export function tellStates(names: string[], now: Record<string, string | null | undefined>) {
+  const by = new Map<string, string[]>();
+  for (const d of names) by.set(said(now[d]), [...(by.get(said(now[d])) ?? []), d]);
+  const kinds = [...by].sort(([a], [b]) => +(b === "free") - +(a === "free") || +(a === "") - +(b === "")), free = by.has("free"), silent = by.get("")?.length ?? 0;
+  const tell = free ? toast.success : silent === names.length ? toast.error : toast.message, few = (l: string[]) => l.slice(0, 5).join(", ") + (l.length > 5 ? ` and ${int(l.length - 5)} more` : "");
+  if (names.length === 1) {
+    const s = kinds[0][0], [d] = names;
+    return tell(!s ? `The registry didn't answer for ${d}` : ["free", "taken", "yours"].includes(s) ? `${d} is ${s}` : `${d} isn't free yet: ${s}`, { description: s ? undefined : "Try again in a minute." });
+  }
+  tell(kinds.map(([s, l]) => (s ? `${int(l.length)} ${s}` : `${int(l.length)} without an answer`)).join(", "),
+    { duration: 10_000, description: kinds.map(([s, l]) => `${s ? s[0].toUpperCase() + s.slice(1) : "No answer"}: ${few(l)}`).join(". ") });
 }

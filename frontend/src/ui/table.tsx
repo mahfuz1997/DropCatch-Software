@@ -45,7 +45,7 @@ const Row = memo(function Row({ k, r, on, index, start, grid, rowH, cols, dim, a
     <div role="row" data-off={dim || undefined} style={{ gridTemplateColumns: grid, height: rowH, transform: `translateY(${start}px)` }}
       className={cn("group/row absolute inset-x-0 top-0 grid items-center border-b border-line px-3 hover:bg-hover", on && "bg-accent/16 hover:bg-accent/22", dim && "opacity-50")}>
       {act && <div className="px-3"><CheckMark label={`Select ${k}`} checked={on} onClick={(e) => { shift.current = e.shiftKey; }} onChange={(x) => act(index, x, shift.current)} /></div>}
-      {cols.map((c) => <div key={c.id} role="cell" className={cn("min-w-0 truncate px-3", c.id === "act" && "sticky right-0 grid max-sm:justify-self-end max-sm:pl-2 h-[calc(100%-1px)] items-center bg-panel group-hover/row:bg-[image:linear-gradient(var(--hover),var(--hover))]", c.id === "act" && on && "bg-[image:linear-gradient(color-mix(in_oklab,var(--accent)_16%,transparent),color-mix(in_oklab,var(--accent)_16%,transparent))]", c.right && "text-right", c.dim && "text-xs text-ink-3")}>{c.cell(r)}</div>)}
+      {cols.map((c) => <div key={c.id} role="cell" className={cn("min-w-0 truncate px-3", c.id === "act" && "sticky right-0 grid max-sm:justify-self-end max-sm:pl-2 h-[calc(100%-1px)] items-center bg-panel group-hover/row:bg-[image:linear-gradient(var(--hover),var(--hover))]", c.id === "act" && on && "group-hover/row:bg-[image:linear-gradient(color-mix(in_oklab,var(--accent)_22%,transparent),color-mix(in_oklab,var(--accent)_22%,transparent))] bg-[image:linear-gradient(color-mix(in_oklab,var(--accent)_16%,transparent),color-mix(in_oklab,var(--accent)_16%,transparent))]", c.right && "text-right", c.dim && "text-xs text-ink-3")}>{c.cell(r)}</div>)}
     </div>
   );
 });

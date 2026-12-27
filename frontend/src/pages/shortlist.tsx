@@ -11,6 +11,7 @@ import { DomainName, rank, ScoreBadge, Status, Tag } from "@/ui/domain";
 import { ClearFilters, Found, PriceFilters, useAccount, useNames } from "@/ui/list";
 import { ANY_ESTIMATE, priceCol, usePriced, worthCol } from "@/ui/price";
 import { showNames } from "@/ui/hide";
+import { tellStates } from "@/lib/lists";
 import { loadStars, star } from "@/ui/star";
 import { type Col, DataTable, SelectionBar, useSelection } from "@/ui/table";
 import { BuyActions, RegisterButton } from "@/ui/register";
@@ -21,25 +22,29 @@ const where = (r: any): [kind: string, text: string] => r.owned === "owned" ? ["
   : r.state ? ["state", statusOf(r.state)[0]] : ["", r.owned ? statusOf(r.owned)[0] : "Not checked"];
 /** Asks the registry about these names, or about every one whose state may have changed since it was asked. */
 async function look(names?: string[]) {
-  const { answered } = await api("/api/shortlist/check", { method: "POST", body: { domains: names } });
+  const { answered, states } = await api("/api/shortlist/check", { method: "POST", body: { domains: names } });
   if (answered) await refresh("/api/shortlist");
-  return answered as number;
+  return states as Record<string, string>;
 }
 export default function Shortlist() {
   const [asking, setAsking] = useState(false), { data } = useData("/api/shortlist", asking ? 2500 : 60_000), [f, set, filters] = useFilters("shortlist", { q: "", tab: "stars", ...ANY_ESTIMATE }, ["tab"]), sel = useSelection(), acct = useAccount()("auto"), [note, setNote] = useState<any>(null), [adding, setAdding] = useState(false);
   const rows: any[] = data?.rows ?? [], [priced, waiting] = usePriced(f, rows), q = f.q.toLowerCase(), shown = useMemo(() => rows.filter((r) => priced(r) && (!q || `${r.domain} ${r.note}`.toLowerCase().includes(q))), [data, q, priced]), t = data?.taste; // eslint-disable-line
   const check = useCallback(() => { setAsking(true); look().catch(() => {}).finally(() => setAsking(false)); }, []);
   useEffect(() => { check(); const t = setInterval(check, 600_000); return () => clearInterval(t); }, [check]);
-  const recheck = async (names: string[]) => { const n = await look(names), all = names.length === 1 ? names[0] : `${names.length} names`; if (n) toast.success(n === names.length ? `Checked ${all}` : `Checked ${n} of ${all}: the registry didn't answer for the others`); else toast.error(`The registry didn't answer for ${all}`); };
+  const recheck = async (names: string[]) => {
+    const now = await look(names);
+    for (const r of rows) if (r.owned === "owned" && now[r.domain]) now[r.domain] = "secured";
+    tellStates(names, now);
+  };
   const cols: Col[] = [
-    { id: "domain", head: "Domain", w: "minmax(200px,1.4fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
+    { id: "domain", head: "Domain", w: "minmax(178px,1.4fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
     { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol, worthCol(),
-    { id: "where", head: "Status", w: "132px", sort: (r) => where(r)[1], cell: (r) => { const [k, l] = where(r); return <span title={r.checked ? `Checked ${ago(r.checked)}` : undefined}>{k === "owned" ? <Tag tone="ok">{l}</Tag> : k === "busy" ? <Tag tone="info">{l}</Tag> : k === "state" ? <Status s={r.state} /> : <span className="text-ink-3">{asking ? "Asking" : l}</span>}</span>; } },
-    { id: "drops", head: "Drops", w: "110px", sort: (r) => r.drops ?? null, cell: (r) => <span className="num text-ink-2">{r.drops && day(r.drops) >= new Date().toISOString().slice(0, 10) ? dropDay(day(r.drops)) : "–"}</span> },
-    { id: "note", head: "Note", w: "minmax(140px,1.4fr)", sort: (r) => r.note || null, cell: (r) => <button type="button" className="block w-full truncate rounded-md py-1 text-left text-ink-2 hover:text-ink" onClick={() => setNote(r)}>{r.note || <span className="text-ink-3">Add a note</span>}</button> },
+    { id: "where", head: "Status", w: "132px", sort: (r) => where(r)[1], cell: (r) => { const [k, l] = where(r); return <div className="leading-tight">{k === "owned" ? <Tag tone="ok">{l}</Tag> : k === "busy" ? <Tag tone="info">{l}</Tag> : k === "state" ? <Status s={r.state} /> : <span className="text-ink-3">{asking ? "Asking" : l}</span>}{r.checked && k !== "owned" && <div className="num mt-0.5 text-xs text-ink-3">Checked {ago(r.checked)}</div>}</div>; } },
+    { id: "drops", head: "Drops", w: "100px", sort: (r) => r.drops ?? null, cell: (r) => <span className="num text-ink-2">{r.drops && day(r.drops) >= new Date().toISOString().slice(0, 10) ? dropDay(day(r.drops)) : "–"}</span> },
+    { id: "note", head: "Note", w: "minmax(94px,1.4fr)", sort: (r) => r.note || null, cell: (r) => <button type="button" className="block w-full truncate rounded-md py-1 text-left text-ink-2 hover:text-ink" onClick={() => setNote(r)}>{r.note || <span className="text-ink-3">Add a note</span>}</button> },
     { id: "added", head: "Starred", w: "88px", spare: true, first: -1, sort: (r) => r.added_at, cell: (r) => <span className="num text-ink-3">{ago(r.added_at)}</span> },
-    { id: "act", head: "", w: "100px", right: true, cell: (r) => isFree(r) ? <RegisterButton r={r} account={acct} /> : DROPPING.includes(r.state) && !r.ordered && !watching(r) && <Button size="sm" onClick={async () => { await watchNames([r.domain], acct); await refresh("/api/shortlist"); }}>Watch</Button> },
+    { id: "act", head: "", w: "176px", right: true, cell: (r) => <div className="flex justify-end gap-1.5">{r.owned !== "owned" && <Button size="sm" onClick={() => recheck([r.domain])}>Recheck</Button>}{isFree(r) ? <RegisterButton r={r} account={acct} /> : DROPPING.includes(r.state) && !r.ordered && !watching(r) && <Button size="sm" onClick={async () => { await watchNames([r.domain], acct); await refresh("/api/shortlist"); }}>Watch</Button>}</div> },
   ];
   const { data: hid } = useData("/api/rejected"), gone: any[] = (hid?.rows ?? []).filter((r: any) => !q || r.domain.includes(q)), tabs = <Tabs className="inline-flex" value={f.tab} onChange={(tab) => { set({ tab }); sel.clear(); }} options={[["stars", "Starred", rows.length], ["hidden", "Hidden", hid?.rows.length]]} />;
   if (f.tab === "hidden") return (

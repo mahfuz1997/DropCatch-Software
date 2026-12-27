@@ -25,6 +25,7 @@ class Shortlist:
     AGAIN, LATER = timedelta(minutes=30), timedelta(days=1)  # after which the registry is asked again: a name that may be free, any other
     MOST = 200  # names looked up in one go
     AT_ONCE = 4
+    PAUSE = 1.0  # seconds before the second try
 
     def __init__(self, db: DB, scores, listed=dict):
         self.db, self.scores, self.listed = db, scores, listed  # listed(): the names on your lists, each with its row
@@ -80,20 +81,23 @@ class Shortlist:
                 out.append(r["domain"])
         return out[:self.MOST]
 
-    async def look(self, rdap, domains: list[str] | None = None) -> int:
+    async def look(self, rdap, domains: list[str] | None = None) -> dict[str, str]:
         """Ask the registry about these names, or about those whose state may have changed. Each answer is saved as it
-        comes. Returns how many there were."""
+        comes. Returns them: name -> state. Names you asked for yourself get a second try."""
         if self._looking and domains is None:
-            return 0
-        self._looking, sem, said = True, asyncio.Semaphore(self.AT_ONCE), 0
+            return {}
+        self._looking, sem, said = True, asyncio.Semaphore(self.AT_ONCE), {}
 
         async def one(d: str) -> None:
-            nonlocal said
             async with sem:
-                try:
-                    said += known.heard(self.db, await rdap.lookup_any(d)) is not None
-                except Exception:  # noqa: BLE001 - a lookup that failed says nothing about the name
-                    pass
+                for wait in (0, self.PAUSE)[:1 if domains is None else 2]:
+                    await asyncio.sleep(wait)
+                    try:
+                        if state := known.heard(self.db, await rdap.lookup_any(d)):
+                            said[d] = state
+                            return
+                    except Exception:  # noqa: BLE001 - a lookup that failed says nothing about the name
+                        pass
         try:
             names = domains if domains is not None else await asyncio.to_thread(self.due)
             await asyncio.gather(*(one(d) for d in dict.fromkeys(names[:self.MOST])))
