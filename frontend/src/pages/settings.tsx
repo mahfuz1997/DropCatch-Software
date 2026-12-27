@@ -1,9 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
+import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { PageHead, useSummary } from "@/shell";
 import { api, refresh, useData } from "@/lib/api";
-import { Button, Field, Input, Section, Select, Skeleton, spring, SwitchRow, Tick } from "@/ui/controls";
-import { cn } from "@/lib/util";
+import { Button, confirm, Field, Input, Section, Select, Skeleton, spring, SwitchRow, Tick } from "@/ui/controls";
+import { ago, cn, saveFile } from "@/lib/util";
 import { setDaily, useDraft } from "@/ui/list";
 import { queryClient } from "@/lib/api";
 import { useState } from "react";
@@ -42,6 +43,7 @@ function Form({ data, again }: { data: any; again: () => void }) {
       <Section title="Never buy by itself" sub="Names about these are left to you, whatever they score. You can still register one with the Register button. Scores don't change."><AvoidFields d={d.avoid} set={(p) => g("avoid", p)} />
         <div className="mt-5 flex flex-wrap gap-x-8 gap-y-3 border-t border-line pt-5"><Tick checked={!!d.blocklist.enabled} onChange={(enabled) => g("blocklist", { enabled })}>Download the list of phishing sites every day and mark names on it</Tick>{!!d.blocklist.enabled && <Tick checked={!!d.blocklist.block} onChange={(block) => g("blocklist", { block })}>Don't buy a name on it by itself</Tick>}</div></Section>
       <DailyLists />
+      <AskClaude />
       <Section title="Backups" sub="A copy of everything DropCatch knows: accounts, watches, portfolio and history."><BackupFields d={d.backup} set={(p) => g("backup", p)} /></Section>
       <Section title="Trademark check" sub={<>Keeps auto-register away from made-up words that are someone's EU trademark. Ordinary words are only noted. It needs a free key: sign up at <a className="text-ink underline" href="https://dev.euipo.europa.eu/" target="_blank" rel="noopener noreferrer">dev.euipo.europa.eu</a>, create an app and subscribe it to Trademark Search. EUIPO asks for proof of identity first. The US register isn't covered: it has no free search by word.</>}>
         <div className={grid}>{inp("trademarks", "client_id", "EUIPO client ID")}{inp("trademarks", "client_secret", "EUIPO client secret", { type: "password" })}</div><div className="mt-4"><Tick checked={!!d.trademarks.block} onChange={(block) => g("trademarks", { block })} tip="If the register doesn't answer, the name is bought as usual. Your own Register button always works.">Don't auto-register a trademarked made-up word</Tick></div></Section>
@@ -79,6 +81,27 @@ const HOURS = Array.from({ length: 24 }, (_, h) => [String(h), `${String(h).padS
 function Weekly() {
   const [open, setOpen] = useState(false), { data } = useData(open ? "/api/weekly" : null);
   return <div className="mt-4"><Button size="sm" onClick={() => setOpen(!open)}>{open ? "Hide this week" : "See this week's summary"}</Button>{open && data && <div className="mt-3 max-w-[70ch] rounded-xl border border-line p-4"><b className="font-medium">{data.subject}</b><pre className="mt-2 font-sans whitespace-pre-wrap text-ink-2">{data.text}</pre><Button size="sm" className="mt-3" onClick={async () => { const r = await api("/api/weekly/send", { method: "POST" }); if (r.error) throw new Error(r.error); toast.success("Sent"); }}>Send it now</Button></div>}</div>;
+}
+/** Connects the Claude app on this PC (dropcatch/claude.py). Works at once, unlike the form around it. */
+function AskClaude() {
+  const { data } = useData("/api/claude", 10_000);
+  if (!data) return null;
+  const get = async () => {
+    if (data.made && !(await confirm({ title: "Get a new file?", body: "The connection you have now stops working until you open the new file with the Claude app.", action: "Get new file" }))) return;
+    const r = await api("/api/claude/file", { method: "POST" });
+    saveFile(r.file, Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)), "application/octet-stream");
+    await refresh("/api/claude"); toast.success("File saved to your downloads", { description: "Open it with the Claude app." });
+  };
+  const off = async () => { if (await confirm({ title: "Disconnect Claude?", body: "Claude can't look anything up in DropCatch from then on. You can also remove DropCatch from the extensions in the Claude app.", action: "Disconnect", danger: true })) { await api("/api/claude", { method: "DELETE" }); await refresh("/api/claude"); } };
+  return (
+    <Section title="Ask Claude" sub="Chat with the Claude app on this PC about which names to buy. It looks up names, scores, prices and possible buyers here, and can't buy or change anything. What it looks up is sent to Claude as part of your chat; your registrar accounts and keys never are."
+      action={<div className="flex gap-2">{data.made && <Button variant="danger" onClick={off}>Disconnect</Button>}<Button onClick={get}><Download className="size-4" />{data.made ? "New file" : "Get the file"}</Button></div>}>
+      {data.last ? <p className="text-ink-2" role="status">Connected. Claude last looked something up {ago(data.last)}.</p> : <>
+        <ol className="max-w-[72ch] list-decimal space-y-1.5 pl-5 text-ink-2"><li>Get the file with the button here.</li><li>In the Claude app for Windows or Mac, open Settings, then Extensions, Advanced settings, and choose Install Extension. Pick <b className="font-medium text-ink">{data.file}</b> from your downloads.</li><li>Start a new chat and ask, for example: "Which names in DropCatch are worth buying under $50?"</li></ol>
+        {data.made && <p className="mt-3 text-ink-3" role="status">You got the file {ago(data.made)}. Claude hasn't asked anything yet.</p>}</>}
+      <p className="mt-3 text-ink-3">DropCatch must be running while you ask.</p>
+    </Section>
+  );
 }
 /** Saved at once, unlike the form around it. */
 function DailyLists() {

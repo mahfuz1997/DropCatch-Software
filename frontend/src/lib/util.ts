@@ -48,11 +48,7 @@ export function tldBonus(r: any): number | null {
 
 export function saveCsv(file: string, head: string[], rows: unknown[][]) {
   const text = [head, ...rows].map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  a.download = file;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  saveFile(file, text, "text/csv");
 }
 export const csvOf = (file: string, cols: string[], rows: any[]) => saveCsv(file, cols, rows.map((r) => cols.map((c) => r[c])));
 
@@ -103,3 +99,8 @@ export const HOW_SURE: Record<string, string> = { reported: "reported sale", see
 export const usd = (v?: number | null) => (v == null ? "–" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`);
 /** Does a status fit a filter that may name several ("taken,expired")? */
 export const inSt = (st: string, status: string) => !st || st.split(",").includes(status);
+/** Saves something made in the page as a file in the downloads. */
+export function saveFile(file: string, data: BlobPart, type: string) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = file; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}

@@ -248,6 +248,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "avoid": {"topics": ["adult", "swear"], "words": []},  # what the app never buys by itself (avoid.py)
     "server": {"url": "", "link_key": ""},  # the DropCatch on your server that this one runs
     "link_key": {},                         # on the server: hash of the key that lets another copy run it
+    "claude_key": {},                       # hash of the key in the file for the Claude app (claude.py)
     "selling": {"email": "", "title": "", "about": "", "priced": False},
     "updates": {"check": True, "auto": False},
     "update_state": {},
