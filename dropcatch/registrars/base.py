@@ -609,6 +609,8 @@ class Registrar(ABC):
             self._unsure.add(domain)
             return RegisterResult(TIMEOUT, f"connection problem: {type(e).__name__}: {e}", "HTTP_ERROR")
         except Exception as e:  # noqa: BLE001
+            if not isinstance(e, RuntimeError):  # that is a refused login, before anything is ordered
+                self._unsure.add(domain)  # an answer that can't be read may have been a yes
             return RegisterResult(ERROR, f"{type(e).__name__}: {e}", "EXCEPTION")
 
     @staticmethod

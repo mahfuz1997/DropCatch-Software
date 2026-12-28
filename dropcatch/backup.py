@@ -7,6 +7,7 @@ can't be replaced under the running app. The database it replaces is kept.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import logging
 import os
@@ -107,6 +108,7 @@ class Backups:
         to = self.folder / f"dropcatch-{utcnow():%Y%m%d-%H%M%S}.db.gz"
         raw, part = to.with_suffix(".tmp"), to.with_suffix(".part")
         try:
+            os.close(os.open(raw, os.O_CREAT | os.O_WRONLY, 0o600))  # holds registrar keys, so private from the start
             src, dst = sqlite3.connect(self.db.path), sqlite3.connect(raw)
             try:
                 src.backup(dst)
@@ -140,6 +142,8 @@ class Backups:
                 second = Path(cfg["folder"])
                 part = second / (made.name + ".part")
                 shutil.copyfile(made, part)
+                with contextlib.suppress(OSError):  # some disks and network folders know no permissions
+                    os.chmod(part, 0o600)
                 part.replace(second / made.name)
                 self._trim(second, keep)
                 out["second"] = str(second)

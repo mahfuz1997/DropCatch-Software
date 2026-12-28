@@ -31,6 +31,7 @@ from ..rdap import RdapClient
 from ..registrars import REGISTRARS
 from ..registrars.base import Note
 from ..choice import pick
+from ..claude import FILE as CLAUDE_FILE, Claude
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
 from ..droplists import DropListService
 from ..namebio import NameBioService
@@ -90,7 +91,7 @@ HASHED = re.compile(r"-[\w-]{8}\.(?:js|css|woff2)$")
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
 OVER = 200  # finished windows on the Schedule page until you ask for the older ones
-PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "learn", "report_", "price_lessons", "namehot")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "claude_key", "learn", "report_", "price_lessons", "namehot")  # settings with their own routes
 
 
 class Services:
@@ -154,6 +155,7 @@ class Services:
         for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist, self.namehot):
             s.hold = Hold(self.calm)
         self.whole = WholeLists.of(db)
+        self.claude = Claude(self)
         self._own_warm = False
         self._marks_of, self._marks = None, {}  # mark(): worked out once for each name
         self._making_rows, self._rows = threading.Lock(), {}  # rows_of()
@@ -370,6 +372,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             if not link.key_ok(db, request.headers.get("authorization")):
                 return JSONResponse({"detail": "wrong link key"}, status_code=401)
             return await call_next(request)
+        if path == "/api/claude/ask":  # the Claude app, with the key from its file; never the browser's login
+            if not svc.claude.key_ok(request.headers.get("authorization")):
+                return JSONResponse({"detail": "wrong key"}, status_code=401)
+            return await call_next(request)
         if path.startswith("/api/") and not path.startswith("/api/auth/"):
             if not auth.session_user(db, request.cookies.get(COOKIE)):
                 return JSONResponse({"detail": "login required"}, status_code=401)
@@ -477,7 +483,10 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         db.save_account(key, cfg, body.get("enabled", True))
-        svc.pool.invalidate(key)
+        if body.get("enabled", True):
+            svc.pool.refresh(key)
+        else:
+            svc.pool.invalidate(key)  # switched off: a race must not go on buying there
         return {"ok": True}
 
     @app.delete("/api/accounts/{key}")
@@ -545,7 +554,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         for a in db.accounts():
             if a["config"].get(proxy.FLAG):
                 db.save_account(a["registrar"], {**a["config"], proxy.FLAG: False}, bool(a["enabled"]))
-                svc.pool.invalidate(a["registrar"])
+                svc.pool.refresh(a["registrar"])
         db.set_setting("proxy", {})
         return proxy_get()
 
@@ -1656,6 +1665,33 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         db.set_setting("link_key", {})
         return {"ok": True}
 
+    # ------------------------------------------------------------------ the Claude app on this PC
+    @app.get("/api/claude")
+    def claude_get():
+        return svc.claude.state()
+
+    @app.post("/api/claude/file")
+    def claude_file(request: Request):
+        """The file that connects the Claude app, with a new key."""
+        if request.url.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise HTTPException(400, "do this in the DropCatch on the PC where you use the Claude app: the connection stays on that PC")
+        port = request.url.port or 80
+        return {"file": CLAUDE_FILE, "b64": base64.b64encode(svc.claude.bundle(port)).decode()}
+
+    @app.delete("/api/claude")
+    def claude_off():
+        svc.claude.disconnect()
+        return {"ok": True}
+
+    @app.post("/api/claude/ask")
+    async def claude_ask(request: Request):
+        try:
+            msg = json.loads(await request.body())
+        except ValueError as e:
+            raise HTTPException(400, "not JSON") from e
+        got = await svc.claude.answer(msg)
+        return Response(status_code=202) if got is None else _fast_json(got)
+
     # what a linked copy may do here
     @app.get("/api/link/state")
     def link_state():
@@ -1739,7 +1775,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
             if k == "pace":
                 svc.pace.refresh()
             if k == "contact":
-                svc.pool.invalidate()
+                svc.pool.refresh()
         return {"ok": True}
 
     # ------------------------------------------------------------------ daily list (GoDaddy expired auctions)

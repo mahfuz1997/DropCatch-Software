@@ -195,3 +195,55 @@ async def test_failed_lookup_changes_nothing(db):
     before = p.rows()[0]
     assert (await p.refresh(i))["ok"] is False
     assert p.rows()[0]["expires"] == before["expires"] and p.rows()[0]["status"] == "owned"
+
+
+class Orders(FakeReg):
+    """Accepts every order, and says at a later look what became of it."""
+    end = None
+
+    async def _register(self, domain, years, coupon=""):
+        async def poll():
+            return self.end
+        return await self.follow(domain, poll)
+
+    async def _owned(self, domain):
+        return False
+
+
+async def test_an_accepted_order_that_is_refused_gives_its_place_back(db):
+    limits(db, names_day=1)
+    reg, sp = Orders(), Spending.of(db)
+    for _ in range(3):
+        assert (await sp.buy("a.com", reg)).error_code == "PENDING"
+    assert sp._count == {"a.com": 1}  # one order, one place, however often it is looked at
+    assert (await sp.buy("b.com", FakeReg("other", (CAUGHT,)))).error_code == BLOCKED
+    reg.end = RegisterResult(TAKEN, "somebody else has it")
+    assert (await sp.buy("a.com", reg)).status == TAKEN
+    assert not sp._held and not sp._count and not sp._open
+    assert (await sp.buy("b.com", FakeReg("other", (CAUGHT,)))).ok
+
+
+async def test_two_accounts_with_an_open_order_each_keep_their_own_place(db):
+    limits(db, names_day=1)
+    a, b, sp = Orders("a"), Orders("b"), Spending.of(db)
+    await sp.buy("a.com", a)
+    await sp.buy("a.com", b)
+    a.end = RegisterResult(TAKEN, "somebody else has it")
+    await sp.buy("a.com", a)
+    assert sp.why_not("b.com", a)  # the other order may still go through
+    b.end = RegisterResult(CAUGHT, "registered")
+    assert (await sp.buy("a.com", b)).ok
+    assert sp.totals()["day_names"] == 1 and not sp._count and not sp._open
+
+
+async def test_the_place_comes_back_when_the_account_says_the_name_is_not_there(db):
+    limits(db, names_day=1)
+    reg, sp = Orders(), Spending.of(db)
+    db.x("INSERT INTO watches(domain, registrar, status) VALUES ('a.com', 'fake', 'registering')")
+    res = await sp.buy("a.com", reg)
+    db.log_attempt("watch", 1, "a.com", "fake", res.status, res.error_code, 202, res.message, 1)
+    reg.end = RegisterResult(TAKEN, "somebody else has it")
+    pool = FakePool([reg])
+    w = Watcher(db, pool, Rdap(), NullNotifier(), Scheduler(db, pool, NullNotifier()))
+    assert await w._after_all(db.one("SELECT * FROM watches"), {}) is None
+    assert not sp._count and sp.why_not("b.com", reg) is None

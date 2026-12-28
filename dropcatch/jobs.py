@@ -775,6 +775,7 @@ class Watcher:
             if mine:
                 await came_through(self.db, self.notifier, reg, name, "watch", "The order went through after all")
                 return {"ok": True, "message": "registered", "label": reg.label}
+            Spending.of(self.db).settled(name, reg)
             if w["available_since"]:
                 fields["status"] = "lost"
         if not unsure:
