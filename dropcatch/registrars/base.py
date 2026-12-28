@@ -63,6 +63,7 @@ class RegisterResult:
     http_status: int | None = None
     price: float | None = None
     waited: bool = field(default=False, compare=False, repr=False)  # it is about an accepted order, some time later
+    no_coupon: str = field(default="", compare=False, repr=False)  # why your coupon did not count for this order
 
     @property
     def ok(self) -> bool:
@@ -98,6 +99,7 @@ COUPON_FIELDS = [
           help="Off: a refused coupon means no purchase, so the attempt fails instead."),
 ]
 _COUPON_RE = re.compile(r"coupon|promo", re.I)
+COUPON_MEMORY = 3600.0  # seconds a refused code is left out for names of the same extension, so a race loses no time on it
 
 CONTACT_FIELDS = [
     "first_name", "last_name", "organization", "email", "phone",
@@ -266,7 +268,7 @@ class Registrar(ABC):
         self.config = config
         self.client = client or ready.client(self.via, timeout, self.lanes(config) if self.hangs_up else 0)
         self._warmed = -1e9
-        self._refused_coupons: set[str] = set()
+        self._refused_coupons: dict[tuple[str, str], tuple[float, str]] = {}  # (code, extension) -> (when, what the registrar said)
         self.contact = {k: v.strip() if isinstance(v, str) else v for k, v in self.contact.items()}
         self.following: dict[str, int] = {}               # orders being waited on right now
         self._orders: dict[str, tuple[float, Poll]] = {}  # accepted orders that hadn't finished when we stopped waiting
@@ -527,7 +529,8 @@ class Registrar(ABC):
         """Never raises. `coupon` overrides the account's default coupon; "" means none.
 
         If the registrar refuses the coupon, the attempt is retried at once without it (unless the
-        account says not to), and that code isn't sent again by this adapter instance."""
+        account says not to), and for an hour that code isn't sent again for names of that extension:
+        many codes only count for some extensions, so the others still get it."""
         if domain in self.following:
             return RegisterResult(TIMEOUT, f"an order for this name is already open at {self.label}", "PENDING", 202)
         started, poll = self._orders.get(domain, (0.0, None))
@@ -535,23 +538,38 @@ class Registrar(ABC):
             return await self.follow(domain, poll)
         self._orders.pop(domain, None)
         code = self.coupon_for(coupon)
+        if not code:
+            return await self._safe_register(domain, years, "")
         fallback = self.config.get("coupon_fallback", True) not in (False, "false", "0", 0)
-        if code in self._refused_coupons:
+        key = (code, self.split(domain)[1])
+        at, said = self._refused_coupons.get(key, (0.0, ""))
+        if at and time.monotonic() - at < COUPON_MEMORY:
             if not fallback:
-                return RegisterResult(ERROR, f"coupon {code} was refused earlier; not buying without it",
+                return RegisterResult(ERROR, f"coupon {code} was refused earlier; not buying without it: {said}",
                                       "COUPON_REFUSED")
-            code = ""
-        res = await self._safe_register(domain, years, code)
-        if code and res.status != CAUGHT and _COUPON_RE.search(f"{res.message} {res.error_code}"):
-            self._refused_coupons.add(code)
+            why = "was refused earlier"
+        else:
+            res = await self._safe_register(domain, years, code)
+            if res.status == CAUGHT or not _COUPON_RE.search(f"{res.message} {res.error_code}"):
+                res.message = f"with coupon {code}: {res.message}"
+                return res
+            said = res.message or res.error_code
+            self._refused_coupons[key] = (time.monotonic(), said)
             if not fallback:
-                return RegisterResult(ERROR, f"coupon {code} refused, not buying without it: {res.message}",
+                return RegisterResult(ERROR, f"coupon {code} refused, not buying without it: {said}",
                                       "COUPON_REFUSED", res.http_status)
-            res = await self._safe_register(domain, years, "")
-            res.message = f"coupon {code} refused, tried the normal price: {res.message}"
-        elif code:
-            res.message = f"with coupon {code}: {res.message}"
+            why = "refused"
+        res = await self._safe_register(domain, years, "")
+        if res.status == CAUGHT:  # what the registrar said about the code must not read as why an order failed
+            res.no_coupon = f"{self.label} refused coupon {code}, so this was bought at the normal price. It said: {said}"
+        res.message = f"coupon {code} {why}, tried the normal price: {res.message}"
         return res
+
+    def retry_coupons(self, domain: str) -> None:
+        """You pressed Register yourself: a code refused earlier for this extension gets another chance."""
+        tld = self.split(domain)[1]
+        for key in [k for k in self._refused_coupons if k[1] == tld]:
+            del self._refused_coupons[key]
 
     def coupon_for(self, coupon: str | None) -> str:
         if not self.supports_coupon:

@@ -486,6 +486,41 @@ async def test_refused_coupon_retries_at_normal_price_then_stops_sending_it():
 
 @respx.mock
 @pytest.mark.asyncio
+async def test_a_code_refused_for_one_extension_still_goes_with_the_others():
+    def reply(request):
+        p = request.url.params
+        if "coupon" in p and p["domain"].endswith(".xyz"):
+            return httpx.Response(200, json={"RegisterResponse": {"ResponseCode": "-1", "Error": "coupon not valid for this TLD"}})
+        return httpx.Response(200, json={"RegisterResponse": {"ResponseCode": "0", "Status": "success"}})
+    route = respx.get("https://api.dynadot.com/api3.json").mock(side_effect=reply)
+    reg = make("dynadot", api_key="k", coupon="COM899")
+    res = await reg.register("a.xyz")
+    assert res.status == "caught" and "Dynadot refused coupon COM899" in res.no_coupon and "not valid for this TLD" in res.no_coupon
+    res = await reg.register("b.xyz")  # left out this time, and you are still told
+    assert route.call_count == 3 and "refused earlier" in res.message and "not valid for this TLD" in res.no_coupon
+    res = await reg.register("a.com")
+    assert route.calls.last.request.url.params["coupon"] == "COM899" and res.message == "with coupon COM899: registered" and not res.no_coupon
+    reg.retry_coupons("c.xyz")  # you pressed Register
+    await reg.register("c.xyz")
+    assert route.call_count == 6 and route.calls[4].request.url.params["coupon"] == "COM899"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_a_refused_code_is_tried_again_after_a_while(monkeypatch):
+    route = respx.get("https://api.dynadot.com/api3.json").mock(return_value=httpx.Response(
+        200, json={"RegisterResponse": {"ResponseCode": "-1", "Error": "coupon refused"}}))
+    reg = make("dynadot", api_key="k", coupon="OLD", coupon_fallback=False)
+    await reg.register("a.com")
+    await reg.register("a.com")
+    assert route.call_count == 1
+    monkeypatch.setattr("dropcatch.registrars.base.COUPON_MEMORY", 0.0)
+    await reg.register("a.com")
+    assert route.call_count == 2
+
+
+@respx.mock
+@pytest.mark.asyncio
 async def test_refused_coupon_without_fallback_buys_nothing():
     route = respx.get("https://api.dynadot.com/api3.json").mock(return_value=httpx.Response(
         200, json={"RegisterResponse": {"ResponseCode": "-1", "Error": "coupon expired"}}))

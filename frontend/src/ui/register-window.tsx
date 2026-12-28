@@ -19,6 +19,7 @@ function Notes({ q, one }: { q: any; one?: boolean }) {
   return <>
     {q.price == null && q.message && <p className="text-ink-3">{q.message}</p>}
     {q.available === null && <p className="text-ink-3">The registry doesn't answer, so it may be taken</p>}
+    {q.coupon && <p className="text-ink-3">{one ? <>Coupon {q.coupon} goes with the order. The price here is without it</> : <>With coupon {q.coupon}, not counted in the price</>}</p>}
     {q.warning && <p className="text-warn">{q.warning}</p>}
     {q.trademark && <p className="text-warn">{q.trademark}</p>}
     {q.twins?.map((t: any) => <p key={t.domain} className="text-warn">Nearly the same as {t.domain}: {t.how}, {t.state}</p>)}

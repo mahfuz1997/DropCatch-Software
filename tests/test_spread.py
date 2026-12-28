@@ -75,16 +75,17 @@ async def windows(db, regs, n, secs=0.8):
     for i in range(n):
         s.add(f"n{i}.com", now - timedelta(seconds=1), now + timedelta(seconds=secs), 20, "auto")
     s.tick()
-    await asyncio.sleep(0.2)
-    book = Counter(k for k, _ in Choice.of(db).book.names)
-    await asyncio.sleep(secs + 0.6)
+    while len(Choice.of(db).book.names) < n and utcnow() < now + timedelta(seconds=secs):
+        await asyncio.sleep(0.01)
+    book = Counter(k for k, _ in Choice.of(db).book.names)  # at once: a window that is over is in it no more
+    await asyncio.sleep(secs + 0.8)
     s.tick()
     return book
 
 
 async def test_windows_that_open_together(three):  # noqa: F811
     regs = [FakeReg(k) for k in ("godaddy", "porkbun", "namecheap")]
-    assert await windows(three, regs, 6) == {"godaddy": 2, "porkbun": 2, "namecheap": 2}
+    assert await windows(three, regs, 6, 2.5) == {"godaddy": 2, "porkbun": 2, "namecheap": 2}
     assert all(r.calls for r in regs) and not Choice.of(three).book.names
     used = three.q("SELECT domain, COUNT(DISTINCT registrar) n FROM attempts GROUP BY domain")
     assert len(used) == 6 and all(r["n"] == 1 for r in used)  # each name through one account only
