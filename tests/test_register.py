@@ -248,7 +248,7 @@ def test_only_a_real_answer_is_remembered_and_not_for_ever(db):
 async def test_your_click_buys_once_and_says_so(db):
     reg = FakeReg(outcomes=(CAUGHT,))
     w, note = watcher(db, reg)
-    assert await w.buy(" BlueLamp.com ", "fake") == {"ok": True, "status": "secured", "message": "ok", "label": "Fake", "account": False, "ask": False, "tries": False, "open": False}
+    assert await w.buy(" BlueLamp.com ", "fake") == {"ok": True, "status": "secured", "message": "ok", "label": "Fake", "account": False, "ask": False, "tries": False, "open": False, "no_coupon": ""}
     assert ("caught", "Secured bluelamp.com") in note.sent and db.one("SELECT source FROM portfolio WHERE status='owned'")["source"] == "watch"
     again = await w.buy("bluelamp.com", "fake")
     assert not again["ok"] and again["status"] == "secured" and again["message"] == "You already have this name" and reg.calls == 1

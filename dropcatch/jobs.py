@@ -641,6 +641,11 @@ class Watcher:
         finally:
             self._busy.discard(wid)
 
+    def own_coupon(self, name: str, registrar: str) -> str:
+        """The coupon you gave this name on Auto-register, where it counts for this account too. "": the account's own."""
+        w = self.db.one("SELECT coupon, registrar FROM watches WHERE domain=?", (name,))
+        return (w["coupon"] or "") if w and w["registrar"] in (registrar, "auto") else ""
+
     async def buy(self, domain: str, registrar: str, price: float | None = None, free: bool = False, sure: bool = False, account: str = "") -> dict:
         """You pressed Register for a name on one of the lists. It goes through Auto-register, so every request is written
         down, you are told as usual, and it is tried again while the name stays free. What you had chosen for this name
@@ -667,7 +672,7 @@ class Watcher:
                 return {"ok": True, "status": "secured", "message": "registered"}
             old = self.db.one("SELECT * FROM watches WHERE id=?", (old["id"],))
         had = old or {"every_min": 60, "auto_window": 0, "coupon": "", "registrar": "", "status": "lost", "max_price": None}
-        self.add([name], had["every_min"], registrar, "auto", bool(had["auto_window"]), None, had["coupon"] if had["registrar"] in (registrar, "auto") else None, 0)
+        self.add([name], had["every_min"], registrar, "auto", bool(had["auto_window"]), None, self.own_coupon(name, registrar), 0)
         wid = self.db.one("SELECT id FROM watches WHERE domain=?", (name,))["id"]
         self._busy.add(wid)
         try:
@@ -696,9 +701,10 @@ class Watcher:
             if got.get("silent"):
                 say += f". It may have gone through: {'DropCatch asks again in a minute' if on else 'look in your account there'}"
             # account: it is the account that refuses. ask: press once more if you want it all the same. tries: DropCatch goes on by itself.
-            # open: nobody knows yet what became of the order
+            # open: nobody knows yet what became of the order. no_coupon: it is yours, but your coupon didn't count, and why
             return {"ok": w["status"] == "secured", "status": state, "message": say, "label": got.get("label", reg.label), "account": got.get("account", False),
-                    "ask": got.get("ask", False), "tries": tries, "open": got.get("status") == TIMEOUT or bool(got.get("unsure"))}
+                    "ask": got.get("ask", False), "tries": tries, "open": got.get("status") == TIMEOUT or bool(got.get("unsure")),
+                    "no_coupon": got.get("no_coupon", "")}
         finally:
             self._busy.discard(wid)
 
@@ -972,8 +978,8 @@ class Watcher:
             self.db.update("watches", wid, status="secured", note=res.message)
             self.db.decide(w["domain"], "bought", "You pressed Register" if manual else "Free, and it passes your minimum and your rules", w["score"], reg.key)
             await self.notifier.send("caught", f"Secured {w['domain']}",
-                                     f"{w['domain']} was registered through {reg.label}.")
-            return {"ok": True, "message": res.message}
+                                     f"{w['domain']} was registered through {reg.label}." + (f" {res.no_coupon}" if res.no_coupon else ""))
+            return {"ok": True, "message": res.message, "no_coupon": res.no_coupon}
         if res.status in TRANSIENT:
             # Not counted: keep trying for as long as the registry shows the name free.
             self.db.update("watches", wid, status="available", rejections=0,

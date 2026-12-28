@@ -2088,7 +2088,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
         """What it costs now and every year after, whether you have nearly the same name, and whether it is a trademark.
         Reads only. many: one of several names, whose questions wait for each other."""
         d = good(domain)
-        out = {"domain": d, "twins": Twins(db).of(d), "renewal": quotes.usual_renewal(d), "renewal_usual": True, "price": None, "warning": None,
+        out = {"domain": d, "twins": Twins(db).of(d), "renewal": quotes.usual_renewal(d), "renewal_usual": True, "price": None, "warning": None, "coupon": "",
                "practice": bool(db.setting("practice")["on"]), "owned": svc.watcher.owned(d)}
 
         async def price() -> dict:
@@ -2096,6 +2096,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 reg = pick(db, svc.pool, registrar, d)
             except (KeyError, ValueError) as e:
                 raise HTTPException(400, str(e).strip("'\"")) from e
+            out["coupon"] = reg.coupon_for(svc.watcher.own_coupon(d, registrar))  # goes with the order; the price is without it
             try:
                 return await asyncio.wait_for(quotes.one_of_many(db, reg, d, svc.rdap, svc.scheduler.quote) if many else quotes.quote(db, reg, d, svc.rdap), 75 if many else 25)
             except Exception as e:  # noqa: BLE001 - the price is good to know, not needed

@@ -233,6 +233,8 @@ class Spending:
             return RegisterResult(ERROR, why, BLOCKED)
         if not manual and source != "race" and self.practice():  # nothing automatic gets past this, whatever asked for it
             return RegisterResult(ERROR, "practice mode is on: nothing is bought", BLOCKED)
+        if manual:
+            reg.retry_coupons(domain)
         if not is_real(reg):
             return await reg.register(domain, coupon=coupon)
         self.hold(domain, reg)

@@ -108,12 +108,12 @@ export async function order(id: number) {
     const x: any = await api("/api/drops/register", { method: "POST", body: { domain, registrar: account, account: q?.registrar, price: q?.price, free: q?.available === true, sure: sure || !!q?.trademark } })
       .catch((e) => ({ ok: false, status: "unknown", message: e.message }));
     const fake = x.ok && x.status !== "secured", gone = !x.ok && !["available", "unknown"].includes(x.status);
-    put(id, domain, x.ok ? { step: fake ? "simulated" : "yours" } : { step: x.open ? "open" : "no", say: x.message || statusOf(x.status)[0], tries: x.tries, sure: sure || x.ask, ...(gone && { q: { twins: [], ...q, available: false, state: x.status } }) });
+    put(id, domain, x.ok ? { step: fake ? "simulated" : "yours", say: x.no_coupon || undefined } : { step: x.open ? "open" : "no", say: x.message || statusOf(x.status)[0], tries: x.tries, sure: sure || x.ask, ...(gone && { q: { twins: [], ...q, available: false, state: x.status } }) });
     restate({ [domain]: x.status });
     if (x.account && many) set(id, { stop: `Not ordered: ${x.label} refuses every order now` });
     if (many) { if (!watched(id)) note(id); return; }
     toast.dismiss(`buy${id}`);
-    if (x.ok) { if (watched(id)) useBuy.setState({ open: false }); celebrate(domain, account, x.label, fake); }
+    if (x.ok) { if (watched(id)) useBuy.setState({ open: false }); celebrate(domain, account, x.label, fake); if (x.no_coupon) toast.warning(`The coupon didn't count for ${domain}`, { description: x.no_coupon, duration: Infinity, closeButton: true }); }
     else if (!watched(id)) toast[x.open ? "message" : "error"](x.open ? `No answer yet for ${domain}` : `${domain} was not registered`, { description: x.message });
   });
   const got = lot(id).rows.filter((r) => r.step === "yours" || r.step === "simulated").length, open = lot(id).rows.filter((r) => r.step === "open").length;
