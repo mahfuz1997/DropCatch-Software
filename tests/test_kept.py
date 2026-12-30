@@ -386,7 +386,7 @@ def test_what_the_window_asks_for_ahead_is_what_its_first_screen_shows(client): 
 def test_every_page_of_the_menu_is_there():
     shell, rest = ((ROOT / "frontend/src" / f).read_text(encoding="utf-8") for f in ("shell.tsx", "pages/rest.tsx"))
     menu = set(re.findall(r'\bto: "(/[a-z]*)"', shell[shell.index("NAV"):shell.index("PAGES = ")]))
-    assert len(menu) == 27 and set(re.findall(r'"(/[a-z]+)": ', rest)) == menu - {"/"}
+    assert len(menu) == 28 and set(re.findall(r'"(/[a-z]+)": ', rest)) == menu - {"/"}
 
 
 def test_old_databases_have_no_marks_to_trip_over(tmp_path):

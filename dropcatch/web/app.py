@@ -42,6 +42,7 @@ from ..clock import Clock
 from ..droptimes import DropTimes, is_order
 from ..follow import Follower
 from ..learning import Learning
+from ..livetwins import EXTS, LiveTwins, TICKS
 from ..telegram_bot import TelegramBot
 from ..lanes import Lane
 from ..money import Portfolio, Spending
@@ -91,7 +92,7 @@ HASHED = re.compile(r"-[\w-]{8}\.(?:js|css|woff2)$")
 COOKIE = "dc_session"
 MAX_SCORE_LIST = 2_000_000
 OVER = 200  # finished windows on the Schedule page until you ask for the older ones
-PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "claude_key", "learn", "report_", "price_lessons", "namehot")  # settings with their own routes
+PRIVATE = ("precheck_state", "pace_state", "catchers_state", "weekly_state", "guide_state", "practice", "short_state", "brands_state", "livetwins_state", "words_state", "geo_state", "blocklist_state", "backup_state", "plan_state", "speed_state", "server", "link_key", "claude_key", "learn", "report_", "price_lessons", "namehot")  # settings with their own routes
 
 
 class Services:
@@ -152,6 +153,7 @@ class Services:
         self.practice, self.confirm = Practice(db, self.rdap), Confirm(db, self.pool, self.rdap, self.notifier)
         self.rejected = Rejected(db)
         self.finder = Finder(db, self.notifier, self.rejected, racing, self.advisor.strengths)
+        self.livetwins = LiveTwins(db, self.finder, self.rdap, self.calm.busy)
         for s in (self.drops, self.closeouts, self.feed, self.geo, self.words, self.short, self.brands, self.namebio, self.blocklist, self.namehot):
             s.hold = Hold(self.calm)
         self.whole = WholeLists.of(db)
@@ -312,6 +314,7 @@ class Services:
         self.races.close()
         for r in self.scheduler.racers.values():
             r.stop()
+        await self.livetwins.aclose()
         await self.trademarks.aclose()
         await self.bot.aclose()
         await self.server.aclose()
@@ -2057,6 +2060,27 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     @app.delete("/api/filters/{fid}")
     def filters_del(fid: int):
         svc.finder.delete(fid)
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ Live Twins
+    @app.get("/api/livetwins")
+    def livetwins_get():
+        st = svc.livetwins.state()
+        return _fast_json({"state": {**st, "rows": svc.mark(st["rows"])}, "exts": EXTS, "ticks": TICKS, "kinds": FILTER_KINDS})
+
+    @app.post("/api/livetwins/run")
+    async def livetwins_run(body: dict = Body(...)):
+        try:
+            svc.livetwins.start(body)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+        except (TypeError, ValueError) as e:
+            raise bad(e) from e
+        return {"ok": True}
+
+    @app.post("/api/livetwins/stop")
+    async def livetwins_stop():
+        svc.livetwins.stop()
         return {"ok": True}
 
     @app.get("/api/rejected")

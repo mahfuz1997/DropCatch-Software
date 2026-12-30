@@ -32,7 +32,7 @@ export function restate(now: Record<string, string | null | undefined>) {
     const s = by.get(r.domain), k = "state" in r ? "state" : "status";
     return !s || r[k] === s || (FOR_SALE.includes(r[k]) && s !== "secured") ? r : { ...r, [k]: s };
   });
-  editRows(["/api/filters"], (r) => { // these show only what can be had
+  editRows(["/api/filters", "/api/livetwins"], (r) => { // these show only what can be had
     const s = by.get(r.domain);
     return !s || r.status === s || (FOR_SALE.includes(r.status) && s !== "secured") ? r : s === "taken" || s === "secured" ? null : { ...r, status: s, kind: s === "available" ? "dropped" : "expiring" };
   });

@@ -1,7 +1,7 @@
 import { ANY_ESTIMATE, forgetPrices, PriceSheet } from "@/ui/price";
 import { ThemesHost } from "@/ui/themes";
 import { useQueryClient } from "@tanstack/react-query";
-import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Palette as Palette2, Search, SearchCheck, Server, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
+import { Activity, BellRing, BookOpenText, BriefcaseBusiness, CalendarClock, CalendarDays, CalendarRange, CaseSensitive, Check, CircleUserRound, ClipboardList, FileSpreadsheet, Filter, Globe, FlaskConical, Gauge, Hourglass, KeyRound, ListChecks, LogOut, MapPin, Menu, MessageSquareText, Moon, OctagonX, Palette as Palette2, Search, SearchCheck, Server, Settings, ShieldCheck, ShoppingCart, SlidersHorizontal, Sparkles, Sun, Star, Sunrise, Tag as TagIcon, Trophy, Zap } from "lucide-react";
 import { Command } from "cmdk";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog } from "radix-ui";
@@ -35,6 +35,7 @@ const NAV: [string, Item[]][] = [
     { to: "/words", label: "Dictionary words", icon: BookOpenText },
     { to: "/short", label: "Short names", icon: CaseSensitive },
     { to: "/brands", label: "Brand names", icon: Sparkles },
+    { to: "/livetwins", label: "Live Twins", icon: Globe },
     { to: "/filters", label: "My filters", icon: Filter },
     { to: "/shortlist", label: "Shortlist", icon: Star }]],
   ["Catch them", [

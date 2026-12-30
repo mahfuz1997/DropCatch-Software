@@ -225,6 +225,10 @@ def fill(svc, folder: Path) -> None:
     svc.finder.save({"name": "Short AI names", "notify": False, "rules": {"tlds": ["ai", "io"], "max_len": 9}})
     for i, n in enumerate(best[:30]):
         put("filter_hits", filter_id=1 + i % 2, domain=n, at=at(hours=-i))
+    used = {"own": ["com"], "live": ["org", "net", "io", "ai", "app"], "every": False, "min_score": 50, "most": 10000, "kinds": []}
+    db.set_setting("livetwins_state", {"used": used, "done": 10000, "total": 10000, "silent": 12, "ok": True, "message": "", "finished": at(minutes=-9), "stopped": False, "full": False, "rows": [
+        {**x, "live": [{"tld": t, "title": f"{x['sld'].title()}, a made-up company", "to": "example.com" if k == 1 else None} for k, t in enumerate(("org", "net", "io", "ai", "app", "co")[:1 + i % 6])]}
+        for i, x in enumerate(svc.finder.pool()[:60])]})
     svc.rejected.add(["goldencasino.com", "luckypoker.net", "wildbet.org"])
 
     # ---- sales

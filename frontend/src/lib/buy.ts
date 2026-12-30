@@ -122,7 +122,7 @@ export async function order(id: number) {
     hush(lot(id).rows.filter(not).map((r) => r.domain), true);
     if (!watched(id)) toast[got ? "success" : open ? "message" : "error"](`${got} of ${go.length} names registered${open ? `, ${open} without an answer yet` : ""}`, { id: `buy${id}`, duration: 10_000, action: { label: "Show", onClick: () => show(id) } });
   } else if (!got && watched(id) && !lot(id).rows[0].q) void ask(id, true);
-  void refresh("/api/drops", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/shortlist", "/api/filters", "/api/watches", "/api/summary", "/api/score/domain");
+  void refresh("/api/drops", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/shortlist", "/api/filters", "/api/livetwins", "/api/watches", "/api/summary", "/api/score/domain");
 }
 /** Those that weren't bought once more, with new prices. */
 export const missed = (rows: Buy[]) => rows.filter((r) => not(r) && (!r.q || canBuy(r.q)));
