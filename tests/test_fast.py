@@ -14,8 +14,8 @@ from dropcatch.db import DB
 from dropcatch.scoring import bulk, ready
 from dropcatch.web.app import create_app
 from dropcatch.whole import Filter
-from tests.test_lists_once import gd_zip
-from tests.test_whole import lists  # noqa: F401
+from test_lists_once import gd_zip
+from test_whole import lists  # noqa: F401
 
 HITS = ("austinplumber", "kuwaitdiving", "bluefox", "harbor", "funchalcarrental", "lantern", "caymanscubadiving", "nicecleaning")
 
