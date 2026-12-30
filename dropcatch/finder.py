@@ -125,7 +125,7 @@ class Finder:
                     row = {"domain": d, "sld": sld, "tld": tld, "score": r.get("score"), "grade": r.get("grade"), "type": r.get("type"), "words": words,
                            "parts": len(words) if isinstance(words, list) else len(str(words).split()), "kind": kind, "list": SHOPS.get(part, label), "status": r.get("status"),
                            "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day") or r.get("drop"), "link": r.get("link"),
-                           "tlds": r.get("tlds"), "tld_list": r.get("tld_list"), "all_list": r.get("all_list"), "checked": when(r)}
+                           "tlds": r.get("tlds"), "age": r.get("age"), "tld_list": r.get("tld_list"), "all_list": r.get("all_list"), "checked": when(r)}
                     if r.get("status") == "taken":
                         taken.setdefault(d, row)
                     else:

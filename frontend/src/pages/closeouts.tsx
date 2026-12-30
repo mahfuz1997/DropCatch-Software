@@ -8,7 +8,7 @@ import { useFilters } from "@/lib/store";
 import { cash, csvOf, int, num, tldOf, uniq } from "@/lib/util";
 import { Button, Empty, SearchBox, Select, Stats, Tabs, Tick } from "@/ui/controls";
 import { DomainName, Ends, ScoreBadge, TldCount, Why, rank } from "@/ui/domain";
-import { ClearFilters, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine } from "@/ui/list";
+import { AgeFilters, ANY_AGE, ClearFilters, ConfigButton, ConfigSheet, CsvButton, fitsAge, ListPanel, NumFields, NumFilter, PriceFilters, RunLine } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 import { useWhole } from "@/ui/whole";
 import { ANY_ESTIMATE, priceCol, usePriced, worthCol } from "@/ui/price";
@@ -17,7 +17,7 @@ import { DateFilter, EndedTick, NextPrice, type Shop, useDates, useDays, useLive
 
 export default function Closeouts() {
   const { data } = useData("/api/closeouts?rows=true", (d) => (d && Object.values<any>(d.state).some((x) => x.running) ? 3000 : 60_000));
-  const [f, set, filters] = useFilters("closeouts", { src: "godaddy", min: 0, tld: "", mintld: 0, maxp: 0, ...ANY_ESTIMATE, q: "", day: "", ended: false }, ["src"]), [open, setOpen] = useState(false), sel = useSelection(), alerts = useCloseoutAlerts(), [ask, setAsk] = useState<any>(null), [listed, setListed] = useState(false);
+  const [f, set, filters] = useFilters("closeouts", { src: "godaddy", min: 0, tld: "", mintld: 0, maxp: 0, ...ANY_AGE, ...ANY_ESTIMATE, q: "", day: "", ended: false }, ["src"]), [open, setOpen] = useState(false), sel = useSelection(), alerts = useCloseoutAlerts(), [ask, setAsk] = useState<any>(null), [listed, setListed] = useState(false);
   const alertOf = (d?: string) => alerts.find((a) => a.domain === d && a.source === f.src), waiting = alerts.filter((a) => a.status === "waiting").length;
   const c = data?.config, st = data?.state[f.src] ?? {}, gd = f.src === "godaddy";
   // every name of the list, or the best ones while the list has not run yet or can't answer the filter
@@ -25,7 +25,7 @@ export default function Closeouts() {
   const all = useWhole(data ? key : null, st.version, "closeouts", f, [{}, { min: 50 }, { min: 70 }, { mintld: 5 }]), whole = all.ready && inWhole;
   const at = (r: any) => r.ends, shop = () => f.src as Shop, [best, bestOver] = useLive<any>(kept, f.ended, shop), [found] = useLive<any>(all.rows, f.ended, shop);
   const [priced, pricing] = usePriced(whole ? ANY_ESTIMATE : f, best), bestDates = useDates(f.day, best, at), allDates = useDays(f.day, all.days, at), dates = whole ? allDates : bestDates;
-  const own = useMemo(() => best.filter((x) => dates.test(x) && priced(x) && x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [best, f, dates, priced]); // eslint-disable-line
+  const own = useMemo(() => best.filter((x) => dates.test(x) && priced(x) && fitsAge(x, f) && x.score >= f.min && (!f.tld || x.domain.endsWith("." + f.tld)) && (!f.q || x.domain.includes(f.q)) && (!f.maxp || (num(x.price) ?? 0) <= f.maxp) && (!f.mintld || (x.tlds ?? -1) >= f.mintld)), [best, f, dates, priced]); // eslint-disable-line
   const shown = whole ? found : own, over = whole ? all.over : bestOver, count = whole ? all.shown : own.length, some = whole ? all.total : best.length;
   const n = (i: number, test: (x: any) => boolean) => (all.here ? all.tiles[i] ?? 0 : best.filter(test).length), many = (x: any) => (x.tlds ?? 0) >= 5;
   const cols: Col[] = [
@@ -65,6 +65,7 @@ export default function Closeouts() {
           <PriceFilters f={f} set={set} />
           <NumFilter label="Price up to $" value={f.maxp} onChange={(maxp) => set({ maxp })} max={1e6} placeholder="any" />
           <NumFilter label="TLDs from" value={f.mintld} onChange={(mintld) => set({ mintld })} max={50} />
+          <AgeFilters f={f} set={set} />
           <Select size="sm" prefix="Extension" value={f.tld} onChange={(tld) => set({ tld })} options={[["", "All"], ...(whole ? all.tlds : uniq(best.map((r) => tldOf(r.domain)))).map((t) => [t, "." + t] as [string, string])]} />
           <EndedTick n={over} on={f.ended} set={(ended) => set({ ended })} />
           <ClearFilters of={filters} then={sel.clear} />

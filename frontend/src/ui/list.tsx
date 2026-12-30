@@ -1,7 +1,7 @@
 import { Download, FilterX, Settings2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ago, cn, dt, utcMs } from "@/lib/util";
+import { ago, cn, dt, num, utcMs } from "@/lib/util";
 import { Button, confirm, Field, Input, Panel, Select, Sheet, SwitchRow, Working, type Opt } from "./controls";
 import { api, refresh, useData } from "@/lib/api";
 import { type Estimate, Strength } from "./price";
@@ -21,6 +21,13 @@ export const STRENGTHS: Opt[] = [["", "Any"], ["3", bars(3, "Strong only"), "30 
 export const PriceFilters = ({ f, set }: { f: Estimate; set: (p: Partial<Estimate>) => void }) => <>
   <NumFilter label="Est. price from $" value={f.minest} onChange={(minest) => set({ minest })} max={1e6} placeholder="any" />
   <Select size="sm" prefix="Estimate" value={f.sure} onChange={(sure) => set({ sure })} options={STRENGTHS} /></>;
+/** How old a name is, in years. The lists give it for closeouts and auctions; a name without one doesn't fit. */
+export type Age = { minage: number; maxage: number };
+export const ANY_AGE: Age = { minage: 0, maxage: 0 };
+export const fitsAge = (r: any, { minage, maxage }: Age) => { if (!minage && !maxage) return true; const n = num(r.age); return n !== null && n >= minage && (!maxage || n <= maxage); };
+export const AgeFilters = ({ f, set }: { f: Age; set: (p: Partial<Age>) => void }) => <>
+  <NumFilter label="Age from" value={f.minage} onChange={(minage) => set({ minage })} placeholder="any" tip="Years since the name was registered. Only closeouts and auctions say it" />
+  <NumFilter label="Age up to" value={f.maxage} onChange={(maxage) => set({ maxage })} placeholder="any" tip="Years since the name was registered. Only closeouts and auctions say it" /></>;
 /** Shown while any filter is on. */
 export const ClearFilters = ({ of: { clear }, then }: { of: { clear: (() => void) | null }; then?: () => void }) => clear && <Button size="sm" variant="ghost" className="h-9" onClick={() => { clear(); then?.(); }}><FilterX className="size-3.5" />Clear filters</Button>;
 export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-9" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;

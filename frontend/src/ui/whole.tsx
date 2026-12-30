@@ -7,7 +7,7 @@ import { span } from "./dates";
 import type { Remote } from "./table";
 
 /** The filters of a whole list, as whole.py knows them. */
-export type Ask = Partial<Estimate> & { q?: string; min?: number; max?: number; tld?: string; type?: string; mintld?: number; maxp?: number; sale?: string; kind?: string; day?: string; ended?: boolean };
+export type Ask = Partial<Estimate> & { q?: string; min?: number; max?: number; tld?: string; type?: string; mintld?: number; minage?: number; maxage?: number; maxp?: number; sale?: string; kind?: string; day?: string; ended?: boolean };
 const SORTS = ["domain", "score", "price", "bids", "value", "ends", "drop", "tlds", "age", "type", "kind", "sale"];
 function words({ day, ...f }: Ask) {
   const out: Record<string, unknown> = Object.fromEntries(Object.entries(f).filter(([, v]) => v));

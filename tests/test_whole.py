@@ -43,7 +43,7 @@ def got(w, f, sort="", down=True, **k):
     return [r["domain"] for r in w.find("godaddy_auctions", f, sort, down, **k)["rows"]]
 
 
-FILTERS = [({}, 4), ({"ended": True}, 5), ({"sale": "auction"}, 2), ({"sale": "closeout"}, 2), ({"maxp": 5}, 2), ({"mintld": 5}, 2), ({"q": "Roof"}, 1),
+FILTERS = [({}, 4), ({"ended": True}, 5), ({"sale": "auction"}, 2), ({"sale": "closeout"}, 2), ({"maxp": 5}, 2), ({"mintld": 5}, 2), ({"q": "Roof"}, 1), ({"minage": 3}, 2), ({"maxage": 2}, 2), ({"minage": 2, "maxage": 3}, 2),
            ({"tld": "com"}, 2), ({"max": 100}, 4), ({"min": 101}, 0), ({"ended": True, "tld": "info"}, 1), ({"q": "%"}, 0)]
 
 

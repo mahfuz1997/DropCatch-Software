@@ -35,7 +35,8 @@ KEY = "livetwins_state"
 # most: the best so many names, 0 for every one. trust: names that GoDaddy counts in too few extensions are passed over
 DEFAULTS = {"own": ["com"], "live": ["org", "net", "io", "ai", "app"], "every": True, "min_score": 50, "most": 0, "sources": [], "min_len": None, "max_len": None,
             "max_price": None, "hyphens": True, "digits": True, "trust": True}
-EXTS = tuple(t for t in TOP_TLDS if t != "top")  # the ones to tick: .top was not wanted here
+# the ones to tick, the most used first: .top was not wanted here, .co.uk was. Names lie under it as under .uk, and more of them
+EXTS = tuple(x for t in TOP_TLDS if t != "top" for x in (("co.uk", "uk") if t == "uk" else (t,)))
 COUNTED = ("com", "net", "org", "info", "biz", "us")  # extensions any count of registered names is sure to include
 SOURCES = {"dropped": "Free now", "expiring": "Dropping soon", "godaddy_closeouts": SHOPS["godaddy"], "dynadot_closeouts": SHOPS["dynadot"], "godaddy_auctions": "GoDaddy auctions"}
 TICKS = 12                   # extensions ticked
@@ -131,7 +132,7 @@ class _Names:
             for r in walk.shown([i for _, k, i in found if k == key]):
                 kind = r["kind"] if key == "drops" else "auction" if key == "godaddy_auctions" else "closeout"
                 out.append({"domain": r["domain"], "score": r["score"], "grade": r["grade"], "type": r["type"], "words": r["words"], "kind": kind, "list": "Daily drops" if key == "drops" else SOURCES[key],
-                            "status": r.get("status"), "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day"), "link": r.get("link"), "tlds": r.get("tlds"), "checked": ""})
+                            "status": r.get("status"), "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day"), "link": r.get("link"), "tlds": r.get("tlds"), "age": r.get("age"), "checked": ""})
         return out
 
     def close(self) -> None:

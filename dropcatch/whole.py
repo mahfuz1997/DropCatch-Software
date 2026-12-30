@@ -203,7 +203,7 @@ class Filter:
         if t := str(f.get("tld") or "").strip().lower():
             add(f"substr(domain, {-len(t) - 1}) = ?", "." + t)
         if some := f.get("exts"):  # any of these extensions
-            add("(" + " OR ".join(f"substr(domain, {-len(t) - 1}) = ?" for t in some) + ")", *("." + t for t in some))
+            add(f"substr(domain, instr(domain, '.') + 1) IN ({','.join('?' * len(some))})", *some)  # .uk is not .co.uk
         if (v := _number(f.get("minlen"))) > 0:  # without the extension
             add("instr(domain, '.') > ?", v)
         if (v := _number(f.get("maxlen"))) > 0:
@@ -216,6 +216,10 @@ class Filter:
             add("type = (SELECT id FROM texts WHERE t = ?)", t)
         if (v := _number(f.get("mintld"))) > 0:
             add("tlds >= ?", v)
+        if (v := _number(f.get("minage"))) > 0:  # years. A name without an age fits neither
+            add("age >= ?", v)
+        if (v := _number(f.get("maxage"))) > 0:
+            add("age <= ?", v)
         if (v := _number(f.get("maxp"))) > 0:
             add(f"({self.price}) <= ?", v)
         if (v := _number(f.get("minest"))) > 0:
