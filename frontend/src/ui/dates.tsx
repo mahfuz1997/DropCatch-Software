@@ -1,6 +1,6 @@
 import { CalendarDays, ChevronDown } from "lucide-react";
 import { useMemo } from "react";
-import { cn, day, dropDay, int, num, utcMs } from "@/lib/util";
+import { cn, day, dropDay, int, num, shortDay, utcMs } from "@/lib/util";
 import { Button, Input, PopClose, Popover, Tick } from "./controls";
 
 const D = 864e5, plus = (n: number) => new Date(Date.now() + n * D).toISOString().slice(0, 10);
@@ -76,7 +76,7 @@ export function useDays<R>(saved: string, days: [string, number][], at: (r: R) =
     return { value, count, days: days.filter(([d]) => d), one: a && a === b ? a : "", from: a, to: b, test: (r: R) => hit(value, at(r)) };
   }, [saved, days, today]); // eslint-disable-line
 }
-const short = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const short = (d: string) => shortDay(new Date(d));
 const NAMED: Record<string, string> = { "": "Any", today: "Today", tomorrow: "Tomorrow", week: "Next 7 days", none: "Not given" };
 export function DateFilter({ label, dates, onChange }: { label: string; dates: ReturnType<typeof useDates<any>>; onChange: (v: string) => void }) {
   const { value: v, count, days, from, to } = dates, text = NAMED[v] ?? (from && from === to ? dropDay(from) : from && to ? `${short(from)} to ${short(to)}` : from ? `From ${short(from)}` : `Until ${short(to)}`);

@@ -29,6 +29,7 @@ from functools import lru_cache
 from .geo import DEFAULTS as GEO_DEFAULTS, FIND_SOURCES, GeoService
 from .scoring import lexdata as X
 from .scoring import lexicon as L
+from .scoring import ready
 from .scoring import text as T
 
 log = logging.getLogger("dropcatch.words")
@@ -135,6 +136,10 @@ def lexicon() -> dict[str, dict[str, tuple[float, bool]]]:
 
 @lru_cache(maxsize=1)
 def _lexicon() -> dict[str, dict[str, tuple[float, bool]]]:
+    return ready.kept("words", _made)
+
+
+def _made() -> dict[str, dict[str, tuple[float, bool]]]:
     """language -> word -> (Zipf frequency, plural or -ing form)."""
     en_freq = T.english()
     wn = X.wordnet()
@@ -336,6 +341,14 @@ class WordService(GeoService):
             cfg = self.config()
             now = self._index = WordIndex(cfg["langs"], cfg["two_words"])
         return now
+
+    def carried(self) -> tuple:
+        cfg = self.config()
+        return cfg["langs"], cfg["two_words"]
+
+    @classmethod
+    def stand_in(cls, what: tuple) -> "WordService":
+        return super().stand_in(WordIndex(*what))
 
     def hit(self, domain: str) -> dict | None:
         m = self.index().match(domain.partition(".")[0])

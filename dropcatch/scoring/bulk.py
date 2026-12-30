@@ -230,6 +230,32 @@ def in_worker(work: Callable, *args):
         os.unlink(path)
 
 
+def spread(work: Callable, shared, parts: list) -> list:
+    """[work(shared, part) for part in parts], each in a worker process. What all of them need travels once, in a file."""
+    (path, _), pool, broken, todo = _pack(shared), POOL.open(workers()), False, []
+    try:
+        todo = [pool.submit(_with_shared, work, path, part) for part in parts]
+        return [f.result() for f in todo]
+    except BrokenExecutor:
+        broken = True
+        raise
+    finally:
+        for f in todo:
+            f.cancel()
+        POOL.done(pool, broken)
+        wait(todo, timeout=30)  # no worker may still need the file
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _with_shared(work: Callable, path: str, part):
+    with open(path, "rb") as f:  # written by spread, in a file only this user can read
+        shared = pickle.load(f)
+    return work(shared, part)
+
+
 def workers() -> int:
     n = os.cpu_count() or 1
     env = os.environ.get("DROPCATCH_WORKERS", "")

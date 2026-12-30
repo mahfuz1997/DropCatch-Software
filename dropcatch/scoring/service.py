@@ -181,8 +181,9 @@ class ScoreService:
         return tables.ready and getattr(self.db, "_sales_stats", None) is not None
 
     def get_warm(self) -> None:
+        from .price import usual_of
         load_tables()
-        self.sales()
+        usual_of(self.sales())  # the first page with estimated prices needn't wait for it
         ready.save()
 
     # ---- the parameter database ----

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -20,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__, auth, backup, known, link, proxy, punctual, selling
-from ..aside import Answering, Raw, politely, to_json
+from ..aside import Answering, Raw, Unchanged, politely, to_json
 from ..backorders import SERVICES as BACKORDER_SERVICES, Backorders
 from ..db import DB, mask, now_iso, unmask
 from ..engine import RegistrarPool, utcnow
@@ -242,6 +243,8 @@ class Services:
                     self._own_warm = True
                     await asyncio.to_thread(self._warm_names)
                     await asyncio.to_thread(self.geo.lists_summary)
+                    await asyncio.to_thread(self.taste.version)
+                    await asyncio.to_thread(self.finder.names)  # the Shortlist looks its names up in them
             except Exception:  # noqa: BLE001 - the first price is then as slow as it was
                 log.exception("could not read the sales figures ahead of time")
             await asyncio.sleep(30)
@@ -348,7 +351,10 @@ def parse_window(date: str, start: str, end: str) -> tuple[datetime, datetime]:
 def _fast_json(payload) -> Response:
     """Big row lists (tens of thousands of fields) skip FastAPI's per-field encoder:
     the data is already plain JSON from the database, and this is ~10x quicker."""
-    return Response(to_json(payload), media_type="application/json")
+    body = to_json(payload).encode()
+    # the mark: aside.Unchanged answers in one word when the window has the same already. The browser needn't keep a copy of its own
+    return Response(body, media_type="application/json", headers={"ETag": f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"', "Cache-Control": "no-store"})
+
 
 def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> FastAPI:
     backup.apply_pending(db_path)
@@ -386,6 +392,7 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
                 return JSONResponse({"detail": "missing CSRF header"}, status_code=403)
         return await call_next(request)
 
+    app.add_middleware(Unchanged)
     app.add_middleware(Answering)  # around the login check too
 
     # ------------------------------------------------------------------ auth

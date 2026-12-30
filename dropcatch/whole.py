@@ -90,6 +90,7 @@ def build(folder: str, path: str, about: dict) -> int:
     priced = bool(about.get("priced"))
     tlds: Counter = Counter()
     types: set[str] = set()
+    days: Counter = Counter()  # day a name ends or drops -> how many: the date filter asks for it on every page
     scored: dict[int, list[tuple]] = {}  # score -> its names
 
     for f in sorted(Path(folder).glob("*.piece")):
@@ -105,6 +106,7 @@ def build(folder: str, path: str, about: dict) -> int:
                 est = sure = worth = None
             elif worth == NONE:
                 worth = None
+            days[None if ends is None else ends // DAY] += 1
             row = (d, s, ids[t], w, ids[v], price, sale, bids, value, ends, i, others, age, item, kind, est or None, sure, worth)
             if s in scored:
                 scored[s].append(row)
@@ -122,7 +124,7 @@ def build(folder: str, path: str, about: dict) -> int:
         c.execute("BEGIN")
         n = c.executemany(f"INSERT INTO names({_OWN}, est, sure, worth) VALUES ({','.join('?' * 18)})", rows()).rowcount
         c.executemany("INSERT INTO texts VALUES (?,?)", ((i, t) for t, i in ids.items()))
-        about = {**about, "total": n, "tlds": tlds.most_common(), "types": sorted(types), "priced": priced}
+        about = {**about, "total": n, "tlds": tlds.most_common(), "types": sorted(types), "priced": priced, "days": sorted(days.items(), key=lambda x: (x[0] is not None, x[0]))}
         c.executemany("INSERT INTO meta VALUES (?,?)", [(k, json.dumps(v)) for k, v in about.items()])
         c.execute("COMMIT")
     finally:
@@ -447,8 +449,17 @@ class WholeLists:
     def days(self, key: str, hidden: Iterable[str] = ()) -> list[list]:
         """[[day, names]] for the date filter: the day an offer ends or a name drops, "" for those without one."""
         about = self.about(key) or {}
-        return self._ask(key, "days", lambda c: [["" if d is None else date.fromordinal(719163 + d).isoformat(), n] for d, n in c.execute(
-            f"SELECT ends / {DAY}, count(*) FROM names WHERE {Filter(about, int(time.time())).live} GROUP BY 1 ORDER BY 1")]) or []
+
+        def count(c):
+            now = int(time.time())
+            if "days" not in about:  # a list from before version 0.27
+                return c.execute(f"SELECT ends / {DAY}, count(*) FROM names WHERE {Filter(about, now).live} GROUP BY 1 ORDER BY 1").fetchall()
+            if not about.get("shop"):
+                return about["days"]
+            today = now // DAY  # only today's offers have to be counted: some of them have ended
+            left = c.execute("SELECT count(*) FROM names WHERE ends > ? AND ends < ?", (now, (today + 1) * DAY)).fetchone()[0]
+            return [x for x in ([d, left if d == today else n] for d, n in about["days"] if d is None or d >= today) if x[1]]
+        return self._ask(key, "days", lambda c: [["" if d is None else date.fromordinal(719163 + d).isoformat(), n] for d, n in count(c)]) or []
 
     def find(self, key: str, f: dict, sort: str = "", down: bool = True, start: int = 0, limit: int = PAGE, hidden: Iterable[str] = (),
              tlds: dict[str, int] | None = None) -> dict | None:

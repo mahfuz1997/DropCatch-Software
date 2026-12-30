@@ -3,12 +3,13 @@ import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
 import { api, refresh, setData } from "@/lib/api";
 import { usePrefs } from "@/lib/store";
-import { cn } from "@/lib/util";
+import { cn, dateText, shortDay } from "@/lib/util";
 import { act, Button, Input, Section, Switch } from "./controls";
 
 const PATH = "/api/reports";
 type Wanted = { days: string[]; latest: string; source: string };
-export const dayName = (d: string, year = false) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+const withYear = dateText({ day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }, "en-GB");
+export const dayName = (d: string, year = false) => (year ? withYear : shortDay)(new Date(`${d}T00:00:00Z`));
 /** "21, 22 and 23 Dec": the month stands once. */
 const list = (days: string[]) => {
   const d = days.map((x, i) => (x.slice(0, 7) === days[i + 1]?.slice(0, 7) ? String(+x.slice(8)) : dayName(x)));

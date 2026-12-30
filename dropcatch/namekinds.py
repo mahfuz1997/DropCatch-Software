@@ -48,6 +48,9 @@ class KindService(GeoService):
             now = self._index = {k for k, v in self.config()["kinds"].items() if v}  # type: ignore[assignment]
         return now  # type: ignore[return-value]
 
+    def carried(self) -> set[str]:
+        return self._on()
+
     def lists_summary(self) -> dict:
         return {"kinds": self.OPTIONS}
 

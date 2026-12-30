@@ -36,6 +36,28 @@ class Answering:
             _busy.pop(key, None)
 
 
+class Unchanged:
+    """ASGI middleware: a window that has this very answer already (it sends the mark it came with) gets a 304 without a body."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        had = scope["type"] == "http" and scope["method"] == "GET" and dict(scope["headers"]).get(b"if-none-match")
+        if not had:
+            return await self.app(scope, receive, send)
+        same = False
+
+        async def answer(message):
+            nonlocal same
+            if message["type"] == "http.response.start" and message["status"] == 200 and dict(message["headers"]).get(b"etag") == had:
+                same = True
+                await send({**message, "status": 304, "headers": [(k, v) for k, v in message["headers"] if k not in (b"content-length", b"content-type")]})
+                await send({"type": "http.response.body", "body": b""})
+            elif not same:
+                await send(message)
+        await self.app(scope, receive, answer)
+
+
 def answering() -> bool:
     now, mine = time.monotonic(), _mine.get()
     return any(now - t < LONG and k != mine for k, t in list(_busy.items()))

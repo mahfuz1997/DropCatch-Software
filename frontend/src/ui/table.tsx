@@ -19,17 +19,24 @@ export type Col<R = any> = {
 };
 /** Column widths are written for the small type size of old; the text is larger now. */
 const wide = (w: string) => w.replace(/(\d+)px/g, (_, n) => `${Math.round(+n * 1.13)}px`);
+const letters = new Intl.Collator().compare; // the order of localeCompare, many times quicker
 const blank = (v: unknown) => v === null || v === undefined || v === "";
+/** A page and its table ask for the same order: worked out once. */
+const orders = new WeakMap<object, { by: unknown; prices: unknown; key: string; out: any[] }>();
 export function useSorted<R>(key: string, cols: Col<R>[], rows: R[], asIs = false) {
   const s = usePrefs((p) => (asIs ? null : p.sorts[key])), priced = s?.col === "suggest" || s?.col === "worth", prices = usePrices((p) => (priced ? p.by : null)), at = usePrices((p) => p.at);
   useEffect(() => { if (priced) wantPrices(rows.map((r: any) => r.domain)); }, [priced, rows, at]);
   return useMemo(() => {
     const f = s && cols.find((c) => c.id === s.col)?.sort;
     if (!f) return rows;
-    return rows.map((r) => [f(r), r] as const).sort(([x], [y]) => {
+    const had = orders.get(rows);
+    if (had && had.by === s && had.prices === prices && had.key === key) return had.out as R[];
+    const out = rows.map((r) => [f(r), r] as const).sort(([x], [y]) => {
       if (blank(x) || blank(y)) return Number(blank(x)) - Number(blank(y)); // blanks last either way
-      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y))) * s!.dir;
+      return (typeof x === "number" && typeof y === "number" ? x - y : letters(String(x), String(y))) * s!.dir;
     }).map(([, r]) => r);
+    orders.set(rows, { by: s, prices, key, out });
+    return out;
   }, [rows, s, prices]); // eslint-disable-line
 }
 export function useSelection() {
@@ -51,6 +58,8 @@ const Row = memo(function Row({ k, r, on, index, start, grid, rowH, cols, dim, a
 });
 
 export type Remote = { more?: () => void; sorts: string[]; total: number; query: string };
+/** Was a table too narrow for all its columns when it was last shown? Then it starts that way, and isn't drawn twice. */
+const wasTight = new Map<string, boolean>();
 /** Every row is in the table, only those in view are drawn: thousands of names scroll and filter without a pause. */
 export function DataTable<R extends Record<string, any>>({ id, cols: all, rows, rowKey, selection, empty, rowH = 50, className, dimRow, loading, remote }: {
   /** The rows come sorted, a page at a time: `more` gets the next one. Only the columns in `sorts` can sort. */
@@ -60,10 +69,10 @@ export function DataTable<R extends Record<string, any>>({ id, cols: all, rows, 
   const box = useRef<HTMLDivElement>(null), s = usePrefs((p) => p.sorts[id]);
   const list = useSorted(id, all, rows, !!remote);
   const least = (c: Col<R>[]) => (selection ? 72 : 24) + c.reduce((n, x) => n + parseInt(wide(x.w).replace("minmax(", "")), 0);
-  const full = all.some((c) => c.spare) ? least(all) : 0, [tight, setTight] = useState(false), cols = full && tight ? all.filter((c) => !c.spare) : all;
+  const full = all.some((c) => c.spare) ? least(all) : 0, [tight, setTight] = useState(() => wasTight.get(id) ?? false), cols = full && tight ? all.filter((c) => !c.spare) : all;
   useLayoutEffect(() => {
     if (!full) return;
-    const see = () => setTight(box.current!.clientWidth < full), o = new ResizeObserver(see);
+    const see = () => { const now = box.current!.clientWidth < full; wasTight.set(id, now); setTight(now); }, o = new ResizeObserver(see);
     see(); o.observe(box.current!);
     return () => o.disconnect();
   }, [full]);
