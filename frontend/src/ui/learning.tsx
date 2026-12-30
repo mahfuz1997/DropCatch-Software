@@ -2,12 +2,12 @@ import { Undo2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { api, refresh, useData } from "@/lib/api";
-import { cn, int } from "@/lib/util";
+import { cn, int, shortDay } from "@/lib/util";
 import { act, Button, confirm, Section, Sheet, Switch } from "@/ui/controls";
 
 /** "14:00 UTC (15:00 on this PC)" */
 const hours = (h: number) => { const utc = `${String(h).padStart(2, "0")}:00`, here = new Date(new Date().setUTCHours(h, 0, 0, 0)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); return `${utc} UTC${here === utc ? "" : ` (${here} on this PC)`}`; };
-const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const day = (d: string) => shortDay(new Date(`${d}T00:00:00Z`));
 export const times = (m: number) => `${+m.toFixed(2)}×`;
 const pct = (v: number) => `${(100 * v).toFixed(1)}%`;
 const reload = () => refresh("/api/learning", "/api/score");

@@ -8,11 +8,11 @@ import { Dialog } from "radix-ui";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link, useLocation } from "wouter";
-import { api, useData } from "@/lib/api";
+import { api, ask as asked, useData } from "@/lib/api";
 import { applyTheme, COLOURS, openScore, toggleTheme, usePrefs, useSession, useUi } from "@/lib/store";
 import { THEMES } from "@/lib/themes";
 import { cn } from "@/lib/util";
-import { Button, Kbd, PopClose, Popover, spring, Tip } from "@/ui/controls";
+import { Button, Kbd, PopClose, Popover, Slide, type Spot, spring, Tip } from "@/ui/controls";
 import { useNow } from "@/ui/rail";
 import { CaughtHost, useCatches } from "@/fx/caught";
 import { useLabels } from "@/ui/list";
@@ -78,17 +78,17 @@ const Count = ({ n }: { n: number }) => <span className="num shrink-0 rounded-fu
 
 /** The five groups in one pill, and the pages of the open group under it. */
 function TopNav() {
-  const [at] = useLocation(), { data: s } = useSummary(), last = useRef<Record<string, string>>({});
+  const [at] = useLocation(), { data: s } = useSummary(), last = useRef<Record<string, string>>({}), was = useRef<Spot | null>(null);
   const open = NAV.find(([, items]) => items.some((i) => i.to === at)) ?? NAV[0];
   if (open) last.current[open[0]] = at;
   return (
     <nav aria-label="Pages" className="hidden flex-col items-center lg:flex">
-      <div className="t-nav flex rounded-full border border-line bg-panel p-1.5 shadow-panel">
+      <div data-bar className="t-nav flex rounded-full border border-line bg-panel p-1.5 shadow-panel">
         {NAV.map(([head, items]) => {
           const on = head === open[0], n = s ? items.reduce((t, i) => t + (i.badge?.(s) || 0), 0) : 0, live = s && items.some((i) => i.live?.(s));
           return (
             <Link key={head} href={last.current[head] ?? items[0].to} aria-current={on ? "true" : undefined} className={cn("relative flex h-10 items-center gap-2 rounded-full px-2.5 text-[0.9375rem] xl:px-3.5 font-medium whitespace-nowrap transition-colors duration-200 2xl:px-5", on ? "text-bg" : "text-ink-2 hover:text-ink")}>
-              {on && <motion.span layoutId="nav" transition={spring} className="absolute inset-0 rounded-full bg-ink" />}
+              {on && <Slide was={was} className="absolute inset-0 rounded-full bg-ink" />}
               <span className="relative">{head || "Today"}</span><span className="relative flex empty:hidden">{live ? <Live on={on} /> : n ? <Count n={n} /> : null}</span>
             </Link>);
         })}
@@ -97,17 +97,17 @@ function TopNav() {
   );
 }
 function SubNav() {
-  const [at] = useLocation(), { data: s } = useSummary(), open = NAV.find(([, items]) => items.some((i) => i.to === at));
+  const [at] = useLocation(), { data: s } = useSummary(), open = NAV.find(([, items]) => items.some((i) => i.to === at)), was = useRef<Spot | null>(null);
   if (!open || open[1].length < 2) return null;
   return (
-    <div key={open[0]} className="t-sub hidden shrink-0 justify-center gap-1 pb-1 lg:flex">
+    <div key={open[0]} data-bar className="t-sub hidden shrink-0 justify-center gap-1 pb-1 lg:flex">
       {open[1].map(({ to, label, badge, live }, i) => {
         const on = to === at, n = s && badge?.(s), hot = s && live?.(s);
         return (
           <motion.span key={to} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: i * 0.03 }}>
             <Link href={to} aria-current={on ? "page" : undefined} className={cn("relative flex h-8 items-center gap-2 px-3.5 font-medium transition-colors", on ? "text-ink" : "text-ink-3 hover:text-ink")}>
               {label}{hot ? <Live /> : n ? <Count n={n} /> : null}
-              {on && <motion.span layoutId={`sub-${open[0]}`} transition={spring} className="absolute inset-x-3.5 bottom-0 h-0.75 rounded-full bg-[image:var(--grad)]" />}
+              {on && <Slide was={was} bar={open[0]} className="absolute inset-x-3.5 bottom-0 h-0.75 rounded-full bg-[image:var(--grad)]" />}
             </Link>
           </motion.span>);
       })}
@@ -236,7 +236,10 @@ function useFit() {
         if (clear(l, r) && (!m.width || (clear(l, m) && clear(m, r)))) return;
       }
     };
-    const size = new ResizeObserver(fit), inside = new MutationObserver(fit), off = usePrefs.subscribe((s, o) => { if (s.look !== o.look) fit(); });
+    // Measuring makes the browser lay out the whole page at once, so not when only a digit or the mark of the open page moved
+    const looks = () => `${tools.childElementCount} ${head.textContent!.replace(/\d/g, "0")}`;
+    let was = looks();
+    const size = new ResizeObserver(fit), inside = new MutationObserver(() => { const now = looks(); if (now !== was) { was = now; fit(); } }), off = usePrefs.subscribe((s, o) => { if (s.look !== o.look) fit(); });
     size.observe(head); inside.observe(head, { childList: true, characterData: true, subtree: true }); document.fonts.addEventListener("loadingdone", fit); fit();
     return () => { size.disconnect(); inside.disconnect(); off(); document.fonts.removeEventListener("loadingdone", fit); };
   }, []);
@@ -250,7 +253,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => { loadStars().catch(() => {}); }, []);
   useEffect(() => { document.title = page ? `${page.label} · DropCatch` : "DropCatch"; }, [page]);
   useEffect(() => { // Load the big lists in the background, so the first visit to each page is instant.
-    const t = setTimeout(async () => { for (const p of ["drops", "closeouts", "geo", "words"]) await qc.prefetchQuery({ queryKey: [`/api/${p}?rows=true`], queryFn: () => api(`/api/${p}?rows=true`), staleTime: 60_000 }); }, 900);
+    const t = setTimeout(async () => { for (const p of ["drops", "closeouts", "geo", "words"]) await qc.prefetchQuery({ ...asked(`/api/${p}?rows=true`), staleTime: 60_000 }); }, 900);
     return () => clearTimeout(t);
   }, [qc]);
   useEffect(() => {

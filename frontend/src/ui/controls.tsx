@@ -1,12 +1,11 @@
 import NumberFlow from "@number-flow/react";
 import { Check, ChevronDown, Info, LoaderCircle, Search, Upload, X } from "lucide-react";
-import { motion } from "motion/react";
 import { Collapsible, Dialog, Popover as RPop, Select as RSelect, Slot, Switch as RSwitch } from "radix-ui";
-import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "wouter";
 import { create } from "zustand";
-import { cn, type Tone } from "@/lib/util";
+import { calm, cn, type Tone } from "@/lib/util";
 
 export const spring = { type: "spring", stiffness: 480, damping: 38, mass: 0.8 } as const;
 
@@ -89,13 +88,14 @@ export const Kbd = ({ children, className }: { children: ReactNode; className?: 
 export type Opt = [value: string, label: ReactNode, note?: string];
 const NONE = "__all";
 export function Select({ value, onChange, options, className, label, prefix, size = "md", plain }: { plain?: boolean; value: string; onChange: (v: string) => void; options: Opt[]; className?: string; label?: string; prefix?: string; size?: "sm" | "md" }) {
+  const [near, setNear] = useState(false), ready = () => setNear(true); // its choices, 200 countries say, are made when you come near it, not with the page
   return (
-    <RSelect.Root value={value || NONE} onValueChange={(v) => onChange(v === NONE ? "" : v)}>
-      <RSelect.Trigger aria-label={label ?? prefix} className={cn("group flex min-w-0 items-center justify-between gap-2 border border-line-strong bg-field text-left transition-colors hover:border-ink-3/50 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/25", size === "sm" ? "h-9 rounded-full px-3.5" : "h-10 rounded-[0.875rem] px-3.5", value && prefix && !plain && "border-accent/45 bg-accent/8", className)}>
-        <span className="flex min-w-0 gap-1.5 truncate">{prefix && <span className="text-ink-3">{prefix}</span>}<span className="truncate"><RSelect.Value /></span></span>
+    <RSelect.Root value={value || NONE} onValueChange={(v) => onChange(v === NONE ? "" : v)} onOpenChange={(o) => o && ready()}>
+      <RSelect.Trigger onPointerEnter={ready} onFocus={ready} aria-label={label ?? prefix} className={cn("group flex min-w-0 items-center justify-between gap-2 border border-line-strong bg-field text-left transition-colors hover:border-ink-3/50 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/25", size === "sm" ? "h-9 rounded-full px-3.5" : "h-10 rounded-[0.875rem] px-3.5", value && prefix && !plain && "border-accent/45 bg-accent/8", className)}>
+        <span className="flex min-w-0 gap-1.5 truncate">{prefix && <span className="text-ink-3">{prefix}</span>}<span className="truncate"><RSelect.Value>{options.find(([v]) => v === value)?.[1] ?? ""}</RSelect.Value></span></span>
         <ChevronDown className="size-3.5 shrink-0 text-ink-3 transition-transform duration-200 group-data-[state=open]:rotate-180" />
       </RSelect.Trigger>
-      <RSelect.Portal>
+      {near && <RSelect.Portal>
         <RSelect.Content position="popper" sideOffset={6} className="a-pop z-[70] max-h-[min(22rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-2xl border border-line-strong bg-raised p-1.5 shadow-pop">
           <RSelect.Viewport>
             {options.map(([v, l, note]) => (
@@ -106,7 +106,7 @@ export function Select({ value, onChange, options, className, label, prefix, siz
             ))}
           </RSelect.Viewport>
         </RSelect.Content>
-      </RSelect.Portal>
+      </RSelect.Portal>}
     </RSelect.Root>
   );
 }
@@ -147,14 +147,29 @@ export function SwitchRow({ title, children, checked, onChange }: { title: strin
 }
 
 // ------------------------------------------------------------------ tabs
+export type Spot = { bar: string; x: number; w: number };
+/** The mark under the chosen tab of a [data-bar]: it slides over from the one before. `was`: where it stood last, kept by the bar; `bar`: which bar that was.
+ *  It is measured when the frame is about to be drawn, as every earlier look makes the browser lay out the whole page once more. */
+export function Slide({ was, bar = "", className }: { was: { current: Spot | null }; bar?: string; className: string }) {
+  const el = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const me = el.current!, all = me.closest("[data-bar]")!.getBoundingClientRect(), r = me.getBoundingClientRect(), old = was.current, now = { bar, x: r.x - all.x, w: r.width };
+      was.current = now;
+      if (old && old.bar === bar && old.x !== now.x && !calm()) me.animate([{ transform: `translateX(${old.x - now.x}px)`, width: `${old.w}px` }, { transform: "none", width: `${now.w}px` }], { duration: 340, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []); // eslint-disable-line
+  return <span ref={el} className={className} />;
+}
 export function Tabs({ value, onChange, options, className }: { value: string; onChange: (v: string) => void; options: [string, ReactNode, (number | string)?][]; className?: string }) {
-  const id = useId();
+  const was = useRef<Spot | null>(null);
   return (
-    <div role="tablist" className={cn("flex max-w-full gap-0.5 overflow-x-auto rounded-full border border-line bg-sunk p-1 [scrollbar-width:none]", className)}>
+    <div role="tablist" data-bar className={cn("flex max-w-full gap-0.5 overflow-x-auto rounded-full border border-line bg-sunk p-1 [scrollbar-width:none]", className)}>
       {options.map(([k, l, n]) => (
         <button key={k} type="button" role="tab" aria-selected={k === value} onClick={() => onChange(k)}
           className={cn("relative h-8 shrink-0 rounded-full px-4 font-medium whitespace-nowrap transition-colors duration-200", k === value ? "text-bg" : "text-ink-3 hover:text-ink")}>
-          {k === value && <motion.span layoutId={id} transition={spring} className="absolute inset-0 rounded-full bg-ink" />}
+          {k === value && <Slide was={was} className="absolute inset-0 rounded-full bg-ink" />}
           <span className="relative">{l}{n !== undefined && n !== 0 && <span className="num ml-1.5 text-xs opacity-65">{typeof n === "number" ? n.toLocaleString("en-US") : n}</span>}</span>
         </button>
       ))}

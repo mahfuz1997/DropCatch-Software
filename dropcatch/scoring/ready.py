@@ -13,11 +13,12 @@ import marshal
 import os
 import sys
 import tempfile
+import time
 import zlib
 from functools import lru_cache, update_wrapper
 from itertools import islice
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 log = logging.getLogger("dropcatch.scoring")
 PLACE = "DROPCATCH_TABLES"  # where the file is, in the environment: worker processes start with a copy of that
@@ -51,12 +52,12 @@ def _version() -> str:
     """Another one when the program, its word lists or Python change."""
     from .. import __version__
     here, frozen = Path(__file__).parent, getattr(sys, "frozen", False)
-    code = [sys.executable, getattr(sys, "_pyinstaller_pyz", sys.executable)] if frozen else [*here.rglob("*.py"), here.parent / "geo_lists.py"]
+    code = [sys.executable, getattr(sys, "_pyinstaller_pyz", sys.executable)] if frozen else [*here.rglob("*.py"), here.parent / "geo_lists.py", here.parent / "words.py"]
     files = [(os.path.basename(p), (s := os.stat(p)).st_size, s.st_mtime_ns) for p in sorted(map(str, [*code, *(here / "data").iterdir()]))]
     return hashlib.sha256(repr((__version__, sys.version, files)).encode()).hexdigest()[:16]
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
 def _contents(path: str) -> dict[str, list[tuple[int, int, int]]]:
     """name -> (where, how long, checksum) of each part of the table. Empty: there is no file, or not a good one."""
     try:
@@ -76,9 +77,9 @@ def _contents(path: str) -> dict[str, list[tuple[int, int, int]]]:
     return {}
 
 
-def _read(name: str):
+def _read(name: str, path: str | None = None):
     """The table from the file, or None."""
-    path = os.environ.get(PLACE)
+    path = path or os.environ.get(PLACE)
     if not path or not (parts := _contents(path).get(name)):
         return None
     out = None
@@ -121,14 +122,31 @@ def save() -> None:
     path = os.environ.get(PLACE)
     if not path or ALL.keys() <= _contents(path).keys():
         return
+    _write(path, "tables", ((name, get()) for name, get in list(ALL.items())))
+
+
+def kept(name: str, make: Callable[[], dict[str, dict]]) -> dict[str, dict]:
+    """Tables that only some work needs, in a file of their own beside the other one: whoever asks first makes that file."""
+    place = os.environ.get(PLACE)
+    if not place:
+        return make()
+    path = os.path.join(os.path.dirname(place), os.path.basename(place).replace("tables", name, 1))
+    out = {k: _read(k, path) for k in list(_contents(path))}
+    if not out or None in out.values():
+        out = make()
+        _write(path, name, out.items())
+    return out
+
+
+def _write(path: str, kind: str, tables: Iterable[tuple[str, object]]) -> None:
     folder, new = os.path.dirname(path), None
     try:
-        fd, new = tempfile.mkstemp(prefix="tables-", suffix=".new", dir=folder)
+        fd, new = tempfile.mkstemp(prefix=f"{kind}-", suffix=".new", dir=folder)
         with os.fdopen(fd, "wb") as f:
             contents = {}
-            for name, get in list(ALL.items()):
+            for name, made in tables:
                 contents[name] = parts = []
-                for b in _parts(get()):
+                for b in _parts(made):
                     parts.append((f.tell(), len(b), zlib.crc32(b)))
                     f.write(b)
             at, b = f.tell(), marshal.dumps(contents)
@@ -142,9 +160,17 @@ def save() -> None:
         if new:
             _forget(new)
         return
-    for old in Path(folder).glob("tables-*.*"):  # those of earlier versions, and what a crash left behind
-        if str(old) != path and old.suffix in (".bin", ".new"):
+    for old in Path(folder).glob(f"{kind}-*.*"):  # those of earlier versions, and what a crash left behind
+        if str(old) != path and old.suffix in (".bin", ".new") and (kind == "tables" or old.suffix == ".bin" or _old(old)):
             _forget(old)
+
+
+def _old(path: Path) -> bool:
+    """Another process may be writing the same tables right now."""
+    try:
+        return time.time() - path.stat().st_mtime > 3600
+    except OSError:
+        return False
 
 
 def _forget(path) -> None:

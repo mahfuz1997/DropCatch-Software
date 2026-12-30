@@ -2,7 +2,7 @@ import { ArrowUpRight, Check, Copy, Heart, ShieldAlert } from "lucide-react";
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { openScore, usePrefs } from "@/lib/store";
-import { cn, dtm, utcMs, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
+import { cn, dateText, dtm, utcMs, gradeOf, gradeTone, safeHref, statusOf, tldBonus, type Tone, copyText } from "@/lib/util";
 import { Tip, toneText } from "./controls";
 import { canHide, HideButton } from "./hide";
 import { StarButton } from "./star";
@@ -26,12 +26,13 @@ export function Status({ s, label }: { s?: string | null; label?: string }) {
   );
 }
 
+const yours = dateText({ dateStyle: "full", timeStyle: "short" });
 /** When a sale ends (or a name drops): the UTC date and time, and how long is left. */
 export function Ends({ at }: { at?: string | null }) {
   const t = utcMs(at), left = t - Date.now(), h = left / 36e5;
   if (!at || isNaN(t)) return null;
   return (
-    <span className="num whitespace-nowrap text-ink-2" title={`${new Date(t).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}, your time`}>
+    <span className="num whitespace-nowrap text-ink-2" title={`${yours(t)}, your time`}>
       {dtm(at)} <span className={cn("ml-1 text-xs", left <= 0 ? "text-ink-3" : h < 6 ? "font-medium text-warn" : "text-ink-3")}>{left <= 0 ? "ended" : h < 1 ? `${Math.max(1, Math.round(h * 60))}m left` : h < 48 ? `${Math.floor(h)}h left` : `${Math.floor(h / 24)}d left`}</span>
     </span>
   );

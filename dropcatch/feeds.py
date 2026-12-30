@@ -113,18 +113,27 @@ def read_records(path: str, wanted: set[str] | None = None):
 def read_hits(path: str, hit, count: list | None = None):
     """(record, what hit(name) says) for every name it says something about. count[0] grows by the names looked at."""
     for text in politely(_pieces(path), 2):
-        said = {}
-        names = _NAME.findall(text)
-        for raw in names:
-            name = raw.decode("utf-8", "replace").lower()
-            if h := hit(name):
-                said[name] = h
+        n, got = _hits_in(text, hit)
         if count is not None:
-            count[0] += len(names)
-        if said:
-            for r in _named(_records(text)):
-                if (h := said.get(r["domainName"])) is not None:
-                    yield r, h
+            count[0] += n
+        yield from got
+
+
+def _hits_in(text: bytes, hit) -> tuple[int, list[tuple[dict, object]]]:
+    """(how many names a piece has, its hits)"""
+    said, names = {}, _NAME.findall(text)
+    for raw in names:
+        name = raw.decode("utf-8", "replace").lower()
+        if h := hit(name):
+            said[name] = h
+    return len(names), [(r, h) for r in _named(_records(text)) if (h := said.get(r["domainName"])) is not None] if said else []
+
+
+def share_of_hits(path: str, hit, turn: int, turns: int):
+    """(place, how many names, hits) of every so-manyth piece of the file: several processes take turns, and none reads it twice."""
+    for i, text in enumerate(_pieces(path)):
+        if i % turns == turn:
+            yield i, *_hits_in(text, hit)
 
 
 def _num(v) -> float:

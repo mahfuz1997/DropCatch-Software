@@ -24,11 +24,15 @@ from __future__ import annotations
 import asyncio
 import gzip
 import logging
+import os
+import pickle
 import re
 import threading
 import time
+from concurrent.futures import BrokenExecutor
 from datetime import datetime, timezone
 from operator import itemgetter
+from typing import Callable
 
 from . import geo_lists as G
 from .aside import in_order, politely
@@ -43,6 +47,7 @@ from .shelf import Shelf
 log = logging.getLogger("dropcatch.geo")
 
 KEEP_WORDS = 600  # seconds the word tables stay in memory after a scan
+PROCESSES = 6     # at most so many worker processes look through one list; each needs the word tables for it
 SHARE = 6 * 3600  # seconds a downloaded list serves the finders when its server can't say whether there is a newer one
 
 SEED_VERSION = 2  # bump when the built-in lists change: missing entries are added, your edits are kept
@@ -270,6 +275,44 @@ class Index:
         return {"place": place, "place_kind": kind, "cc": cc, "pop": pop, "region": region, "common": common,
                 "doubtful": weak, "service": " ".join(ph),
                 "category": G.PHRASE_CATEGORY.get("".join(ph[-2:])) or self.services.get(ph[-1], "")}
+
+
+def _told(hits, source: str, kind: str) -> dict[str, dict]:
+    """What a list says about each name found in it, and what the finder said."""
+    from .feeds import other_tlds
+    out = {}
+    for r, m in hits:
+        sold = r.get("auctionType") == "BuyNow"  # the auctions' file holds the closeouts too
+        out[r["domainName"]] = {"source": "godaddy_closeouts" if sold else source, "kind": "closeout" if sold else kind, "price": r.get("price"), "value": r.get("valuation"),
+                                "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
+                                "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m}
+    return out
+
+
+# In a worker process. The finds come back in packets, so that the app can unpack them bit by bit and a race gets its turn in between.
+def _look_in_file(shared: tuple, turn: tuple[int, int]) -> tuple[int, list[tuple[int, bytes]]]:
+    from .feeds import share_of_hits
+    cls, what, path, source, kind = shared
+    finder, seen, out = cls.stand_in(what), 0, []
+    try:
+        for i, n, hits in share_of_hits(path, finder.hit, *turn):
+            seen += n
+            if hits:
+                out.append((i, pickle.dumps(_told(hits, source, kind), pickle.HIGHEST_PROTOCOL)))
+    finally:
+        finder._forget()  # up to 120 MB in each process
+    return seen, out
+
+
+def _look_at_names(shared: tuple, names: list[str]) -> list[bytes]:
+    cls, what = shared
+    finder = cls.stand_in(what)
+    try:
+        said = {d: m for d in names if (m := finder.hit(d))}
+    finally:
+        finder._forget()
+    found = list(said.items())
+    return [pickle.dumps(dict(found[i:i + 1000]), pickle.HIGHEST_PROTOCOL) for i in range(0, len(found), 1000)]
 
 
 class GeoService:
@@ -507,7 +550,36 @@ class GeoService:
         m = self.index().match(domain.partition(".")[0])
         return {**m, "geo": geo_value(m, domain)} if m else None
 
+    def carried(self):
+        """What a worker process needs to do what hit() does."""
+        return self.index()
+
+    @classmethod
+    def stand_in(cls, what) -> "GeoService":
+        """In a worker process: a finder that can do nothing but hit()."""
+        finder = cls.__new__(cls)
+        finder._index = what
+        return finder
+
+    def _shared(self, work: Callable, size: float, shared: tuple, parts: Callable[[int], list]) -> list | None:
+        """The work done by several worker processes at once. size: how many of them it is worth. None: do it here."""
+        from .scoring import bulk
+        n = int(min(size, bulk.workers(), PROCESSES))
+        if n < 2:
+            return None
+        try:
+            return bulk.spread(work, (type(self), self.carried(), *shared), parts(n))
+        except (BrokenExecutor, OSError) as e:
+            log.warning("worker processes failed (%s); looking through the list in one instead", e)
+            return None
+
     def _match_all(self, items: dict[str, dict]) -> dict[str, dict]:
+        names = list(items)
+        if (got := self._shared(_look_at_names, len(names) / 15_000, (), lambda n: [names[i::n] for i in range(n)])) is not None:
+            said = {}
+            for b in politely((b for part in got for b in part), 1):
+                said.update(pickle.loads(b))  # written by this app's own workers
+            return {d: {**items[d], **said[d]} for d in names if d in said}
         out = {}
         for d, info in politely(items.items()):
             m = self.hit(d)
@@ -516,13 +588,15 @@ class GeoService:
         return out
 
     def _scan_file(self, path: str, source: str, kind: str) -> tuple[int, dict[str, dict]]:
-        from .feeds import other_tlds, read_hits
-        seen, out = [0], {}
-        for r, m in read_hits(path, self.hit, seen):
-            sold = r.get("auctionType") == "BuyNow"  # the auctions' file holds the closeouts too
-            out[r["domainName"]] = {"source": "godaddy_closeouts" if sold else source, "kind": "closeout" if sold else kind, "price": r.get("price"), "value": r.get("valuation"),
-                                    "ends": r.get("auctionEndTime"), "link": r.get("link"), "bids": r.get("numberOfBids"),
-                                    "age": r.get("domainAge"), **other_tlds(r.get("exactMatchTlds")), **m}
+        from .feeds import read_hits
+        got = self._shared(_look_in_file, os.path.getsize(path) / 1_000_000, (path, source, kind), lambda n: [(i, n) for i in range(n)])
+        if got is not None:
+            out = {}
+            for _, b in politely(sorted(x for _, pieces in got for x in pieces), 1):  # in the order of the file
+                out.update(pickle.loads(b))  # written by this app's own workers
+            return sum(n for n, _ in got), out
+        seen = [0]
+        out = _told(read_hits(path, self.hit, seen), source, kind)
         return seen[0], out
 
     async def run_find(self) -> dict:
