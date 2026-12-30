@@ -65,7 +65,7 @@ def judge(name: str, url: str, status: int, page: str) -> dict:
     return {"kind": "site", "title": title, "to": None}
 
 
-async def visit(client: httpx.AsyncClient, name: str) -> dict:
+async def visit(client: httpx.AsyncClient, name: str, most: int = BYTES) -> dict:
     url = f"https://{name}/"
     for _ in range(6):
         if not await public(urlsplit(url).hostname or ""):
@@ -80,7 +80,7 @@ async def visit(client: httpx.AsyncClient, name: str) -> dict:
                 buf = bytearray()
                 async for part in r.aiter_bytes():
                     buf += part
-                    if len(buf) > BYTES:
+                    if len(buf) > most:
                         break
                 return {"domain": name, **judge(name, url, r.status_code, buf.decode(r.encoding or "utf-8", "replace"))}
         except (httpx.HTTPError, httpx.InvalidURL, LookupError, UnicodeError):

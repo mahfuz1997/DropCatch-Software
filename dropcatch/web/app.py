@@ -2065,8 +2065,11 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
     # ------------------------------------------------------------------ Live Twins
     @app.get("/api/livetwins")
     def livetwins_get():
-        st = svc.livetwins.state()
-        return _fast_json({"state": {**st, "rows": svc.mark(st["rows"])}, "exts": EXTS, "ticks": TICKS, "kinds": FILTER_KINDS})
+        return _fast_json({"state": svc.livetwins.state(), "exts": EXTS, "ticks": TICKS, "sources": svc.livetwins.sources()})
+
+    @app.get("/api/livetwins/rows")
+    def livetwins_rows():
+        return _fast_json({"rows": svc.mark(svc.livetwins.rows())})
 
     @app.post("/api/livetwins/run")
     async def livetwins_run(body: dict = Body(...)):

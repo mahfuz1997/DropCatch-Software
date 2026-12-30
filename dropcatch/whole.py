@@ -202,6 +202,14 @@ class Filter:
             add(f"substr(domain, {-len(t) - 1}) = ?", "." + t)
         if some := f.get("exts"):  # any of these extensions
             add("(" + " OR ".join(f"substr(domain, {-len(t) - 1}) = ?" for t in some) + ")", *("." + t for t in some))
+        if (v := _number(f.get("minlen"))) > 0:  # without the extension
+            add("instr(domain, '.') > ?", v)
+        if (v := _number(f.get("maxlen"))) > 0:
+            add("instr(domain, '.') <= ?", v + 1)
+        if f.get("hyphens") is False:
+            add("instr(domain, '-') = 0")
+        if f.get("digits") is False:
+            add("domain NOT GLOB '*[0-9]*'")
         if t := str(f.get("type") or ""):
             add("type = (SELECT id FROM texts WHERE t = ?)", t)
         if (v := _number(f.get("mintld"))) > 0:
@@ -473,6 +481,61 @@ class WholeLists:
             if r["domain"] in tlds:
                 r["tlds"] = tlds[r["domain"]]
         return {"rows": rows, "more": len(got) > limit}
+
+
+class Walk:
+    """All names of a list that a filter shows, best first, read a piece at a time: a million of them never lie in memory at
+    once. The list stays the one it was, also when a new one comes meanwhile."""
+
+    def __init__(self, lists: WholeLists, key: str, f: dict, without: Iterable[str] = (), hidden: Iterable[str] = ()):
+        """Left out here: the names of the lists `without`, and the names in `hidden`."""
+        self.key, self.about, self.lock = key, lists.about(key), threading.Lock()
+        with lists.lock:
+            path, others = lists.files.get(key), [p for k in without if k != key and (p := lists.files.get(k))]
+        self.c, self.total = None, 0
+        if self.about is None or path is None:
+            return
+        self.c = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, isolation_level=None, check_same_thread=False)
+        try:
+            self.c.execute("PRAGMA mmap_size=268435456")
+            self.sql, self.args = Filter(self.about, int(time.time())).where(f)
+            for i, p in enumerate(others):
+                self.c.execute(f"ATTACH ? AS o{i}", (f"{p.as_uri()}?mode=ro",))
+                self.sql += f" AND domain NOT IN (SELECT domain FROM o{i}.names)"
+            self.sql += lists._hide(self.c, hidden)
+            self.total = self.c.execute(f"SELECT count(*) FROM main.names WHERE {self.sql}", self.args).fetchone()[0]
+            self.rows = self.c.execute(f"SELECT id, domain, score, tlds FROM main.names WHERE {self.sql} ORDER BY id", self.args)
+        except Exception:
+            self.close()
+            raise
+
+    def __iter__(self) -> Iterable[tuple]:
+        """(id, name, score, extensions it is taken in besides its own, if the list says so)"""
+        while self.c is not None:
+            with self.lock:
+                got = self.rows.fetchmany(2000) if self.c is not None else []
+            if not got:
+                return
+            yield from got
+
+    def shown(self, ids: list[int]) -> list[dict]:
+        """These names with everything the list says about them."""
+        out = []
+        with self.lock:
+            for i in range(0, len(ids) if self.c is not None else 0, 500):
+                part = ids[i:i + 500]
+                c = self.c.cursor()
+                c.row_factory = sqlite3.Row
+                got = c.execute(f"SELECT * FROM main.names WHERE id IN ({','.join('?' * len(part))}) ORDER BY id", part).fetchall()
+                texts = dict(self.c.execute(f"SELECT id, t FROM main.texts WHERE id IN ({','.join('?' * 2 * len(got))})", [r[k] for r in got for k in ("type", "verdict")]).fetchall())
+                out += [_shown(r, self.about, texts) for r in got]
+        return out
+
+    def close(self) -> None:
+        with self.lock:
+            if self.c is not None:
+                self.c.close()
+                self.c = None
 
 
 def _iso(t: int) -> str:

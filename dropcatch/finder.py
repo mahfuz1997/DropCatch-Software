@@ -19,6 +19,7 @@ log = logging.getLogger("dropcatch.finder")
 LISTS = {"droplists_state": ("Daily drops", None), "closeouts_state": ("Expired closeouts", ("godaddy", "dynadot")),
          "feed_godaddy_state": ("GoDaddy auctions", None), "words_state": ("Dictionary words", ("find",)), "short_state": ("Short names", ("find",)),
          "brands_state": ("Brand names", ("find",)), "geo_state": ("City + service", ("find",))}
+SHOPS = {"godaddy": "GoDaddy closeouts", "dynadot": "Dynadot closeouts"}  # which of the two a name is sold at
 KINDS = {"expiring": "Dropping soon", "dropped": "Free now", "closeout": "Closeouts", "auction": "Auctions"}
 DEFAULTS = {"tlds": [], "words": [], "min_len": None, "max_len": None, "min_score": 80, "max_price": None, "kinds": [], "contains": [],
             "starts": "", "ends": "", "min_tlds": None, "hyphens": False, "digits": False, "avoid": True, "strength": 0}
@@ -44,7 +45,7 @@ def clean_rules(v: dict) -> dict:
             continue
         try:
             out[k] = float(x) if k == "max_price" else int(float(x))
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise ValueError(f"{k.replace('_', ' ')} is not a number") from e
         if not lo <= out[k] <= hi:
             raise ValueError(f"{k.replace('_', ' ')} must be {lo:g} to {hi:g}")
@@ -122,7 +123,7 @@ class Finder:
                     words = r.get("words") or []
                     kind = r.get("kind") if r.get("kind") in KINDS else "closeout" if key == "closeouts_state" else "auction" if key == "feed_godaddy_state" else "expiring"
                     row = {"domain": d, "sld": sld, "tld": tld, "score": r.get("score"), "grade": r.get("grade"), "type": r.get("type"), "words": words,
-                           "parts": len(words) if isinstance(words, list) else len(str(words).split()), "kind": kind, "list": label, "status": r.get("status"),
+                           "parts": len(words) if isinstance(words, list) else len(str(words).split()), "kind": kind, "list": SHOPS.get(part, label), "status": r.get("status"),
                            "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day") or r.get("drop"), "link": r.get("link"),
                            "tlds": r.get("tlds"), "tld_list": r.get("tld_list"), "all_list": r.get("all_list"), "checked": when(r)}
                     if r.get("status") == "taken":

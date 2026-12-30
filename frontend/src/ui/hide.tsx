@@ -4,8 +4,8 @@ import { api, refresh } from "@/lib/api";
 import { editRows } from "@/lib/lists";
 import { int } from "@/lib/util";
 
-const LISTS = ["/api/drops", "/api/closeouts", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/feed", "/api/filters", "/api/whole", "/api/shortlist", "/api/rejected"];
-const PAGES = ["/drops", "/closeouts", "/geo", "/words", "/short", "/brands", "/filters", "/shortlist"];
+const LISTS = ["/api/drops", "/api/closeouts", "/api/geo", "/api/words", "/api/short", "/api/brands", "/api/feed", "/api/filters", "/api/whole", "/api/livetwins", "/api/shortlist", "/api/rejected"];
+const PAGES = ["/drops", "/closeouts", "/geo", "/words", "/short", "/brands", "/filters", "/livetwins", "/shortlist"];
 /** Pages of names you can wave away. */
 export const canHide = () => PAGES.includes(location.pathname);
 
