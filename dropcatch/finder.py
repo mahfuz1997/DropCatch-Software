@@ -133,17 +133,18 @@ class Finder:
         self._pool = (v, rows, {**taken, **out})
         return self._pool
 
-    def matches(self, rules: dict) -> list[dict]:
+    def current(self, rows: list[dict], fit=lambda r: True) -> list[dict]:
+        """The rows as they stand now, without those that can't be had any more: taken, yours, hidden or no longer for sale."""
         now, gone, seen = utcnow(), self.rejected.names() if self.rejected else set(), known.news(self.db)
         out = []
-        for r in self.pool():
+        for r in rows:
             if (x := seen.get(r["domain"])) and (state := known.now(r["status"], r["checked"], x)) != r["status"]:
                 if state in ("taken", "secured"):
                     continue
                 r = {**r, "status": state, "kind": "dropped" if state == "available" else "expiring" if r["kind"] == "dropped" else r["kind"]}
             elif r["status"] == "secured":
                 continue
-            if not fits(rules, r) or r["domain"] in gone:
+            if not fit(r) or r["domain"] in gone:
                 continue
             end = r["ends"]
             try:
@@ -152,6 +153,10 @@ class Finder:
             except ValueError:
                 pass
             out.append(r)
+        return out
+
+    def matches(self, rules: dict) -> list[dict]:
+        out = self.current(self.pool(), lambda r: fits(rules, r))
         if rules["strength"] and out:
             strong = self.strengths([r["domain"] for r in out])
             out = [r for r in out if strong.get(r["domain"], 0) >= rules["strength"]]

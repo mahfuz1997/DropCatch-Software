@@ -200,6 +200,8 @@ class Filter:
             add("score <= ?", v)
         if t := str(f.get("tld") or "").strip().lower():
             add(f"substr(domain, {-len(t) - 1}) = ?", "." + t)
+        if some := f.get("exts"):  # any of these extensions
+            add("(" + " OR ".join(f"substr(domain, {-len(t) - 1}) = ?" for t in some) + ")", *("." + t for t in some))
         if t := str(f.get("type") or ""):
             add("type = (SELECT id FROM texts WHERE t = ?)", t)
         if (v := _number(f.get("mintld"))) > 0:
