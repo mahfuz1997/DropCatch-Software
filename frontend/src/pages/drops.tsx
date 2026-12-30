@@ -8,7 +8,7 @@ import { watchNames } from "@/lib/buy";
 import { tellStates } from "@/lib/lists";
 import { useFilters } from "@/lib/store";
 import { ago, cn, day, dropDay, fileB64, int, saveCsv, tldBonus, tldOf, uniq, DROPPING } from "@/lib/util";
-import { Button, CheckMark, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
+import { Button, CheckMark, DropFile, Empty, Field, FileButton, Input, SearchBox, Select, Stats, Tabs, Tick, Tip } from "@/ui/controls";
 import { DomainName, ScoreBadge, Status, Tag, TldCount, Why, Rivals, RIVALS_TIP, rank } from "@/ui/domain";
 import { AccountSelect, ClearFilters, ConfigButton, ConfigSheet, CsvButton, ListPanel, NumFields, NumFilter, PriceFilters, RunLine, useAccount } from "@/ui/list";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
@@ -60,6 +60,13 @@ export default function Drops() {
       </span>) },
   ];
   const view = now ? cols.filter((x) => !["drop", "rivals"].includes(x.id)) : cols.filter((x) => x.id !== "type"), sorted = useSorted("drops", cols, shown, whole);
+  // NameBio's file, which you can bring yourself on a day it refuses the app
+  const failed = (st.sources ?? []).filter((x: any) => !x.ok), byHand = (x: any) => x.bring || x.message?.includes("verisign-download"), refused = !st.brought && failed.find(byHand);
+  const bring = async (file: File) => {
+    const r = await api("/api/drops/import", { method: "POST", body: { b64: await fileB64(file), filename: file.name, order: true } });
+    toast.success(r.names ? `${int(r.names)} names, dropping ${r.days.length > 1 ? `${dropDay(r.days[0])} to ${dropDay(r.days.at(-1))}` : dropDay(r.days[0])}. ${r.waits ? "They are added when the run that is going on is over." : "Adding them to the list…"}` : `Scoring ${file.name}…`);
+    await refresh("/api/drops");
+  };
   const run = async () => { await api("/api/drops/run", { method: "POST" }); toast("Downloading today's drop lists…"); await refresh("/api/drops"); };
   return (
     <>
@@ -75,7 +82,11 @@ export default function Drops() {
       <ListPanel selection={sel} actions={<>
         <BuyActions sel={sel} rows={whole ? all.rows : rows} account={reg} />
         <Button size="sm" onClick={() => recheck([...sel.sel])}>Recheck</Button></>}
-        status={data && <RunLine daily st={st} errors={(st.sources ?? []).filter((x: any) => !x.ok)} working={st.progress || "Downloading the lists."} idle="No lists yet. Run now, or import a list under List settings." done={st.imported ? `Imported ${st.imported}.` : f.view === "free" ? "Anyone can take these at any moment, so recheck before you buy from an older list." : f.view === "left" ? (st.after ? `On ${dropDay(st.after.day)}, ${int(st.after.taken)} of ${int(st.after.asked)} names were taken at the drop and ${int(st.after.left)} were left at the normal price.` : `The registry is asked again once the .com run is over, at ${c?.after_hour ?? 14}:00 UTC.`) : every && !all.here && st.total ? "Run the lists again to see every name on them." : every && !whole && all.here ? "The prices of the whole list are still being worked out. Until then this shows the best names." : f.view === "hidden" ? "These score too low for the list, but others already use them in two or more extensions." : ""} />}
+        status={data && <div className="space-y-3"><RunLine daily st={st} errors={failed.filter((x: any) => !byHand(x))} working={st.progress || "Downloading the lists."} idle="No lists yet. Run now, or import a list under List settings." done={st.imported ? `Imported ${st.imported}.` : f.view === "free" ? "Anyone can take these at any moment, so recheck before you buy from an older list." : f.view === "left" ? (st.after ? `On ${dropDay(st.after.day)}, ${int(st.after.taken)} of ${int(st.after.asked)} names were taken at the drop and ${int(st.after.left)} were left at the normal price.` : `The registry is asked again once the .com run is over, at ${c?.after_hour ?? 14}:00 UTC.`) : every && !all.here && st.total ? "Run the lists again to see every name on them." : every && !whole && all.here ? "The prices of the whole list are still being worked out. Until then this shows the best names." : f.view === "hidden" ? "These score too low for the list, but others already use them in two or more extensions." : ""} />
+          {refused && <DropFile accept=".csv,.txt,.zip" onFile={bring}>
+            <div className="font-medium">{refused.message?.includes("429") ? "NameBio is limiting downloads right now, so the coming .com and .net names are missing." : "NameBio's file could not be read, so the coming .com and .net names are missing."}</div>
+            <div className="text-ink-2" title={refused.message}><a className="underline" href="https://api.namebio.com/verisign-download" target="_blank" rel="noopener noreferrer">Download the Verisign file</a> in your browser, then drop it here.</div>
+          </DropFile>}</div>}
         toolbar={<>
           <Tabs value={f.view} onChange={(view) => { set({ view }); sel.clear(); }} options={[["free", "Free now", free.length], ["left", "Left after the drop", left.length], ["expiring", "Expiring soon", soon.length], ["hidden", "Used elsewhere", hidden.length], ["all", "Best names", rows.length], ["every", "Every name", all.here ? all.tiles[0] : undefined]]} />
           <SearchBox value={f.q} onChange={(q) => set({ q })} />
@@ -128,8 +139,8 @@ function DropConfig({ open, onClose, cfg }: { open: boolean; onClose: () => void
         <div>
           <div className="mb-2 font-medium">Import a file</div>
           <div className="flex gap-2"><Select label="What the file holds" className="flex-1" value={kind} onChange={setKind} options={kindOf("It holds ")} />
-            <FileButton accept=".csv,.txt,.zip" onFiles={async ([file]) => { await api("/api/drops/import", { method: "POST", body: { b64: await fileB64(file), filename: file.name, kind } }); toast(`Scoring ${file.name}…`); await refresh("/api/drops"); onClose(); }}><Upload className="size-4" />Choose file</FileButton></div>
-          <p className="mt-1.5 text-xs text-ink-3">An ExpiredDomains.net member export works as downloaded.</p>
+            <FileButton accept=".csv,.txt,.zip" onFiles={async ([file]) => { await api("/api/drops/import", { method: "POST", body: { b64: await fileB64(file), filename: file.name, kind } }); toast(`Reading ${file.name}…`); await refresh("/api/drops"); onClose(); }}><Upload className="size-4" />Choose file</FileButton></div>
+          <p className="mt-1.5 text-xs text-ink-3">An ExpiredDomains.net member export works as downloaded. NameBio's Verisign file takes the place of that day's download.</p>
         </div>
         <NumFields d={d} set={set} rows={[{ k: "hour_utc", label: "Run at (UTC hour)", max: 23 }, { k: "min_score", label: "Keep names scoring from" }, { k: "top", label: "Keep at most, each drop day", max: 5000, min: 1 }, { k: "check_top", label: "Ask the registry about the best", max: 2000 }, { k: "tld_top", label: "Count other extensions for the best", max: 1000 }, { k: "wider", label: "Names below the cut to check in other extensions", max: 20000, hint: "Finds the ones under Used elsewhere. 0 switches it off" }, { k: "watch_min", label: "Watch expiring names from" }]} />
         <Field label="Account for registering"><AccountSelect value={d.registrar} onChange={(registrar) => set({ registrar })} /></Field>

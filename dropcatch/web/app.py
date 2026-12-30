@@ -33,13 +33,13 @@ from ..registrars.base import Note
 from ..choice import pick
 from ..claude import FILE as CLAUDE_FILE, Claude
 from ..closeouts import SOURCES as CLOSEOUT_SOURCES, CloseoutService
-from ..droplists import DropListService
+from ..droplists import DropListService, unzipped
 from ..namebio import NameBioService
 from ..advice import Advisor
 from ..avoid import TOPICS, clean_settings as avoid_ok
 from ..calm import NEAR, Calm, Hold
 from ..clock import Clock
-from ..droptimes import DropTimes
+from ..droptimes import DropTimes, is_order
 from ..follow import Follower
 from ..learning import Learning
 from ..telegram_bot import TelegramBot
@@ -2231,13 +2231,26 @@ def create_app(db_path: str = "dropcatch.db", start_services: bool = True) -> Fa
 
     @app.post("/api/drops/import")
     async def drops_import(body: dict = Body(...)):
-        if svc.drops.running:
-            raise HTTPException(409, "already running")
+        """A list from a file. NameBio's drop order stands in for its download of the day; order: it must be that file."""
         kind = body.get("kind") if body.get("kind") in ("dropped", "expiring") else "dropped"
         try:
             raw = base64.b64decode(body["b64"])
         except (KeyError, ValueError) as e:
             raise HTTPException(400, "file could not be read") from e
+        try:
+            if body.get("order") or raw[:2] == b"PK":
+                raw = await asyncio.to_thread(unzipped, raw)
+            if body.get("order") or is_order(raw):
+                if got := await svc.drops.bring(raw):
+                    waits = svc.drops.running or svc.drops.sweeping
+                    asyncio.create_task(svc.drops.reread())
+                    await asyncio.sleep(0)
+                    return {"ok": True, **got, "waits": waits}
+                kind = "expiring"
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if svc.drops.running:
+            raise HTTPException(409, "already running")
         asyncio.create_task(svc.drops.run((raw, kind, str(body.get("filename") or "imported list")[:80])))
         await asyncio.sleep(0)
         return {"ok": True}

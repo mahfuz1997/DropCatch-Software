@@ -1,5 +1,5 @@
 import NumberFlow from "@number-flow/react";
-import { Check, ChevronDown, Info, LoaderCircle, Search, X } from "lucide-react";
+import { Check, ChevronDown, Info, LoaderCircle, Search, Upload, X } from "lucide-react";
 import { motion } from "motion/react";
 import { Collapsible, Dialog, Popover as RPop, Select as RSelect, Slot, Switch as RSwitch } from "radix-ui";
 import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -294,6 +294,29 @@ export function ConfirmHost() {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+/** While this is on the page, a file let go anywhere in the window goes to onFile. */
+export function DropFile({ accept, onFile, children }: { accept: string; onFile: (f: File) => unknown; children: ReactNode }) {
+  const [over, setOver] = useState(false), [busy, setBusy] = useState(false), take = useRef<(f: File) => unknown>(null);
+  take.current = act(async (f: File) => { if (busy) return; setBusy(true); try { await onFile(f); } finally { setBusy(false); } });
+  useEffect(() => {
+    let depth = 0;
+    const file = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const on: Record<string, (e: DragEvent) => void> = {
+      dragenter: (e) => { if (file(e)) { depth++; setOver(true); } },
+      dragleave: (e) => { if (file(e) && --depth <= 0) { depth = 0; setOver(false); } },
+      dragover: (e) => { if (file(e)) e.preventDefault(); },
+      drop: (e) => { if (!file(e)) return; e.preventDefault(); depth = 0; setOver(false); const f = e.dataTransfer?.files[0]; if (f) take.current?.(f); },
+    };
+    for (const k in on) window.addEventListener(k, on[k] as EventListener);
+    return () => { for (const k in on) window.removeEventListener(k, on[k] as EventListener); };
+  }, []);
+  return (
+    <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-xl border border-dashed px-4 py-3", over ? "border-ink bg-hover" : "border-line-strong")}>
+      <div className="min-w-0 flex-1 basis-72">{over ? <span className="font-medium">Let go to add the file</span> : busy ? "Reading the file…" : children}</div>
+      <FileButton accept={accept} onFiles={([f]) => take.current?.(f)}><Upload className="size-4" />Choose file</FileButton>
+    </div>
   );
 }
 export function FileButton({ accept, multiple, onFiles, children, variant }: { accept: string; multiple?: boolean; onFiles: (f: File[]) => unknown; children: ReactNode; variant?: ButtonProps["variant"] }) {
