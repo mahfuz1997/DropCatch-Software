@@ -1,11 +1,13 @@
 """Live Twins: names you can have whose twins in the ticked extensions are live websites."""
 import asyncio
 import time
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from dropcatch import buyers, known, livetwins
+from dropcatch.clock import utcnow
 from dropcatch.finder import Finder
 from dropcatch.livetwins import LiveTwins, clean_config
 from dropcatch.shortlist import Rejected
@@ -122,8 +124,9 @@ async def test_without_a_connection_the_last_result_stays(twins, monkeypatch):
     assert not st["ok"] and "name servers" in st["message"] and [r["domain"] for r in st["rows"]] == ["alpha.com"]
 
 
-async def test_a_name_bought_since_is_no_longer_shown(twins, db):
+async def test_a_name_bought_since_is_no_longer_shown(twins, db, monkeypatch):
     await found(twins)
+    monkeypatch.setattr(known, "now_iso", lambda: (utcnow() + timedelta(seconds=1)).isoformat())  # not in the same millisecond
     known.remember(db, ("alpha.com", "taken", None))
     assert twins.state()["rows"] == []
 
