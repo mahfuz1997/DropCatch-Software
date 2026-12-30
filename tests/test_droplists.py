@@ -271,3 +271,98 @@ async def test_every_coming_deletion_day_keeps_its_own_best_names(db):
     assert [w["domain"] for w in db.q("SELECT domain FROM watches")] == ["lawyer.com"]  # later days wait
     body = svc._email(st, svc.config())[1]
     assert body.index("lawyer.com") < body.index("carinsurance.com") and body.count("Dropping ") == 2
+
+
+# ------------------------------------------------------------------------ NameBio's file, brought by hand
+def order_file(*names, days=(1, 3)):
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    return ("DOMAIN:EXPIRES_DATE\r\n" + "".join(f"{n}:{(now + timedelta(days=d)).date()}\r\n" for d in days for n in names)).encode()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_file_you_bring_stands_in_for_a_refused_download(db):
+    from dropcatch.namebio import DROP_ORDER_URL
+    respx.get(url__startswith="https://raw.githubusercontent.com").respond(200, text="domain\nlawyer.com\n")
+    respx.get(url__startswith="https://pendingdelete.net").respond(200, text="domain,drop_utc,drop_local\n")
+    order = respx.get(DROP_ORDER_URL).respond(429)
+    svc, _, _ = service(db, {"lawyer.com": Stage.AVAILABLE})
+    svc.save_config({"min_score": 0})
+    await svc.run()
+    bad = [s for s in svc.state()["sources"] if not s["ok"]]
+    assert [s["bring"] for s in bad] == [True] and "429" in bad[0]["message"] and not svc.state()["brought"]
+    got = await svc.bring(order_file("CARLOANS.COM", days=(2,)))
+    assert got["names"] == 1 and len(got["days"]) == 1 and svc.state()["brought"]
+    asked = order.call_count
+    await svc.reread()
+    st = svc.state()
+    assert all(s["ok"] for s in st["sources"]) and order.call_count == asked  # NameBio is left alone for the day
+    assert {"lawyer.com", "carloans.com"} <= {r["domain"] for r in st["rows"]}  # beside the other lists, not instead of them
+    assert not svc.due(datetime.now(timezone.utc).replace(hour=23, minute=59))
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_the_file_you_bring_counts_for_one_day_and_the_next_download_replaces_it(tmp_path):
+    from dropcatch.shelf import Shelf
+    url = "https://example.test/order"
+    route = respx.get(url).respond(200, content=b"new")
+    s = Shelf(tmp_path / "lists")
+    await s.give(url, b"mine")
+    s = Shelf(tmp_path / "lists")  # also after a restart
+    async with s.file(url, strict=True) as p:
+        assert p.read_bytes() == b"mine" and not route.called
+    s.have[url]["at"] -= 86400
+    async with s.file(url, strict=True) as p:
+        assert p.read_bytes() == b"new"
+    assert not s.given(url) and len(list((tmp_path / "lists").iterdir())) == 2
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_when_every_list_fails_the_page_still_says_which(db):
+    respx.route().respond(429)
+    svc, _, _ = service(db, {})
+    await svc.run()
+    assert not svc.state()["ok"] and any(s["bring"] for s in svc.state()["sources"])
+
+
+@pytest.mark.asyncio
+async def test_a_file_brought_during_a_run_waits_for_its_end(db):
+    import asyncio
+    svc, _, _ = service(db, {})
+    ran = []
+
+    async def run():
+        ran.append(svc.running)
+    svc.run, svc.running = run, True
+    tasks = [asyncio.create_task(svc.reread()) for _ in range(2)]
+    await asyncio.sleep(0.1)
+    assert not ran
+    svc.running = False
+    await asyncio.gather(*tasks)
+    assert ran == [False]  # two files, one run
+
+
+def test_only_namebios_file_is_taken_where_it_is_asked_for(client, monkeypatch):  # noqa: F811
+    import base64
+    ran = []
+
+    async def run(self, imported=None):
+        ran.append(imported)
+    monkeypatch.setattr(DropListService, "run", run)
+    login(client)
+
+    def send(raw, **k):
+        return client.post("/api/drops/import", json={"b64": base64.b64encode(raw).decode(), "filename": "x.csv", **k}, headers=H)
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr("order.csv", order_file("LAWYER.COM"))
+    for raw in (b"", b"<html>Too Many Requests</html>", b"Domain\nlawyer.com\n", b"PK\x03\x04broken", order_file("LAWYER.COM", days=(-2,))):
+        assert send(raw, order=True).status_code == 400
+    assert not ran
+    for raw, k in ((order_file("LAWYER.COM"), {"order": True}), (packed.getvalue(), {"order": True}), (order_file("LAWYER.COM"), {"kind": "dropped"})):
+        assert send(raw, **k).json()["names"] == 1 and ran.pop() is None
+    client.put("/api/drops", json={"sources": [dict(DEFAULT_SOURCES[0])]}, headers=H)  # the list isn't among yours: a file like any other
+    assert "days" not in send(order_file("LAWYER.COM")).json() and ran.pop()[1] == "expiring"

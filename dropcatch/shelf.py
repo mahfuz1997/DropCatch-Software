@@ -2,7 +2,8 @@
 
 GoDaddy's auctions are 87 MB, and the daily GoDaddy list, the self-learning and each finder tab want them. So a downloaded
 list stays in the folder "lists" beside the database. Whoever needs it next only asks the server whether there is a newer
-one, which costs nothing when there isn't. A list nobody has asked for in two days is deleted.
+one, which costs nothing when there isn't. A list nobody has asked for in two days is deleted. When a server refuses a list,
+you can bring the file yourself (give): it counts as that day's download.
 """
 from __future__ import annotations
 
@@ -137,17 +138,40 @@ class Shelf:
                 if all(v["file"] != path.name for v in self.have.values()):
                     self._drop(path)
 
+    async def give(self, key: str, raw: bytes) -> None:
+        """A list you downloaded yourself. For the rest of the day (UTC) it is used, and its server isn't asked."""
+        async with self._one.setdefault(key, asyncio.Lock()):
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path, old, now = self._path(key), self.have.get(key), time.time()
+            try:
+                await asyncio.to_thread(path.write_bytes, raw)
+            except BaseException:
+                self._drop(path)
+                raise
+            self.have[key] = {"file": path.name, "size": len(raw), "at": now, "used": now, "given": True}
+            if old and not self.reading[old["file"]]:
+                self._drop(self.folder / old["file"])
+            self.sweep()
+
+    def given(self, key: str) -> bool:
+        """Is today's copy one you brought yourself?"""
+        got = self.have.get(key) or {}
+        return bool(got.get("given")) and _today(got["at"])
+
+    def _path(self, key: str) -> Path:
+        return self.folder / f"{hashlib.sha256(key.encode()).hexdigest()[:12]}-{time.time_ns():x}"
+
     async def _newest(self, key: str, url: str, keep: float, strict: bool, waits, most, make) -> Path:
         old, now = self.have.get(key), time.time()
         if old and not (self.folder / old["file"]).is_file():
             old = None
         if old and keep < math.inf and (old.get("etag") or old.get("modified")):
             keep = 0  # asking is free
-        if old and 0 <= now - old["at"] < max(keep, MOMENT):
+        if old and (0 <= now - old["at"] < max(keep, MOMENT) or self.given(key)):
             old["used"] = now
             return self.folder / old["file"]
         self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / f"{hashlib.sha256(key.encode()).hexdigest()[:12]}-{time.time_ns():x}"
+        path = self._path(key)
         try:
             got = {} if make else await fetch(url, str(path), known=old, waits=waits, most=most)
             if make:

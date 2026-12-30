@@ -28,6 +28,7 @@ from .aside import politely
 from .avoid import Avoid
 from .db import DB, now_iso
 from .dnscount import asker, overlooked, quick_rows
+from .droptimes import is_order
 from .known import STAGE_STATUS
 from .rivals import Use
 from .tldcount import carry, count_rows, spread
@@ -66,15 +67,25 @@ MAX_BYTES = 200 << 20  # a list bigger than this is not a drop list
 _DOMAIN_COLS = ("domain", "domainname", "domain name", "name", "domain_name", "url")
 
 
-def parse_list(raw: bytes) -> list[str]:
-    """Domain names from a CSV, TXT or zipped list, whatever the provider's columns are."""
-    if raw[:2] == b"PK":
+def unzipped(raw: bytes) -> bytes:
+    """The list in a zip file. Anything else comes back as it is."""
+    if raw[:2] != b"PK":
+        return raw
+    try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            member = next((n for n in z.namelist() if n.lower().endswith((".csv", ".txt"))), None)
+            member = next((n for n in z.infolist() if n.filename.lower().endswith((".csv", ".txt"))), None)
             if member is None:
                 raise ValueError("the zip has no .csv or .txt file")
-            raw = z.read(member)
-    text = raw.decode("utf-8-sig", "replace")
+            if member.file_size > MAX_BYTES:
+                raise ValueError(f"the list is over {MAX_BYTES >> 20} MB")
+            return z.read(member)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:  # damaged, or locked with a password
+        raise ValueError("the zip can't be opened") from e
+
+
+def parse_list(raw: bytes) -> list[str]:
+    """Domain names from a CSV, TXT or zipped list, whatever the provider's columns are."""
+    text = unzipped(raw).decode("utf-8-sig", "replace")
     lines = text.splitlines()
     if not lines:
         return []
@@ -92,14 +103,11 @@ def parse_list(raw: bytes) -> list[str]:
     return clean(items)[0]
 
 
-_ORDER_HEAD = b"DOMAIN:EXPIRES_DATE"
-
-
 def parse_drop_order(raw: bytes, now: datetime) -> dict[str, tuple[str, int]] | None:
     """NameBio's Verisign drop-order file ("NAME.COM:2026-12-20" lines, in release order): the names of
     every run that has not happened yet (about six days), each with (day, position in that day's run). None if `raw`
     is some other list."""
-    if not raw.lstrip(b"\xef\xbb\xbf").startswith(_ORDER_HEAD):
+    if not is_order(raw):
         return None
     # the run starts around the registry's .com drop hour, 12:00 UTC; after that, today's names are gone
     first = (now.date() + timedelta(days=now.hour >= TLD_POLICIES["com"].drop_hour_utc)).isoformat()
@@ -176,6 +184,7 @@ class DropListService:
         self.making: dict = {}  # today's list, scored but not all looked up yet: you see it, nothing acts on it
         self._clicked: dict[str, str] = {}  # what you bought or tried meanwhile
         self._saving, self._choosing = threading.Lock(), threading.RLock()  # one at a time, whichever thread it comes from
+        self._brought = False  # a file you brought waits for the run that is going on
         self.hold = lambda: False  # set by the app: a race is on or near
         self.times = None    # set by the app: keeps the drop file to find names in later (droptimes.py)
         self.results = None  # set by the app: remembers names that weren't bought (results.py)
@@ -224,7 +233,8 @@ class DropListService:
         st = {**saved, **self.making}
         if still := st.pop("still", None):
             st["rows"] = st["rows"] + still
-        return {**st, "running": self.running, "sweeping": self.sweeping, "progress": self.progress}
+        return {**st, "running": self.running, "sweeping": self.sweeping, "progress": self.progress,
+                "brought": Shelf.of(self.db).given(DROP_ORDER_URL)}
 
     def auto_min(self) -> float:
         return float(self.scores.settings()["min_score"])
@@ -587,20 +597,47 @@ class DropListService:
         finally:
             self.running, self.progress, self.making, self._clicked = False, "", {}, {}
 
+    async def bring(self, raw: bytes) -> dict | None:
+        """NameBio's drop order as a file you downloaded yourself, for a day on which NameBio refuses the app. It takes the
+        place of the download, and the lists are read again with it (reread). Returns {"names", "days"}, or None when
+        that list isn't among yours."""
+        if len(raw) > MAX_BYTES:
+            raise ValueError(f"the list is over {MAX_BYTES >> 20} MB")
+        found = await asyncio.to_thread(parse_drop_order, raw, datetime.now(timezone.utc))
+        if found is None:
+            raise ValueError("this is not NameBio's Verisign file: its first line should be DOMAIN:EXPIRES_DATE")
+        if not any(s["url"] == DROP_ORDER_URL and s.get("enabled", True) for s in self.config()["sources"]):
+            return None
+        await Shelf.of(self.db).give(DROP_ORDER_URL, raw)
+        return {"names": len(found), "days": sorted({day for day, _ in found.values()})}
+
+    async def reread(self) -> None:
+        """Run with the file you brought, once the run that is going on is over."""
+        if self._brought:
+            return
+        self._brought = True
+        try:
+            while self.running or self.sweeping:
+                await asyncio.sleep(0.5)
+        finally:
+            self._brought = False
+        await self.run()
+
     async def _read_all(self, cfg: dict, imported: tuple[bytes, str, str] | None) -> tuple[list, list[dict]]:
         """([(list, kind, what it holds)], what to report about each list)"""
         if imported:
             raw, kind, title = imported
-            todo, got = [(title, kind)], [await asyncio.to_thread(self._parse, raw)]
+            todo, got = [(title, kind, "")], [await asyncio.to_thread(self._parse, raw)]
         else:
             use = [s for s in cfg["sources"] if s.get("enabled", True)]
             self.progress = f"Downloading and reading {len(use)} lists…"
-            todo = [(s["name"], s["kind"]) for s in use]
+            todo = [(s["name"], s["kind"], s["url"]) for s in use]
             got = await asyncio.gather(*(self.read(s["url"], self._parse) for s in use), return_exceptions=True)
         lists, report = [], []
-        for (title, kind), x in zip(todo, got):
+        for (title, kind, url), x in zip(todo, got):
             if isinstance(x, Exception):  # one broken source must not stop the others
-                report.append({"name": title, "ok": False, "message": f"{type(x).__name__}: {x}"[:200]})
+                report.append({"name": title, "ok": False, "message": f"{type(x).__name__}: {x}"[:200],
+                               "bring": url == DROP_ORDER_URL})  # one you can bring yourself
             elif isinstance(x, BaseException):
                 raise x
             else:
@@ -629,6 +666,7 @@ class DropListService:
             state.update(ran_on=before.get("ran_on"), tries=before.get("tries", 1))
         try:
             lists, report = await self._read_all(cfg, imported)
+            state["sources"] = report  # also when none of them could be read
             names, order = await asyncio.to_thread(self._merge, lists)
             if not names:
                 raise ValueError("no names in any list" + ("" if imported else ": check the sources"))

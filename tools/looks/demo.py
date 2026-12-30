@@ -155,7 +155,8 @@ def fill(svc, folder: Path) -> None:
         said[x["domain"]] = x["status"]
         if x["kind"] == "expiring":
             put("drop_places", domain=x["domain"], day=x["drop_day"], place=x["drop_order"] or 50000)
-    db.set_setting("droplists_state", {**{k: dr[k] for k in ("total", "grades", "days", "rows")}, "kept": len(dr["rows"]), "free": 41, "sources": [{"name": "Made-up list", "ok": True, "names": len(drops), "kind": "expiring"}], **done})
+    db.set_setting("droplists_state", {**{k: dr[k] for k in ("total", "grades", "days", "rows")}, "kept": len(dr["rows"]), "free": 41, "sources": [{"name": "Made-up list", "ok": True, "names": len(drops), "kind": "expiring"},
+                                       {"name": "NameBio drop order", "ok": False, "message": "HTTPStatusError: Client error '429 Too Many Requests'", "bring": True}], **done})
     for n in range(6):
         svc.minimum.record(day(-n), dr["rows"], 30, dr["scores"])
     for f in (svc.geo, svc.words, svc.short, svc.brands):
