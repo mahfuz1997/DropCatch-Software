@@ -200,3 +200,20 @@ async def test_a_lost_connection_ends_the_search(twins, db, monkeypatch):
     twins.start({"live": ["net"]})
     await twins.task
     assert not twins.state()["ok"] and "connection was lost" in twins.state()["message"]
+
+
+async def test_co_uk_is_not_uk(twins, db):
+    monkey = {"deep.co.uk": "site", "deep.uk": "site"}
+    SITES.update(monkey)
+    try:
+        listed(db, "godaddy_auctions", [("deep.uk", 61), ("deep.co.uk", 60), ("deep.com", 59)], {"price": [20] * 3, "age": [12, 7, None]}, shop="godaddy")
+        only = {"sources": ["godaddy_auctions"]}
+        assert livetwins.EXTS.index("co.uk") < livetwins.EXTS.index("uk")
+        assert await found(twins, own=["uk"], live=["co.uk"], **only) == {"deep.uk": ["co.uk"]}
+        assert twins.rows()[0]["age"] == 12
+        assert await found(twins, own=["co.uk"], live=["uk", "net"], **only) == {"deep.co.uk": ["uk", "net"]}
+        assert await found(twins, live=["co.uk"], **only) == {"deep.com": ["co.uk"]} and twins.rows()[0]["age"] is None
+        assert "deep.co.uk.co.uk" not in twins.asked
+    finally:
+        for d in monkey:
+            del SITES[d]

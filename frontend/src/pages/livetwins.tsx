@@ -10,7 +10,7 @@ import { ago, csvOf, day, dropDay, int, num, tldOf, uniq } from "@/lib/util";
 import { Button, Empty, Panel, Popover, SearchBox, Select, Tabs, Tick, Tip, Working } from "@/ui/controls";
 import { DateFilter, type Shop, useDates, useLive } from "@/ui/dates";
 import { DomainName, Ends, rank, ScoreBadge } from "@/ui/domain";
-import { ClearFilters, CsvButton, ListPanel, NumFilter, PriceFilters, useAccount } from "@/ui/list";
+import { AgeFilters, ANY_AGE, ClearFilters, CsvButton, fitsAge, ListPanel, NumFilter, PriceFilters, useAccount } from "@/ui/list";
 import { ANY_ESTIMATE, priceCol, usePriced } from "@/ui/price";
 import { BuyActions, RegisterButton } from "@/ui/register";
 import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
@@ -18,9 +18,9 @@ import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 /** What to search for. Sent to the app when you press Find names. */
 const START = { own: ["com"], live: ["org", "net", "io", "ai", "app"], every: true, min_score: 50, most: 0, sources: [] as string[], min_len: 0, max_len: 0, max_price: 0, hyphens: true, digits: true, trust: true };
 /** What to show of the names found. Works at once. */
-const SHOW = { q: "", when: "", min: 0, ...ANY_ESTIMATE, maxp: 0, kind: "", tld: "", twin: "", sites: 0, list: "" };
-/** The extensions with the most sales in the year to December 2026 (without .top and .si, as asked), and .app. */
-const FIRST = ["com", "org", "net", "ai", "co", "io", "cc", "vip", "de", "info", "xyz", "app"];
+const SHOW = { q: "", when: "", min: 0, ...ANY_ESTIMATE, ...ANY_AGE, maxp: 0, kind: "", tld: "", twin: "", sites: 0, list: "" };
+/** The extensions with the most sales in the year to December 2026 (without .top and .si, as asked), and .co.uk and .app. */
+const FIRST = ["com", "org", "net", "ai", "co", "io", "cc", "vip", "de", "info", "xyz", "co.uk", "app"];
 const STATUS: Record<string, string> = { expiring: "Dropping soon", dropped: "Free now", closeout: "Closeout", auction: "In auction" };
 const dots = (l: string[]) => l.map((t) => "." + t).join(" ");
 const flip = (l: string[], v: string) => (l.includes(v) ? l.filter((x) => x !== v) : [...l, v]);
@@ -64,19 +64,20 @@ export default function LiveTwins() {
   const run = async () => { await api("/api/livetwins/run", { method: "POST", body: Object.fromEntries(Object.keys(START).map((k) => [k, (f as any)[k]])) }); sel.clear(); await refresh("/api/livetwins"); };
   const stop = async () => { await api("/api/livetwins/stop", { method: "POST" }); toast("Stopping. What was found stays."); };
   const cols: Col[] = useMemo(() => [
-    { id: "domain", head: "Domain", w: "minmax(190px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
-    { id: "live", head: "Live websites", tip: "The same name with these extensions is a website. Press one to open it", w: "minmax(200px,1.4fr)", first: -1, sort: (r) => r.live.length, cell: (r) => <Sites r={r} /> },
-    { id: "score", head: "Score", w: "112px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
+    { id: "domain", head: "Domain", w: "minmax(180px,2fr)", sort: (r) => r.domain, cell: (r) => <DomainName name={r.domain} link={r.link} /> },
+    { id: "live", head: "Live websites", tip: "The same name with these extensions is a website. Press one to open it", w: "minmax(204px,1.4fr)", first: -1, sort: (r) => r.live.length, cell: (r) => <Sites r={r} /> },
+    { id: "score", head: "Score", w: "96px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
-    { id: "kind", head: "Status", w: "148px", sort: (r) => r.kind + r.list, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : undefined} className={isFree(r) ? "text-ok" : "text-ink-2"}>{r.kind === "dropped" && !isFree(r) ? "Dropped" : shopOf(r) ? r.list.slice(0, -1) : STATUS[r.kind]}</span> },
+    { id: "kind", head: "Status", w: "131px", sort: (r) => r.kind + r.list, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : undefined} className={isFree(r) ? "text-ok" : "text-ink-2"}>{r.kind === "dropped" && !isFree(r) ? "Dropped" : shopOf(r) ? r.list.slice(0, -1) : STATUS[r.kind]}</span> },
     { id: "list", head: "Found in", w: "144px", dim: true, spare: true, sort: (r) => r.list, cell: (r) => r.list },
-    { id: "price", head: "Price", w: "84px", sort: (r) => num(r.price), cell: (r) => <span className="num text-ink-2">{r.price ?? "–"}</span> },
-    { id: "when", head: "Drops / ends (UTC)", w: "168px", sort: (r) => whenOf(r) || null, cell: (r) => (r.ends ? <Ends at={r.ends} /> : <span className="num text-ink-2">{whenOf(r) ? dropDay(day(r.drops)) : "–"}</span>) },
-    { id: "act", head: "", w: "184px", right: true, cell: (r) => <span className="flex justify-end gap-1.5">
+    { id: "price", head: "Price", w: "74px", sort: (r) => num(r.price), cell: (r) => <span className="num text-ink-2">{r.price ?? "–"}</span> },
+    { id: "age", head: "Age", w: "58px", first: -1, sort: (r) => num(r.age), cell: (r) => <span className="num text-ink-2">{r.age ? `${int(num(r.age)!)}y` : "–"}</span> },
+    { id: "when", head: "Drops / ends (UTC)", w: "153px", sort: (r) => whenOf(r) || null, cell: (r) => (r.ends ? <Ends at={r.ends} /> : <span className="num text-ink-2">{whenOf(r) ? dropDay(day(r.drops)) : "–"}</span>) },
+    { id: "act", head: "", w: "174px", right: true, cell: (r) => <span className="flex justify-end gap-1.5">
       {["dropped", "expiring"].includes(r.kind) && <Button size="sm" onClick={() => recheck([r.domain])}>Recheck</Button>}
       {r.kind === "expiring" ? <Button size="sm" onClick={() => watchNames([r.domain], acct)}>Watch</Button> : <RegisterButton r={r} account={acct} />}</span> }], [acct]);
   const dates = useDates(v.when, rows, whenOf), [priced, waiting] = usePriced(v, rows);
-  const shown = useMemo(() => rows.filter((r) => (!v.q || r.domain.includes(v.q)) && dates.test(r) && priced(r) && (r.score ?? 0) >= v.min && (!v.maxp || (num(r.price) ?? 0) <= v.maxp) && (!v.kind || r.kind === v.kind) && (!v.tld || tldOf(r.domain) === v.tld)
+  const shown = useMemo(() => rows.filter((r) => (!v.q || r.domain.includes(v.q)) && dates.test(r) && priced(r) && fitsAge(r, v) && (r.score ?? 0) >= v.min && (!v.maxp || (num(r.price) ?? 0) <= v.maxp) && (!v.kind || r.kind === v.kind) && (!v.tld || tldOf(r.domain) === v.tld)
     && (!v.twin || r.live.some((s: any) => s.tld === v.twin)) && r.live.length >= v.sites && (!v.list || r.list === v.list)), [rows, v, dates, priced]), sorted = useSorted("livetwins", cols, shown);
   const askable = useMemo(() => sorted.filter((r) => ["dropped", "expiring"].includes(r.kind)).map((r) => r.domain), [sorted]);
   const some = (all: string, l: string[], name = (x: string) => x) => [["", all], ...uniq(l).map((x) => [x, name(x)])] as [string, string][];
@@ -128,6 +129,7 @@ export default function LiveTwins() {
           <NumFilter label="Score from" value={v.min} onChange={(min) => show({ min })} />
           <PriceFilters f={v} set={show} />
           <NumFilter label="Costs up to $" value={v.maxp} onChange={(maxp) => show({ maxp })} max={1e6} placeholder="any" />
+          <AgeFilters f={v} set={show} />
           <NumFilter label="Live sites from" value={v.sites} onChange={(sites) => show({ sites })} max={12} />
           <Select size="sm" prefix="Live in" value={v.twin} onChange={(twin) => show({ twin })} options={some("Any", rows.flatMap((r) => r.live.map((s: any) => s.tld)), (t) => "." + t)} />
           <Select size="sm" prefix="Status" value={v.kind} onChange={(kind) => show({ kind })} options={some("All", rows.map((r) => r.kind), (k) => STATUS[k])} />
@@ -136,7 +138,7 @@ export default function LiveTwins() {
           <ClearFilters of={filters} then={sel.clear} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span>
             <Tip text={`Asks the registry again about the names below that dropped or will drop${askable.length > MOST ? `, the first ${MOST}` : ""}`}><Button size="sm" variant="ghost" className="h-9" disabled={!askable.length} onClick={() => recheck(askable)}>Recheck shown</Button></Tip>
-            <CsvButton onClick={() => csvOf("live-twins.csv", ["domain", "live", "score", "kind", "price", "drops", "ends", "list", "link"], sorted.map((r) => ({ ...r, live: r.live.map((s: any) => s.tld).join(" ") })))} /></div></>}>
+            <CsvButton onClick={() => csvOf("live-twins.csv", ["domain", "live", "score", "kind", "price", "age", "drops", "ends", "list", "link"], sorted.map((r) => ({ ...r, live: r.live.map((s: any) => s.tld).join(" ") })))} /></div></>}>
         <DataTable loading={!data || !got || waiting} id="livetwins" className="flex-1" cols={cols} rows={shown} rowKey={(r) => r.domain} selection={sel}
           empty={<Empty icon={Globe} title={rows.length ? "No names match" : on ? "Nothing found yet" : st.finished ? "No live twins found" : "No search yet"} action={rows.length && filters.clear ? <Button onClick={filters.clear}>Clear filters</Button> : null}>{rows.length ? "Loosen the filters." : on ? "The best names are checked first." : st.finished ? "Few names are live in many extensions at once. Tick fewer, choose any of them, or lower the score." : "DropCatch looks through every list for names that others already use."}</Empty>} />
       </ListPanel>
