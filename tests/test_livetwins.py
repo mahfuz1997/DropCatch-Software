@@ -217,3 +217,11 @@ async def test_co_uk_is_not_uk(twins, db):
     finally:
         for d in monkey:
             del SITES[d]
+
+
+async def test_a_closeout_on_another_list_keeps_its_shop(twins, db):
+    db.set_setting("brands_state", {"find": {"finished": "2026-01-01T00:00:00+00:00", "rows": [
+        {"domain": d, "score": 70, "kind": "closeout", "source": s, "status": "for sale", "price": 15} for d, s in (("deep.com", "dynadot"), ("alpha.io", "godaddy_closeouts"))]}})
+    assert set(await found(twins, own=[], sources=["godaddy_closeouts"])) == {"alpha.io"}
+    assert set(await found(twins, own=[], sources=["dynadot_closeouts"])) == {"deep.com"}
+    assert [(r["list"], r["shop"]) for r in twins.rows()] == [("Brand names", "dynadot")]

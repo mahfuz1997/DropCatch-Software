@@ -6,7 +6,7 @@ import { api, refresh, useData } from "@/lib/api";
 import { isFree, watchNames } from "@/lib/buy";
 import { restate, tellStates } from "@/lib/lists";
 import { useFilters } from "@/lib/store";
-import { ago, csvOf, day, dropDay, int, num, tldOf, uniq } from "@/lib/util";
+import { ago, cash, csvOf, day, dropDay, int, num, tldOf, uniq } from "@/lib/util";
 import { Button, Empty, Panel, Popover, SearchBox, Select, Tabs, Tick, Tip, Working } from "@/ui/controls";
 import { DateFilter, type Shop, useDates, useLive } from "@/ui/dates";
 import { DomainName, Ends, rank, ScoreBadge } from "@/ui/domain";
@@ -17,6 +17,8 @@ import { type Col, DataTable, useSelection, useSorted } from "@/ui/table";
 
 /** What to search for. Sent to the app when you press Find names. */
 const START = { own: ["com"], live: ["org", "net", "io", "ai", "app"], every: true, min_score: 50, most: 0, sources: [] as string[], min_len: 0, max_len: 0, max_price: 0, hyphens: true, digits: true, trust: true };
+/** The same without any limit. The extensions and how they are asked for stay as you ticked them. */
+const OPEN = { min_score: 0, most: 0, sources: [] as string[], min_len: 0, max_len: 0, max_price: 0, hyphens: true, digits: true };
 /** What to show of the names found. Works at once. */
 const SHOW = { q: "", when: "", min: 0, ...ANY_ESTIMATE, ...ANY_AGE, maxp: 0, kind: "", tld: "", twin: "", sites: 0, list: "" };
 /** The extensions with the most sales in the year to December 2026 (without .top and .si, as asked), and .co.uk and .app. */
@@ -42,7 +44,7 @@ const Sites = ({ r }: { r: any }) => (
     <Tip key={s.tld} text={<>{s.title || "No title"}{s.to && `. Leads to ${s.to}`}</>}><a href={`https://${r.domain.split(".")[0]}.${s.tld}/`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="rounded-full border border-line-strong bg-field px-2 py-0.5 text-xs font-medium hover:border-ink-3">{"." + s.tld}</a></Tip>))}
     {r.live.length > 5 && <Tip text={dots(r.live.slice(5).map((s: any) => s.tld))}><span className="num cursor-help text-xs text-ink-3">+{r.live.length - 5}</span></Tip>}</span>);
 
-const shopOf = (r: any): Shop | null => (r.list === "GoDaddy closeouts" ? "godaddy" : r.list === "Dynadot closeouts" ? "dynadot" : null), whenOf = (r: any) => r.ends || (isFree(r) ? null : r.drops);
+const shopOf = (r: any): Shop | null => (r.kind !== "closeout" ? null : r.shop ?? (String(r.link).includes("dynadot") ? "dynadot" : "godaddy")), whenOf = (r: any) => r.ends || (isFree(r) ? null : r.drops);
 const NONE: any[] = [], ASK = 100, MOST = 500;
 const minutes = (s: number) => (s < 90 ? "about a minute" : `about ${Math.round(s / 60)} minutes`);
 /** Asks the registry whether these names are still free. What it says shows on every list. */
@@ -61,6 +63,12 @@ export default function LiveTwins() {
   const most = data?.ticks ?? 12, needs = f.live.filter((t) => f.own.length !== 1 || t !== f.own[0]);
   const wrong = !needs.length ? "Tick at least one other extension that needs a live website." : f.live.length > most ? `Tick at most ${most} extensions that need a live website.` : f.min_len && f.max_len && f.min_len > f.max_len ? "The shortest length is longer than the longest." : "";
   const same = (x: any) => JSON.stringify(Array.isArray(x) ? [...x].sort() : x || 0), changed = used && Object.keys(START).some((k) => same((f as any)[k]) !== same(used[k]));
+  const limits = (Object.keys(OPEN) as (keyof typeof OPEN)[]).some((k) => same(f[k]) !== same(OPEN[k]));
+  const open = () => {
+    const had = Object.fromEntries(Object.keys(OPEN).map((k) => [k, (f as any)[k]]));
+    set(OPEN);
+    toast("Search filters cleared. Your extensions stay ticked.", { action: { label: "Undo", onClick: () => set(had) } });
+  };
   const run = async () => { await api("/api/livetwins/run", { method: "POST", body: Object.fromEntries(Object.keys(START).map((k) => [k, (f as any)[k]])) }); sel.clear(); await refresh("/api/livetwins"); };
   const stop = async () => { await api("/api/livetwins/stop", { method: "POST" }); toast("Stopping. What was found stays."); };
   const cols: Col[] = useMemo(() => [
@@ -68,9 +76,9 @@ export default function LiveTwins() {
     { id: "live", head: "Live websites", tip: "The same name with these extensions is a website. Press one to open it", w: "minmax(204px,1.4fr)", first: -1, sort: (r) => r.live.length, cell: (r) => <Sites r={r} /> },
     { id: "score", head: "Score", w: "96px", first: -1, sort: rank, cell: (r) => <ScoreBadge score={r.score} domain={r.domain} row={r} /> },
     priceCol,
-    { id: "kind", head: "Status", w: "131px", sort: (r) => r.kind + r.list, cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : undefined} className={isFree(r) ? "text-ok" : "text-ink-2"}>{r.kind === "dropped" && !isFree(r) ? "Dropped" : shopOf(r) ? r.list.slice(0, -1) : STATUS[r.kind]}</span> },
+    { id: "kind", head: "Status", w: "131px", sort: (r) => r.kind + (shopOf(r) ?? ""), cell: (r) => <span title={r.checked ? `Checked ${ago(r.checked)}` : undefined} className={isFree(r) ? "text-ok" : "text-ink-2"}>{r.kind === "dropped" && !isFree(r) ? "Dropped" : shopOf(r) ? `${shopOf(r) === "dynadot" ? "Dynadot" : "GoDaddy"} closeout` : STATUS[r.kind]}</span> },
     { id: "list", head: "Found in", w: "144px", dim: true, spare: true, sort: (r) => r.list, cell: (r) => r.list },
-    { id: "price", head: "Price", w: "74px", sort: (r) => num(r.price), cell: (r) => <span className="num text-ink-2">{r.price ?? "–"}</span> },
+    { id: "price", head: "Price", w: "74px", sort: (r) => num(r.price), cell: (r) => <span className="num text-ink-2">{!r.price ? "–" : r.currency && r.currency !== "USD" ? `${r.price} ${r.currency}` : cash(r.price)}</span> },
     { id: "age", head: "Age", w: "58px", first: -1, sort: (r) => num(r.age), cell: (r) => <span className="num text-ink-2">{r.age ? `${int(num(r.age)!)}y` : "–"}</span> },
     { id: "when", head: "Drops / ends (UTC)", w: "153px", sort: (r) => whenOf(r) || null, cell: (r) => (r.ends ? <Ends at={r.ends} /> : <span className="num text-ink-2">{whenOf(r) ? dropDay(day(r.drops)) : "–"}</span>) },
     { id: "act", head: "", w: "174px", right: true, cell: (r) => <span className="flex justify-end gap-1.5">
@@ -94,7 +102,7 @@ export default function LiveTwins() {
           <div><div className="mb-2.5 font-medium">Must have a live website in</div><Extensions label="Must have a live website in" all={data?.exts ?? []} on={f.live} set={(live) => set({ live })} />
             <p className="mt-2.5 text-xs text-ink-3">A name's own extension is left out, so .com and .net can both be ticked on both sides.</p></div>
         </div>
-        <div><div className="mb-2.5 font-medium">Search in</div>
+        <div><div className="mb-1 flex items-center justify-between font-medium">Search in<ClearFilters always of={{ clear: limits ? open : null }} /></div>
           <div role="group" aria-label="Search in" className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
             {sources.map((s) => <span key={s.id} className="inline-flex items-baseline gap-1.5"><Tick checked={!f.sources.length || f.sources.includes(s.id)} onChange={() => { const now = flip(f.sources.length ? f.sources : ids, s.id); set({ sources: now.length === ids.length ? [] : now }); }}>{s.label}</Tick>
               {s.names ? <span className="num text-xs text-ink-3">{int(s.names)}</span> : <Tip text="This list is switched off, or hasn't run yet. It is searched once it has names."><span className="cursor-help text-xs text-warn">no names yet</span></Tip>}</span>)}
@@ -135,7 +143,7 @@ export default function LiveTwins() {
           <Select size="sm" prefix="Status" value={v.kind} onChange={(kind) => show({ kind })} options={some("All", rows.map((r) => r.kind), (k) => STATUS[k])} />
           <Select size="sm" prefix="Found in" value={v.list} onChange={(list) => show({ list })} options={some("All", rows.map((r) => r.list))} />
           <Select size="sm" prefix="Extension" value={v.tld} onChange={(tld) => show({ tld })} options={some("All", rows.map((r) => tldOf(r.domain)), (t) => "." + t)} />
-          <ClearFilters of={filters} then={sel.clear} />
+          <ClearFilters always of={filters} then={sel.clear} />
           <div className="ml-auto flex items-center gap-1"><span className="num mr-1 text-ink-3">{int(shown.length)} shown</span>
             <Tip text={`Asks the registry again about the names below that dropped or will drop${askable.length > MOST ? `, the first ${MOST}` : ""}`}><Button size="sm" variant="ghost" className="h-9" disabled={!askable.length} onClick={() => recheck(askable)}>Recheck shown</Button></Tip>
             <CsvButton onClick={() => csvOf("live-twins.csv", ["domain", "live", "score", "kind", "price", "age", "drops", "ends", "list", "link"], sorted.map((r) => ({ ...r, live: r.live.map((s: any) => s.tld).join(" ") })))} /></div></>}>

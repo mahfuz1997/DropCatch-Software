@@ -132,7 +132,7 @@ class _Names:
             for r in walk.shown([i for _, k, i in found if k == key]):
                 kind = r["kind"] if key == "drops" else "auction" if key == "godaddy_auctions" else "closeout"
                 out.append({"domain": r["domain"], "score": r["score"], "grade": r["grade"], "type": r["type"], "words": r["words"], "kind": kind, "list": "Daily drops" if key == "drops" else SOURCES[key],
-                            "status": r.get("status"), "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day"), "link": r.get("link"), "tlds": r.get("tlds"), "age": r.get("age"), "checked": ""})
+                            "shop": key.partition("_")[0] if kind == "closeout" else None, "currency": r.get("currency"), "status": r.get("status"), "price": r.get("price"), "ends": r.get("ends"), "drops": r.get("drop_at") or r.get("drop_day"), "link": r.get("link"), "tlds": r.get("tlds"), "age": r.get("age"), "checked": ""})
         return out
 
     def close(self) -> None:
@@ -142,7 +142,7 @@ class _Names:
 
 def source(r: dict) -> str:
     """Which of SOURCES a row of the merged list comes from."""
-    return {"closeout": "dynadot_closeouts" if r["list"] == SHOPS["dynadot"] else "godaddy_closeouts", "auction": "godaddy_auctions"}.get(r["kind"], r["kind"])
+    return {"closeout": f"{r['shop']}_closeouts", "auction": "godaddy_auctions"}.get(r["kind"], r["kind"])
 
 
 class LiveTwins:
