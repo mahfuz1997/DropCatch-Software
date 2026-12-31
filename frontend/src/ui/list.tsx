@@ -28,8 +28,8 @@ export const fitsAge = (r: any, { minage, maxage }: Age) => { if (!minage && !ma
 export const AgeFilters = ({ f, set }: { f: Age; set: (p: Partial<Age>) => void }) => <>
   <NumFilter label="Age from" value={f.minage} onChange={(minage) => set({ minage })} placeholder="any" tip="Years since the name was registered. Only closeouts and auctions say it" />
   <NumFilter label="Age up to" value={f.maxage} onChange={(maxage) => set({ maxage })} placeholder="any" tip="Years since the name was registered. Only closeouts and auctions say it" /></>;
-/** Shown while any filter is on. */
-export const ClearFilters = ({ of: { clear }, then }: { of: { clear: (() => void) | null }; then?: () => void }) => clear && <Button size="sm" variant="ghost" className="h-9" onClick={() => { clear(); then?.(); }}><FilterX className="size-3.5" />Clear filters</Button>;
+/** Shown while any filter is on. `always`: greyed out while none is, so that you know where to find it. */
+export const ClearFilters = ({ of: { clear }, then, always }: { of: { clear: (() => void) | null }; then?: () => void; always?: boolean }) => (clear || always) && <Button size="sm" variant="ghost" className="h-9" disabled={!clear} onClick={() => { clear?.(); then?.(); }}><FilterX className="size-3.5" />Clear filters</Button>;
 export const CsvButton = ({ onClick }: { onClick: () => void }) => <Button size="sm" variant="ghost" className="h-9" onClick={onClick}><Download className="size-3.5" />Export CSV</Button>;
 export const ConfigButton = ({ onClick, on }: { onClick: () => void; on: boolean }) => <Button onClick={onClick}><Settings2 className="size-4" />List settings<span className={cn("size-1.5 rounded-full", on ? "bg-ok" : "bg-ink-3")} title={on ? "Runs every day" : "Daily run is off"} /></Button>;
 
